@@ -39,6 +39,7 @@ import {
   ReportProgressSchema,
   SetDependencySchema,
   UpdateItemSchema,
+  UpdateItemsSchema,
 } from "@heedwork/core";
 import type {
   Actor,
@@ -53,6 +54,9 @@ import type {
   ReportProgressInput,
   SetDependencyInput,
   UpdateItemInput,
+  UpdateItemsInput,
+  BulkItemResult,
+  BulkItemsOperationResult,
 } from "@heedwork/core";
 import {
   CreateProjectSchema,
@@ -316,7 +320,7 @@ export class Workspace<
   protected revokeWorkspaceGrants?(): Promise<void>;
 
   #commandEffects?: CommandEffect[];
-  #undoBroadcasts?: WorkspaceMessage[];
+  #deferredBroadcasts?: WorkspaceMessage[];
   #resetGeneration = 0;
 
   readonly #sql: SqlStorage;
@@ -585,8 +589,8 @@ export class Workspace<
     message: WorkspaceMessage,
     sockets = this.ctx.getWebSockets(),
   ): void {
-    if (this.#undoBroadcasts) {
-      this.#undoBroadcasts.push(message);
+    if (this.#deferredBroadcasts) {
+      this.#deferredBroadcasts.push(message);
       return;
     }
     for (const socket of sockets) this.#send(socket, message);
@@ -814,7 +818,7 @@ export class Workspace<
   #undoCommand(id: string, actor: HumanActor): void {
     const messages: WorkspaceMessage[] = [];
     try {
-      this.#undoBroadcasts = messages;
+      this.#deferredBroadcasts = messages;
       this.ctx.storage.transactionSync(() => {
         const value = this.#sql
           .exec<Setting>("SELECT * FROM settings WHERE key = 'command_undo'")
@@ -834,7 +838,7 @@ export class Workspace<
         this.#sql.exec("DELETE FROM settings WHERE key = 'command_undo'");
       });
     } finally {
-      this.#undoBroadcasts = undefined;
+      this.#deferredBroadcasts = undefined;
     }
     for (const message of messages) this.#broadcast(message);
   }
@@ -1778,6 +1782,111 @@ export class Workspace<
       mutation.handoffReply = handoffReply(item);
       return item.id;
     });
+  }
+
+  /**
+   * Applies one change to several items in a single transaction. Each item
+   * goes through updateItem and, for a status, reportProgress, so scope, locks
+   * and child moves follow the single-item rules. A failing item is rolled
+   * back on its own and reported; unknown IDs are listed in not_found.
+   */
+  updateItems(
+    actor: Actor,
+    input: UpdateItemsInput,
+  ): BulkItemsOperationResult & { judgingInputs?: JudgingInput[] } {
+    const { item_ids, changes } = parseInput(UpdateItemsSchema, input);
+    const { status, ...fields } = changes;
+    const checked = parseInput(ActorSchema, actor);
+    for (const field of ["project", "hidden"] as const) {
+      if (fields[field] !== undefined)
+        requireSteering(checked, `change ${field}`);
+    }
+    const outer = !this.#deferredBroadcasts;
+    const messages = this.#deferredBroadcasts ?? [];
+    const results: BulkItemResult[] = [];
+    const not_found: string[] = [];
+    const judgingInputs: JudgingInput[] = [];
+    const recorded = this.#commandEffects?.length ?? 0;
+    const queued = messages.length;
+    try {
+      this.#deferredBroadcasts = messages;
+      this.ctx.storage.transactionSync(() => {
+        for (const item_id of item_ids) {
+          if (!this.#findItem({ item_id })) {
+            not_found.push(item_id);
+            continue;
+          }
+          const effects = this.#commandEffects?.length ?? 0;
+          const sent = messages.length;
+          try {
+            const ignored = new Set<string>();
+            const reply: Pick<
+              BulkItemResult,
+              "handoff_answer" | "handoff_note"
+            > = {};
+            this.ctx.storage.transactionSync(() => {
+              const parts = [];
+              if (Object.values(fields).some((value) => value !== undefined))
+                parts.push(this.updateItem(checked, { item_id, ...fields }));
+              if (status !== undefined) {
+                const progress = this.reportProgress(checked, {
+                  item_id,
+                  status,
+                });
+                if (progress.judgingInput)
+                  judgingInputs.push(progress.judgingInput);
+                parts.push(progress);
+              }
+              for (const result of parts) {
+                for (const field of result.ignored_fields) ignored.add(field);
+              }
+              // The last operation saw the final item state: a terminal status
+              // clears the answer, so an earlier operation's copy is stale.
+              const last = parts.at(-1);
+              if (last?.handoff_answer !== undefined)
+                Object.assign(reply, {
+                  handoff_answer: last.handoff_answer,
+                  handoff_note: last.handoff_note,
+                });
+            });
+            results.push({
+              item_id,
+              ...(ignored.size > 0 && {
+                ignored_fields: [
+                  ...ignored,
+                ] as BulkItemResult["ignored_fields"],
+              }),
+              ...reply,
+            });
+          } catch (error) {
+            // The nested transaction rolled this item back; drop what it recorded.
+            this.#commandEffects?.splice(effects);
+            messages.splice(sent);
+            results.push({
+              item_id,
+              error:
+                error instanceof Error
+                  ? error.message.slice(0, 200)
+                  : "Update failed",
+            });
+          }
+        }
+      });
+    } catch (error) {
+      this.#commandEffects?.splice(recorded);
+      messages.splice(queued);
+      throw error;
+    } finally {
+      if (outer) this.#deferredBroadcasts = undefined;
+    }
+    if (outer) for (const message of messages) this.#broadcast(message);
+    return {
+      results,
+      updated_count: results.filter(({ error }) => !error).length,
+      not_found,
+      guidance_updated_at: this.getGuidance().guidance_updated_at,
+      ...(judgingInputs.length > 0 && { judgingInputs }),
+    };
   }
 
   reportProgress(
