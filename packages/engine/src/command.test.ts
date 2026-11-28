@@ -857,3 +857,57 @@ it("creates a radar-prefixed item in that project and band, under the goal", asy
     scheduled_on: null,
   });
 });
+
+it("links items in different projects and reports what a finish unblocked", async () => {
+  const inbox = await workspace.addItem(human, { title: "Cloudflare setup" });
+  const games = await workspace.createProject({ name: "Zupaflow" });
+  const game = await workspace.addItem(human, {
+    title: "Trading game integration",
+    project: games.id,
+  });
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        "",
+        call("set_dependency", {
+          item_id: game.item_id,
+          blocked_by_id: inbox.item_id,
+          action: "add",
+        }),
+      ),
+    )
+    .mockResolvedValueOnce(
+      turn("Trading game integration now waits on Cloudflare setup."),
+    );
+  const result = await runCommand(
+    workspace,
+    { next },
+    "Trading game integration needs Cloudflare setup first",
+  );
+  expect(next.mock.calls[0][0].system).toContain(
+    "'X needs Y first', 'Y has to be done before X' and 'X waits on Y' mean X waits on Y",
+  );
+  expect(result.changes).toEqual([
+    { type: "dependency", id: game.item_id, blockedById: inbox.item_id },
+  ]);
+  expect(await workspace.listDependencies()).toContainEqual({
+    item_id: game.item_id,
+    blocked_by_id: inbox.item_id,
+  });
+
+  const finish = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        "",
+        call("report_progress", { item_id: inbox.item_id, status: "done" }),
+      ),
+    )
+    .mockResolvedValueOnce(turn("Marked Cloudflare setup done."));
+  await runCommand(workspace, { next: finish }, "Cloudflare setup is done");
+  const [reply] = finish.mock.calls[1][0].history[0].replies;
+  expect(JSON.parse(reply.content)).toMatchObject({
+    unblocked: [{ id: game.item_id, title: "Trading game integration" }],
+  });
+});

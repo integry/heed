@@ -5,6 +5,7 @@ import {
   type Item,
 } from "@heedwork/core";
 import type { Resource } from "./api";
+import type { DependencyLink } from "./workspace-view";
 
 export function safeLink(value: string) {
   const url = URL.parse(value);
@@ -34,16 +35,86 @@ export function verdictMatches(
   );
 }
 
+function LinkRows({
+  links,
+  conflictNote,
+  select,
+  unlink,
+}: {
+  links: DependencyLink[];
+  conflictNote: string;
+  select: (id: string) => void;
+  unlink?: (id: string) => void;
+}) {
+  return (
+    <ul className="selected-links">
+      {links.map((link) => (
+        <li key={link.id} data-state={link.state}>
+          <span
+            className="selected-link-dot"
+            data-project={link.color}
+            aria-hidden="true"
+          />
+          <span className="selected-link-copy">
+            <button
+              className="text-control selected-link-title"
+              type="button"
+              onClick={() => select(link.id)}
+            >
+              {link.title}
+            </button>{" "}
+            <small>
+              {link.project} ·{" "}
+              {link.state === "open"
+                ? (link.band ?? "Unscheduled")
+                : link.state === "done"
+                  ? "done"
+                  : "dropped"}
+            </small>
+            {link.conflict && (
+              <small className="selected-link-conflict">
+                {" "}
+                · {conflictNote}
+              </small>
+            )}
+          </span>
+          {unlink && (
+            <button
+              className="text-control selected-link-remove"
+              type="button"
+              aria-label={`Remove the link to ${link.title}`}
+              onClick={() => unlink(link.id)}
+            >
+              ×
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function SelectedItem({
   item,
   activity,
   openGraph,
   close,
+  links,
+  selectItem,
+  unlink,
+  state,
 }: {
   item: Item;
   activity: Resource<Event[]>;
   openGraph?: () => void;
   close: () => void;
+  /** Read first: what this item needs first and what it then unblocks. */
+  links?: { needs: DependencyLink[]; unblocks: DependencyLink[] };
+  selectItem?: (id: string) => void;
+  /** Removes an edge; absent while the workspace is offline. */
+  unlink?: (edge: { item_id: string; blocked_by_id: string }) => void;
+  /** "waiting" or "ready", shown beside the owner. */
+  state?: string;
 }) {
   const criteria = JSON.parse(item.acceptance) as string[];
   const { data, loading } = activity;
@@ -75,6 +146,12 @@ export function SelectedItem({
       </div>
       <p className="selected-owner">
         {item.agent_name ?? (item.created_by === "human" ? "you" : "Agent")}
+        {state && (
+          <span className="selected-state" data-state={state}>
+            {" "}
+            · {state}
+          </span>
+        )}
       </p>
       {item.note && <p className="selected-note">{item.note}</p>}
       {criteria.length > 0 && (
@@ -91,6 +168,38 @@ export function SelectedItem({
             </li>
           ))}
         </ul>
+      )}
+      {links && (links.needs.length > 0 || links.unblocks.length > 0) && (
+        <div className="selected-dependencies">
+          {links.needs.length > 0 && (
+            <>
+              <h3>Needs first</h3>
+              <LinkRows
+                links={links.needs}
+                conflictNote="scheduled after this"
+                select={selectItem ?? (() => {})}
+                unlink={
+                  unlink &&
+                  ((id) => unlink({ item_id: item.id, blocked_by_id: id }))
+                }
+              />
+            </>
+          )}
+          {links.unblocks.length > 0 && (
+            <>
+              <h3>Then unblocks</h3>
+              <LinkRows
+                links={links.unblocks}
+                conflictNote="scheduled before this"
+                select={selectItem ?? (() => {})}
+                unlink={
+                  unlink &&
+                  ((id) => unlink({ item_id: id, blocked_by_id: item.id }))
+                }
+              />
+            </>
+          )}
+        </div>
       )}
       <div className="selected-actions">
         {link && (

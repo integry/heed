@@ -2,12 +2,21 @@ import { describe, expect, it } from "vitest";
 import {
   agentsLive,
   band,
+  bandsFor,
   carriedOverFrom,
   daySentence,
   effectiveSchedule,
   firstDayOfBand,
+  bandName,
+  holdsUp,
+  holdsUpCounts,
   isBlocked,
   isGhost,
+  isOrderConflict,
+  isWaiting,
+  openPrerequisites,
+  orderConflicts,
+  readiness,
   isLive,
   isStale,
   needsMe,
@@ -536,17 +545,21 @@ describe("activity and attention", () => {
   );
 
   it.each([
-    ["queued", "queued", true],
-    ["queued", "cancelled", true],
+    ["queued", "queued", false],
+    ["queued", "cancelled", false],
     ["queued", "done", false],
     ["blocked", "done", true],
-  ] as const)("%s with a %s blocker", (status, blockerStatus, expected) => {
-    const work = item("work", { status });
-    const blocker = item("blocker", { status: blockerStatus });
-    const deps = [{ item_id: work.id, blocked_by_id: blocker.id }];
-    expect(isBlocked(work, index([work, blocker]), deps)).toBe(expected);
-    expect(isBlocked(blocker, index([work, blocker]), deps)).toBe(false);
-  });
+    ["blocked", "queued", true],
+  ] as const)(
+    "%s with a %s prerequisite is blocked only by its own status",
+    (status, blockerStatus, expected) => {
+      const work = item("work", { status });
+      const blocker = item("blocker", { status: blockerStatus });
+      expect(isBlocked(work)).toBe(expected);
+      // A prerequisite is not blocked by what waits on it.
+      expect(isBlocked(blocker)).toBe(false);
+    },
+  );
 
   const goal = item("goal", { handoff: 1 });
   const child = item("child", { parent_id: goal.id });
@@ -556,7 +569,7 @@ describe("activity and attention", () => {
     item("handoff", { ...nesting, handoff: 1 }),
     item("stale", { ...nesting, status: "active" }),
     item("reopened", { ...nesting, reopen_count: 1 }),
-    item("blocked", nesting),
+    item("blocked", { ...nesting, status: "blocked" }),
     item("live", {
       ...nesting,
       status: "active",
@@ -765,3 +778,180 @@ it.each([
 ])("describes the day for %j", (counts, attention, outlook) => {
   expect(daySentence(counts)).toEqual({ attention, outlook });
 });
+
+describe("dependencies", () => {
+  const edge = (item_id: string, blocked_by_id: string) => ({
+    item_id,
+    blocked_by_id,
+  });
+
+  it.each([
+    ["queued", false, true],
+    ["active", false, true],
+    ["blocked", false, true],
+    ["done", false, false],
+    ["cancelled", false, false],
+    ["queued", true, false],
+  ] as const)(
+    "waits on a %s prerequisite (finished dependent: %s)",
+    (status, finished, expected) => {
+      const work = item("work", finished ? { status: "done" } : {});
+      const prerequisite = item("prerequisite", { status });
+      const items = index([work, prerequisite]);
+      const deps = [edge(work.id, prerequisite.id)];
+      expect(isWaiting(work, items, deps)).toBe(expected);
+      expect(isWaiting(prerequisite, items, deps)).toBe(false);
+      // Waiting never counts as Blocked or Needs me.
+      expect(isBlocked(work)).toBe(false);
+      expect(needsMe(work, now)).toBe(false);
+    },
+  );
+
+  it("lists only open prerequisites, across projects", () => {
+    const work = item("work", { project_id: "zupaflow" });
+    const open = item("open", { project_id: "inbox" });
+    const done = item("done", { project_id: "propr", status: "done" });
+    const deps = [edge(work.id, open.id), edge(work.id, done.id)];
+    expect(
+      openPrerequisites(work, index([work, open, done]), deps).map(
+        ({ id }) => id,
+      ),
+    ).toEqual(["open"]);
+  });
+
+  it("is ready within 24 hours of the last prerequisite finishing", () => {
+    const work = item("work");
+    const early = item("early", {
+      status: "done",
+      completed_at: "2024-04-03T08:00:00Z",
+    });
+    const late = item("late", {
+      status: "done",
+      completed_at: "2024-04-03T11:50:00Z",
+    });
+    const deps = [edge(work.id, early.id), edge(work.id, late.id)];
+    const items = index([work, early, late]);
+    expect(readiness(work, items, deps, now)).toEqual({
+      prerequisite: late,
+      dropped: false,
+      at: Date.parse("2024-04-03T11:50:00Z"),
+    });
+    expect(
+      readiness(work, items, deps, Date.parse("2024-04-04T11:49:59Z")),
+    ).not.toBeNull();
+    expect(
+      readiness(work, items, deps, Date.parse("2024-04-04T11:50:00Z")),
+    ).toBeNull();
+  });
+
+  it("is not ready while any prerequisite is open, or without prerequisites", () => {
+    const work = item("work");
+    const done = item("done", {
+      status: "done",
+      completed_at: "2024-04-03T11:00:00Z",
+    });
+    const open = item("open");
+    expect(
+      readiness(
+        work,
+        index([work, done, open]),
+        [edge(work.id, done.id), edge(work.id, open.id)],
+        now,
+      ),
+    ).toBeNull();
+    expect(readiness(work, index([work]), [], now)).toBeNull();
+    expect(
+      readiness(
+        item("work", { status: "done" }),
+        index([done]),
+        [edge(work.id, done.id)],
+        now,
+      ),
+    ).toBeNull();
+  });
+
+  it("reports a cancelled prerequisite as dropped", () => {
+    const work = item("work");
+    const dropped = item("dropped", {
+      status: "cancelled",
+      updated_at: "2024-04-03 11:30:00",
+    });
+    expect(
+      readiness(work, index([work, dropped]), [edge(work.id, dropped.id)], now),
+    ).toMatchObject({ prerequisite: { id: "dropped" }, dropped: true });
+  });
+
+  it("counts the open items an item holds up", () => {
+    const blocker = item("blocker");
+    const a = item("a");
+    const b = item("b", { project_id: "other" });
+    const finished = item("finished", { status: "done" });
+    const deps = [
+      edge(a.id, blocker.id),
+      edge(b.id, blocker.id),
+      edge(finished.id, blocker.id),
+    ];
+    const items = index([blocker, a, b, finished]);
+    expect(holdsUp(blocker, items, deps)).toBe(2);
+    expect(holdsUp(a, items, deps)).toBe(0);
+    expect(holdsUp({ ...blocker, status: "done" }, items, deps)).toBe(0);
+    expect(holdsUpCounts(items, deps)).toEqual(new Map([["blocker", 2]]));
+  });
+
+  it("finds order conflicts against the band order", () => {
+    expect(isOrderConflict("today", "this-week")).toBe(true);
+    expect(isOrderConflict("tomorrow", "this-week")).toBe(false);
+    expect(isOrderConflict("this-week", "later")).toBe(true);
+    expect(isOrderConflict("later", "backlog")).toBe(true);
+    expect(isOrderConflict("backlog", "today")).toBe(false);
+    expect(isOrderConflict("today", "today")).toBe(false);
+    expect(isOrderConflict("done-today", "later")).toBe(false);
+    expect(isOrderConflict(null, "later")).toBe(false);
+    expect(bandName("tomorrow")).toBe("This week");
+
+    const work = item("work", { scheduled_on: "2024-04-03" });
+    const prerequisite = item("prerequisite", { scheduled_on: "2024-04-05" });
+    const settled = item("settled", { scheduled_on: "2024-04-01" });
+    const items = index([work, prerequisite, settled]);
+    const deps = [edge(work.id, prerequisite.id), edge(work.id, settled.id)];
+    const bands = streamBands([work, prerequisite, settled]);
+    expect(
+      orderConflicts(work, items, deps, bands).map(({ id }) => id),
+    ).toEqual(["prerequisite"]);
+  });
+
+  it("puts work that holds up more first, unless a manual order applies", () => {
+    const plain = item("plain", { priority: 9 });
+    const holder = item("holder", { priority: 2 });
+    const manual = item("manual", { sort_key: 5 });
+    const holds = new Map([["holder", 2]]);
+    expect(
+      streamOrder([plain, holder, manual], holds).map(({ id }) => id),
+    ).toEqual(["manual", "holder", "plain"]);
+    expect(streamOrder([plain, holder]).map(({ id }) => id)).toEqual([
+      "plain",
+      "holder",
+    ]);
+  });
+
+  it("adds ready and waiting clauses only when non-zero", () => {
+    const base = { attention: 0, agents: 0, remaining: 1, scheduled: true };
+    expect(daySentence(base)).toEqual({
+      attention: "Nothing needs you.",
+      outlook: "No agents are working. One item left today.",
+    });
+    expect(daySentence({ ...base, ready: 1, waiting: 3 })).toEqual({
+      attention: "Nothing needs you. One thing is ready.",
+      outlook:
+        "No agents are working. One item left today. Three are waiting on other work.",
+    });
+    expect(daySentence({ ...base, ready: 2, waiting: 1 })).toMatchObject({
+      attention: "Nothing needs you. Two things are ready.",
+      outlook: expect.stringMatching(/ One is waiting on other work\.$/),
+    });
+  });
+});
+
+function streamBands(items: Item[]) {
+  return bandsFor(items, index(items), now, utc);
+}

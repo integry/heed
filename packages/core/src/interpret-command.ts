@@ -188,6 +188,29 @@ const builtInLenses = ["radar", "board", "treemap", "list", "dependencies"].map(
 export const COMMAND_HELP =
   "I didn’t catch that. Try “add <title>”, “done <item>”, “move <item> to friday” or “zoom into today”.";
 
+/**
+ * "X needs Y first", "Y has to be done before X" and "X waits on Y" all make
+ * X wait on Y, whichever projects they are in.
+ */
+function dependencyPhrase(
+  text: string,
+): { dependent: string; prerequisite: string } | undefined {
+  let match = /^(.+?) (?:needs|need|requires) (.+?) (?:done )?first\.?$/i.exec(
+    text,
+  );
+  if (match) return { dependent: match[1], prerequisite: match[2] };
+  match =
+    /^(.+?) (?:has to|have to|must|needs to|need to|should) (?:be done|be finished|finish|come) before (.+?)\.?$/i.exec(
+      text,
+    );
+  if (match) return { dependent: match[2], prerequisite: match[1] };
+  match =
+    /^(.+?) (?:waits|wait|is waiting|has to wait) (?:on|for) (.+?)\.?$/i.exec(
+      text,
+    );
+  if (match) return { dependent: match[1], prerequisite: match[2] };
+}
+
 export function interpretCommand(
   raw: string,
   context: CommandContext,
@@ -520,6 +543,46 @@ export function interpretCommand(
         ),
       ),
     );
+  }
+
+  const edge = dependencyPhrase(text);
+  if (edge) {
+    const named = (name: string) =>
+      /^(?:it|this)$/i.test(name)
+        ? context.selected
+          ? [context.selected]
+          : []
+        : matchCommandName(name, context.items);
+    const dependents = named(edge.dependent);
+    const prerequisites = named(edge.prerequisite);
+    // Unknown names read as new work for the model, not a failed link.
+    if (dependents.length && prerequisites.length) {
+      const ambiguous = [
+        [edge.dependent, dependents],
+        [edge.prerequisite, prerequisites],
+      ].find(([, matches]) => matches.length > 1) as
+        [string, CommandItem[]] | undefined;
+      if (ambiguous)
+        return {
+          type: "message",
+          text: `“${ambiguous[0]}” matches ${ambiguous[1].map(({ title }) => title).join(", ")}. Use a more specific name.`,
+        };
+      const [dependent] = dependents;
+      const [prerequisite] = prerequisites;
+      if (dependent.id === prerequisite.id)
+        return { type: "message", text: "An item can’t wait on itself." };
+      return mutate(
+        {
+          type: "SET_DEPENDENCY",
+          input: {
+            item_id: dependent.id,
+            blocked_by_id: prerequisite.id,
+            action: "add",
+          },
+        },
+        `“${dependent.title}” now waits on “${prerequisite.title}”.`,
+      );
+    }
   }
 
   if ((match = /^(?:set )?timezone (.+)$/i.exec(text)))

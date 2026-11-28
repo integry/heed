@@ -16,6 +16,10 @@ export interface Bubble {
   ring: Ring | null;
   rollup: Ring | null;
   opensGoal: boolean;
+  /** Open prerequisites remain: drawn faded with ⧗. */
+  waiting?: boolean;
+  /** The last prerequisite finished within the last day. */
+  ready?: boolean;
 }
 
 export function lastSeen(timestamp: string | null, now: number) {
@@ -29,7 +33,7 @@ export function lastSeen(timestamp: string | null, now: number) {
 }
 
 export function bubbleDetails(
-  { item, ring, rollup }: Bubble,
+  { item, ring, rollup, waiting, ready }: Bubble,
   now: number,
   timeFormatter: Intl.DateTimeFormat,
 ) {
@@ -40,6 +44,8 @@ export function bubbleDetails(
   const detail = [
     item.title,
     ghost ? "Completed" : ring && ringLabels[ring],
+    !ghost && waiting && "Waiting",
+    !ghost && ready && "Ready",
     stale,
     stamp,
     rollup && `Descendants: ${ringLabels[rollup]}`,
@@ -136,6 +142,7 @@ export const RadarBubble = memo(function RadarBubble({
   onPriority,
   onTooltip,
   finishing,
+  pulse,
 }: {
   bubble: Bubble;
   selected: boolean;
@@ -157,12 +164,16 @@ export const RadarBubble = memo(function RadarBubble({
   onTooltip: (text: string | null) => void;
   /** Previews the finished look while the bubble is over a finish target. */
   finishing?: "done" | "cancelled";
+  /** It became ready while the page was open: its ready ring pulses once. */
+  pulse?: boolean;
 }) {
   const { item, point, opensGoal } = bubble;
   const radius = bubble.radius;
   const ring = finishing ? null : bubble.ring;
   const rollup = finishing ? null : bubble.rollup;
   const ghost = item.status === "done";
+  const waiting = Boolean(bubble.waiting && !ghost && !finishing);
+  const ready = Boolean(bubble.ready && !ghost && !finishing);
   const showResize = selected && live && !ghost;
   const { detail, stamp, badge } = bubbleDetails(bubble, now, timeFormatter);
   const { done, total } = item.progress;
@@ -180,7 +191,13 @@ export const RadarBubble = memo(function RadarBubble({
   const badgeWidth = project
     ? project.code.length * badgeFont * 0.68 + 10 / labelScale
     : 0;
-  const badgeTop = shapeTop(shape, radius) + (ring ? 3 : 0);
+  const top = shapeTop(shape, radius);
+  const badgeTop = top + (ring ? 3 : 0);
+  // Like the project badge, the small marks need room on screen.
+  const roomy = radius * labelScale >= 14;
+  const insideLabel = !outsideLabel?.lines.length && lines.length > 0;
+  const markFont = (RADAR_LABEL_FONT - 2.5) / labelScale;
+  const readyRadius = radius + (ring ? 6 : 4);
 
   return (
     <g
@@ -194,6 +211,8 @@ export const RadarBubble = memo(function RadarBubble({
         className="radar-bubble"
         data-ghost={ghost || Boolean(finishing)}
         data-finishing={finishing}
+        data-waiting={waiting || undefined}
+        data-ready={ready || undefined}
         role="button"
         tabIndex={0}
         aria-label={item.title}
@@ -241,6 +260,14 @@ export const RadarBubble = memo(function RadarBubble({
         )}
         {finishing === "done" && (
           <Outline shape={shape} className="radar-finish-ring" r={radius + 3} />
+        )}
+        {ready && (
+          <Outline
+            shape={shape}
+            className="radar-ready-ring"
+            data-pulse={pulse || undefined}
+            r={readyRadius}
+          />
         )}
         <Outline
           shape={shape}
@@ -339,6 +366,33 @@ export const RadarBubble = memo(function RadarBubble({
             radius={radius}
             scale={labelScale}
           />
+        )}
+        {waiting && roomy && (
+          // Centred when the title sits outside; on the lower edge otherwise.
+          <g
+            className="radar-waiting-mark"
+            data-glyph="⧗"
+            aria-hidden="true"
+            transform={`translate(0,${insideLabel ? top : 0})`}
+          >
+            {insideLabel && <circle r={markFont * 0.85} />}
+            {/* ⧗ drawn, since few fonts carry the glyph. */}
+            <path
+              d={`M ${-markFont * 0.36} ${-markFont * 0.46} H ${markFont * 0.36} L ${-markFont * 0.36} ${markFont * 0.46} H ${markFont * 0.36} Z`}
+            />
+          </g>
+        )}
+        {ready && roomy && (
+          <text
+            className="radar-ready-chip"
+            textAnchor="middle"
+            y={readyRadius + 4 / labelScale + markFont / 2}
+            dy="0.35em"
+            fontSize={markFont}
+            aria-hidden="true"
+          >
+            READY
+          </text>
         )}
         {opensGoal && !visibleBadge && radius * labelScale >= 25 && (
           <text

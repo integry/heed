@@ -1019,7 +1019,7 @@ it("keeps fall-back completions in Done until workspace midnight", async () => {
   expect(stream.queryByRole("heading", { name: "Done" })).toBeNull();
 });
 
-it("shows a nested List item as blocked by a hidden item until it completes", async () => {
+it("shows a nested List item as waiting on a hidden item until it completes", async () => {
   await openWorkspace();
   switchLens("List");
   const socket = TestSocket.current;
@@ -1036,7 +1036,8 @@ it("shows a nested List item as blocked by a hidden item until it completes", as
   const row = within(
     list.getByRole("button", { name: new RegExp(tomorrow.title) }),
   );
-  expect(row.getByText("Blocked")).toBeTruthy();
+  expect(row.getByText("Waiting")).toBeTruthy();
+  expect(row.queryByText("Blocked")).toBeNull();
 
   socket.receive({
     type: "ITEM_UPSERT",
@@ -1058,7 +1059,7 @@ it("updates List status when a dependency is added or removed live", async () =>
   expect(row.getByText("Queued")).toBeTruthy();
 
   socket.receive({ type: "DEPENDENCY_ADD", seq: 2, dependency });
-  expect(row.getByText("Blocked")).toBeTruthy();
+  expect(row.getByText("Waiting")).toBeTruthy();
 
   socket.receive({ type: "DEPENDENCY_REMOVE", seq: 3, dependency });
   expect(row.getByText("Queued")).toBeTruthy();
@@ -1187,13 +1188,21 @@ it("defaults to Radar, opens a goal, and cross-highlights and resizes its childr
       .getByRole("button", { name: goal.title })
       .getAttribute("aria-pressed"),
   ).toBe("true");
+  // Arrows wait for a selection inside the goal.
   expect(
     screen
       .getByLabelText(`Items in ${goal.title}`)
-      .querySelector(".radar-edge"),
-  ).toBeTruthy();
+      .querySelector(".radar-dependency"),
+  ).toBeNull();
 
   fireEvent.click(stream.getByRole("button", { name: child.title }));
+  expect(
+    screen
+      .getByLabelText(`Items in ${goal.title}`)
+      .querySelector(
+        `.radar-dependency[data-from="${child.id}"][data-to="${tomorrow.id}"]`,
+      ),
+  ).toBeTruthy();
   expect(
     radar
       .getByRole("button", { name: child.title })

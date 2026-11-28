@@ -3,6 +3,7 @@ import type { CanvasItem } from "@heedwork/core";
 import {
   blockerCounts,
   layoutDependencies,
+  scopeChain,
   scopeDependencies,
 } from "./dependency-graph";
 import { child, goal, tomorrow } from "./workspace-fixtures";
@@ -109,4 +110,26 @@ it("counts each unfinished downstream item once and stops at completed work", ()
       ["right", 1],
     ]),
   );
+});
+
+it("scopes an item's chain upstream and downstream, across projects", () => {
+  const [a, b, c, d, side, other] = ["a", "b", "c", "d", "side", "other"].map(
+    (id, index) => ({ ...goal, id, project_id: `project-${index % 3}` }),
+  );
+  // a → b → c → d, with side also feeding c and other unrelated.
+  const edges = [
+    edge(a.id, b.id),
+    edge(b.id, c.id),
+    edge(c.id, d.id),
+    edge(side.id, c.id),
+  ];
+  const chain = scopeChain(b.id, itemMap(a, b, c, d, side, other), edges);
+  expect([...chain.nodes.keys()].sort()).toEqual(["a", "b", "c", "d"]);
+  // Another prerequisite of a downstream item is not part of b's chain.
+  expect(chain.edges).toEqual([
+    edge(a.id, b.id),
+    edge(b.id, c.id),
+    edge(c.id, d.id),
+  ]);
+  expect(scopeChain("missing", itemMap(a), edges).nodes.size).toBe(0);
 });

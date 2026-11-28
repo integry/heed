@@ -652,3 +652,111 @@ it("assigns distinct project colours and sets badges and tag shapes", async () =
   await data("set_tag_shape", { tag: "call", shape: "circle" });
   expect((await workspace.getSettings()).tag_shapes).toEqual({});
 });
+
+it("tells agents what waits, what is ready and what a finish unblocked", async () => {
+  const { token } = await workspace.createToken("Dependency agent");
+  const initialize = await rpc<{ instructions: string }>(token, "initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: {},
+    clientInfo: { name: "test", version: "1" },
+  });
+  expect(initialize.instructions).toContain(
+    "Don't start an item that is waiting on open prerequisites (waiting_on); when you finish one, check unblocked",
+  );
+
+  async function run(name: string, args: object = {}) {
+    const result = await call(token, name, args);
+    expect(result.isError).toBeUndefined();
+    return result.structuredContent as Record<string, unknown>;
+  }
+  const dns = await workspace.createProject({ name: "Deps DNS" });
+  const games = await workspace.createProject({ name: "Deps Games" });
+  const setup = await run("add_item", {
+    title: "Deps Cloudflare setup",
+    project: dns.id,
+  });
+  const game = await run("add_item", {
+    title: "Deps trading game",
+    project: games.id,
+  });
+  const ios = await run("add_item", { title: "Deps iOS test" });
+  // The game waits on the setup, and the iOS test on both.
+  for (const [item_id, blocked_by_id] of [
+    [game.item_id, setup.item_id],
+    [ios.item_id, game.item_id],
+    [ios.item_id, setup.item_id],
+  ])
+    await run("set_dependency", { item_id, blocked_by_id, action: "add" });
+
+  const canvas = await run("get_canvas", { query: "Deps " });
+  const byTitle = (title: string) =>
+    (canvas.items as { title: string }[]).find((item) => item.title === title);
+  expect(byTitle("Deps Cloudflare setup")).not.toHaveProperty("waiting_on");
+  expect(byTitle("Deps trading game")).toMatchObject({
+    waiting_on: [{ id: setup.item_id, title: "Deps Cloudflare setup" }],
+  });
+  expect(byTitle("Deps iOS test")).toMatchObject({
+    waiting_on: [
+      { id: setup.item_id, title: "Deps Cloudflare setup" },
+      { id: game.item_id, title: "Deps trading game" },
+    ],
+  });
+
+  // Finishing the setup readies only the game: the iOS test still waits.
+  expect(
+    await run("report_progress", { item_id: setup.item_id, status: "done" }),
+  ).toMatchObject({
+    unblocked: [{ id: game.item_id, title: "Deps trading game" }],
+  });
+  const after = await run("get_canvas", { query: "Deps " });
+  expect(after.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: game.item_id, ready: true }),
+      expect.objectContaining({
+        id: ios.item_id,
+        waiting_on: [{ id: game.item_id, title: "Deps trading game" }],
+      }),
+    ]),
+  );
+  expect(await run("get_item", { item_id: game.item_id })).toMatchObject({
+    item: { id: game.item_id, ready: true },
+  });
+  expect(await run("get_item", { item_id: ios.item_id })).toMatchObject({
+    item: { waiting_on: [{ id: game.item_id }] },
+  });
+
+  // Cancelling the game drops the last prerequisite of the iOS test.
+  expect(
+    await run("report_progress", {
+      item_id: game.item_id,
+      status: "cancelled",
+    }),
+  ).toMatchObject({ unblocked: [{ id: ios.item_id }] });
+  // A heartbeat on an unrelated item reports nothing unblocked.
+  expect(
+    await run("report_progress", { item_id: ios.item_id, note: "Starting" }),
+  ).not.toHaveProperty("unblocked");
+});
+
+it("caps waiting_on at five with a count", async () => {
+  const { token } = await workspace.createToken("Bounded agent");
+  const { item_id } = await workspace.addItem(human, { title: "Cap waiter" });
+  for (let index = 0; index < 7; index++) {
+    const blocker = await workspace.addItem(human, {
+      title: `Cap prerequisite ${index}`,
+    });
+    await workspace.setDependency(human, {
+      item_id,
+      blocked_by_id: blocker.item_id,
+      action: "add",
+    });
+  }
+  const result = await call(token, "get_canvas", { query: "Cap waiter" });
+  const [item] = (
+    result.structuredContent as unknown as {
+      items: { waiting_on: unknown[]; waiting_on_count: number }[];
+    }
+  ).items;
+  expect(item.waiting_on).toHaveLength(5);
+  expect(item.waiting_on_count).toBe(7);
+});

@@ -88,3 +88,44 @@ export function shapeContains(
       return Math.hypot(x, y) <= r;
   }
 }
+
+/**
+ * How far the outline reaches from the centre in the direction `angle`
+ * (radians, screen coordinates), so an arrow can end on the outline as drawn.
+ */
+export function shapeReach(shape: ItemShape, r: number, angle: number) {
+  const x = Math.abs(Math.cos(angle));
+  const y = Math.abs(Math.sin(angle));
+  switch (shape) {
+    case "square": {
+      // The rounded corners have no closed form; search along the ray.
+      let inside = 0;
+      let outside = (r * SQUARE_HALF) / Math.max(x, y) + 1e-6;
+      for (let step = 0; step < 24; step++) {
+        const middle = (inside + outside) / 2;
+        if (
+          shapeContains(
+            shape,
+            r,
+            middle * Math.cos(angle),
+            middle * Math.sin(angle),
+          )
+        )
+          inside = middle;
+        else outside = middle;
+      }
+      return inside;
+    }
+    case "diamond":
+      return (r * DIAMOND_TIP) / (x + y);
+    case "hexagon": {
+      // Pointed at the top, so the flat sides face 0°, ±60°, ±120° and 180°.
+      const side = Math.PI / 3;
+      const offset = ((angle % side) + side) % side;
+      const fromNormal = Math.min(offset, side - offset);
+      return (r * HEXAGON_TIP * (Math.sqrt(3) / 2)) / Math.cos(fromNormal);
+    }
+    default:
+      return r;
+  }
+}

@@ -152,6 +152,7 @@ export type WorkspaceMessage =
       requestId: string;
       createdToken?: CreatedToken;
       ignored_fields?: ItemOperationResult["ignored_fields"];
+      unblocked?: ItemOperationResult["unblocked"];
     }
   | {
       type: "ERROR";

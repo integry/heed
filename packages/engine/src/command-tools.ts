@@ -69,9 +69,13 @@ function itemResult({
   ignored_fields,
   handoff_answer,
   handoff_note,
+  unblocked,
+  unblocked_count,
 }: ItemOperationResult) {
   return {
     item_id,
+    ...(unblocked && { unblocked }),
+    ...(unblocked_count !== undefined && { unblocked_count }),
     guidance_updated_at,
     ...(ignored_fields.length > 0 && { ignored_fields }),
     ...(handoff_answer !== undefined && { handoff_answer, handoff_note }),
@@ -103,6 +107,9 @@ export function compactCanvas(
           acceptance,
           handoff_answer,
           handoff_note,
+          waiting_on,
+          waiting_on_count,
+          ready,
         }) => ({
           id,
           title,
@@ -110,6 +117,9 @@ export function compactCanvas(
           status,
           parent_id,
           band,
+          ...(waiting_on && { waiting_on }),
+          ...(waiting_on_count !== undefined && { waiting_on_count }),
+          ...(ready && { ready }),
           ...(includeDetails && ref_url && { ref_url }),
           ...(includeDetails && acceptance && { acceptance }),
           ...(includeDetails &&

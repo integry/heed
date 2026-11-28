@@ -777,3 +777,28 @@ it("publishes handoff suggestions and accepts a human reply over the socket", as
     actor: { email: "human@example.test" },
   });
 });
+
+it("acknowledges a finish with the items it made ready", async () => {
+  const prerequisite = await addItem("Cloudflare setup");
+  const dependent = await addItem("Trading game");
+  await workspace.setDependency(human, {
+    item_id: dependent,
+    blocked_by_id: prerequisite,
+    action: "add",
+  });
+  const client = await connect();
+  expect(await client.next()).toMatchObject({ type: "SNAPSHOT" });
+  client.send({
+    type: "SET_STATUS",
+    requestId: "finish",
+    input: { item_id: prerequisite, status: "done" },
+  });
+  let message = await client.next();
+  while (message.type !== "ACK") message = await client.next();
+  expect(message).toEqual({
+    type: "ACK",
+    requestId: "finish",
+    seq: message.seq,
+    unblocked: [{ id: dependent, title: "Trading game" }],
+  });
+});

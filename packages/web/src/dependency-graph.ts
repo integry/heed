@@ -37,6 +37,59 @@ export function scopeDependencies(
   return { nodes, edges, descendants };
 }
 
+/** The items reachable from `id` by following edges one way. */
+function walk(
+  id: string,
+  edges: readonly Dependency[],
+  from: keyof Dependency,
+  to: keyof Dependency,
+) {
+  const reached = new Set<string>();
+  const queue = [id];
+  while (queue.length) {
+    const current = queue.shift()!;
+    for (const edge of edges) {
+      const next = edge[to];
+      if (edge[from] !== current || next === id || reached.has(next)) continue;
+      reached.add(next);
+      queue.push(next);
+    }
+  }
+  return reached;
+}
+
+/**
+ * An item's chain: everything upstream (what it waits on, and what those wait
+ * on) and downstream (what waits on it, and so on), across projects. The two
+ * walks stay apart, so another prerequisite of a downstream item is not in it.
+ */
+export function scopeChain(
+  id: string,
+  visible: ReadonlyMap<string, CanvasItem>,
+  dependencies: readonly Dependency[],
+) {
+  const edges = dependencies.filter(
+    ({ item_id, blocked_by_id }) =>
+      visible.has(item_id) && visible.has(blocked_by_id),
+  );
+  const upstream = walk(id, edges, "item_id", "blocked_by_id");
+  const downstream = walk(id, edges, "blocked_by_id", "item_id");
+  upstream.add(id);
+  downstream.add(id);
+  const members = new Set(visible.has(id) ? [...upstream, ...downstream] : []);
+  return {
+    nodes: new Map(
+      [...members].map((member) => [member, visible.get(member)!]),
+    ),
+    edges: edges.filter(
+      ({ item_id, blocked_by_id }) =>
+        (upstream.has(item_id) && upstream.has(blocked_by_id)) ||
+        (downstream.has(item_id) && downstream.has(blocked_by_id)),
+    ),
+    descendants: members,
+  };
+}
+
 export const CARD_WIDTH = 186;
 export const CARD_HEIGHT = 104;
 const COLUMN_GAP = 63;

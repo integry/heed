@@ -479,6 +479,10 @@ dialog {
   border-radius: 4px;
 }
 
+.stream-waiting {
+  color: var(--muted);
+}
+
 .stream-carried {
   font-style: italic;
 }
