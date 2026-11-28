@@ -29,7 +29,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - name: Validate release tag
         run: |
@@ -46,8 +45,11 @@ jobs:
         run: node scripts/release-packages.mjs stamp "$GITHUB_REF"
       - name: Verify release tarballs
         run: npm run pack-check -- "$RUNNER_TEMP/heed-packages"
+      # npm trusted publishing: the registry accepts this workflow's OIDC identity,
+      # so no npm token is stored. It needs npm 11.5.1 or later.
+      - name: Install npm with trusted publishing
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)
+        run: npm install -g npm@11.6.2
       - name: Publish release tarballs
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: node scripts/release-packages.mjs publish "$GITHUB_REF" "$RUNNER_TEMP/heed-packages"

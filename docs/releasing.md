@@ -5,8 +5,8 @@ Each release publishes `@heedwork/core`, `@heedwork/web`, and `@heedwork/engine`
 ## One-time npm setup
 
 1. Create the `@heedwork` organization on npm and give the publishing account permission to create and publish packages in that scope.
-2. Create a granular npm access token for automation. Give it read and write access to publish in the `@heedwork` scope, with **Bypass 2FA** enabled for non-interactive publishing. [npm access token documentation](https://docs.npmjs.com/about-access-tokens/)
-3. Store the token as the `NPM_TOKEN` GitHub Actions repository secret. Replace the secret when you rotate the token. The GitHub-hosted release job uses `id-token: write` to generate npm provenance.
+2. Releases use npm trusted publishing, so no npm token is stored. On npmjs.com, open each package's **Settings → Trusted publishing** and add GitHub Actions with organization `integry`, repository `heed`, workflow `release.yml` and no environment. Do this for `@heedwork/core`, `@heedwork/engine` and `@heedwork/web`. [npm trusted publishing documentation](https://docs.npmjs.com/trusted-publishers)
+3. The release job's `id-token: write` permission provides the identity npm checks, and also signs the provenance statement. It installs npm 11.5.1 or later, which trusted publishing needs.
 
 ## Cut a release
 

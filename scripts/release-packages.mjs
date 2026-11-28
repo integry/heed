@@ -60,8 +60,10 @@ switch (command) {
           `Could not check ${spec} on npm (HTTP ${response.status}).`,
         );
       }
-      if (!process.env.NODE_AUTH_TOKEN)
-        throw new Error("Set the NPM_TOKEN repository secret.");
+      if (!process.env.ACTIONS_ID_TOKEN_REQUEST_URL)
+        throw new Error(
+          "Publish from the release workflow, which has the OIDC identity npm trusts.",
+        );
       execFileSync(
         "npm",
         [
