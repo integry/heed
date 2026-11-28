@@ -1657,3 +1657,40 @@ it("validates update_items input: unique IDs, at most 50, and some change", asyn
     not_found: ids.slice(0, 50),
   });
 });
+
+it.each(["done", "cancelled"] as const)(
+  "omits a handoff answer that a bulk field edit plus %s clears",
+  async (status) => {
+    const stub = newWorkspace();
+    const answered = async () => {
+      const { item_id } = await stub.addItem(reporter, {
+        title: "Rollout",
+        status: "blocked",
+      });
+      await stub.flagHandoff(reporter, { item_id, note: "When?" });
+      await stub.answerHandoff(human, { item_id, text: "Today" });
+      return item_id;
+    };
+    const kept = await answered();
+    const cleared = await answered();
+
+    const open = await stub.updateItems(steer, {
+      item_ids: [kept],
+      changes: { priority: 3, status: "blocked" },
+    });
+    expect(open.results).toEqual([
+      { item_id: kept, handoff_answer: "Today", handoff_note: "When?" },
+    ]);
+
+    const closed = await stub.updateItems(steer, {
+      item_ids: [cleared],
+      changes: { priority: 4, status },
+    });
+    expect(closed.results).toEqual([{ item_id: cleared }]);
+    expect(await stub.getItem({ item_id: cleared })).toMatchObject({
+      priority: 4,
+      status,
+      handoff_answer: null,
+    });
+  },
+);

@@ -758,6 +758,55 @@ it("over budget, runs the calls that fit and says what was done", async () => {
   expect(result.changes).toHaveLength(moved + 1);
 }, 20_000);
 
+it("over budget, describes applied updates as updates when only a move was skipped", async () => {
+  const ids = await propr(MAX_COMMAND_TOOL_CALLS + 1);
+  await workspace.createProject({ name: "ProPR" });
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        "",
+        ...ids
+          .slice(0, MAX_COMMAND_TOOL_CALLS)
+          .map((item_id) =>
+            call("update_item", { item_id, priority: 2 }, item_id),
+          ),
+        call("update_item", { item_id: ids.at(-1), project: "ProPR" }, "move"),
+      ),
+    );
+  const result = await runCommand(workspace, { next }, "reprioritize and move");
+  expect(result.summary).toBe(
+    `Updated ${MAX_COMMAND_TOOL_CALLS} items before reaching the step limit. Ask again to finish.`,
+  );
+  expect(
+    (await workspace.getCanvas({ project: "ProPR", limit: 50 })).items,
+  ).toEqual([]);
+}, 20_000);
+
+it("over budget, does not count a failed move as moving the updated items", async () => {
+  const ids = await propr(MAX_COMMAND_TOOL_CALLS);
+  const update = (item_id: string) =>
+    call("update_item", { item_id, priority: 2 }, item_id);
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        "",
+        ...ids.slice(0, -1).map(update),
+        call(
+          "update_item",
+          { item_id: ids.at(-1), parent_id: "missing" },
+          "move",
+        ),
+        update(ids.at(-1)!),
+      ),
+    );
+  const result = await runCommand(workspace, { next }, "reprioritize and nest");
+  expect(result.summary).toBe(
+    `Updated ${MAX_COMMAND_TOOL_CALLS - 1} of ${MAX_COMMAND_TOOL_CALLS} items before reaching the step limit. Ask again to finish.`,
+  );
+}, 20_000);
+
 it("reports the unconfigured state before rate limiting or looking up the workspace", async () => {
   const unset = { ...bindings, WORKERS_AI_COMMAND_MODEL: "" };
   const response = await command("Move an item", unset);

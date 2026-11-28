@@ -1839,12 +1839,15 @@ export class Workspace<
               }
               for (const result of parts) {
                 for (const field of result.ignored_fields) ignored.add(field);
-                if (result.handoff_answer !== undefined)
-                  Object.assign(reply, {
-                    handoff_answer: result.handoff_answer,
-                    handoff_note: result.handoff_note,
-                  });
               }
+              // The last operation saw the final item state: a terminal status
+              // clears the answer, so an earlier operation's copy is stale.
+              const last = parts.at(-1);
+              if (last?.handoff_answer !== undefined)
+                Object.assign(reply, {
+                  handoff_answer: last.handoff_answer,
+                  handoff_note: last.handoff_note,
+                });
             });
             results.push({
               item_id,

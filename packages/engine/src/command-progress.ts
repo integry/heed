@@ -41,14 +41,16 @@ function list(parts: string[]) {
 export class CommandProgress {
   readonly #projects: string[] = [];
   #added = 0;
-  #changed = 0;
-  #requested = 0;
-  #moving = false;
+  /** Item edits by kind: requested (run or skipped) and actually applied. */
+  readonly #edits = {
+    moved: { requested: 0, applied: 0 },
+    updated: { requested: 0, applied: 0 },
+  };
   #other = 0;
 
   /** Records a call that ran, with the tool's reply. */
   ran(call: Call, content: string, isError: boolean) {
-    this.#request(call);
+    const edit = this.#request(call);
     if (isError || READ_TOOLS.has(call.name)) return;
     const result = parse(content);
     switch (call.name) {
@@ -62,11 +64,11 @@ export class CommandProgress {
         this.#added++;
         return;
       case "update_item":
-        this.#changed++;
+        if (edit) edit.applied++;
         return;
       case "update_items": {
         const count = field(result, "updated_count");
-        if (typeof count === "number") this.#changed += count;
+        if (edit && typeof count === "number") edit.applied += count;
         return;
       }
       default:
@@ -79,18 +81,21 @@ export class CommandProgress {
     this.#request(call);
   }
 
+  /** Counts a requested item edit under the kind its own input asks for. */
   #request({ name, input }: Call) {
-    const changes = name === "update_items" ? field(input, "changes") : input;
-    if (name === "update_item") this.#requested++;
+    let count: number;
+    if (name === "update_item") count = 1;
     else if (name === "update_items") {
       const ids = field(input, "item_ids");
-      this.#requested += Array.isArray(ids) ? ids.length : 0;
-    } else return;
-    if (
+      count = Array.isArray(ids) ? ids.length : 0;
+    } else return undefined;
+    const changes = name === "update_items" ? field(input, "changes") : input;
+    const moving =
       field(changes, "project") !== undefined ||
-      field(changes, "parent_id") !== undefined
-    )
-      this.#moving = true;
+      field(changes, "parent_id") !== undefined;
+    const edit = this.#edits[moving ? "moved" : "updated"];
+    edit.requested += count;
+    return edit;
   }
 
   /** The summary for a command that reached its step limit. */
@@ -101,12 +106,12 @@ export class CommandProgress {
         `created ${this.#projects.length === 1 ? "project" : "projects"} ${list(this.#projects)}`,
       );
     if (this.#added) parts.push(`added ${plural(this.#added, "item")}`);
-    if (this.#changed) {
-      const verb = this.#moving ? "moved" : "updated";
+    for (const [verb, { requested, applied }] of Object.entries(this.#edits)) {
+      if (!applied) continue;
       parts.push(
-        this.#requested > this.#changed
-          ? `${verb} ${this.#changed} of ${plural(this.#requested, "item")}`
-          : `${verb} ${plural(this.#changed, "item")}`,
+        requested > applied
+          ? `${verb} ${applied} of ${plural(requested, "item")}`
+          : `${verb} ${plural(applied, "item")}`,
       );
     }
     if (this.#other)
