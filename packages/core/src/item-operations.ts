@@ -118,6 +118,32 @@ export const UpdateItemSchema = z.strictObject({
   unlock: LockableFieldSchema.optional(),
 });
 
+export const MAX_BULK_ITEMS = 50;
+export const UpdateItemsSchema = z.strictObject({
+  item_ids: z
+    .array(id)
+    .min(1)
+    .max(MAX_BULK_ITEMS, `Provide at most ${MAX_BULK_ITEMS} item IDs`)
+    .refine(
+      (ids) => new Set(ids).size === ids.length,
+      "Item IDs must be unique",
+    ),
+  changes: z
+    .strictObject({
+      project: placement.project,
+      parent_id: placement.parent_id,
+      status: StatusSchema.exclude(["queued"]).optional(),
+      priority: itemFields.priority.optional(),
+      scheduled_on: itemFields.scheduled_on.optional(),
+      tags: itemFields.tags.optional(),
+      hidden: z.boolean().optional(),
+    })
+    .refine(
+      (changes) => Object.values(changes).some((value) => value !== undefined),
+      "Provide at least one change",
+    ),
+});
+
 const itemSelector = z
   .strictObject({
     item_id: id.optional(),
@@ -194,6 +220,7 @@ export type Actor = z.infer<typeof ActorSchema>;
 export type LockableField = z.infer<typeof LockableFieldSchema>;
 export type AddItemInput = z.infer<typeof AddItemSchema>;
 export type UpdateItemInput = z.infer<typeof UpdateItemSchema>;
+export type UpdateItemsInput = z.infer<typeof UpdateItemsSchema>;
 export type ReportProgressInput = z.infer<typeof ReportProgressSchema>;
 export type ReopenItemInput = z.infer<typeof ReopenItemSchema>;
 export type ItemIdInput = z.infer<typeof ItemIdSchema>;
@@ -218,6 +245,22 @@ export interface ItemOperationResult {
   /** Changed rows, or the removed rows for deleteItem. */
   items: Item[];
   ignored_fields: (LockableField | "evidence")[];
+  guidance_updated_at: string | null;
+}
+
+export interface BulkItemResult {
+  item_id: string;
+  ignored_fields?: ItemOperationResult["ignored_fields"];
+  handoff_answer?: string;
+  handoff_note?: Item["handoff_note"];
+  error?: string;
+}
+
+export interface BulkItemsOperationResult {
+  /** Items that were found, in request order, with any per-item failure. */
+  results: BulkItemResult[];
+  updated_count: number;
+  not_found: string[];
   guidance_updated_at: string | null;
 }
 

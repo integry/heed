@@ -92,6 +92,7 @@ it("initializes with current guidance and lists the report-scope tools", async (
     "set_dependency",
     "set_guidance",
     "update_item",
+    "update_items",
   ]);
   for (const tool of tools) {
     expect(tool.description.length).toBeGreaterThan(50);
@@ -326,6 +327,61 @@ it("reports validation and scope errors with guidance and acknowledges ignored f
   expect(result.structuredContent).toMatchObject({
     item_id,
     ignored_fields: ["priority"],
+  });
+});
+
+it("updates several items with update_items and keeps steer-only changes to steer tokens", async () => {
+  const report = (await workspace.createToken("Bulk reporter", "report")).token;
+  const steer = (await workspace.createToken("Bulk steer", "steer")).token;
+  const project = await workspace.createProject({ name: "Bulk target" });
+  const locked = await workspace.addItem(human, {
+    title: "Bulk locked",
+    priority: 9,
+  });
+  const open = await workspace.addItem(human, { title: "Bulk open" });
+  const item_ids = [locked.item_id, open.item_id];
+
+  const refused = await call(report, "update_items", {
+    item_ids,
+    changes: { project: project.id },
+  });
+  expect(refused.isError).toBe(true);
+  expect(refused.structuredContent).toMatchObject({
+    error: expect.stringContaining("Report scope cannot change project"),
+  });
+
+  const reported = await call(report, "update_items", {
+    item_ids: [...item_ids, "missing"],
+    changes: { priority: 3 },
+  });
+  expect(reported.isError).toBeUndefined();
+  expect(reported.structuredContent).toMatchObject({
+    results: [
+      { item_id: locked.item_id, ignored_fields: ["priority"] },
+      { item_id: open.item_id },
+    ],
+    updated_count: 2,
+    not_found: ["missing"],
+    guidance_updated_at: expect.anything(),
+  });
+
+  const moved = await call(steer, "update_items", {
+    item_ids,
+    changes: { project: "Bulk target" },
+  });
+  expect(moved.structuredContent).toMatchObject({ updated_count: 2 });
+  for (const item_id of item_ids)
+    expect(await workspace.getItem({ item_id })).toMatchObject({
+      project_id: project.id,
+    });
+
+  const tooMany = await call(steer, "update_items", {
+    item_ids: Array.from({ length: 51 }, (_, i) => `id-${i}`),
+    changes: { priority: 1 },
+  });
+  expect(tooMany.isError).toBe(true);
+  expect(tooMany.structuredContent).toMatchObject({
+    error: expect.stringContaining("at most 50"),
   });
 });
 
