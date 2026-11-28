@@ -1,0 +1,579 @@
+<title>Heed Dependencies</title>
+<meta name="claude:viewport-fit-sides" content="cover" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link
+  rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Hanken+Grotesk:wght@400;500;600&family=IBM+Plex+Mono:wght@400;600&display=swap"
+/>
+<style>
+  /* Layout: the radar with one item selected (arrows to what it waits on and what waits on it, across projects), beside the Stream and the item card. Dark-first, Heed tokens. */
+  :root {
+    --page: #0d1422;
+    --surface: #141d30;
+    --ring: #26324c;
+    --line: #34415f;
+    --text: #f1ece1;
+    --muted: #8e9ab3;
+    --faint: #79869f;
+    --attention: #ffb347;
+    --live: #5fd6c4;
+    --p-violet: #9b8cff;
+    --p-sky: #6cc3ff;
+    --p-rose: #ff8fb1;
+    --p-lime: #b9e07a;
+    --p-indigo: #7f8cff;
+    --p-clay: #d9a27e;
+    --display: "Bricolage Grotesque", "Trebuchet MS", sans-serif;
+    --body: "Hanken Grotesk", "Segoe UI", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --page: #f3efe6;
+      --surface: #e9e3d6;
+      --ring: #d6cebd;
+      --line: #c4bba8;
+      --text: #151b2b;
+      --muted: #5d6679;
+      --faint: #6b7282;
+      --attention: #a65000;
+      --live: #0f7f72;
+      --p-violet: #6a55d8;
+      --p-sky: #1f7fbf;
+      --p-rose: #c44a75;
+      --p-lime: #5c8a1e;
+      --p-indigo: #4553c9;
+      --p-clay: #a0603a;
+      color-scheme: light;
+    }
+  }
+  :root[data-theme="light"] {
+    --page: #f3efe6;
+    --surface: #e9e3d6;
+    --ring: #d6cebd;
+    --line: #c4bba8;
+    --text: #151b2b;
+    --muted: #5d6679;
+    --faint: #6b7282;
+    --attention: #a65000;
+    --live: #0f7f72;
+    --p-violet: #6a55d8;
+    --p-sky: #1f7fbf;
+    --p-rose: #c44a75;
+    --p-lime: #5c8a1e;
+    --p-indigo: #4553c9;
+    --p-clay: #a0603a;
+    color-scheme: light;
+  }
+
+  body {
+    background: var(--page);
+    color: var(--text);
+    font: 15px/1.5 var(--body);
+  }
+  .wrap {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding-block: 24px 48px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .note {
+    font: 12px var(--mono);
+    color: var(--muted);
+    margin: 0 0 14px;
+  }
+  .app {
+    border: 1px solid var(--ring);
+    border-radius: 14px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 8px;
+    padding: 18px;
+  }
+  @media (max-width: 880px) {
+    .app {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .sentence {
+    font: 700 26px/1.12 var(--display);
+    letter-spacing: -0.02em;
+    margin: 0 0 6px;
+    max-width: 22ch;
+    text-wrap: balance;
+  }
+  .sentence span {
+    color: var(--muted);
+  }
+  svg.radar {
+    width: 100%;
+    height: auto;
+    max-width: 620px;
+    display: block;
+    margin: 0 auto;
+  }
+  .band {
+    fill: var(--surface);
+  }
+  .band.alt {
+    fill: var(--page);
+  }
+  .edge {
+    stroke: var(--ring);
+    stroke-width: 1;
+    fill: none;
+  }
+  .ringlabel {
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.14em;
+    fill: var(--faint);
+    text-anchor: middle;
+  }
+  .sector {
+    font: 600 11px var(--mono);
+    fill: var(--muted);
+    text-anchor: middle;
+  }
+  .lbl {
+    font: 600 11px var(--body);
+    fill: var(--text);
+  }
+  .lbl.dim {
+    fill: var(--muted);
+  }
+  .badge text {
+    font: 700 8px var(--mono);
+    fill: #0d1422;
+    text-anchor: middle;
+  }
+  .arrow {
+    fill: none;
+    stroke: var(--muted);
+    stroke-width: 1.8;
+  }
+  .arrow.conflict {
+    stroke: var(--attention);
+    stroke-dasharray: 5 4;
+  }
+  .waiting circle.disc {
+    opacity: 0.45;
+  }
+  .glyph {
+    font: 600 10px var(--mono);
+    fill: var(--text);
+    text-anchor: middle;
+    dominant-baseline: central;
+  }
+  .ready-ring {
+    fill: none;
+    stroke: var(--live);
+    stroke-width: 2;
+  }
+  .sel {
+    fill: none;
+    stroke: var(--text);
+    stroke-width: 2;
+  }
+  .chip {
+    font: 600 9.5px var(--mono);
+  }
+
+  .side {
+    display: grid;
+    gap: 16px;
+    align-content: start;
+    min-width: 0;
+  }
+  h3 {
+    font: 600 11px var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 6px;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr);
+    gap: 10px;
+    padding: 8px 0;
+    border-top: 1px solid var(--ring);
+  }
+  .row:last-child {
+    border-bottom: 1px solid var(--ring);
+  }
+  .when {
+    font: 12px var(--mono);
+    color: var(--muted);
+  }
+  .title {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .sub {
+    font: 12px var(--mono);
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .sub .live {
+    color: var(--live);
+  }
+  .sub .warn {
+    color: var(--attention);
+  }
+  .card {
+    border: 1px solid var(--ring);
+    border-radius: 12px;
+    padding: 14px 16px;
+    background: var(--surface);
+  }
+  .card h4 {
+    font: 700 18px/1.2 var(--display);
+    margin: 0 0 2px;
+  }
+  .card .meta {
+    font: 12px var(--mono);
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+  .dep {
+    display: grid;
+    grid-template-columns: 14px minmax(0, 1fr);
+    gap: 8px;
+    font-size: 14px;
+    padding: 3px 0;
+  }
+  .dep .k {
+    font: 600 11px var(--mono);
+    color: var(--muted);
+    grid-column: 1 / -1;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    margin-top: 8px;
+  }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    margin-top: 6px;
+  }
+  .dep small {
+    color: var(--muted);
+    font: 12px var(--mono);
+  }
+  .dep .warn {
+    color: var(--attention);
+  }
+  .line {
+    font: 13px var(--mono);
+    border: 1px solid var(--ring);
+    border-radius: 10px;
+    padding: 9px 12px;
+    background: var(--page);
+    color: var(--muted);
+    margin-top: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .notes {
+    margin-top: 26px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px 28px;
+  }
+  @media (max-width: 880px) {
+    .notes {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .notes h4 {
+    font: 600 11px var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 4px;
+  }
+  .notes p {
+    margin: 0;
+    max-width: 60ch;
+  }
+  .key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    font: 12px var(--mono);
+    color: var(--muted);
+    margin: 6px 0 0;
+  }
+  .key span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .key i {
+    display: inline-block;
+    width: 22px;
+    height: 0;
+    border-top: 2px solid var(--muted);
+  }
+  .key i.c {
+    border-top: 2px dashed var(--attention);
+  }
+</style>
+
+<div class="wrap">
+  <p class="note">
+    Mock-up · “trading game + zupaflow integration” is selected · not built yet
+  </p>
+  <div class="app">
+    <div>
+      <p class="sentence">
+        One thing is ready. <span>Three are waiting on other work.</span>
+      </p>
+      <svg
+        class="radar"
+        viewBox="-24 -16 648 632"
+        role="img"
+        aria-label="Radar with dependency arrows for the selected item"
+      >
+        <defs>
+          <marker
+            id="ah"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0 0 L10 5 L0 10 z" fill="var(--muted)" />
+          </marker>
+          <marker
+            id="ahc"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0 0 L10 5 L0 10 z" fill="var(--attention)" />
+          </marker>
+        </defs>
+        <circle class="band" cx="300" cy="300" r="285" />
+        <circle class="band alt" cx="300" cy="300" r="225" />
+        <circle class="band" cx="300" cy="300" r="160" />
+        <circle class="band alt" cx="300" cy="300" r="90" />
+        <g class="edge">
+          <circle cx="300" cy="300" r="285" />
+          <circle cx="300" cy="300" r="225" />
+          <circle cx="300" cy="300" r="160" />
+          <circle cx="300" cy="300" r="90" />
+          <!-- sector lines at -90, -18, 54, 126, 198 degrees -->
+          <line x1="300" y1="210" x2="300" y2="15" />
+          <line x1="385.6" y1="272.2" x2="571" y2="211.9" />
+          <line x1="352.9" y1="372.8" x2="467.5" y2="530.6" />
+          <line x1="247.1" y1="372.8" x2="132.5" y2="530.6" />
+          <line x1="214.4" y1="272.2" x2="29" y2="211.9" />
+        </g>
+        <text class="ringlabel" x="300" y="34">BACKLOG</text>
+        <text class="ringlabel" x="300" y="95">LATER</text>
+        <text class="ringlabel" x="300" y="160">THIS WEEK</text>
+        <text class="ringlabel" x="300" y="304">TODAY · YOU</text>
+        <text class="sector" x="420" y="10">ProPR</text>
+        <text class="sector" x="600" y="392" transform="rotate(72 600 392)">
+          dig.vin
+        </text>
+        <text class="sector" x="300" y="598">Goforex</text>
+        <text class="sector" x="0" y="392" transform="rotate(-72 0 392)">
+          Inbox
+        </text>
+        <text class="sector" x="180" y="4">Zupaflow</text>
+
+        <!-- arrows for the selected item: blocker → dependent -->
+        <path
+          class="arrow"
+          d="M 249 314 Q 252 260 232 214"
+          marker-end="url(#ah)"
+        />
+        <path
+          class="arrow conflict"
+          d="M 218 214 Q 200 255 222 281"
+          marker-end="url(#ahc)"
+        />
+        <path
+          class="arrow"
+          d="M 238 214 Q 380 330 304 476"
+          marker-end="url(#ah)"
+        />
+
+        <!-- ProPR: waiting item, not selected: faded with hourglass, no arrows -->
+        <g class="waiting">
+          <circle
+            class="disc"
+            cx="365"
+            cy="187"
+            r="15"
+            fill="var(--p-violet)"
+          />
+          <text class="glyph" x="365" y="187">⧗</text>
+        </g>
+        <text class="lbl dim" x="385" y="184">Reddit launch posts</text>
+        <circle cx="346" cy="261" r="12" fill="var(--p-violet)" />
+        <text class="lbl" x="362" y="258">Hosted ProPR</text>
+        <text class="lbl" x="362" y="271">for Katja</text>
+
+        <!-- dig.vin: ready item -->
+        <circle class="ready-ring" cx="497" cy="335" r="19" />
+        <circle cx="497" cy="335" r="13" fill="var(--p-sky)" />
+        <text class="lbl" x="519" y="331">add google</text>
+        <text class="lbl" x="519" y="344">analytics</text>
+        <text class="chip" x="519" y="358" fill="var(--live)">READY</text>
+        <circle cx="521" cy="440" r="11" fill="var(--p-sky)" opacity=".85" />
+        <text class="lbl" x="490" y="466">add mcp server</text>
+
+        <!-- Inbox: blocker (open, Today) and a conflicting waiting item -->
+        <circle cx="252" cy="327" r="13" fill="var(--p-clay)" />
+        <text class="lbl" x="150" y="350">Cloudflare setup</text>
+        <g class="waiting">
+          <circle class="disc" cx="228" cy="292" r="12" fill="var(--p-clay)" />
+          <text class="glyph" x="228" y="292">⧗</text>
+        </g>
+        <text class="lbl dim" x="146" y="288">Test iOS app</text>
+
+        <!-- Goforex: waiting item downstream -->
+        <g class="waiting">
+          <circle class="disc" cx="300" cy="492" r="16" fill="var(--p-rose)" />
+          <text class="glyph" x="300" y="492">⧗</text>
+        </g>
+        <text class="lbl dim" x="322" y="496">Russian for Goforex</text>
+
+        <!-- Zupaflow: selected item, itself waiting -->
+        <circle class="sel" cx="227" cy="199" r="21" />
+        <g class="waiting">
+          <circle class="disc" cx="227" cy="199" r="16" fill="var(--p-lime)" />
+          <text class="glyph" x="227" y="199">⧗</text>
+        </g>
+        <text class="lbl" x="200" y="188" text-anchor="end">
+          Trading game +
+        </text>
+        <text class="lbl" x="200" y="201" text-anchor="end">
+          zupaflow integration
+        </text>
+      </svg>
+      <div class="key">
+        <span><i></i> must finish first → then this</span>
+        <span><i class="c"></i> scheduled before what it waits on</span>
+        <span>⧗ waiting</span>
+        <span style="color: var(--live)">◯ ready</span>
+      </div>
+    </div>
+
+    <div class="side">
+      <section>
+        <h3>Ready</h3>
+        <div class="row">
+          <span class="when">10 min</span>
+          <div>
+            <div class="title">add google analytics</div>
+            <div class="sub">
+              dig.vin ·
+              <span class="live">ready: fix google login is done</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section>
+        <h3>Today</h3>
+        <div class="row">
+          <span class="when">·</span>
+          <div>
+            <div class="title">Cloudflare setup</div>
+            <div class="sub">Inbox · 2 items wait on this</div>
+          </div>
+        </div>
+        <div class="row">
+          <span class="when">·</span>
+          <div>
+            <div class="title">Test iOS app</div>
+            <div class="sub">
+              Inbox · after: trading game integration ·
+              <span class="warn">that is This week</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="card">
+        <h4>trading game + zupaflow integration</h4>
+        <div class="meta">Zupaflow · This week · waiting</div>
+        <div class="dep">
+          <span class="k">Needs first</span>
+          <span class="dot" style="background: var(--p-clay)"></span
+          ><span>Cloudflare setup <small>Inbox · Today</small></span>
+          <span class="k">Then unblocks</span>
+          <span class="dot" style="background: var(--p-rose)"></span
+          ><span
+            >Complete Russian for Goforex <small>Goforex · Later</small></span
+          >
+          <span class="dot" style="background: var(--p-clay)"></span
+          ><span
+            >Test iOS app <small>Inbox · Today</small>
+            <small class="warn">· scheduled before this</small></span
+          >
+        </div>
+        <div class="line">
+          › iOS testing needs the trading game integration first
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <section>
+      <h4>Waiting, not blocked</h4>
+      <p>
+        An item with open prerequisites is waiting: faded, with ⧗. It stays out
+        of Needs me. Blocked is kept for real problems an agent reports.
+      </p>
+    </section>
+    <section>
+      <h4>Arrows only on selection</h4>
+      <p>
+        Selecting an item draws arrows from what it needs to what it unblocks,
+        across projects and rings. Nothing is drawn otherwise, so the radar
+        stays calm.
+      </p>
+    </section>
+    <section>
+      <h4>Ready is the moment</h4>
+      <p>
+        When the last prerequisite is done, the item gets a teal ring and a line
+        in Ready, and agents are told which items opened up.
+      </p>
+    </section>
+    <section>
+      <h4>Order conflicts</h4>
+      <p>
+        If an item sits in an earlier ring than something it waits on, its arrow
+        turns amber and dashed, and the Stream says so. Heed doesn't move it for
+        you.
+      </p>
+    </section>
+    <section>
+      <h4>Unblocks a lot</h4>
+      <p>
+        “2 items wait on this” in the Stream; items holding up more work rank
+        higher in Today.
+      </p>
+    </section>
+    <section>
+      <h4>Made by text</h4>
+      <p>
+        “X needs Y first” in the text line, or the “Needs first” line in the
+        item card. Dragging onto a bubble keeps meaning “make it a child”.
+      </p>
+    </section>
+  </div>
+</div>
