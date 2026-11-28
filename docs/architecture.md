@@ -386,6 +386,7 @@ Served at `/mcp` (Streamable HTTP). The same operations back `/api/command` and 
 | `add_item` | `title`, `project?`, `parent_id?`, `external_key?`, `tags?`, `priority?`, `scheduled_on?`, `time_type?`, `time_at?`, `ref_url?`, `note?`, `status?`, `agent_name?`, `acceptance?` | Creates an item or sub-item, placed according to the guidance. With an `external_key` that already exists, updates that item instead of creating a duplicate. |
 | `report_progress` | `item_id` or `external_key`, `status?`, `note?`, `ref_url?`, `agent_name?`, `evidence?` | Heartbeat plus optional status change (`active`, `blocked`, `done`, `cancelled`). Without `status` it only refreshes the heartbeat and note. `evidence` (at most 4,000 characters) is accepted with `status: "done"` and stored on that status event. |
 | `update_item` | `item_id`, `title?`, `tags?`, `ref_url?`, `parent_id?`, `priority?`, `scheduled_on?`, `time_type?`, `time_at?`, `acceptance?`; steer-only: `project?`, `hidden?`, `sort_key?`, position, unlock | Edits an item. Writes to human-locked fields from a `report` token are ignored and reported back. |
+| `update_items` | `item_ids` (1–50, unique), `changes: { project?, parent_id?, status?, priority?, scheduled_on?, tags?, hidden? }` | Applies the same change to every listed item in one transaction, with the `update_item` and `report_progress` rules: `project` and `hidden` are steer-only, locked fields are ignored and reported back, and children move with their parent. Returns per-item results (`ignored_fields`, `error`), `updated_count` and the `not_found` IDs. The text line uses it for bulk requests such as "move all Acme items to Acme". |
 | `set_dependency` | `item_id`, `blocked_by_id`, `action: "add"｜"remove"` | Adds or removes a dependency edge. |
 | `flag_handoff` | `item_id`, `note`, `options?`, `notify?` | Marks the item as needing a human decision or input and records exactly what is needed. With `notify: true` it also sends a push notification. Clearing the flag is steer-only. |
 | `answer_handoff` | `item_id`, `text` | Human or steer only. Records a reply to an open handoff and clears the flag. |
@@ -491,6 +492,7 @@ Agents only report if the tool text tells them when to. The server `instructions
 * **Voice & chat (`/api/command`)**
   * Audio is transcribed in the browser (Web Speech API) or, where that is unreliable, recorded and sent to Whisper on Workers AI.
   * The text goes to `/api/command`, where a tool-calling LLM maps it to the operations in section 6 with `steer` scope. Example: "Move the rate limiter into today and hide the Clients project."
+  * A command gets at most 8 model turns and 40 tool calls. The same change to several items is one `update_items` call. When a turn asks for more calls than remain, the ones that fit run in order and the command stops; the reply then says what was applied ("Created project Acme and moved 4 of 9 items before reaching the step limit. Ask again to finish.").
 
 ---
 

@@ -7,7 +7,11 @@ import {
 } from "@heedwork/core";
 import type { CommandResult } from "@heedwork/core";
 import type { SocketMessage } from "@heedwork/core";
-import { runCommand } from "./command-api";
+import {
+  MAX_COMMAND_TOOL_CALLS,
+  MAX_COMMAND_TURNS,
+  runCommand,
+} from "./command-api";
 import type { CommandTurn } from "./command-provider";
 import { fetchOpen } from "./worker-test-helpers";
 import { issueSession } from "./auth";
@@ -539,34 +543,220 @@ it("returns explicit clarification from an Anthropic tool call", async () => {
   }
 });
 
-it("limits model steps and tool calls, and rejects unknown tools", async () => {
+it("limits model turns and tool calls, and rejects unknown tools", async () => {
   const next = vi
     .fn()
     .mockResolvedValue(turn("", call("delete_item", { item_id: "anything" })));
   const result = await runCommand(workspace, { next }, "Delete everything");
-  expect(next).toHaveBeenCalledTimes(6);
+  expect(next).toHaveBeenCalledTimes(MAX_COMMAND_TURNS);
   expect(next.mock.calls[1][0].history[0].replies[0]).toMatchObject({
     isError: true,
   });
   expect(result).toMatchObject({
-    summary: expect.stringContaining("step limit"),
+    summary:
+      "Reached the step limit before making any changes. Ask again with a narrower request.",
     changes: [],
   });
+  // A turn asking for more calls than remain runs the ones that fit, in order.
   const batch = vi
     .fn()
     .mockResolvedValue(
       turn(
         "",
-        ...Array.from({ length: 7 }, (_, i) =>
-          call("set_guidance", { text: "Never written" }, String(i)),
+        ...Array.from({ length: MAX_COMMAND_TOOL_CALLS + 5 }, (_, i) =>
+          call("set_guidance", { text: `Guidance ${i}` }, String(i)),
         ),
       ),
     );
+  const partial = await runCommand(
+    workspace,
+    { next: batch },
+    "Change guidance",
+  );
+  expect(batch).toHaveBeenCalledTimes(1);
+  expect(partial).toMatchObject({
+    summary: `Made ${MAX_COMMAND_TOOL_CALLS} changes before reaching the step limit. Ask again to finish.`,
+    changes: [{ type: "guidance" }],
+  });
+  expect((await workspace.getGuidance()).guidance).toBe(
+    `Guidance ${MAX_COMMAND_TOOL_CALLS - 1}`,
+  );
+}, 20_000);
+
+async function propr(count: number) {
+  const ids: string[] = [];
+  for (let i = 0; i < count; i++) {
+    ids.push(
+      (await workspace.addItem(human, { title: `ProPR task ${i}` })).item_id,
+    );
+  }
+  return ids;
+}
+
+it("moves matching items to a new project with one update_items call", async () => {
+  const ids = await propr(12);
+  const child = await workspace.addItem(human, {
+    title: "Step",
+    parent_id: ids[0],
+  });
+  await workspace.addItem(human, { title: "Unrelated" });
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        "",
+        call("get_canvas", { query: "propr" }),
+        call("create_project", { name: "ProPR" }),
+      ),
+    )
+    .mockResolvedValueOnce(
+      turn(
+        "",
+        call("update_items", { item_ids: ids, changes: { project: "ProPR" } }),
+      ),
+    )
+    .mockResolvedValueOnce(turn("Created project ProPR and moved 12 items."));
+  const result = await runCommand(
+    workspace,
+    { next },
+    "move all propr related items to propr project",
+  );
+  expect(next.mock.calls[0][0].system).toContain("call update_items once");
   expect(
-    (await runCommand(workspace, { next: batch }, "Change guidance")).changes,
-  ).toEqual([]);
-  expect((await workspace.getGuidance()).guidance).toBe("");
+    JSON.parse(next.mock.calls[2][0].history[1].replies[0].content),
+  ).toMatchObject({ updated_count: 12, not_found: [] });
+  const project = (await workspace.listProjects()).find(
+    ({ name }) => name === "ProPR",
+  )!;
+  const canvas = await workspace.getCanvas({ project: "ProPR", limit: 50 });
+  expect(canvas.items.map(({ id }) => id).sort()).toEqual(
+    [...ids, child.item_id].sort(),
+  );
+  expect(result.summary).toBe("Created project ProPR and moved 12 items.");
+  expect(result.changes).toEqual(
+    expect.arrayContaining([
+      { type: "project", id: project.id, created: true },
+      ...[...ids, child.item_id].map((id) => ({ type: "item", id })),
+    ]),
+  );
 });
+
+it("broadcasts a bulk move and undoes all of it", async () => {
+  const ids = await propr(3);
+  const child = await workspace.addItem(human, {
+    title: "Step",
+    parent_id: ids[0],
+  });
+  const project = await workspace.createProject({ name: "ProPR" });
+  const response = await fetchOpen(
+    new Request(origin + "/ws", {
+      headers: { Cookie: cookie, Origin: origin, Upgrade: "websocket" },
+    }),
+    bindings,
+  );
+  const socket = response.webSocket!;
+  const reader = new ReadableStream<SocketMessage>({
+    start(controller) {
+      socket.addEventListener("message", (event) =>
+        controller.enqueue(JSON.parse(event.data as string)),
+      );
+    },
+  }).getReader();
+  socket.accept();
+  try {
+    expect((await reader.read()).value?.type).toBe("SNAPSHOT");
+    const next = vi
+      .fn()
+      .mockResolvedValueOnce(
+        turn(
+          "",
+          call("update_items", {
+            item_ids: [...ids, "missing"],
+            changes: { project: "ProPR" },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(turn("Moved 3 items to ProPR."));
+    const result = await runCommand(workspace, { next }, "move propr items");
+    expect(
+      JSON.parse(next.mock.calls[1][0].history[0].replies[0].content),
+    ).toMatchObject({ updated_count: 3, not_found: ["missing"] });
+    const moved = new Set<string>();
+    for (let i = 0; i < 4; i++) {
+      const { value } = await reader.read();
+      expect(value).toMatchObject({
+        type: "ITEM_UPSERT",
+        item: { project_id: project.id },
+      });
+      if (value?.type === "ITEM_UPSERT") moved.add(value.item.id);
+    }
+    expect([...moved].sort()).toEqual([...ids, child.item_id].sort());
+    socket.send(
+      JSON.stringify({
+        type: "UNDO_COMMAND",
+        input: { id: result.undoId },
+        requestId: "undo",
+      }),
+    );
+    for (let i = 0; i < 4; i++) {
+      expect((await reader.read()).value).toMatchObject({
+        type: "ITEM_UPSERT",
+        item: { project_id: "inbox" },
+      });
+    }
+    expect(
+      await workspace.getCanvas({ project: "ProPR", limit: 50 }),
+    ).toMatchObject({ items: [] });
+  } finally {
+    socket.close();
+  }
+});
+
+it("runs twelve separate update_item calls in one turn within the budget", async () => {
+  const ids = await propr(12);
+  await workspace.createProject({ name: "ProPR" });
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        "",
+        ...ids.map((item_id) =>
+          call("update_item", { item_id, project: "ProPR" }, item_id),
+        ),
+      ),
+    )
+    .mockResolvedValueOnce(turn("Moved 12 items to ProPR."));
+  const result = await runCommand(workspace, { next }, "move propr items");
+  expect(result.summary).toBe("Moved 12 items to ProPR.");
+  expect(
+    (await workspace.getCanvas({ project: "ProPR", limit: 50 })).items,
+  ).toHaveLength(12);
+});
+
+it("over budget, runs the calls that fit and says what was done", async () => {
+  const ids = await propr(MAX_COMMAND_TOOL_CALLS + 3);
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(turn("", call("create_project", { name: "ProPR" })))
+    .mockResolvedValueOnce(
+      turn(
+        "",
+        ...ids.map((item_id) =>
+          call("update_item", { item_id, project: "ProPR" }, item_id),
+        ),
+      ),
+    );
+  const result = await runCommand(workspace, { next }, "move propr items");
+  const moved = MAX_COMMAND_TOOL_CALLS - 1;
+  expect(result.summary).toBe(
+    `Created project ProPR and moved ${moved} of ${ids.length} items before reaching the step limit. Ask again to finish.`,
+  );
+  const canvas = await workspace.getCanvas({ project: "ProPR", limit: 100 });
+  expect(canvas.items.map(({ id }) => id).sort()).toEqual(
+    ids.slice(0, moved).sort(),
+  );
+  expect(result.changes).toHaveLength(moved + 1);
+}, 20_000);
 
 it("reports the unconfigured state before rate limiting or looking up the workspace", async () => {
   const unset = { ...bindings, WORKERS_AI_COMMAND_MODEL: "" };

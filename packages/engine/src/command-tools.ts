@@ -9,6 +9,7 @@ import {
   SetDependencySchema,
   SetGuidanceSchema,
   UpdateItemSchema,
+  UpdateItemsSchema,
 } from "@heedwork/core";
 import type { Actor, ItemOperationResult, WorkspaceUser } from "@heedwork/core";
 import type { Workspace } from "./workspace.js";
@@ -160,6 +161,16 @@ export const commandTools = [
     "Edit only the specified item fields. project takes a project name or ID. Use YYYY-MM-DD for scheduled_on; null clears the date. Pass hidden to hide or show an item.",
     UpdateItemSchema,
     (workspace, input, actor) => itemResult(workspace.updateItem(actor, input)),
+  ),
+  tool(
+    "update_items",
+    "Apply the same change to up to 50 items in one call, such as moving them to a project. Moving an item also moves its children, so list only the top items. Returns per-item results, ignored_fields and not_found IDs.",
+    UpdateItemsSchema,
+    (workspace, input, actor) => {
+      const result = workspace.updateItems(actor, input);
+      delete result.judgingInputs;
+      return result;
+    },
   ),
   tool(
     "set_dependency",

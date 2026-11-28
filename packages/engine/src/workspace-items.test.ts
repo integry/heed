@@ -1542,3 +1542,118 @@ it("answers a blocked item with one item write and one attributed event", async 
     expect(workspace.getItem({ item_id }).handoff_note).toBe("When?");
   });
 });
+
+it("updates several items at once with the single-item scope and lock rules", async () => {
+  const stub = newWorkspace();
+  const { id: dev } = await stub.createProject({ name: "Dev" });
+  const locked = await stub.addItem(human, { title: "Locked", priority: 9 });
+  const open = await stub.addItem(human, { title: "Open" });
+  const child = await stub.addItem(human, {
+    title: "Child",
+    parent_id: open.item_id,
+  });
+  const ids = [locked.item_id, open.item_id];
+
+  await runInDurableObject(stub, (workspace) => {
+    expect(() =>
+      workspace.updateItems(reporter, {
+        item_ids: ids,
+        changes: { project: "Dev" },
+      }),
+    ).toThrow("Report scope cannot change project");
+    expect(() =>
+      workspace.updateItems(reporter, {
+        item_ids: ids,
+        changes: { hidden: true },
+      }),
+    ).toThrow("Report scope cannot change hidden");
+  });
+
+  const reported = await stub.updateItems(reporter, {
+    item_ids: [...ids, "missing"],
+    changes: { priority: 2, status: "active" },
+  });
+  expect(reported).toMatchObject({
+    results: [
+      { item_id: locked.item_id, ignored_fields: ["priority"] },
+      { item_id: open.item_id },
+    ],
+    updated_count: 2,
+    not_found: ["missing"],
+  });
+  expect(reported.results[1]).not.toHaveProperty("ignored_fields");
+  expect(await stub.getItem({ item_id: locked.item_id })).toMatchObject({
+    priority: 9,
+    status: "active",
+  });
+  expect(await stub.getItem({ item_id: open.item_id })).toMatchObject({
+    priority: 2,
+    status: "active",
+  });
+  expect((await events(stub, open.item_id)).map(({ kind }) => kind)).toContain(
+    "status",
+  );
+
+  const moved = await stub.updateItems(steer, {
+    item_ids: ids,
+    changes: { project: "Dev" },
+  });
+  expect(moved).toMatchObject({ updated_count: 2, not_found: [] });
+  for (const item_id of [...ids, child.item_id])
+    expect(await stub.getItem({ item_id })).toMatchObject({ project_id: dev });
+
+  // A failing item is rolled back on its own and reported.
+  const done = await stub.updateItems(steer, {
+    item_ids: [locked.item_id],
+    changes: { status: "done" },
+  });
+  expect(done.updated_count).toBe(1);
+  const mixed = await stub.updateItems(steer, {
+    item_ids: ids,
+    changes: { priority: 4, status: "blocked" },
+  });
+  expect(mixed).toMatchObject({
+    results: [
+      { item_id: locked.item_id, error: expect.stringContaining("reopen") },
+      { item_id: open.item_id },
+    ],
+    updated_count: 1,
+  });
+  expect(await stub.getItem({ item_id: locked.item_id })).toMatchObject({
+    priority: 9,
+    status: "done",
+  });
+  expect(await stub.getItem({ item_id: open.item_id })).toMatchObject({
+    priority: 4,
+    status: "blocked",
+  });
+});
+
+it("validates update_items input: unique IDs, at most 50, and some change", async () => {
+  const stub = newWorkspace();
+  const ids = Array.from({ length: 51 }, (_, i) => `item-${i}`);
+  await runInDurableObject(stub, (workspace) => {
+    expect(() =>
+      workspace.updateItems(steer, { item_ids: ids, changes: { priority: 2 } }),
+    ).toThrow("at most 50");
+    expect(() =>
+      workspace.updateItems(steer, {
+        item_ids: ["a", "a"],
+        changes: { priority: 2 },
+      }),
+    ).toThrow("unique");
+    expect(() =>
+      workspace.updateItems(steer, { item_ids: ["a"], changes: {} }),
+    ).toThrow("at least one change");
+  });
+  expect(
+    await stub.updateItems(steer, {
+      item_ids: ids.slice(0, 50),
+      changes: { priority: 2 },
+    }),
+  ).toMatchObject({
+    results: [],
+    updated_count: 0,
+    not_found: ids.slice(0, 50),
+  });
+});

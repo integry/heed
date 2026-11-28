@@ -17,6 +17,7 @@ import {
   SetDependencySchema,
   SetGuidanceSchema,
   UpdateItemSchema,
+  UpdateItemsSchema,
 } from "@heedwork/core";
 import type { Actor, ItemOperationResult } from "@heedwork/core";
 import { addItemWithLimit, SteerScopeError } from "./workspace.js";
@@ -44,6 +45,7 @@ type McpWorkspace = Pick<
   | "updateExistingItem"
   | "reportProgress"
   | "updateItem"
+  | "updateItems"
   | "setDependency"
   | "flagHandoff"
   | "answerHandoff"
@@ -189,6 +191,20 @@ const tools = [
     UpdateItemSchema,
     async (workspace, actor, input) =>
       itemResult(await workspace.updateItem(actor, input)),
+  ),
+  defineTool(
+    "update_items",
+    "Apply the same change to up to 50 items at once, for example moving several items to one project or rescheduling them together. Pass each item ID once; moving an item also moves its children, so list only the top items. changes takes project, parent_id, status, priority, scheduled_on, tags and hidden. Changing project or visibility requires a steer token. Check each result for ignored_fields (edits the user's locks prevented) and error, and not_found for unknown IDs.",
+    UpdateItemsSchema,
+    async (workspace, actor, input, context) => {
+      const { judgingInputs, ...result } = await workspace.updateItems(
+        actor,
+        input,
+      );
+      for (const judgingInput of judgingInputs ?? [])
+        context.recordJudgingInput(judgingInput);
+      return result;
+    },
   ),
   defineTool(
     "set_dependency",
