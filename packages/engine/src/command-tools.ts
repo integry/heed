@@ -143,10 +143,12 @@ export const commandTools = [
     "Add an item or child. project takes a project name or ID; create the project first if it does not exist. An existing external_key updates its item. Use acceptance for up to eight short, checkable completion criteria.",
     AddItemSchema,
     (workspace, input, actor, allowItemCreation) => {
-      const result = allowItemCreation
-        ? workspace.addItem(actor, input)
-        : workspace.updateExistingItem(actor, input);
-      return result && itemResult(result);
+      // Look up the external_key first so the reply says whether this call
+      // created the item or updated an existing one.
+      const updated = workspace.updateExistingItem(actor, input);
+      if (updated) return { ...itemResult(updated), created: false };
+      if (!allowItemCreation) return null;
+      return { ...itemResult(workspace.addItem(actor, input)), created: true };
     },
   ),
   tool(

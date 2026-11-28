@@ -61,7 +61,12 @@ export class CommandProgress {
         return;
       }
       case "add_item":
-        this.#added++;
+        // An existing external_key makes add_item an update, not an addition.
+        if (field(result, "created") === true) this.#added++;
+        else if (field(result, "created") === false) {
+          this.#edits.updated.requested++;
+          this.#edits.updated.applied++;
+        }
         return;
       case "update_item":
         if (edit) edit.applied++;

@@ -807,6 +807,38 @@ it("over budget, does not count a failed move as moving the updated items", asyn
   );
 }, 20_000);
 
+it("over budget, counts an add_item on an existing external_key as an update", async () => {
+  const ids = await propr(MAX_COMMAND_TOOL_CALLS);
+  const existing = await workspace.addItem(human, {
+    title: "Review PR",
+    external_key: "repo#1",
+  });
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        "",
+        call("add_item", { title: "Review PR 1", external_key: "repo#1" }, "u"),
+        call("add_item", { title: "Review PR 2", external_key: "repo#2" }, "a"),
+        ...ids.map((item_id) =>
+          call("update_item", { item_id, priority: 2 }, item_id),
+        ),
+      ),
+    );
+  const result = await runCommand(workspace, { next }, "track reviews");
+  expect(next.mock.calls).toHaveLength(1);
+  expect(result.changes).toContainEqual({ type: "item", id: existing.item_id });
+  expect(result.summary).toBe(
+    `Added 1 item and updated ${MAX_COMMAND_TOOL_CALLS - 1} of ${MAX_COMMAND_TOOL_CALLS + 1} items before reaching the step limit. Ask again to finish.`,
+  );
+  expect(await workspace.getItem({ item_id: existing.item_id })).toMatchObject({
+    title: "Review PR 1",
+  });
+  expect(
+    (await workspace.getCanvas({ query: "Review PR", limit: 50 })).items,
+  ).toHaveLength(2);
+}, 20_000);
+
 it("reports the unconfigured state before rate limiting or looking up the workspace", async () => {
   const unset = { ...bindings, WORKERS_AI_COMMAND_MODEL: "" };
   const response = await command("Move an item", unset);
