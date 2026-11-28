@@ -300,9 +300,10 @@ function RadarField({
 
 /**
  * A curved arrow from a prerequisite to the item waiting on it, ending on
- * both outlines (plus a gap) as they are drawn.
+ * both outlines (plus a gap) as they are drawn. Bubbles close together bend
+ * the curve further out, so its control point clears both outlines.
  */
-function dependencyArrow(
+export function dependencyArrow(
   source: { point: Point; reach: (angle: number) => number },
   target: { point: Point; reach: (angle: number) => number },
   gap: number,
@@ -311,29 +312,40 @@ function dependencyArrow(
   const dy = target.point.y - source.point.y;
   const length = Math.hypot(dx, dy);
   if (!length) return undefined;
+  const half = length / 2;
   // Bend to the left of travel, so arrows both ways between two items part.
-  const bend = Math.min(length * 0.2, 90);
-  const control = {
-    x: (source.point.x + target.point.x) / 2 + (dy / length) * bend,
-    y: (source.point.y + target.point.y) / 2 - (dx / length) * bend,
-  };
-  const toward = (
-    { point, reach }: typeof source,
-    extra: number,
-  ): Point | undefined => {
-    const angle = Math.atan2(control.y - point.y, control.x - point.x);
-    const offset = reach(angle) + extra;
-    if (offset >= Math.hypot(control.x - point.x, control.y - point.y))
-      return undefined;
-    return {
-      x: point.x + Math.cos(angle) * offset,
-      y: point.y + Math.sin(angle) * offset,
+  let bend = Math.min(length * 0.2, 90);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const control = {
+      x: (source.point.x + target.point.x) / 2 + (dy / length) * bend,
+      y: (source.point.y + target.point.y) / 2 - (dx / length) * bend,
     };
-  };
-  const start = toward(source, gap);
-  const end = toward(target, gap * 2);
-  if (!start || !end) return undefined;
-  return `M ${start.x} ${start.y} Q ${control.x} ${control.y} ${end.x} ${end.y}`;
+    // How far an end sits from its centre, and whether the control clears it.
+    const toward = ({ point, reach }: typeof source, extra: number) => {
+      const angle = Math.atan2(control.y - point.y, control.x - point.x);
+      const offset = reach(angle) + extra;
+      const at =
+        offset < Math.hypot(control.x - point.x, control.y - point.y)
+          ? {
+              x: point.x + Math.cos(angle) * offset,
+              y: point.y + Math.sin(angle) * offset,
+            }
+          : undefined;
+      return { offset, point: at };
+    };
+    const start = toward(source, gap);
+    const end = toward(target, gap * 2);
+    if (start.point && end.point)
+      return `M ${start.point.x} ${start.point.y} Q ${control.x} ${control.y} ${end.point.x} ${end.point.y}`;
+    // Move the control out until it lies beyond the larger clearance; the
+    // reach changes with the angle, so check again.
+    const clearance = Math.max(start.offset, end.offset) + gap + 1;
+    bend = Math.max(
+      bend + 1,
+      Math.sqrt(Math.max(0, clearance * clearance - half * half)),
+    );
+  }
+  return undefined;
 }
 
 export function isRadarRowVisible(item: CanvasItem, showGhosts: boolean) {

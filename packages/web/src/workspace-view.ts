@@ -55,9 +55,9 @@ export type AttentionGroups = Record<AttentionGroup, StreamRow<CanvasItem>[]>;
 
 /** What a Stream row says about an item's dependencies. */
 export interface DependencyNote {
-  /** Open prerequisites, first one first. */
+  /** Open prerequisites: the conflicting one if any, else the first. */
   after?: { title: string; more: number };
-  /** The band of an open prerequisite scheduled later than this item. */
+  /** The band of the `after` prerequisite, scheduled later than this item. */
   conflict?: string;
   /** How many open items wait on this one. */
   holds?: number;
@@ -81,15 +81,17 @@ export function dependencyNotes(
     const note: DependencyNote = {};
     const open = openPrerequisites(item, items, dependencies);
     if (open.length) {
+      // A prerequisite scheduled too late is the one named, so the band
+      // note after it describes that prerequisite.
+      const [conflict] = orderConflicts(item, items, dependencies, bands);
+      const band = conflict && bands.get(conflict.id);
+      const first = band ? conflict : open[0];
       // Short enough that the band note after it stays in view.
-      const [first] = open;
       const title =
         [...first.title].length > 32
           ? `${[...first.title].slice(0, 31).join("").trimEnd()}…`
           : first.title;
       note.after = { title, more: open.length - 1 };
-      const [conflict] = orderConflicts(item, items, dependencies, bands);
-      const band = conflict && bands.get(conflict.id);
       if (band) note.conflict = bandName(band);
     } else {
       const ready = readiness(item, items, dependencies, now);
@@ -173,6 +175,7 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
   let remaining = 0;
   let attention = 0;
   let waiting = 0;
+  let readyCount = 0;
   function addRows(
     rows: StreamRow<CanvasItem>[],
     band: Band,
@@ -183,6 +186,7 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
       const working = !needs && isLive(item, now);
       const ready = !needs && Boolean(notes.get(item.id)?.ready);
       if (needs) attention++;
+      if (ready) readyCount++;
       if (band === "today" && !working) remaining++;
       if (isWaiting(item, data.items, dependencies)) waiting++;
       const group = groupFor(band, needs, working, ready);
@@ -203,7 +207,7 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
     attention,
     agents: liveCount,
     remaining,
-    ready: groups.ready.length,
+    ready: readyCount,
     waiting,
     scheduled: Boolean(
       bands.tomorrow.length || bands["this-week"].length || bands.later.length,
