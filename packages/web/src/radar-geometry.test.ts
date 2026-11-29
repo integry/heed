@@ -7,12 +7,14 @@ import {
   cellPosition,
   CENTER,
   GOAL_RADIUS,
+  labelWidth,
   layoutGoal,
   layoutRadar,
   polar,
   overlapsRingLabel,
   priorityForRadius,
   RADAR_BANDS,
+  RADAR_LABEL_FONT,
   RADAR_RADIUS,
   radarDrop,
   radarViewport,
@@ -329,6 +331,34 @@ it("truncates callouts at word boundaries and keeps at least ten letters", () =>
   expect(title.startsWith(prefix + " ")).toBe(true);
   expect(prefix.replace(/ /gu, "").length).toBeGreaterThanOrEqual(10);
 });
+
+it.each([
+  "abcdefghijklmnopqrstuvwxyz0123456789",
+  "Build abcdefghijklmnopqrstuvwxyz0123456789",
+])(
+  "keeps a visible callout when a long token blocks wrapping in %s",
+  (title) => {
+    const item = {
+      id: "long-token",
+      title,
+      point: CENTER,
+      radius: 18,
+      stamp: null,
+      badge: null,
+    };
+    expect(bubbleLabel(title, null, null, item.radius, 1).lines).toEqual([]);
+    const callout = outsideLabels([item], 1, []).get(item.id);
+    expect(callout).toBeDefined();
+    const shortened = callout!.lines.join(" ");
+    expect(shortened).toMatch(/…$/u);
+    const prefix = shortened.slice(0, -1);
+    expect(title.startsWith(prefix)).toBe(true);
+    expect(prefix.replace(/ /gu, "").length).toBeGreaterThanOrEqual(10);
+    for (const line of callout!.lines) {
+      expect(labelWidth(line, RADAR_LABEL_FONT)).toBeLessThanOrEqual(145);
+    }
+  },
+);
 
 it("places a callout clear of reserved badge space regardless of item order", () => {
   const item = {

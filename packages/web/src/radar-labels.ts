@@ -7,6 +7,7 @@ import {
   RADAR_LABEL_FONT,
   RADAR_RADIUS,
   ringLabel,
+  truncateLabel,
   type Point,
 } from "./radar-geometry";
 import { shapeReach, shapeTop } from "./radar-shapes";
@@ -37,7 +38,8 @@ const visibleLength = (text: string) =>
 
 function outsideTitle(title: string, width: number, font: number) {
   const lines = wrapLines(title, width, font, 2);
-  if (lines.join(" ") === title) return lines;
+  const wrapped = lines.join(" ");
+  if (wrapped === title) return lines;
   while (lines.length && visibleLength(lines.join("")) >= 10) {
     const last = lines.at(-1)!;
     if (labelWidth(last + "…", font) <= width) {
@@ -48,7 +50,11 @@ function outsideTitle(title: string, width: number, font: number) {
     if (space < 0) lines.pop();
     else lines[lines.length - 1] = last.slice(0, space);
   }
-  return [];
+  // A long token can prevent a readable callout at a word boundary.
+  const nextWord = title.slice(wrapped.length).trimStart().split(" ", 1)[0]!;
+  if (labelWidth(nextWord, font) <= width) return [];
+  const shortened = truncateLabel(title, width, font);
+  return visibleLength(shortened.slice(0, -1)) >= 10 ? [shortened] : [];
 }
 
 export function bubbleLabel(
