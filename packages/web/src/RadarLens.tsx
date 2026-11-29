@@ -35,7 +35,12 @@ import {
 import type { CanvasItem } from "@heedwork/core";
 import type { Project, RadarBand } from "@heedwork/core";
 import type { LensProps } from "./lenses";
-import { Outline, RadarBubble, type Bubble } from "./RadarBubble";
+import {
+  childCountBadge,
+  Outline,
+  RadarBubble,
+  type Bubble,
+} from "./RadarBubble";
 import { itemRing } from "./workspace-view";
 import {
   bubbleRadius,
@@ -748,20 +753,63 @@ export function RadarLens({
     readyIds,
   ]);
   const callouts = useMemo(() => {
-    if (goal || labelScale < MIN_FIELD_SCALE) return;
     const reserved: LabelBox[] = [];
-    // Keep callouts off the project badges on top of bubbles.
-    for (const { item, point, radius } of bubbles) {
-      const identity = identities.get(item.project_id);
-      if (!identity || radius * labelScale < 14) continue;
-      const top = shapeTop(itemShape(readTags(item.tags), tagShapes), radius);
-      reserved.push({
-        x: point.x,
-        y: point.y - top - 3 / labelScale,
-        halfWidth: (identity.code.length * 4 + 8) / labelScale,
-        halfHeight: 8 / labelScale,
-      });
+    // At Fit, callouts can use space outside the rings if the chart has room.
+    const area =
+      zoom === 1
+        ? {
+            ...CENTER,
+            halfWidth: (width / 2 - 4) / labelScale,
+            halfHeight: (height / 2 - 4) / labelScale,
+          }
+        : undefined;
+    if (area && !goal && projects.length > 1 && labelScale >= MIN_FIELD_SCALE) {
+      const radius = RADAR_RADIUS + 16 / labelScale;
+      for (const [sector, { name }] of projects.entries()) {
+        const { start, span } = cellBounds({
+          band: "backlog",
+          sector,
+          sectors: projects.length,
+        });
+        const angle = start + span / 2;
+        const halfArc = Math.min(span * 0.45, Math.PI / 3);
+        const halfLength = Math.min(
+          halfArc * radius,
+          labelWidth(name, RADAR_LABEL_FONT / labelScale) / 2,
+        );
+        const padding =
+          (RADAR_LABEL_FONT * 0.75) / labelScale +
+          halfLength ** 2 / (2 * radius);
+        reserved.push({
+          ...polar(angle, radius),
+          halfWidth: Math.abs(Math.sin(angle)) * halfLength + padding,
+          halfHeight: Math.abs(Math.cos(angle)) * halfLength + padding,
+        });
+      }
     }
+    const labelItems = bubbles.map((bubble) => {
+      const { item, point, radius, ring } = bubble;
+      const shape = itemShape(readTags(item.tags), tagShapes);
+      const identity = identities.get(item.project_id);
+      const childBadge = childCountBadge(bubble, shape, labelScale);
+      if (childBadge) reserved.push(childBadge);
+      if (identity && radius * labelScale >= 14) {
+        reserved.push({
+          x: point.x,
+          y: point.y - shapeTop(shape, radius) - (ring ? 3 : 0),
+          halfWidth: (identity.code.length * 4 + 8) / labelScale,
+          halfHeight: 8 / labelScale,
+        });
+      }
+      return {
+        id: item.id,
+        title: item.title,
+        point,
+        radius,
+        shape,
+        ...radarTimeBadge(item, timeFormatter),
+      };
+    });
     if (split) {
       const font = RADAR_LABEL_FONT / labelScale;
       for (const { point, text } of [
@@ -780,20 +828,20 @@ export function RadarLens({
       }
     }
     return outsideLabels(
-      bubbles.map(({ item, point, radius }) => ({
-        id: item.id,
-        title: item.title,
-        point,
-        radius,
-        ...radarTimeBadge(item, timeFormatter),
-      })),
+      labelItems,
       labelScale,
       split ? [] : visibleBands,
       reserved,
+      goal ? GOAL_RADIUS : RADAR_RADIUS,
+      area,
     );
   }, [
     bubbles,
     goal,
+    projects,
+    width,
+    height,
+    zoom,
     labelScale,
     timeFormatter,
     visibleBands,
@@ -1597,14 +1645,17 @@ export function RadarLens({
               </g>
             )}
             {placeholder && (
-              <circle
+              <g
                 aria-hidden="true"
                 className="radar-start-bubble"
                 data-project={placeholder.color}
-                cx={placeholder.point.x}
-                cy={placeholder.point.y}
-                r={placeholder.radius}
-              />
+                transform={translate(placeholder.point)}
+              >
+                <circle r={placeholder.radius} />
+                <path
+                  d={`M ${-placeholder.radius * 0.4} 0 H ${placeholder.radius * 0.4} M 0 ${-placeholder.radius * 0.4} V ${placeholder.radius * 0.4}`}
+                />
+              </g>
             )}
             {nestCandidate && (
               <circle

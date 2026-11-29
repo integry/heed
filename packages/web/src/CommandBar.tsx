@@ -1,5 +1,5 @@
 import { useApi } from "./api";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { COMMAND_TEXT_LIMIT, VOICE_SECONDS } from "@heedwork/core";
 import type { CommandResult } from "@heedwork/core";
 import { voiceAvailable, voiceTranscript } from "./command-voice";
@@ -62,8 +62,10 @@ export function useCommandBar(
   // draft first differs from it, it can be replaced or removed; after that the
   // draft is the person's, even if they delete back to the prefix.
   // `parentId` goes with the request as its context.
+  const prefillCount = useRef(0);
   const [prefilled, setPrefilled] = useState<{
     text: string;
+    revision: number;
     parentId?: string;
     edited?: boolean;
     /** Set once the draft is sent; the context stays for a retry. */
@@ -88,7 +90,7 @@ export function useCommandBar(
   function prefill(text: string, parentId?: string) {
     if (!canPrefill) return false;
     setDraft(text);
-    setPrefilled({ text, parentId });
+    setPrefilled({ text, parentId, revision: ++prefillCount.current });
     // Focus within the click, so phones open the keyboard.
     line.current?.focus({ preventScroll: true });
     return true;
@@ -106,6 +108,8 @@ export function useCommandBar(
     if (!prefilled || prefilled.edited || input?.value !== prefilled.text)
       return;
     input.setSelectionRange(prefilled.text.length, prefilled.text.length);
+    if (window.matchMedia?.("(max-width: 760px)").matches)
+      input.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [prefilled]);
 
   // An untouched prefix goes away when the person clicks anything other than
@@ -321,6 +325,9 @@ export function useCommandBar(
     clearPrefill,
     /** Whether a prefix is in the line and the person has not edited it. */
     prefilled: untouched,
+    prefillRevision: drafting ? prefilled?.revision : undefined,
+    prefillHint:
+      drafting && draft === prefilled?.text ? prefilled.text : undefined,
     /** Whether the line still starts with the prefix, edited or not. */
     drafting,
     submit,
@@ -341,6 +348,7 @@ export function CommandBar({
   exitReply: () => void;
 }) {
   const input = command.line;
+  const hintId = useId();
   useEffect(() => {
     if (
       window.matchMedia?.("(min-width: 761px)").matches &&
@@ -412,6 +420,13 @@ export function CommandBar({
           command.submit();
         }}
       >
+        {command.prefillRevision !== undefined && (
+          <span
+            key={command.prefillRevision}
+            className="command-prefill-highlight"
+            aria-hidden="true"
+          />
+        )}
         <span className="command-prompt" aria-hidden="true">
           ›
         </span>
@@ -441,31 +456,40 @@ export function CommandBar({
             <Microphone />
           </button>
         )}
-        <input
-          ref={input}
-          aria-label="Workspace command"
-          enterKeyHint="send"
-          placeholder={
-            replyName
-              ? `Reply to ${replyName}…`
-              : command.clarification
-                ? "Answer the question…"
-                : "Tell Heed what to change…"
-          }
-          value={command.draft}
-          maxLength={COMMAND_TEXT_LIMIT}
-          autoComplete="off"
-          readOnly={busy}
-          onChange={(event) => command.setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-              if (replyName) exitReply();
-              else event.currentTarget.blur();
+        <div className="command-field">
+          {command.prefillHint && (
+            <div className="command-prefill-hint">
+              <span aria-hidden="true">{command.prefillHint}</span>
+              <span id={hintId}>type a title…</span>
+            </div>
+          )}
+          <input
+            ref={input}
+            aria-label="Workspace command"
+            aria-describedby={command.prefillHint ? hintId : undefined}
+            enterKeyHint="send"
+            placeholder={
+              replyName
+                ? `Reply to ${replyName}…`
+                : command.clarification
+                  ? "Answer the question…"
+                  : "Tell Heed what to change…"
             }
-            if (event.key === "Enter" && event.nativeEvent.isComposing)
-              event.preventDefault();
-          }}
-        />
+            value={command.draft}
+            maxLength={COMMAND_TEXT_LIMIT}
+            autoComplete="off"
+            readOnly={busy}
+            onChange={(event) => command.setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                if (replyName) exitReply();
+                else event.currentTarget.blur();
+              }
+              if (event.key === "Enter" && event.nativeEvent.isComposing)
+                event.preventDefault();
+            }}
+          />
+        </div>
         <button
           className="text-control command-send"
           disabled={busy || !command.draft.trim()}

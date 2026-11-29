@@ -1248,6 +1248,46 @@ function mockRadarSize(width: number, height: number) {
 }
 
 it.each([
+  [1440, 800, 655, 10, true],
+  [390, 365, 320, 1, false],
+])(
+  "draws the child count below roomy bubbles at %ipx",
+  async (_width, chartWidth, chartHeight, priority, roomy) => {
+    mockRadarSize(chartWidth, chartHeight);
+    const parent = {
+      ...goal,
+      priority,
+      tags: '["ops"]',
+      progress: { done: 2, total: 5 },
+    };
+    await openWorkspace(undefined, {
+      ...snapshot,
+      settings: { ...snapshot.settings, tag_shapes: { ops: "diamond" } },
+      items: [parent, child, tomorrow],
+    });
+    const bubble = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    ).getByRole("button", { name: parent.title });
+    const badge = bubble.querySelector(".radar-child-count");
+    expect(bubble.querySelector(".radar-progress")).not.toBeNull();
+    if (!roomy) {
+      expect(badge).toBeNull();
+      return;
+    }
+    expect(badge?.querySelector("text")?.textContent).toBe("2/5");
+    expect(badge?.parentElement).toBe(bubble);
+    expect(badge?.querySelector("rect")).not.toBeNull();
+    const [, y] = badge!.getAttribute("transform")!.slice(10, -1).split(",");
+    const badgeTop =
+      Number(y) + Number(badge!.querySelector("rect")!.getAttribute("y"));
+    const discTop = Number(
+      bubble.querySelector(".radar-disc")!.getAttribute("d")!.split(" ")[2],
+    );
+    expect(badgeTop).toBeGreaterThan(-discTop);
+  },
+);
+
+it.each([
   [360, 360, 560],
   [390, 390, 560],
   [768, 410, 655],
@@ -4614,6 +4654,26 @@ it("starts a new item in the text line from an empty radar cell", async () => {
   expect(draft.value).toBe("");
 });
 
+it("highlights a new prefill and a moved prefill without restarting while typing", async () => {
+  const { draft, clickCell } = await openStartRadar();
+  const highlight = () =>
+    draft.form!.querySelector(".command-prefill-highlight");
+  const hint = () => draft.form!.querySelector(".command-prefill-hint");
+  expect(highlight()).toBeNull();
+  clickCell(1, "backlog");
+  const first = highlight();
+  expect(first).not.toBeNull();
+  expect(hint()?.textContent).toBe("dig.vin backlog: type a title…");
+  clickCell(1, "backlog", 0.2);
+  const moved = highlight();
+  expect(moved).not.toBeNull();
+  expect(moved).not.toBe(first);
+  expect(draft.selectionStart).toBe(draft.value.length);
+  fireEvent.change(draft, { target: { value: draft.value + "F" } });
+  expect(highlight()).toBe(moved);
+  expect(hint()).toBeNull();
+});
+
 it("only deselects on the first empty click while an item is selected", async () => {
   const { draft, radar, clickCell } = await openStartRadar(
     [],
@@ -4757,13 +4817,18 @@ it("does not prefill while the line is busy or the workspace is offline", async 
 it("draws a placeholder bubble where the new item will go until it is sent or dropped", async () => {
   const { draft, radar, clickCell, container, bodies } = await openStartRadar();
   const placeholder = () =>
-    container.querySelector<SVGCircleElement>(".radar-start-bubble");
+    container.querySelector<SVGGElement>(".radar-start-bubble");
   const centre = () => {
-    const circle = placeholder()!;
+    const marker = placeholder()!;
+    const [x, y] = marker
+      .getAttribute("transform")!
+      .slice(10, -1)
+      .split(",")
+      .map(Number);
     return {
-      x: Number(circle.getAttribute("cx")),
-      y: Number(circle.getAttribute("cy")),
-      r: Number(circle.getAttribute("r")),
+      x,
+      y,
+      r: Number(marker.querySelector("circle")!.getAttribute("r")),
     };
   };
   /** Checks the placeholder is a default-size bubble at a backlog spot. */
@@ -4787,6 +4852,10 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
   // A dashed, decorative bubble in the project's colour at the clicked spot.
   clickCell(1, "backlog");
   expect(placeholder()?.getAttribute("aria-hidden")).toBe("true");
+  const arm = bubbleRadius(5) * 0.4;
+  expect(placeholder()?.querySelector("path")?.getAttribute("d")).toBe(
+    `M ${-arm} 0 H ${arm} M 0 ${-arm} V ${arm}`,
+  );
   expect(placeholder()?.getAttribute("data-project")).toBe("violet");
   expect(placeholder()?.closest("[role='button']")).toBeNull();
   expectAt(0.5);
