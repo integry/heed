@@ -313,6 +313,43 @@ it.each([
   }
 });
 
+it.each([
+  {
+    title: "Katja onboarding",
+    boundary: RADAR_RADIUS,
+    expected: "Fixed 09:00",
+  },
+  { title: "Review", boundary: 305, expected: "Fixed" },
+])(
+  "keeps the standalone $expected callout for $title",
+  ({ title, boundary, expected }) => {
+    const item = {
+      id: "timed",
+      title,
+      point: { x: 400, y: 665 },
+      radius: 10,
+      stamp: "Fixed 09:00",
+      badge: "Fixed",
+    };
+    const neighbor = {
+      id: "neighbor",
+      title: "Ops",
+      point: { x: 400, y: 605 },
+      radius: 40,
+      stamp: null,
+      badge: null,
+    };
+    expect(
+      bubbleLabel(title, item.stamp, item.badge, item.radius, 1).visibleBadge,
+    ).toBeUndefined();
+    expect(
+      outsideLabels([item, neighbor], 1, RADAR_BANDS, [], boundary).get(
+        item.id,
+      ),
+    ).toMatchObject({ lines: [], stamp: expected });
+  },
+);
+
 it("truncates callouts at word boundaries and keeps at least ten letters", () => {
   const title = "Review payment reconciliation alerts and retry behavior";
   const item = {

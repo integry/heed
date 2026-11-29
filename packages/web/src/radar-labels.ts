@@ -232,18 +232,23 @@ export function outsideLabels(
     const uniqueTitles = new Map(
       titles.map((lines) => [lines.join("\n"), lines]),
     );
-    const variants = [...uniqueTitles.values()].flatMap((lines) =>
-      outsideStamp
-        ? [
-            { lines, stamp: outsideStamp },
-            { lines, stamp: null },
-          ]
-        : [{ lines, stamp: null }],
+    const titleOnly = [...uniqueTitles.values()].map((lines) => ({
+      lines,
+      stamp: null,
+    }));
+    const variants = titleOnly.flatMap(
+      (label): Pick<OutsideLabel, "lines" | "stamp">[] => {
+        if (!outsideStamp) return [label];
+        const timed = { ...label, stamp: outsideStamp };
+        return inside.visibleBadge ? [timed, label] : [timed];
+      },
     );
     if (outsideStamp) {
       variants.push({ lines: [], stamp: outsideStamp });
-      if (badge && !inside.visibleBadge)
-        variants.push({ lines: [], stamp: badge });
+      if (!inside.visibleBadge) {
+        if (badge) variants.push({ lines: [], stamp: badge });
+        variants.push(...titleOnly);
+      }
     }
     const offsets = anchors.map(([dx, dy]) => {
       const reach = shapeReach(shape, radius, Math.atan2(dy, dx));
