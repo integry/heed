@@ -7,12 +7,14 @@ import {
   cellPosition,
   CENTER,
   GOAL_RADIUS,
+  labelWidth,
   layoutGoal,
   layoutRadar,
   polar,
   overlapsRingLabel,
   priorityForRadius,
   RADAR_BANDS,
+  RADAR_LABEL_FONT,
   RADAR_RADIUS,
   radarDrop,
   radarViewport,
@@ -22,7 +24,12 @@ import {
   targetCell,
   type Cell,
 } from "./radar-geometry";
-import { outsideLabels, radarTimeBadge, titleLines } from "./radar-labels";
+import {
+  bubbleLabel,
+  outsideLabels,
+  radarTimeBadge,
+  wrapLines,
+} from "./radar-labels";
 import { goal, now } from "./workspace-fixtures";
 
 it("keeps stored fractions when an existing radar position has only one coordinate", () => {
@@ -282,12 +289,152 @@ it.each([
   },
 );
 
-it("wraps titles to two lines before truncating", () => {
-  expect(titleLines("Review payment reconciliation", 70, 11)).toEqual([
-    "Review",
-    "payment…",
-  ]);
-  expect(titleLines("Support templates", 50, 11)).toEqual(["Suppo…"]);
+it.each([
+  "Katja onboarding",
+  "Broker research",
+  "Reddit launch posts",
+  "Trading game integration API",
+])("shows a readable title for %s at overview and detail scales", (title) => {
+  const item = {
+    id: "title",
+    title,
+    point: { x: CENTER.x - 50, y: CENTER.y },
+    radius: 18,
+    stamp: null,
+    badge: null,
+  };
+  for (const scale of [0.45, 1, 2]) {
+    const callout = outsideLabels([item], scale, []).get(item.id);
+    const lines =
+      callout?.lines ??
+      bubbleLabel(title, null, null, item.radius, scale).lines;
+    expect(lines.join(" ")).toBe(title);
+    if (scale < 2) expect(callout?.lines.length).toBeGreaterThan(0);
+  }
+});
+
+it.each([
+  {
+    title: "Katja onboarding",
+    boundary: RADAR_RADIUS,
+    expected: "Fixed 09:00",
+  },
+  { title: "Review", boundary: 305, expected: "Fixed" },
+])(
+  "keeps the standalone $expected callout for $title",
+  ({ title, boundary, expected }) => {
+    const item = {
+      id: "timed",
+      title,
+      point: { x: 400, y: 665 },
+      radius: 10,
+      stamp: "Fixed 09:00",
+      badge: "Fixed",
+    };
+    const neighbor = {
+      id: "neighbor",
+      title: "Ops",
+      point: { x: 400, y: 605 },
+      radius: 40,
+      stamp: null,
+      badge: null,
+    };
+    expect(
+      bubbleLabel(title, item.stamp, item.badge, item.radius, 1).visibleBadge,
+    ).toBeUndefined();
+    expect(
+      outsideLabels([item, neighbor], 1, RADAR_BANDS, [], boundary).get(
+        item.id,
+      ),
+    ).toMatchObject({ lines: [], stamp: expected });
+  },
+);
+
+it("truncates callouts at word boundaries and keeps at least ten letters", () => {
+  const title = "Review payment reconciliation alerts and retry behavior";
+  const item = {
+    id: "long",
+    title,
+    point: CENTER,
+    radius: 12,
+    stamp: null,
+    badge: null,
+  };
+  const lines = outsideLabels([item], 1, []).get(item.id)!.lines;
+  const shortened = lines.join(" ");
+  expect(lines).toHaveLength(2);
+  expect(shortened).toMatch(/…$/u);
+  const prefix = shortened.slice(0, -1);
+  expect(title.startsWith(prefix + " ")).toBe(true);
+  expect(prefix.replace(/ /gu, "").length).toBeGreaterThanOrEqual(10);
+});
+
+it.each([
+  "abcdefghijklmnopqrstuvwxyz0123456789",
+  "Build abcdefghijklmnopqrstuvwxyz0123456789",
+])(
+  "keeps a visible callout when a long token blocks wrapping in %s",
+  (title) => {
+    const item = {
+      id: "long-token",
+      title,
+      point: CENTER,
+      radius: 18,
+      stamp: null,
+      badge: null,
+    };
+    expect(bubbleLabel(title, null, null, item.radius, 1).lines).toEqual([]);
+    const callout = outsideLabels([item], 1, []).get(item.id);
+    expect(callout).toBeDefined();
+    const shortened = callout!.lines.join(" ");
+    expect(shortened).toMatch(/…$/u);
+    const prefix = shortened.slice(0, -1);
+    expect(title.startsWith(prefix)).toBe(true);
+    expect(prefix.replace(/ /gu, "").length).toBeGreaterThanOrEqual(10);
+    for (const line of callout!.lines) {
+      expect(labelWidth(line, RADAR_LABEL_FONT)).toBeLessThanOrEqual(145);
+    }
+  },
+);
+
+it("places a callout clear of reserved badge space regardless of item order", () => {
+  const item = {
+    id: "parent",
+    title: "Katja onboarding",
+    point: CENTER,
+    radius: 20,
+    stamp: null,
+    badge: null,
+  };
+  const reserved = [
+    { x: CENTER.x + 90, y: CENTER.y, halfWidth: 50, halfHeight: 5 },
+    { x: CENTER.x - 90, y: CENTER.y, halfWidth: 50, halfHeight: 5 },
+    { x: CENTER.x, y: CENTER.y - 30, halfWidth: 15, halfHeight: 7 },
+  ];
+  const childBadge = {
+    x: CENTER.x,
+    y: CENTER.y + 30,
+    halfWidth: 15,
+    halfHeight: 7,
+  };
+  const below = outsideLabels([item], 1, [], reserved).get(item.id)!;
+  expect(below.x).toBe(CENTER.x);
+  expect(below.y).toBeGreaterThan(CENTER.y);
+  const badges = [...reserved, childBadge];
+  const unrelated = {
+    ...item,
+    id: "other",
+    point: { x: 520, y: 195 },
+    title: "API",
+  };
+  const labels = outsideLabels([item, unrelated], 1, [], badges);
+  const label = labels.get(item.id)!;
+  expect(Math.abs(label.x - childBadge.x)).toBeGreaterThanOrEqual(
+    label.halfWidth + childBadge.halfWidth,
+  );
+  expect(labels).toEqual(
+    outsideLabels([{ ...unrelated, title: "Ops" }, item], 1, [], badges),
+  );
 });
 
 it("lets a bubble callout use space reserved only by a hidden ring label", () => {
@@ -307,8 +454,7 @@ it("lets a bubble callout use space reserved only by a hidden ring label", () =>
   ).toBeGreaterThan(item.point.x);
 });
 
-it("wraps a long title onto three lines in a large bubble", async () => {
-  const { bubbleLabel, wrapLines } = await import("./radar-labels");
+it("wraps a long title onto three lines in a large bubble", () => {
   expect(wrapLines("Plan the quarterly review", 75, 11, 3)).toEqual([
     "Plan the",
     "quarterly",

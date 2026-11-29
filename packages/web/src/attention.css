@@ -665,6 +665,7 @@ button.chat-chip:hover {
 }
 
 .command-controls {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -684,9 +685,19 @@ button.chat-chip:hover {
   font-family: var(--mono);
 }
 
-.command-controls input {
+.command-field {
+  display: grid;
   flex: 1;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
+}
+
+.command-field > * {
+  grid-area: 1 / 1;
+}
+
+.command-field input,
+.command-prefill-hint {
   margin: 0;
   padding: 6px 3px;
   border: 0;
@@ -696,8 +707,45 @@ button.chat-chip:hover {
   font: 400 16px / 1.25 var(--body);
 }
 
-.command-controls input::placeholder {
+.command-field input::placeholder,
+.command-prefill-hint {
   color: var(--faint);
+}
+
+.command-prefill-hint {
+  overflow: hidden;
+  pointer-events: none;
+  white-space: pre;
+}
+
+.command-prefill-hint [aria-hidden] {
+  visibility: hidden;
+}
+
+.command-prefill-highlight {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .command-prefill-highlight {
+    animation: command-prefill 1.2s ease-out;
+  }
+}
+
+@keyframes command-prefill {
+  from {
+    box-shadow:
+      0 0 0 1px var(--live),
+      0 0 16px color-mix(in srgb, var(--live) 40%, transparent);
+  }
+  to {
+    box-shadow:
+      0 0 0 1px transparent,
+      0 0 16px transparent;
+  }
 }
 
 .command-mic {

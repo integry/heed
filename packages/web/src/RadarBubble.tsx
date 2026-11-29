@@ -1,7 +1,7 @@
 import { memo, type PointerEvent } from "react";
 import type { SVGProps } from "react";
 import type { ItemShape, ProjectColor } from "@heedwork/core";
-import { shapePath, shapeTop } from "./radar-shapes";
+import { shapePath, shapeReach, shapeTop } from "./radar-shapes";
 import { workspaceInstant, type Ring } from "@heedwork/core";
 import type { CanvasItem } from "@heedwork/core";
 import { RADAR_LABEL_FONT, type Point } from "./radar-geometry";
@@ -56,15 +56,38 @@ export function bubbleDetails(
   return { detail, stamp, badge };
 }
 
+export function childCountBadge(
+  bubble: Bubble,
+  shape: ItemShape,
+  scale: number,
+) {
+  if (!bubble.opensGoal || bubble.radius * scale < 14) return;
+  const { done, total } = bubble.item.progress;
+  const text = total > 0 ? `${done}/${total}` : "›";
+  const font = 9 / scale;
+  const halfWidth = (text.length * 9 * 0.6 + 10) / (2 * scale);
+  const halfHeight = 7 / scale;
+  return {
+    text,
+    font,
+    halfWidth,
+    halfHeight,
+    x: bubble.point.x,
+    y: bubble.point.y + shapeTop(shape, bubble.radius) + halfHeight + 3 / scale,
+  };
+}
+
 function BubbleCallout({
   label,
   point,
   radius,
+  shape,
   scale,
 }: {
   label: OutsideLabel;
   point: Point;
   radius: number;
+  shape: ItemShape;
   scale: number;
 }) {
   const { x, y, lines, stamp, halfWidth, halfHeight } = label;
@@ -72,7 +95,7 @@ function BubbleCallout({
   const dy = y - point.y;
   const edge = Math.min(halfWidth / Math.abs(dx), halfHeight / Math.abs(dy));
   const length = Math.hypot(dx, dy);
-  const start = radius / length;
+  const start = shapeReach(shape, radius, Math.atan2(dy, dx)) / length;
   const font = RADAR_LABEL_FONT / scale;
   return (
     <g className="radar-callout" aria-hidden="true">
@@ -169,7 +192,7 @@ export const RadarBubble = memo(function RadarBubble({
   /** It became ready while the page was open: its ready ring pulses once. */
   pulse?: boolean;
 }) {
-  const { item, point, opensGoal } = bubble;
+  const { item, point } = bubble;
   const radius = bubble.radius;
   const ring = finishing ? null : bubble.ring;
   const rollup = finishing ? null : bubble.rollup;
@@ -185,6 +208,7 @@ export const RadarBubble = memo(function RadarBubble({
     badge,
     radius,
     labelScale,
+    shape,
   );
   const progressRadius = radius + (ring ? 5 : 2);
   const handle = (radius + 6) / Math.SQRT2;
@@ -200,6 +224,10 @@ export const RadarBubble = memo(function RadarBubble({
   const insideLabel = !outsideLabel?.lines.length && lines.length > 0;
   const markFont = (RADAR_LABEL_FONT - 2.5) / labelScale;
   const readyRadius = radius + (ring ? 6 : 4);
+  const childBadge = childCountBadge(bubble, shape, labelScale);
+  const readyChipTop = childBadge
+    ? childBadge.y - point.y + childBadge.halfHeight
+    : readyRadius;
 
   return (
     <g
@@ -211,6 +239,7 @@ export const RadarBubble = memo(function RadarBubble({
         data-canvas-drag
         data-radar-bubble={item.id}
         className="radar-bubble"
+        data-project={project?.color}
         data-ghost={ghost || Boolean(finishing)}
         data-finishing={finishing}
         data-waiting={waiting || undefined}
@@ -367,6 +396,7 @@ export const RadarBubble = memo(function RadarBubble({
             label={outsideLabel}
             point={point}
             radius={radius}
+            shape={shape}
             scale={labelScale}
           />
         )}
@@ -376,7 +406,7 @@ export const RadarBubble = memo(function RadarBubble({
             className="radar-waiting-mark"
             data-glyph="⧗"
             aria-hidden="true"
-            transform={`translate(0,${insideLabel ? top : 0})`}
+            transform={`translate(0,${insideLabel ? top - (childBadge ? 5 / labelScale : 0) : 0})`}
           >
             {insideLabel && <circle r={markFont * 0.85} />}
             {/* ⧗ drawn, since few fonts carry the glyph. */}
@@ -389,7 +419,7 @@ export const RadarBubble = memo(function RadarBubble({
           <text
             className="radar-ready-chip"
             textAnchor="middle"
-            y={readyRadius + 4 / labelScale + markFont / 2}
+            y={readyChipTop + 4 / labelScale + markFont / 2}
             dy="0.35em"
             fontSize={markFont}
             aria-hidden="true"
@@ -397,16 +427,23 @@ export const RadarBubble = memo(function RadarBubble({
             READY
           </text>
         )}
-        {opensGoal && !visibleBadge && radius * labelScale >= 25 && (
-          <text
+        {childBadge && (
+          <g
             className="radar-child-count"
-            textAnchor="middle"
-            y={radius * 0.75}
-            fontSize={font}
+            transform={`translate(0,${childBadge.y - point.y})`}
             aria-hidden="true"
           >
-            {total > 0 ? `${done}/${total}` : "›"}
-          </text>
+            <rect
+              x={-childBadge.halfWidth}
+              y={-childBadge.halfHeight}
+              width={2 * childBadge.halfWidth}
+              height={2 * childBadge.halfHeight}
+              rx={childBadge.halfHeight}
+            />
+            <text textAnchor="middle" dy="0.35em" fontSize={childBadge.font}>
+              {childBadge.text}
+            </text>
+          </g>
         )}
       </g>
       {showResize && (

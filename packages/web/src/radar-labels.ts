@@ -1,5 +1,5 @@
 import { workspaceInstant } from "@heedwork/core";
-import type { CanvasItem } from "@heedwork/core";
+import type { CanvasItem, ItemShape } from "@heedwork/core";
 import type { RadarBand } from "@heedwork/core";
 import {
   CENTER,
@@ -10,8 +10,9 @@ import {
   truncateLabel,
   type Point,
 } from "./radar-geometry";
+import { shapeReach, shapeTop } from "./radar-shapes";
 
-/** Wraps words greedily onto at most `max` lines, truncating the last. */
+/** Wrap whole words, keeping track of how much of the title fits. */
 export function wrapLines(
   title: string,
   width: number,
@@ -19,39 +20,41 @@ export function wrapLines(
   max: number,
 ): string[] {
   const lines: string[] = [];
-  let rest = title.trim();
-  while (rest && lines.length < max - 1) {
-    let line = "";
-    for (const word of rest.split(/\s+/u)) {
-      const next = line ? `${line} ${word}` : word;
-      if (labelWidth(next, font) > width) break;
-      line = next;
+  for (const word of title.trim().split(/\s+/u)) {
+    const last = lines.at(-1);
+    if (last && labelWidth(`${last} ${word}`, font) <= width) {
+      lines[lines.length - 1] = `${last} ${word}`;
+    } else if (lines.length < max && labelWidth(word, font) <= width) {
+      lines.push(word);
+    } else {
+      break;
     }
-    if (!line) break;
-    lines.push(line);
-    rest = rest.slice(line.length).trimStart();
   }
-  if (rest) lines.push(truncateLabel(rest, width, font));
   return lines;
 }
 
-export function titleLines(title: string, width: number, font: number) {
-  if (labelWidth(title, font) <= width) return [title];
-  let first = "";
-  let rest = title;
-  for (const word of title.split(/\s+/u)) {
-    const next = first ? `${first} ${word}` : word;
-    if (labelWidth(next, font) > width) break;
-    first = next;
-    rest = rest.trimStart().slice(word.length);
+const visibleLength = (text: string) =>
+  Array.from(text.replace(/\s/gu, "")).length;
+
+function outsideTitle(title: string, width: number, font: number) {
+  const lines = wrapLines(title, width, font, 2);
+  const wrapped = lines.join(" ");
+  if (wrapped === title) return lines;
+  while (lines.length && visibleLength(lines.join("")) >= 10) {
+    const last = lines.at(-1)!;
+    if (labelWidth(last + "…", font) <= width) {
+      lines[lines.length - 1] = last + "…";
+      return lines;
+    }
+    const space = last.lastIndexOf(" ");
+    if (space < 0) lines.pop();
+    else lines[lines.length - 1] = last.slice(0, space);
   }
-  if (!first && !/\s/u.test(title)) {
-    first = truncateLabel(title, width, font).slice(0, -1);
-    rest = title.slice(first.length);
-  }
-  return first
-    ? [first, truncateLabel(rest.trimStart(), width, font)]
-    : [truncateLabel(title, width, font)];
+  // A long token can prevent a readable callout at a word boundary.
+  const nextWord = title.slice(wrapped.length).trimStart().split(" ", 1)[0]!;
+  if (labelWidth(nextWord, font) <= width) return [];
+  const shortened = truncateLabel(title, width, font);
+  return visibleLength(shortened.slice(0, -1)) >= 10 ? [shortened] : [];
 }
 
 export function bubbleLabel(
@@ -60,9 +63,15 @@ export function bubbleLabel(
   badge: string | null,
   radius: number,
   scale: number,
+  shape: ItemShape = "circle",
 ) {
+  title = title.trim().replace(/\s+/gu, " ");
+  const innerRadius = Math.min(
+    shapeReach(shape, radius, 0),
+    shapeReach(shape, radius, Math.PI / 4),
+  );
   const font = RADAR_LABEL_FONT / scale;
-  const inset = Math.max(0, radius - 2 / scale);
+  const inset = Math.max(0, innerRadius - 2 / scale);
   const badgeY = inset >= 24 / scale ? 11 / scale : 0;
   const visibleBadge = [
     { text: stamp, padding: 6, height: 14 },
@@ -70,7 +79,7 @@ export function bubbleLabel(
   ].flatMap(({ text, padding, height }) => {
     if (!text) return [];
     const width = labelWidth(text, font) + padding / scale;
-    const badgeInset = radius - 0.75 / scale;
+    const badgeInset = innerRadius - 0.75 / scale;
     if (Math.hypot(width / 2, badgeY + height / (2 * scale)) > badgeInset)
       return [];
     return [{ text, width, height: height / scale }];
@@ -78,27 +87,29 @@ export function bubbleLabel(
   const labelY = visibleBadge ? -6 / scale : 0;
   // Text may run up to the outline; each line gets the width at its own
   // outer edge, where a glyph reaches about 0.42 em from its centre.
-  const edge = Math.max(0, radius - 0.5 / scale);
+  const edge = Math.max(0, innerRadius - 0.5 / scale);
   const span = (height: number) =>
     2 * Math.sqrt(Math.max(0, edge ** 2 - height ** 2));
   const reach = 0.42 * font;
   const singleWidth = span(Math.abs(labelY) + reach);
   const doubleWidth = span(font / 2 + reach);
   const tripleWidth = span(font + reach);
-  let lines: string[] = [];
-  if (!(visibleBadge && badgeY === 0)) {
-    if (labelWidth(title, font) <= singleWidth) lines = [title];
-    else if (!visibleBadge && doubleWidth >= 25 / scale) {
-      lines = titleLines(title, doubleWidth, font);
-      // A large bubble wraps a long title onto three lines before truncating it.
-      if (lines.join(" ") !== title && tripleWidth >= 40 / scale) {
-        const three = wrapLines(title, tripleWidth, font, 3);
-        if (three.join(" ") === title) lines = three;
-      }
-    } else if (singleWidth >= 25 / scale)
-      lines = [truncateLabel(title, singleWidth, font)];
-  }
-  return { labelY, lines, badgeY, visibleBadge, font };
+  const widths = visibleBadge
+    ? badgeY === 0
+      ? []
+      : [singleWidth]
+    : [singleWidth, doubleWidth, tripleWidth];
+  const fit = (text: string) =>
+    widths
+      .map((width, index) => wrapLines(text, width, font, index + 1))
+      .find((lines) => lines.join(" ") === text);
+  const full = fit(title);
+  // In the disc, only elide the final word, and keep enough text to identify it.
+  const lastSpace = title.lastIndexOf(" ");
+  const prefix = lastSpace < 0 ? "" : title.slice(0, lastSpace);
+  const lines =
+    full ?? (visibleLength(prefix) >= 10 ? fit(prefix + "…") : undefined) ?? [];
+  return { labelY, lines, complete: Boolean(full), badgeY, visibleBadge, font };
 }
 
 export function radarTimeBadge(
@@ -123,6 +134,7 @@ type LabelItem = {
   radius: number;
   stamp: string | null;
   badge: string | null;
+  shape?: ItemShape;
 };
 
 export type LabelBox = {
@@ -136,6 +148,11 @@ export type OutsideLabel = LabelBox & {
   lines: string[];
   stamp: string | null;
 };
+
+// On narrow charts, a small shift along an edge can clear a neighbour
+// while keeping the label near the bubble it belongs to.
+const sideShifts = [0, -16, 16, -32, 32, -48, 48];
+const extraClearances = [0, 14, 30, 46];
 
 const anchors = [
   [1, 0],
@@ -160,6 +177,8 @@ export function outsideLabels(
   scale: number,
   visibleBands: readonly RadarBand[],
   reserved: readonly LabelBox[] = [],
+  boundary = RADAR_RADIUS,
+  area?: LabelBox,
 ) {
   const labels = new Map<string, OutsideLabel>();
   const occupied = [
@@ -173,35 +192,81 @@ export function outsideLabels(
       };
     }),
   ];
-  const candidates = items
-    // In crowded views, keep full titles available through interaction.
-    .filter(({ stamp }) => stamp || items.length <= 32)
-    .sort(
-      (a, b) =>
-        Number(Boolean(b.stamp)) - Number(Boolean(a.stamp)) ||
-        b.radius - a.radius ||
-        a.id.localeCompare(b.id),
-    );
+  const bubbles = items.map(({ point, radius, shape = "circle" }) => ({
+    ...point,
+    radius,
+    shape,
+    halfWidth: shapeReach(shape, radius, 0),
+    halfHeight: shapeTop(shape, radius),
+  }));
+  const withinRing = ({ x, y, halfWidth, halfHeight }: LabelBox) =>
+    Math.hypot(
+      Math.abs(x - CENTER.x) + halfWidth,
+      Math.abs(y - CENTER.y) + halfHeight,
+    ) <=
+    boundary - 2;
+  const withinArea = ({ x, y, halfWidth, halfHeight }: LabelBox) =>
+    area &&
+    Math.abs(x - area.x) + halfWidth <= area.halfWidth &&
+    Math.abs(y - area.y) + halfHeight <= area.halfHeight;
+  const candidates = [...items].sort(
+    (a, b) =>
+      Number(Boolean(b.stamp)) - Number(Boolean(a.stamp)) ||
+      b.radius - a.radius ||
+      a.id.localeCompare(b.id),
+  );
   for (const item of candidates) {
-    const { title, point, radius, stamp, badge } = item;
-    const inside = bubbleLabel(title, stamp, badge, radius, scale);
-    const insideTitle = inside.lines.join(" ");
-    if (
-      (!stamp || stamp === inside.visibleBadge?.text) &&
-      insideTitle.length >= 0.8 * title.length
-    )
-      continue;
+    const { point, radius, stamp, badge, shape = "circle" } = item;
+    const title = item.title.trim().replace(/\s+/gu, " ");
+    const inside = bubbleLabel(title, stamp, badge, radius, scale, shape);
+    const outsideStamp = stamp === inside.visibleBadge?.text ? null : stamp;
+    if (inside.complete && !outsideStamp) continue;
 
     const font = RADAR_LABEL_FONT / scale;
-    // Try narrower titles and, for timed items, a standalone badge.
-    const variants = [100, 68, 50].map((width) => ({
-      lines: titleLines(title, width / scale, font),
-      stamp,
+    const titles = inside.complete
+      ? []
+      : [145, 120, 105, 90, 75, 60]
+          .map((width) => outsideTitle(title, width / scale, font))
+          .filter((lines) => lines.length > 0)
+          .sort((a, b) => b.join(" ").length - a.join(" ").length);
+    const uniqueTitles = new Map(
+      titles.map((lines) => [lines.join("\n"), lines]),
+    );
+    const titleOnly = [...uniqueTitles.values()].map((lines) => ({
+      lines,
+      stamp: null,
     }));
-    if (stamp && badge) {
-      variants.push({ lines: [], stamp });
-      if (!inside.visibleBadge) variants.push({ lines: [], stamp: badge });
+    const variants = titleOnly.flatMap(
+      (label): Pick<OutsideLabel, "lines" | "stamp">[] => {
+        if (!outsideStamp) return [label];
+        const timed = { ...label, stamp: outsideStamp };
+        return inside.visibleBadge ? [timed, label] : [timed];
+      },
+    );
+    if (outsideStamp) {
+      variants.push({ lines: [], stamp: outsideStamp });
+      if (!inside.visibleBadge) {
+        if (badge) variants.push({ lines: [], stamp: badge });
+        variants.push(...titleOnly);
+      }
     }
+    const offsets = anchors.map(([dx, dy]) => {
+      const reach = shapeReach(shape, radius, Math.atan2(dy, dx));
+      return { dx, dy, gap: (reach + 5 / scale) / Math.hypot(dx, dy) };
+    });
+    const nearby =
+      area && scale < 0.65
+        ? extraClearances.flatMap((clearance) =>
+            sideShifts.flatMap((shift) =>
+              offsets.slice(0, 4).map(({ dx, dy, gap }) => ({
+                dx,
+                dy,
+                gap: gap + clearance / scale,
+                shift: shift / scale,
+              })),
+            ),
+          )
+        : [];
     for (const { lines, stamp } of variants) {
       const halfWidth =
         Math.max(
@@ -213,36 +278,37 @@ export function outsideLabels(
       const halfHeight =
         (((lines.length + Number(Boolean(stamp))) * RADAR_LABEL_FONT) / 2 + 3) /
         scale;
-      const slot = anchors
-        .map(([dx, dy]) => ({
-          x:
-            point.x +
-            dx * (halfWidth + (radius + 5 / scale) / Math.hypot(dx, dy)),
-          y:
-            point.y +
-            dy * (halfHeight + (radius + 5 / scale) / Math.hypot(dx, dy)),
-          halfWidth,
-          halfHeight,
-        }))
-        .find(
-          (box) =>
+      const slots = offsets.map(({ dx, dy, gap }) => ({
+        x: point.x + dx * (halfWidth + gap),
+        y: point.y + dy * (halfHeight + gap),
+        halfWidth,
+        halfHeight,
+      }));
+      const free = (box: LabelBox) =>
+        !occupied.some((other) => labelBoxOverlaps(box, other, 2 / scale)) &&
+        bubbles.every((other) => {
+          const gap = 4 / scale;
+          if (other.shape !== "circle")
+            return !labelBoxOverlaps(box, other, gap);
+          return (
             Math.hypot(
-              Math.abs(box.x - CENTER.x) + halfWidth,
-              Math.abs(box.y - CENTER.y) + halfHeight,
-            ) <=
-              RADAR_RADIUS - 2 &&
-            !occupied.some((other) =>
-              labelBoxOverlaps(box, other, 2 / scale),
-            ) &&
-            items.every(
-              (other) =>
-                Math.hypot(
-                  Math.max(0, Math.abs(box.x - other.point.x) - halfWidth),
-                  Math.max(0, Math.abs(box.y - other.point.y) - halfHeight),
-                ) >=
-                other.radius + 4,
-            ),
-        );
+              Math.max(0, Math.abs(box.x - other.x) - halfWidth),
+              Math.max(0, Math.abs(box.y - other.y) - halfHeight),
+            ) >=
+            other.radius + gap
+          );
+        });
+      const slot =
+        slots.find((box) => withinRing(box) && free(box)) ??
+        slots.find((box) => withinArea(box) && free(box)) ??
+        nearby
+          .map(({ dx, dy, gap, shift }) => ({
+            x: point.x + dx * (halfWidth + gap) + Math.abs(dy) * shift,
+            y: point.y + dy * (halfHeight + gap) + Math.abs(dx) * shift,
+            halfWidth,
+            halfHeight,
+          }))
+          .find((box) => withinArea(box) && free(box));
       if (slot) {
         occupied.push(slot);
         labels.set(item.id, { ...slot, lines, stamp });

@@ -187,9 +187,12 @@ export function useCommandBar(
       (entry) => entry.status !== "done" || entry.id === request?.id,
     );
 
-  // A radar prefix keeps its parent until the draft stops matching it.
+  // An untouched radar prefix can be replaced or cleared. Once edited,
+  // it belongs to the person and carries its parent while it still matches.
+  const prefillCount = useRef(0);
   const [prefilled, setPrefilled] = useState<{
     text: string;
+    revision: number;
     parentId?: string;
     edited?: boolean;
   }>();
@@ -206,7 +209,7 @@ export function useCommandBar(
   function prefill(text: string, parentId?: string) {
     if (!canPrefill) return false;
     setDraft(text);
-    setPrefilled({ text, parentId });
+    setPrefilled({ text, parentId, revision: ++prefillCount.current });
     // Focus within the click, so phones open the keyboard.
     line.current?.focus({ preventScroll: true });
     return true;
@@ -223,6 +226,8 @@ export function useCommandBar(
     if (!prefilled || prefilled.edited || input?.value !== prefilled.text)
       return;
     input.setSelectionRange(prefilled.text.length, prefilled.text.length);
+    if (window.matchMedia?.("(max-width: 760px)").matches)
+      input.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [prefilled]);
 
   // A lens can replace an untouched prefix later in the same click.
@@ -246,7 +251,7 @@ export function useCommandBar(
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [untouched]);
+  }, [setDraft, untouched]);
 
   useEffect(
     () => () => {
@@ -655,6 +660,10 @@ export function useCommandBar(
     prefill,
     clearPrefill,
     prefilled: untouched,
+    prefillRevision: drafting ? prefilled?.revision : undefined,
+    prefillHint:
+      drafting && draft === prefilled?.text ? prefilled.text : undefined,
+    /** Whether the line still starts with the prefix, edited or not. */
     drafting,
     submit,
     submitAnswer,
@@ -984,6 +993,7 @@ export function CommandBar({
   changeTarget: (change: CommandChange) => ChangeTarget;
 }) {
   const input = command.line;
+  const hintId = useId();
   const [focused, setFocused] = useState(false);
   const [lastActivity, setLastActivity] = useState(Date.now);
   const [collapsedId, setCollapsedId] = useState<number>();
@@ -1103,6 +1113,13 @@ export function CommandBar({
             input.current?.focus({ preventScroll: true });
           }}
         >
+          {command.prefillRevision !== undefined && (
+            <span
+              key={command.prefillRevision}
+              className="command-prefill-highlight"
+              aria-hidden="true"
+            />
+          )}
           <span className="command-prompt" aria-hidden="true">
             ›
           </span>
@@ -1137,42 +1154,51 @@ export function CommandBar({
               <Microphone />
             </button>
           )}
-          <input
-            ref={input}
-            aria-label="Workspace command"
-            enterKeyHint="send"
-            placeholder={
-              replyName
-                ? `Reply to ${replyName}…`
-                : command.canAnswer
-                  ? "Answer the question…"
-                  : "Tell Heed what to change…"
-            }
-            value={command.draft}
-            maxLength={COMMAND_TEXT_LIMIT}
-            autoComplete="off"
-            onFocus={() => {
-              reopen();
-              setFocused(true);
-            }}
-            onBlur={() => {
-              setLastActivity(Date.now());
-              setFocused(false);
-            }}
-            onChange={(event) => {
-              reopen();
-              command.setDraft(event.target.value);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                if (command.historyOpen) return;
-                if (replyName) exitReply();
-                else event.currentTarget.blur();
+          <div className="command-field">
+            {command.prefillHint && (
+              <div className="command-prefill-hint">
+                <span aria-hidden="true">{command.prefillHint}</span>
+                <span id={hintId}>type a title…</span>
+              </div>
+            )}
+            <input
+              ref={input}
+              aria-label="Workspace command"
+              aria-describedby={command.prefillHint ? hintId : undefined}
+              enterKeyHint="send"
+              placeholder={
+                replyName
+                  ? `Reply to ${replyName}…`
+                  : command.canAnswer
+                    ? "Answer the question…"
+                    : "Tell Heed what to change…"
               }
-              if (event.key === "Enter" && event.nativeEvent.isComposing)
-                event.preventDefault();
-            }}
-          />
+              value={command.draft}
+              maxLength={COMMAND_TEXT_LIMIT}
+              autoComplete="off"
+              onFocus={() => {
+                reopen();
+                setFocused(true);
+              }}
+              onBlur={() => {
+                setLastActivity(Date.now());
+                setFocused(false);
+              }}
+              onChange={(event) => {
+                reopen();
+                command.setDraft(event.target.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                  if (command.historyOpen) return;
+                  if (replyName) exitReply();
+                  else event.currentTarget.blur();
+                }
+                if (event.key === "Enter" && event.nativeEvent.isComposing)
+                  event.preventDefault();
+              }}
+            />
+          </div>
           <button
             className="text-control command-send"
             disabled={!command.draft.trim()}
