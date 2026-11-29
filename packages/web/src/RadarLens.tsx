@@ -837,46 +837,54 @@ export function RadarLens({
     }
   }
   // Arrows only for the selected item: from what it needs, to what it unblocks.
+  // Edges whose ends fold into the same shown bubbles share one arrow, which
+  // is a conflict when any of the edges it stands for is.
   const arrows = (() => {
     if (!selectedId) return [];
     const selectedBubble = shownBubble(selectedId, false);
     if (!selectedBubble) return [];
-    const drawn = new Set<string>();
-    return dependencies.flatMap(({ item_id, blocked_by_id }) => {
-      if (item_id !== selectedId && blocked_by_id !== selectedId) return [];
+    const drawn = new Map<
+      string,
+      { source: Bubble; target: Bubble; conflict: boolean }
+    >();
+    for (const { item_id, blocked_by_id } of dependencies) {
+      if (item_id !== selectedId && blocked_by_id !== selectedId) continue;
       const other = item_id === selectedId ? blocked_by_id : item_id;
       const otherItem = items.get(other);
-      if (!otherItem) return [];
+      if (!otherItem) continue;
       // A finished item points nowhere unless its own ghost is shown.
       const finished = !isOpen(otherItem);
       const otherBubble = shownBubble(other, finished);
-      if (!otherBubble || otherBubble === selectedBubble) return [];
+      if (!otherBubble || otherBubble === selectedBubble) continue;
       const [source, target] =
         item_id === selectedId
           ? [otherBubble, selectedBubble]
           : [selectedBubble, otherBubble];
-      const key = `${source.item.id}>${target.item.id}`;
-      if (drawn.has(key)) return [];
-      drawn.add(key);
       const conflict =
         !finished &&
         isOrderConflict(
           streamBands.get(item_id),
           streamBands.get(blocked_by_id),
         );
-      const end = (bubble: Bubble) => {
-        const shape = itemShape(readTags(bubble.item.tags), tagShapes);
-        // Clear the selection ring around the selected bubble.
-        const extra =
-          bubble === selectedBubble
-            ? (bubble.rollup ? 13 : 8) / Math.max(1, labelScale)
-            : 0;
-        return {
-          point: bubble.point,
-          reach: (angle: number) =>
-            shapeReach(shape, bubble.radius, angle) + extra,
-        };
+      const key = `${source.item.id}>${target.item.id}`;
+      const existing = drawn.get(key);
+      if (existing) existing.conflict ||= conflict;
+      else drawn.set(key, { source, target, conflict });
+    }
+    const end = (bubble: Bubble) => {
+      const shape = itemShape(readTags(bubble.item.tags), tagShapes);
+      // Clear the selection ring around the selected bubble.
+      const extra =
+        bubble === selectedBubble
+          ? (bubble.rollup ? 13 : 8) / Math.max(1, labelScale)
+          : 0;
+      return {
+        point: bubble.point,
+        reach: (angle: number) =>
+          shapeReach(shape, bubble.radius, angle) + extra,
       };
+    };
+    return [...drawn].flatMap(([key, { source, target, conflict }]) => {
       const d = dependencyArrow(end(source), end(target), 3 / labelScale);
       return d ? [{ key, d, conflict, source, target }] : [];
     });

@@ -110,7 +110,7 @@ const chain = {
   dependencies: edges,
 } satisfies SocketMessage;
 
-async function openWorkspace() {
+async function openWorkspace(snapshot: SocketMessage = chain) {
   fetchSession.mockImplementation(async (path: string) =>
     path === "/api/me"
       ? Response.json({ workspaceId: "default", email: "person@example.test" })
@@ -119,7 +119,7 @@ async function openWorkspace() {
   const previous = TestSocket.current;
   render(<App />);
   await waitFor(() => expect(TestSocket.current).not.toBe(previous));
-  TestSocket.current.receive(chain);
+  TestSocket.current.receive(snapshot);
 }
 
 const field = () => screen.getByRole("region", { name: "Attention field" });
@@ -182,6 +182,44 @@ it("draws arrows only for the selected item, across projects, with conflicts das
   fireEvent.click(field().querySelector(".radar-svg")!);
   expect(arrows()).toEqual([]);
 });
+
+// Two prerequisites folded into one shown parent: one in Today, fine; one in
+// Later, an order conflict. Their shared arrow is a conflict in either order.
+it.each([
+  ["Today prerequisite first", ["prep-today", "prep-later"]],
+  ["Later prerequisite first", ["prep-later", "prep-today"]],
+])(
+  "keeps an order conflict on an arrow shared through a folded parent (%s)",
+  async (_, order) => {
+    const parent = { ...base, id: "parent", title: "Launch prep" };
+    const prepToday = {
+      ...base,
+      id: "prep-today",
+      parent_id: parent.id,
+      title: "Write copy",
+    };
+    const prepLater = {
+      ...base,
+      id: "prep-later",
+      parent_id: parent.id,
+      title: "Record video",
+      scheduled_on: "2024-05-20",
+    };
+    const launch = { ...base, id: "launch", title: "Launch" };
+    await openWorkspace({
+      ...chain,
+      items: [parent, prepToday, prepLater, launch],
+      dependencies: order.map((id) => ({
+        item_id: launch.id,
+        blocked_by_id: id,
+      })),
+    });
+    fireEvent.click(bubble(launch.title));
+    expect(arrows()).toEqual([
+      { from: parent.id, to: launch.id, conflict: true, dashed: true },
+    ]);
+  },
+);
 
 it("shows Ready, waiting and prerequisite notes in the Stream, and keeps waiting out of Needs me", async () => {
   await openWorkspace();
