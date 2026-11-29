@@ -10,6 +10,12 @@ import {
 import type { CommandChange } from "@heedwork/core";
 import { commandTools, compactCanvas } from "./command-tools.js";
 import { workspaceTools } from "./workspace-tools.js";
+import {
+  dependencyFields,
+  readPrerequisites,
+  readUnblocked,
+  unblockedFields,
+} from "./workspace-dependencies.js";
 import { HistoryQuerySchema } from "@heedwork/core";
 import type { HistoryItem, HistoryPage, HistoryQuery } from "@heedwork/core";
 import { JudgedDetailSchema } from "@heedwork/core";
@@ -257,6 +263,7 @@ type Mutation = {
   ignored: Set<ItemOperationResult["ignored_fields"][number]>;
   pruneEvents: boolean;
   handoffReply?: Pick<ItemOperationResult, "handoff_answer" | "handoff_note">;
+  unblocked?: Pick<ItemOperationResult, "unblocked" | "unblocked_count">;
 };
 
 function handoffReply({
@@ -433,6 +440,7 @@ export class Workspace<
     }
     let createdToken: CreatedToken | undefined;
     let ignoredFields: ItemOperationResult["ignored_fields"] | undefined;
+    let unblocked: ItemOperationResult["unblocked"];
     try {
       const mutation = request.data;
       const limit = SOCKET_CREATE_LIMITS[mutation.type];
@@ -496,10 +504,10 @@ export class Workspace<
           this.updateItem(actor, mutation.input);
           break;
         case "SET_STATUS":
-          ignoredFields = this.reportProgress(
+          ({ ignored_fields: ignoredFields, unblocked } = this.reportProgress(
             actor,
             mutation.input,
-          ).ignored_fields;
+          ));
           break;
         case "REORDER_ITEMS":
           this.#mutateItems(actor, (transaction) => {
@@ -566,6 +574,7 @@ export class Workspace<
       requestId,
       createdToken,
       ...(ignoredFields?.length && { ignored_fields: ignoredFields }),
+      ...(unblocked && { unblocked }),
     });
   }
 
@@ -1264,6 +1273,16 @@ export class Workspace<
     return this.#requireItem(parseInput(ItemIdSchema, input));
   }
 
+  /** `waiting_on` or `ready` for one item, as agents read it. */
+  getItemDependencies(input: ItemIdInput) {
+    const item = this.getItem(input);
+    return dependencyFields(
+      item,
+      readPrerequisites(this.#sql, [item.id]).get(item.id),
+      Date.now(),
+    );
+  }
+
   getItemEvents(input: ItemIdInput): Event[] {
     const data = parseInput(ItemIdSchema, input);
     this.#requireItem(data);
@@ -1390,11 +1409,16 @@ export class Workspace<
               JSON.stringify(parentIds),
             )
             .toArray();
+    const now = Date.now();
     const bands = bandsFor(
       items,
       new Map(ancestors.map((item) => [item.id, item])),
-      Date.now(),
+      now,
       timezone,
+    );
+    const prerequisites = readPrerequisites(
+      this.#sql,
+      items.flatMap(({ id, status }) => (isTerminalStatus(status) ? [] : [id])),
     );
     return {
       guidance,
@@ -1420,6 +1444,7 @@ export class Workspace<
           ref_url,
           agent_name,
           band: bands.get(id) ?? null,
+          ...dependencyFields({ id, status }, prerequisites.get(id), now),
           ...handoffReply({ handoff_answer, handoff_note }),
           ...(acceptance !== "[]" && {
             acceptance: JSON.parse(acceptance) as string[],
@@ -1907,6 +1932,12 @@ export class Workspace<
         heartbeat: actor.kind === "agent",
         evidence: patch.status === "done" ? data.evidence : undefined,
       });
+      if (
+        patch.status !== undefined &&
+        isTerminalStatus(patch.status) &&
+        !isTerminalStatus(item.status)
+      )
+        mutation.unblocked = unblockedFields(readUnblocked(this.#sql, item.id));
       if (
         mutation.actor.kind === "agent" &&
         patch.status === "done" &&
@@ -2411,6 +2442,7 @@ export class Workspace<
           items: mutation.changes.map(({ before, after }) => after ?? before),
           ignored_fields: [...mutation.ignored],
           ...mutation.handoffReply,
+          ...mutation.unblocked,
           guidance_updated_at,
         },
       };

@@ -1,5 +1,5 @@
 import { nestProblem, nestTarget } from "./radar-nesting";
-import { shapeContains, shapeTop } from "./radar-shapes";
+import { shapeContains, shapeReach, shapeTop } from "./radar-shapes";
 import {
   INBOX_PROJECT_ID,
   itemShape,
@@ -20,8 +20,12 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  bandsFor,
   effectiveSchedule,
+  isOrderConflict,
+  isWaiting,
   radarBandsFor,
+  readiness,
   radarSubgroups,
   radarTimesToday,
   rollUpRing,
@@ -294,24 +298,54 @@ function RadarField({
   );
 }
 
-function edgePath(source: Bubble, target: Bubble) {
-  const length = distance(source.point, target.point);
+/**
+ * A curved arrow from a prerequisite to the item waiting on it, ending on
+ * both outlines (plus a gap) as they are drawn. Bubbles close together bend
+ * the curve further out, so its control point clears both outlines.
+ */
+export function dependencyArrow(
+  source: { point: Point; reach: (angle: number) => number },
+  target: { point: Point; reach: (angle: number) => number },
+  gap: number,
+) {
+  const dx = target.point.x - source.point.x;
+  const dy = target.point.y - source.point.y;
+  const length = Math.hypot(dx, dy);
   if (!length) return undefined;
-  const x = (target.point.x - source.point.x) / length;
-  const y = (target.point.y - source.point.y) / length;
-  if (length - source.radius - target.radius >= 14) {
-    const start = source.radius + 5;
-    const end = target.radius + 6;
-    return `M ${source.point.x + x * start} ${source.point.y + y * start} L ${target.point.x - x * end} ${target.point.y - y * end}`;
+  const half = length / 2;
+  // Bend to the left of travel, so arrows both ways between two items part.
+  let bend = Math.min(length * 0.2, 90);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const control = {
+      x: (source.point.x + target.point.x) / 2 + (dy / length) * bend,
+      y: (source.point.y + target.point.y) / 2 - (dx / length) * bend,
+    };
+    // How far an end sits from its centre, and whether the control clears it.
+    const toward = ({ point, reach }: typeof source, extra: number) => {
+      const angle = Math.atan2(control.y - point.y, control.x - point.x);
+      const offset = reach(angle) + extra;
+      const at =
+        offset < Math.hypot(control.x - point.x, control.y - point.y)
+          ? {
+              x: point.x + Math.cos(angle) * offset,
+              y: point.y + Math.sin(angle) * offset,
+            }
+          : undefined;
+      return { offset, point: at };
+    };
+    const start = toward(source, gap);
+    const end = toward(target, gap * 2);
+    if (start.point && end.point)
+      return `M ${start.point.x} ${start.point.y} Q ${control.x} ${control.y} ${end.point.x} ${end.point.y}`;
+    // Move the control out until it lies beyond the larger clearance; the
+    // reach changes with the angle, so check again.
+    const clearance = Math.max(start.offset, end.offset) + gap + 1;
+    bend = Math.max(
+      bend + 1,
+      Math.sqrt(Math.max(0, clearance * clearance - half * half)),
+    );
   }
-  const start = source.radius + 4;
-  const end = target.radius + 5;
-  const bend = Math.max(start, end) + 18;
-  const middle = {
-    x: (source.point.x + target.point.x) / 2,
-    y: (source.point.y + target.point.y) / 2,
-  };
-  return `M ${source.point.x - y * start} ${source.point.y + x * start} Q ${middle.x - y * bend} ${middle.y + x * bend} ${target.point.x - y * end} ${target.point.y + x * end}`;
+  return undefined;
 }
 
 export function isRadarRowVisible(item: CanvasItem, showGhosts: boolean) {
@@ -596,6 +630,46 @@ export function RadarLens({
     [markers, edges, labelScale],
   );
   const allItems = useMemo(() => [...items.values()], [items]);
+  // Ready items, as a stable key so the set only changes when they do.
+  const readyKey = useMemo(
+    () =>
+      allItems
+        .filter((item) => readiness(item, items, dependencies, now))
+        .map(({ id }) => id)
+        .sort()
+        .join("\n"),
+    [allItems, items, dependencies, now],
+  );
+  const readyIds = useMemo(
+    () => new Set(readyKey ? readyKey.split("\n") : []),
+    [readyKey],
+  );
+  // Items that became ready while the page is open pulse once. The first
+  // live view (and each resync) only sets the baseline.
+  const seenReady = useRef<ReadonlySet<string> | null>(null);
+  const [freshReady, setFreshReady] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  useEffect(() => {
+    if (!live) {
+      seenReady.current = null;
+      return;
+    }
+    const previous = seenReady.current;
+    seenReady.current = readyIds;
+    if (!previous) return;
+    const added = [...readyIds].filter((id) => !previous.has(id));
+    if (!added.length) return;
+    setFreshReady(new Set(added));
+    const timer = setTimeout(() => setFreshReady(new Set()), 1600);
+    return () => clearTimeout(timer);
+  }, [live, readyIds]);
+  // Bands across the whole workspace, so arrows to items off screen can still
+  // tell an order conflict.
+  const streamBands = useMemo(
+    () => bandsFor(allItems, items, now, timezone),
+    [allItems, items, now, timezone],
+  );
   const bubbles = useMemo(() => {
     const ordered: { bubble: Bubble; edgeClearance: number }[] = [];
     const projected = setup.flatMap(({ item, cell, position }) => {
@@ -631,7 +705,7 @@ export function RadarLens({
               },
             );
 
-      const ring = itemRing(item, now, items, dependencies);
+      const ring = itemRing(item, now);
       const rollup =
         item.progress.total > 0
           ? rollUpRing(item, allItems, dependencies, now)
@@ -644,6 +718,8 @@ export function RadarLens({
         ring,
         rollup,
         opensGoal: Boolean(rows.get(item.id)?.children.length),
+        waiting: isWaiting(item, items, dependencies),
+        ready: readyIds.has(item.id),
       };
       if (group?.orderedRadius !== undefined) {
         ordered.push({
@@ -669,6 +745,7 @@ export function RadarLens({
     allItems,
     split,
     splitView,
+    readyIds,
   ]);
   const callouts = useMemo(() => {
     if (goal || labelScale < MIN_FIELD_SCALE) return;
@@ -750,6 +827,68 @@ export function RadarLens({
   const bubbleById = new Map(
     displayed.map((bubble) => [bubble.item.id, bubble]),
   );
+  /** The bubble that stands for an item: its own, or its nearest shown ancestor. */
+  function shownBubble(id: string, exact: boolean) {
+    for (let current: string | null = id; current;) {
+      const bubble = bubbleById.get(current);
+      if (bubble) return bubble;
+      if (exact) return undefined;
+      current = items.get(current)?.parent_id ?? null;
+    }
+  }
+  // Arrows only for the selected item: from what it needs, to what it unblocks.
+  // Edges whose ends fold into the same shown bubbles share one arrow, which
+  // is a conflict when any of the edges it stands for is.
+  const arrows = (() => {
+    if (!selectedId) return [];
+    const selectedBubble = shownBubble(selectedId, false);
+    if (!selectedBubble) return [];
+    const drawn = new Map<
+      string,
+      { source: Bubble; target: Bubble; conflict: boolean }
+    >();
+    for (const { item_id, blocked_by_id } of dependencies) {
+      if (item_id !== selectedId && blocked_by_id !== selectedId) continue;
+      const other = item_id === selectedId ? blocked_by_id : item_id;
+      const otherItem = items.get(other);
+      if (!otherItem) continue;
+      // A finished item points nowhere unless its own ghost is shown.
+      const finished = !isOpen(otherItem);
+      const otherBubble = shownBubble(other, finished);
+      if (!otherBubble || otherBubble === selectedBubble) continue;
+      const [source, target] =
+        item_id === selectedId
+          ? [otherBubble, selectedBubble]
+          : [selectedBubble, otherBubble];
+      const conflict =
+        !finished &&
+        isOrderConflict(
+          streamBands.get(item_id),
+          streamBands.get(blocked_by_id),
+        );
+      const key = `${source.item.id}>${target.item.id}`;
+      const existing = drawn.get(key);
+      if (existing) existing.conflict ||= conflict;
+      else drawn.set(key, { source, target, conflict });
+    }
+    const end = (bubble: Bubble) => {
+      const shape = itemShape(readTags(bubble.item.tags), tagShapes);
+      // Clear the selection ring around the selected bubble.
+      const extra =
+        bubble === selectedBubble
+          ? (bubble.rollup ? 13 : 8) / Math.max(1, labelScale)
+          : 0;
+      return {
+        point: bubble.point,
+        reach: (angle: number) =>
+          shapeReach(shape, bubble.radius, angle) + extra,
+      };
+    };
+    return [...drawn].flatMap(([key, { source, target, conflict }]) => {
+      const d = dependencyArrow(end(source), end(target), 3 / labelScale);
+      return d ? [{ key, d, conflict, source, target }] : [];
+    });
+  })();
   const path: StreamRow<CanvasItem>[] = [];
   for (let current = goal; current;) {
     path.unshift(current);
@@ -1333,18 +1472,22 @@ export function RadarLens({
           }}
         >
           <defs>
-            <marker
-              id={arrowId}
-              markerWidth="7"
-              markerHeight="7"
-              refX="6"
-              refY="3.5"
-              orient="auto"
-              viewBox="0 0 7 7"
-              className="radar-arrow"
-            >
-              <path d="M 0 0 L 7 3.5 L 0 7 Z" />
-            </marker>
+            {[false, true].map((conflict) => (
+              <marker
+                key={String(conflict)}
+                id={conflict ? `${arrowId}-conflict` : arrowId}
+                markerWidth="4"
+                markerHeight="4"
+                refX="6"
+                refY="3.5"
+                orient="auto"
+                viewBox="0 0 7 7"
+                className="radar-arrow"
+                data-conflict={conflict || undefined}
+              >
+                <path d="M 0 0 L 7 3.5 L 0 7 Z" />
+              </marker>
+            ))}
           </defs>
           <g ref={layer}>
             {goal ? (
@@ -1356,27 +1499,6 @@ export function RadarLens({
                   className="radar-goal-field"
                   data-lift={liftsOut}
                 />
-                {dependencies.map(({ item_id, blocked_by_id }) => {
-                  const source = bubbleById.get(blocked_by_id);
-                  const target = bubbleById.get(item_id);
-                  if (
-                    !source ||
-                    !target ||
-                    source.item.parent_id !== target.item.parent_id
-                  )
-                    return null;
-                  const d = edgePath(source, target);
-                  return (
-                    d && (
-                      <path
-                        key={JSON.stringify([item_id, blocked_by_id])}
-                        className="radar-edge"
-                        d={d}
-                        markerEnd={`url(#${arrowId})`}
-                      />
-                    )
-                  );
-                })}
                 {moving &&
                   RADAR_BANDS.map((band, index) => (
                     <g
@@ -1414,6 +1536,35 @@ export function RadarLens({
                 edges={edges}
                 subrings={subrings}
               />
+            )}
+            {arrows.length > 0 && (
+              <g
+                className="radar-dependencies"
+                aria-label={`Dependencies of ${items.get(selectedId!)?.title ?? "the selected item"}`}
+                role="img"
+              >
+                {arrows.map(({ key, d, conflict, source, target }) => (
+                  <path
+                    key={key}
+                    className="radar-dependency"
+                    data-conflict={conflict || undefined}
+                    data-from={source.item.id}
+                    data-to={target.item.id}
+                    d={d}
+                    strokeWidth={1.8 / labelScale}
+                    strokeDasharray={
+                      conflict
+                        ? `${5 / labelScale} ${4 / labelScale}`
+                        : undefined
+                    }
+                    markerEnd={`url(#${conflict ? `${arrowId}-conflict` : arrowId})`}
+                  >
+                    <title>
+                      {`${source.item.title} first, then ${target.item.title}${conflict ? " (scheduled earlier than what it waits on)" : ""}`}
+                    </title>
+                  </path>
+                ))}
+              </g>
             )}
             {placeholder && (
               <circle
@@ -1460,6 +1611,7 @@ export function RadarLens({
                 onGesture={onGesture}
                 onPriority={setPriority}
                 onTooltip={setTooltip}
+                pulse={freshReady.has(bubble.item.id)}
                 finishing={
                   bubble.item.id === preview?.id
                     ? (finishing ?? undefined)

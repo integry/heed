@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { shapeContains, shapePath, shapeTop } from "./radar-shapes";
+import { shapeContains, shapePath, shapeReach, shapeTop } from "./radar-shapes";
 
 it("starts every outline at the top so progress begins at twelve o'clock", () => {
   for (const shape of ["circle", "square", "diamond", "hexagon"] as const) {
@@ -43,3 +43,24 @@ it("hit-tests the outline as drawn rather than the circle of equal area", () => 
   expect(shapeContains("hexagon", r, 0.97 * r, 0)).toBe(false);
   expect(shapeContains("hexagon", r, 0.9 * r, 0)).toBe(true);
 });
+
+it.each(["circle", "square", "diamond", "hexagon"] as const)(
+  "puts the %s reach on its outline in every direction",
+  (shape) => {
+    for (let step = 0; step < 24; step++) {
+      const angle = (step / 24) * 2 * Math.PI - Math.PI;
+      const reach = shapeReach(shape, 20, angle);
+      const [x, y] = [Math.cos(angle), Math.sin(angle)];
+      expect(shapeContains(shape, 20, x * reach * 0.97, y * reach * 0.97)).toBe(
+        true,
+      );
+      expect(shapeContains(shape, 20, x * reach * 1.03, y * reach * 1.03)).toBe(
+        false,
+      );
+    }
+    expect(shapeReach(shape, 20, -Math.PI / 2)).toBeCloseTo(
+      shapeTop(shape, 20),
+      1,
+    );
+  },
+);

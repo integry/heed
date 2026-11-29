@@ -763,3 +763,89 @@
   inset: 0;
   pointer-events: none;
 }
+
+/* Waiting: open prerequisites remain. Faded in the project tint, with ⧗. */
+.radar-bubble[data-waiting] .radar-disc {
+  opacity: 0.45;
+}
+
+.radar-bubble[data-waiting] .radar-bubble-title {
+  fill: var(--muted);
+}
+
+.radar-waiting-mark {
+  pointer-events: none;
+}
+
+.radar-waiting-mark circle {
+  fill: var(--surface);
+  stroke: var(--ring);
+  vector-effect: non-scaling-stroke;
+}
+
+.radar-waiting-mark path {
+  fill: var(--text);
+  stroke: var(--text);
+  stroke-width: 0.6px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Ready: the last prerequisite just finished. */
+.radar-ready-ring {
+  fill: none;
+  stroke: var(--live);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.radar-ready-chip {
+  fill: var(--live);
+  font-family: var(--mono);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--page);
+  stroke-width: 2.5px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .radar-ready-ring[data-pulse] {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: radar-ready-pulse 1.2s ease-out 1;
+  }
+}
+
+@keyframes radar-ready-pulse {
+  0% {
+    stroke-width: 2;
+    transform: scale(1);
+  }
+  40% {
+    stroke-width: 5;
+    transform: scale(1.18);
+  }
+  100% {
+    stroke-width: 2;
+    transform: scale(1);
+  }
+}
+
+/* Dependency arrows for the selected item. */
+.radar-dependency {
+  fill: none;
+  stroke: var(--muted);
+  pointer-events: none;
+}
+
+.radar-dependency[data-conflict] {
+  stroke: var(--attention);
+}
+
+.radar-arrow[data-conflict] path {
+  fill: var(--attention);
+}

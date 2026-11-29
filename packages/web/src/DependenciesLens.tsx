@@ -15,6 +15,7 @@ import {
   CARD_WIDTH,
   dependencyPath,
   layoutDependencies,
+  scopeChain,
   scopeDependencies,
 } from "./dependency-graph";
 import type { LensProps } from "./lenses";
@@ -71,13 +72,37 @@ function DependencyGraph({
     window.addEventListener("keydown", onEscape, true);
     return () => window.removeEventListener("keydown", onEscape, true);
   }, [cancelConnection]);
-  const goal = goalId ? filtered.get(goalId) : undefined;
+  const visible = useMemo(
+    () =>
+      showGhosts
+        ? filtered
+        : new Map([...filtered].filter(([, item]) => item.status !== "done")),
+    [filtered, showGhosts],
+  );
+  // Outside a goal, the selected item's chain. Selecting another item in the
+  // chain keeps it; selecting one outside starts that item's chain.
+  const [anchor, setAnchor] = useState(goalId ? null : selectedId);
+  const chainOf = (id: string | null) =>
+    id && visible.has(id) ? scopeChain(id, visible, dependencies) : undefined;
+  const anchored = chainOf(anchor);
+  if (
+    !goalId &&
+    selectedId !== anchor &&
+    !(selectedId && anchored?.nodes.has(selectedId))
+  )
+    setAnchor(selectedId);
+  const chainId =
+    !goalId && anchor && anchored && anchored.edges.length > 0 ? anchor : null;
+  const goal = goalId
+    ? filtered.get(goalId)
+    : chainId
+      ? filtered.get(chainId)
+      : undefined;
   const graph = useMemo(() => {
-    if (!goalId) return;
-    const visible = showGhosts
-      ? filtered
-      : new Map([...filtered].filter(([, item]) => item.status !== "done"));
-    const scope = scopeDependencies(goalId, items, visible, dependencies);
+    if (!goalId && !chainId) return;
+    const scope = goalId
+      ? scopeDependencies(goalId, items, visible, dependencies)
+      : scopeChain(chainId!, visible, dependencies);
     const counts = blockerCounts(scope.nodes, scope.edges);
     return {
       ...scope,
@@ -85,7 +110,7 @@ function DependencyGraph({
       counts,
       maxCount: Math.max(0, ...counts.values()),
     };
-  }, [goalId, items, filtered, dependencies, showGhosts]);
+  }, [goalId, chainId, items, visible, dependencies]);
 
   if (!goal || !graph) {
     const goals = [...filtered.values()]
@@ -222,13 +247,17 @@ function DependencyGraph({
       }}
     >
       <div className="dependency-toolbar">
-        <h2>{goal.title}</h2>
+        <h2>{chainId ? `Chain for ${goal.title}` : goal.title}</h2>
         <button
           type="button"
           className="subtle"
-          onClick={() => focusGoal(null)}
+          onClick={() => {
+            // Clearing the selection too, so the goal list shows, not a chain.
+            select(null);
+            if (!chainId) focusGoal(null);
+          }}
         >
-          Change goal
+          {chainId ? "Show goals" : "Change goal"}
         </button>
       </div>
       {graph.nodes.size ? (
@@ -241,7 +270,11 @@ function DependencyGraph({
           <div
             className="dependency-viewport"
             role="region"
-            aria-label={`Dependency graph for ${goal.title}`}
+            aria-label={
+              chainId
+                ? `Dependency chain for ${goal.title}`
+                : `Dependency graph for ${goal.title}`
+            }
             tabIndex={0}
           >
             <div
@@ -325,7 +358,8 @@ function DependencyGraph({
                 const item = graph.nodes.get(id)!;
                 const count = graph.counts.get(id) ?? 0;
                 const keyBlocker = count > 0 && count === graph.maxCount;
-                const external = id !== goalId && !graph.descendants.has(id);
+                const external =
+                  !chainId && id !== goalId && !graph.descendants.has(id);
                 const status = itemStatus(item, now, items, dependencies);
                 return (
                   <div

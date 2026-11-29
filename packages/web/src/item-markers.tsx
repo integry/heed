@@ -5,6 +5,7 @@ import {
   isBlocked,
   isLive,
   isStale,
+  isWaiting,
   workspaceInstant,
 } from "@heedwork/core";
 import type { CanvasItem } from "@heedwork/core";
@@ -132,8 +133,9 @@ export function ItemMarkers({
       {item.reopen_count > 0 && item.status !== "done" && (
         <span className="stream-flag">Reopened</span>
       )}
-      {isBlocked(item, items, dependencies) && (
-        <span className="stream-flag">Blocked</span>
+      {isBlocked(item) && <span className="stream-flag">Blocked</span>}
+      {isWaiting(item, items, dependencies) && (
+        <span className="stream-waiting">Waiting</span>
       )}
       {carried && (
         <span className="stream-carried">

@@ -44,7 +44,6 @@ function Tile({
 }) {
   const { data, parent, children } = rect;
   const {
-    items,
     allItems,
     dependencies,
     now,
@@ -62,7 +61,7 @@ function Tile({
     data.kind === "project" ? data.project.id : item?.project_id;
   const ghost = item?.status === "done";
   const { done, total } = item?.progress ?? { done: 0, total: 0 };
-  const ring = item && itemRing(item, now, items, dependencies);
+  const ring = item && itemRing(item, now);
   const rollup =
     item && total > 0 ? rollUpRing(item, allItems, dependencies, now) : null;
   const detail = [

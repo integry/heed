@@ -6,10 +6,15 @@ import {
 } from "@heedwork/core";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { lastSeen } from "./RadarBubble";
-import type { AttentionGroup, AttentionGroups } from "./workspace-view";
+import type {
+  AttentionGroup,
+  AttentionGroups,
+  DependencyNote,
+} from "./workspace-view";
 
 const labels: Record<AttentionGroup, string> = {
   needs: "Needs you",
+  ready: "Ready",
   working: "Working now",
   today: "Today",
   done: "Done",
@@ -19,6 +24,7 @@ const labels: Record<AttentionGroup, string> = {
 type RowProps = {
   group: AttentionGroup;
   items: ReadonlyMap<string, CanvasItem>;
+  notes: ReadonlyMap<string, DependencyNote>;
   formats: ReturnType<typeof streamTimeFormats>;
   collapsed: ReadonlySet<string>;
   toggle: (id: string) => void;
@@ -47,13 +53,27 @@ function streamTimeFormats(timezone: string) {
   };
 }
 
+/** How long ago, as the Stream's time column reads it: "now", "10 min", "3 h". */
+export function agoLabel(at: number, now: number) {
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h`;
+}
+
 function rowTime({
   item,
   group,
   formats,
   items,
-}: Pick<RowProps, "group" | "formats" | "items"> & { item: CanvasItem }) {
+  notes,
+  now,
+}: Pick<RowProps, "group" | "formats" | "items" | "notes" | "now"> & {
+  item: CanvasItem;
+}) {
   if (group === "working") return "now";
+  const ready = notes.get(item.id)?.ready;
+  if (group === "ready" && ready) return agoLabel(ready.at, now);
   const timestamp = workspaceInstant(
     group === "done" ? item.completed_at : item.time_at,
   );
@@ -67,12 +87,51 @@ function rowTime({
   return "·";
 }
 
+/** "ready: X is done", "after: X (+2 more) · that is This week", "2 items wait on this". */
+function DependencyDetail({ note }: { note?: DependencyNote }) {
+  if (!note) return null;
+  const { after, conflict, holds, ready } = note;
+  return (
+    <>
+      {ready && (
+        <>
+          {" · "}
+          <span className="attention-ready">
+            ready: {ready.title} {ready.dropped ? "was dropped" : "is done"}
+          </span>
+        </>
+      )}
+      {after && (
+        <>
+          {" · "}
+          <span className="attention-after">
+            after: {after.title}
+            {after.more > 0 && ` (+${after.more} more)`}
+          </span>
+        </>
+      )}
+      {conflict && (
+        <>
+          {" · "}
+          <span className="attention-conflict">that is {conflict}</span>
+        </>
+      )}
+      {holds !== undefined && holds > 0 && (
+        <>
+          {" · "}
+          {holds} {holds === 1 ? "item waits" : "items wait"} on this
+        </>
+      )}
+    </>
+  );
+}
+
 function Rows({
   rows,
   id: listId,
   ...props
 }: RowProps & { rows: StreamRow<CanvasItem>[]; id?: string }) {
-  const { group, now, selectedId, select, collapsed, toggle } = props;
+  const { group, now, selectedId, select, collapsed, toggle, notes } = props;
   const prefix = useId();
   return (
     <ul className="attention-rows" id={listId}>
@@ -121,6 +180,7 @@ function Rows({
                   {item.agent_name ??
                     (item.created_by === "human" ? "you" : "Agent")}
                   {detail && ` · ${detail}`}
+                  <DependencyDetail note={notes.get(item.id)} />
                 </span>
               </span>
             </button>
@@ -151,13 +211,14 @@ function Rows({
 export function AttentionStream({
   groups,
   items,
+  notes,
   timezone,
   now,
   selectedId,
   select,
   radarSelection,
   activity,
-}: Pick<RowProps, "items" | "now" | "selectedId" | "select"> & {
+}: Pick<RowProps, "items" | "notes" | "now" | "selectedId" | "select"> & {
   groups: AttentionGroups;
   timezone: string;
   radarSelection: string | null;
@@ -218,6 +279,7 @@ export function AttentionStream({
                 rows={groups[group]}
                 group={group}
                 items={items}
+                notes={notes}
                 formats={formats}
                 collapsed={collapsed}
                 toggle={toggle}

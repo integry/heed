@@ -29,7 +29,7 @@ import { workspaceTools } from "./workspace-tools.js";
 import type { JudgingInput } from "./judge.js";
 
 const instructions =
-  "Heed is the user's live view of everything they and their agents are working on. It only stays accurate if you report to it. Whenever you do work for the user: find or create the matching item, mark it active when you start, report after each meaningful step, and mark it done, blocked or flagged for handoff when you stop. Heed does not assign work — never pick up items from it on your own initiative. The user's current guidance follows; it decides where items go, how important they are and when the user may be interrupted. Follow it over your own judgement.";
+  "Heed is the user's live view of everything they and their agents are working on. It only stays accurate if you report to it. Whenever you do work for the user: find or create the matching item, mark it active when you start, report after each meaningful step, and mark it done, blocked or flagged for handoff when you stop. Heed does not assign work — never pick up items from it on your own initiative. Don't start an item that is waiting on open prerequisites (waiting_on); when you finish one, check unblocked for the items it made ready. The user's current guidance follows; it decides where items go, how important they are and when the user may be interrupted. Follow it over your own judgement.";
 
 const defaultGuidance =
   "Put new items in the backlog at priority 5. Notify the user only when you cannot continue at all.";
@@ -132,9 +132,13 @@ function itemResult({
   guidance_updated_at,
   handoff_answer,
   handoff_note,
+  unblocked,
+  unblocked_count,
 }: ItemOperationResult) {
   return {
     item_id,
+    ...(unblocked && { unblocked }),
+    ...(unblocked_count !== undefined && { unblocked_count }),
     ignored_fields,
     guidance_updated_at,
     ...(handoff_answer !== undefined && { handoff_answer, handoff_note }),
@@ -154,7 +158,7 @@ const steerTools = new Set([
 const tools = [
   defineTool(
     "get_canvas",
-    `Call before creating an item or when you need an ID to report against. Filter by project, parent or title to find matching work and avoid duplicates. Use parent_id: null to find top-level items. Include completed items when looking up past work. The default limit is 50 and the maximum is ${MAX_CANVAS_ITEMS}. Re-read the current guidance here when guidance_updated_at changes. Use Heed to report on work the user assigned.`,
+    `Call before creating an item or when you need an ID to report against. Filter by project, parent or title to find matching work and avoid duplicates. Use parent_id: null to find top-level items. waiting_on lists an item's open prerequisites; ready marks one whose prerequisites just finished. Include completed items when looking up past work. The default limit is 50 and the maximum is ${MAX_CANVAS_ITEMS}. Re-read the current guidance here when guidance_updated_at changes. Use Heed to report on work the user assigned.`,
     CanvasQuerySchema,
     async (workspace, _actor, input) => ({
       ...(await workspace.getCanvas(input)),

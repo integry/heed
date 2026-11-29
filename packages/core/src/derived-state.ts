@@ -380,21 +380,185 @@ export function isStale(
   );
 }
 
-export function isBlocked(
+/** Blocked is a problem an agent reported, not a prerequisite still open. */
+export function isBlocked(item: Pick<Item, "status">): boolean {
+  return item.status === "blocked";
+}
+
+export const READY_WINDOW_MS = DAY;
+
+function isOpenStatus(status: Item["status"]): boolean {
+  return status !== "done" && status !== "cancelled";
+}
+
+/** The IDs an item waits on (its prerequisites), in edge order. */
+export function prerequisiteIds(
+  id: string,
+  dependencies: readonly Dependency[],
+): string[] {
+  return dependencies.flatMap(({ item_id, blocked_by_id }) =>
+    item_id === id ? [blocked_by_id] : [],
+  );
+}
+
+/** The IDs that wait on an item (its dependents), in edge order. */
+export function dependentIds(
+  id: string,
+  dependencies: readonly Dependency[],
+): string[] {
+  return dependencies.flatMap(({ item_id, blocked_by_id }) =>
+    blocked_by_id === id ? [item_id] : [],
+  );
+}
+
+/** Prerequisites that are still open: not done and not cancelled. */
+export function openPrerequisites<T extends Pick<Item, "status">>(
+  item: Pick<Item, "id">,
+  items: ReadonlyMap<string, T>,
+  dependencies: readonly Dependency[],
+): T[] {
+  return prerequisiteIds(item.id, dependencies).flatMap((id) => {
+    const prerequisite = items.get(id);
+    return prerequisite && isOpenStatus(prerequisite.status)
+      ? [prerequisite]
+      : [];
+  });
+}
+
+/** An open item with at least one prerequisite that is still open. */
+export function isWaiting(
   item: Pick<Item, "id" | "status">,
   items: ReadonlyMap<string, Pick<Item, "status">>,
   dependencies: readonly Dependency[],
 ): boolean {
   return (
-    item.status === "blocked" ||
-    dependencies.some(({ item_id, blocked_by_id }) => {
-      const blocker = items.get(blocked_by_id);
-      return (
-        item_id === item.id &&
-        blocker !== undefined &&
-        blocker.status !== "done"
-      );
-    })
+    isOpenStatus(item.status) &&
+    openPrerequisites(item, items, dependencies).length > 0
+  );
+}
+
+type FinishedItem = Pick<Item, "id" | "status" | "completed_at"> &
+  Partial<Pick<Item, "updated_at">>;
+
+export interface Readiness<T> {
+  /** The prerequisite that finished last. */
+  prerequisite: T;
+  /** It was cancelled rather than done. */
+  dropped: boolean;
+  /** When it finished, as an instant. */
+  at: number;
+}
+
+/**
+ * Ready: an open item whose prerequisites are all done or cancelled, the
+ * latest within the last 24 hours. Prerequisites missing from `items` are
+ * not counted; a cancelled one finishes at `completed_at`, else `updated_at`.
+ */
+export function readiness<T extends FinishedItem>(
+  item: Pick<Item, "id" | "status">,
+  items: ReadonlyMap<string, T>,
+  dependencies: readonly Dependency[],
+  now: number,
+): Readiness<T> | null {
+  if (!isOpenStatus(item.status)) return null;
+  let latest: Readiness<T> | null = null;
+  for (const id of prerequisiteIds(item.id, dependencies)) {
+    const prerequisite = items.get(id);
+    if (!prerequisite) continue;
+    if (isOpenStatus(prerequisite.status)) return null;
+    const dropped = prerequisite.status === "cancelled";
+    const at = workspaceInstant(
+      prerequisite.completed_at ??
+        (dropped ? (prerequisite.updated_at ?? null) : null),
+    );
+    if (!Number.isFinite(at)) continue;
+    if (!latest || at > latest.at) latest = { prerequisite, dropped, at };
+  }
+  if (!latest) return null;
+  const age = now - latest.at;
+  return age >= 0 && age < READY_WINDOW_MS ? latest : null;
+}
+
+/** The number of open items waiting on an open item. */
+export function holdsUp(
+  item: Pick<Item, "id" | "status">,
+  items: ReadonlyMap<string, Pick<Item, "status">>,
+  dependencies: readonly Dependency[],
+): number {
+  if (!isOpenStatus(item.status)) return 0;
+  return new Set(
+    dependentIds(item.id, dependencies).filter((id) => {
+      const dependent = items.get(id);
+      return dependent !== undefined && isOpenStatus(dependent.status);
+    }),
+  ).size;
+}
+
+/** Holds-up counts for every open item that something open waits on. */
+export function holdsUpCounts(
+  items: ReadonlyMap<string, Pick<Item, "status">>,
+  dependencies: readonly Dependency[],
+): Map<string, number> {
+  const counts = new Map<string, Set<string>>();
+  for (const { item_id, blocked_by_id } of dependencies) {
+    const dependent = items.get(item_id);
+    const prerequisite = items.get(blocked_by_id);
+    if (
+      !dependent ||
+      !prerequisite ||
+      !isOpenStatus(dependent.status) ||
+      !isOpenStatus(prerequisite.status)
+    )
+      continue;
+    if (!counts.has(blocked_by_id)) counts.set(blocked_by_id, new Set());
+    counts.get(blocked_by_id)!.add(item_id);
+  }
+  return new Map([...counts].map(([id, ids]) => [id, ids.size]));
+}
+
+const BAND_RANK: Record<Band | RadarBand, number> = {
+  "done-today": 0,
+  today: 0,
+  tomorrow: 1,
+  "this-week": 1,
+  later: 2,
+  backlog: 3,
+};
+
+/** Today < This week (with Tomorrow) < Later < Backlog. */
+export function bandRank(value: Band | RadarBand): number {
+  return BAND_RANK[value];
+}
+
+/** The band name a person reads: Today, This week, Later or Backlog. */
+export function bandName(value: Band | RadarBand): string {
+  return ["Today", "This week", "Later", "Backlog"][BAND_RANK[value]];
+}
+
+/**
+ * An order conflict: a dependent sits in an earlier band than one of its open
+ * prerequisites. Finished items and unknown bands never conflict.
+ */
+export function isOrderConflict(
+  dependentBand: Band | RadarBand | null | undefined,
+  prerequisiteBand: Band | RadarBand | null | undefined,
+): boolean {
+  if (!dependentBand || !prerequisiteBand) return false;
+  if (dependentBand === "done-today" || prerequisiteBand === "done-today")
+    return false;
+  return bandRank(dependentBand) < bandRank(prerequisiteBand);
+}
+
+/** The open prerequisites scheduled after the waiting item. */
+export function orderConflicts<T extends Pick<Item, "id" | "status">>(
+  item: Pick<Item, "id" | "status">,
+  items: ReadonlyMap<string, T>,
+  dependencies: readonly Dependency[],
+  bands: ReadonlyMap<string, Band | RadarBand | null>,
+): T[] {
+  if (!isOpenStatus(item.status)) return [];
+  return openPrerequisites(item, items, dependencies).filter((prerequisite) =>
+    isOrderConflict(bands.get(item.id), bands.get(prerequisite.id)),
   );
 }
 
@@ -450,7 +614,7 @@ export function rollUpRing(
       child.reopen_count > 0 &&
       child.status !== "done" &&
       child.status !== "cancelled",
-    blocked: (child) => isBlocked(child, itemsById, dependencies),
+    blocked: (child) => isBlocked(child),
     live: (child) => isLive(child, now),
   };
   return RING_ORDER.find((ring) => descendants.some(checks[ring])) ?? null;
@@ -483,20 +647,28 @@ export function agentsLive(
 }
 
 function streamSortKey(
-  item: Pick<Item, "time_type" | "time_at" | "sort_key" | "priority">,
+  item: Pick<Item, "id" | "time_type" | "time_at" | "sort_key" | "priority">,
+  holds?: ReadonlyMap<string, number>,
 ) {
   const time = workspaceInstant(item.time_at);
-  if (item.time_type === "fixed" && Number.isFinite(time)) return [0, time];
-  if (item.sort_key !== null) return [1, item.sort_key];
-  return [2, -item.priority];
+  if (item.time_type === "fixed" && Number.isFinite(time)) return [0, time, 0];
+  if (item.sort_key !== null) return [1, item.sort_key, 0];
+  // Without a manual order, work that holds up more items comes first.
+  return [2, -(holds?.get(item.id) ?? 0), -item.priority];
 }
 
 export function streamOrder<
-  T extends Pick<Item, "time_type" | "time_at" | "sort_key" | "priority">,
->(items: readonly T[]): T[] {
+  T extends Pick<
+    Item,
+    "id" | "time_type" | "time_at" | "sort_key" | "priority"
+  >,
+>(items: readonly T[], holds?: ReadonlyMap<string, number>): T[] {
   return items
-    .map((item) => ({ item, key: streamSortKey(item) }))
-    .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1])
+    .map((item) => ({ item, key: streamSortKey(item, holds) }))
+    .sort(
+      (a, b) =>
+        a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2],
+    )
     .map(({ item }) => item);
 }
 
@@ -511,6 +683,7 @@ export function streamRows<T extends StreamItem>(
   items: readonly T[],
   now: number,
   timezone: string,
+  holds?: ReadonlyMap<string, number>,
 ): Record<Band, StreamRow<T>[]> {
   const itemsById = new Map(items.map((item) => [item.id, item]));
   const bands = bandsFor(items, itemsById, now, timezone);
@@ -525,7 +698,7 @@ export function streamRows<T extends StreamItem>(
     later: [],
     backlog: [],
   };
-  for (const item of streamOrder(items)) {
+  for (const item of streamOrder(items, holds)) {
     const itemBand = bands.get(item.id);
     if (!itemBand) continue;
 
@@ -595,18 +768,34 @@ export function daySentence({
   agents,
   remaining,
   scheduled,
+  ready = 0,
+  waiting = 0,
 }: {
   attention: number;
   agents: number;
   remaining: number;
   scheduled: boolean;
+  /** Items whose prerequisites just finished. */
+  ready?: number;
+  /** Items waiting on open prerequisites. */
+  waiting?: number;
 }): { attention: string; outlook: string } {
-  const needs =
+  // Dependency clauses appear only when they count something.
+  const needs = [
     attention === 0
       ? "Nothing needs you."
-      : `${sentenceCount(attention)} ${attention === 1 ? "thing needs" : "things need"} you.`;
+      : `${sentenceCount(attention)} ${attention === 1 ? "thing needs" : "things need"} you.`,
+    ready > 0 &&
+      `${sentenceCount(ready)} ${ready === 1 ? "thing is" : "things are"} ready.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const waits =
+    waiting > 0
+      ? ` ${sentenceCount(waiting)} ${waiting === 1 ? "is" : "are"} waiting on other work.`
+      : "";
   if (!attention && !agents && !remaining && !scheduled)
-    return { attention: needs, outlook: "Nothing is scheduled." };
+    return { attention: needs, outlook: `Nothing is scheduled.${waits}` };
 
   const working =
     agents === 0
@@ -618,5 +807,5 @@ export function daySentence({
     remaining === 0
       ? emptyToday
       : `${sentenceCount(remaining)} ${remaining === 1 ? "item" : "items"} left today.`;
-  return { attention: needs, outlook: `${working} ${today}` };
+  return { attention: needs, outlook: `${working} ${today}${waits}` };
 }

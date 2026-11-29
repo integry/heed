@@ -1,11 +1,18 @@
 import {
   agentsLive,
+  bandName,
+  bandsFor,
   daySentence,
+  holdsUpCounts,
   isBlocked,
   isGhost,
   isLive,
   isStale,
+  isWaiting,
   needsMe,
+  openPrerequisites,
+  orderConflicts,
+  readiness,
   type Band,
   type Ring,
   STREAM_BANDS,
@@ -13,8 +20,15 @@ import {
   streamRows,
   type StreamRow,
 } from "@heedwork/core";
-import type { CanvasItem } from "@heedwork/core";
+import type { CanvasItem, Project, ProjectColor } from "@heedwork/core";
 import type { Dependency } from "@heedwork/core";
+import {
+  dependentIds,
+  INBOX_PROJECT_ID,
+  isOrderConflict,
+  prerequisiteIds,
+  projectColor,
+} from "@heedwork/core";
 import type { WorkspaceData } from "./workspace-state";
 
 export const ringLabels: Record<Ring, string> = {
@@ -25,26 +39,83 @@ export const ringLabels: Record<Ring, string> = {
   live: "Live",
 };
 
-export function itemRing(
-  item: CanvasItem,
-  now: number,
-  items: WorkspaceData["items"],
-  dependencies: readonly Dependency[],
-): Ring | null {
+export function itemRing(item: CanvasItem, now: number): Ring | null {
   if (item.status === "done") return null;
   if (item.handoff) return "handoff";
   if (isStale(item, now)) return "stale";
   if (item.reopen_count) return "reopened";
-  if (isBlocked(item, items, dependencies)) return "blocked";
+  if (isBlocked(item)) return "blocked";
   if (isLive(item, now)) return "live";
   return null;
 }
 
-export type AttentionGroup = "needs" | "working" | "today" | "done" | "week";
+export type AttentionGroup =
+  "needs" | "ready" | "working" | "today" | "done" | "week";
 export type AttentionGroups = Record<AttentionGroup, StreamRow<CanvasItem>[]>;
+
+/** What a Stream row says about an item's dependencies. */
+export interface DependencyNote {
+  /** Open prerequisites: the conflicting one if any, else the first. */
+  after?: { title: string; more: number };
+  /** The band of the `after` prerequisite, scheduled later than this item. */
+  conflict?: string;
+  /** How many open items wait on this one. */
+  holds?: number;
+  /** The last prerequisite to finish, within the last 24 hours. */
+  ready?: { title: string; dropped: boolean; at: number };
+}
+
+/** Dependency notes for open items that have something to say. */
+export function dependencyNotes(
+  items: WorkspaceData["items"],
+  dependencies: readonly Dependency[],
+  now: number,
+  timezone: string,
+): Map<string, DependencyNote> {
+  const all = [...items.values()];
+  const bands = bandsFor(all, items, now, timezone);
+  const holds = holdsUpCounts(items, dependencies);
+  const notes = new Map<string, DependencyNote>();
+  for (const item of all) {
+    if (item.status === "done" || item.status === "cancelled") continue;
+    const note: DependencyNote = {};
+    const open = openPrerequisites(item, items, dependencies);
+    if (open.length) {
+      // A prerequisite scheduled too late is the one named, so the band
+      // note after it describes that prerequisite.
+      const [conflict] = orderConflicts(item, items, dependencies, bands);
+      const band = conflict && bands.get(conflict.id);
+      const first = band ? conflict : open[0];
+      // Short enough that the band note after it stays in view.
+      const title =
+        [...first.title].length > 32
+          ? `${[...first.title].slice(0, 31).join("").trimEnd()}…`
+          : first.title;
+      note.after = { title, more: open.length - 1 };
+      if (band) note.conflict = bandName(band);
+    } else {
+      const ready = readiness(item, items, dependencies, now);
+      if (ready)
+        note.ready = {
+          title: ready.prerequisite.title,
+          dropped: ready.dropped,
+          at: ready.at,
+        };
+    }
+    const count = holds.get(item.id);
+    if (count) note.holds = count;
+    if (note.after || note.ready || note.holds) notes.set(item.id, note);
+  }
+  return notes;
+}
 
 export function selectWorkspace(data: WorkspaceData, now: number) {
   const timezone = data.settings?.timezone ?? "UTC";
+  const dependencies = [...data.dependencies.values()];
+  const notes = dependencyNotes(data.items, dependencies, now, timezone);
+  const holds = new Map(
+    [...notes].flatMap(([id, { holds }]) => (holds ? [[id, holds]] : [])),
+  );
   const projects = [...data.projects.values()].sort(
     (a, b) => a.sort - b.sort || a.name.localeCompare(b.name),
   );
@@ -64,10 +135,10 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
       (item.status !== "done" || isGhost(item, now)),
   );
   const filtered = new Map(canvas.map((item) => [item.id, item]));
-  const bands = streamRows(visible, now, timezone);
+  const bands = streamRows(visible, now, timezone, holds);
 
   const treeById = new Map<string, StreamRow<CanvasItem>>();
-  for (const item of streamOrder([...filtered.values()])) {
+  for (const item of streamOrder([...filtered.values()], holds)) {
     treeById.set(item.id, { item, children: [] });
   }
   const tree: StreamRow<CanvasItem>[] = [];
@@ -81,6 +152,7 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
 
   const groups: AttentionGroups = {
     needs: [],
+    ready: [],
     working: [],
     today: [],
     done: [],
@@ -90,8 +162,10 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
     band: Band,
     needs: boolean,
     working: boolean,
+    ready: boolean,
   ): AttentionGroup | undefined {
     if (needs) return "needs";
+    if (ready) return "ready";
     if (working) return "working";
     if (band === "today") return "today";
     if (band === "done-today") return "done";
@@ -100,6 +174,8 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
 
   let remaining = 0;
   let attention = 0;
+  let waiting = 0;
+  let readyCount = 0;
   function addRows(
     rows: StreamRow<CanvasItem>[],
     band: Band,
@@ -108,9 +184,12 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
     for (const { item, children } of rows) {
       const needs = band !== "done-today" && needsMe(item, now);
       const working = !needs && isLive(item, now);
+      const ready = !needs && Boolean(notes.get(item.id)?.ready);
       if (needs) attention++;
+      if (ready) readyCount++;
       if (band === "today" && !working) remaining++;
-      const group = groupFor(band, needs, working);
+      if (isWaiting(item, data.items, dependencies)) waiting++;
+      const group = groupFor(band, needs, working, ready);
       if (group) {
         const row: StreamRow<CanvasItem> = { item, children: [] };
         (group === parent?.group ? parent.row.children : groups[group]).push(
@@ -128,6 +207,8 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
     attention,
     agents: liveCount,
     remaining,
+    ready: readyCount,
+    waiting,
     scheduled: Boolean(
       bands.tomorrow.length || bands["this-week"].length || bands.later.length,
     ),
@@ -141,6 +222,7 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
     sentence,
     timezone,
     liveCount,
+    notes,
     visibleIds: new Set(visible.map(({ id }) => id)),
   };
 }
@@ -154,7 +236,67 @@ export function itemStatus(
   if (item.status === "done") return "Done";
   if (item.handoff) return "Needs input";
   if (isStale(item, now)) return "Stale";
-  if (isBlocked(item, items, dependencies)) return "Blocked";
+  if (isBlocked(item)) return "Blocked";
+  if (isWaiting(item, items, dependencies)) return "Waiting";
   if (isLive(item, now)) return "Live";
   return "Queued";
+}
+
+/** One row of the item card's Needs first or Then unblocks list. */
+export interface DependencyLink {
+  id: string;
+  title: string;
+  project: string;
+  color?: ProjectColor;
+  /** Today, This week, Later or Backlog, for open items. */
+  band: string | null;
+  state: "open" | "done" | "dropped";
+  /** Scheduled on the wrong side of the selected item. */
+  conflict: boolean;
+}
+
+/** The selected item's prerequisites and dependents, for the item card. */
+export function dependencyLinks(
+  id: string,
+  items: WorkspaceData["items"],
+  projects: ReadonlyMap<string, Project>,
+  dependencies: readonly Dependency[],
+  now: number,
+  timezone: string,
+): { needs: DependencyLink[]; unblocks: DependencyLink[] } {
+  const bands = bandsFor([...items.values()], items, now, timezone);
+  const self = bands.get(id);
+  function link(other: string, prerequisite: boolean): DependencyLink[] {
+    const item = items.get(other);
+    if (!item) return [];
+    const band = bands.get(other);
+    const project = projects.get(item.project_id);
+    const open = item.status !== "done" && item.status !== "cancelled";
+    return [
+      {
+        id: other,
+        title: item.title,
+        project: project?.name ?? "Inbox",
+        color:
+          project && project.id !== INBOX_PROJECT_ID
+            ? projectColor(project)
+            : undefined,
+        band: open && band ? bandName(band) : null,
+        state: open ? "open" : item.status === "done" ? "done" : "dropped",
+        conflict:
+          open &&
+          (prerequisite
+            ? isOrderConflict(self, band)
+            : isOrderConflict(band, self)),
+      },
+    ];
+  }
+  return {
+    needs: prerequisiteIds(id, dependencies).flatMap((other) =>
+      link(other, true),
+    ),
+    unblocks: dependentIds(id, dependencies).flatMap((other) =>
+      link(other, false),
+    ),
+  };
 }

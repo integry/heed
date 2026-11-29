@@ -57,7 +57,7 @@ import { ApiContext, createApi, useApi, useResource } from "./api";
 import type { AppUser, BuiltInScreenId, MountAppOptions } from "./web-options";
 import { connectSolv, type SolvConfig, type SolvView } from "./solv";
 import { workspaceView, type MutationInput } from "./workspace-state";
-import { selectWorkspace } from "./workspace-view";
+import { dependencyLinks, selectWorkspace } from "./workspace-view";
 
 type PanelState =
   | {
@@ -315,8 +315,12 @@ function Workspace({
   const LensComponent = lens.component;
   const live = state.connection === "live";
   const dependencyError = dependencyEditGoal ? dependencyEdit.error : "";
+  // The Dependencies lens shows a goal's graph, or outside a goal the
+  // selected item's chain; edits there report errors in that view.
+  const dependencyScope =
+    focusedGoal ?? (selectedId ? `chain:${selectedId}` : null);
   const showDependencyErrorInline =
-    lens.id === "dependencies" && focusedGoal === dependencyEditGoal;
+    lens.id === "dependencies" && dependencyScope === dependencyEditGoal;
   const selection = selectedId && filtered.has(selectedId) ? selectedId : null;
   const radarLens = registry.find(({ id }) => id === "radar");
   const dependenciesLens = registry.find(({ id }) => id === "dependencies");
@@ -368,6 +372,31 @@ function Workspace({
     [view.dependencies],
   );
   const inspectedGoal = inspected ? dependencyGoal(inspected.id) : null;
+  // An item with links of its own and nothing nested opens as its chain.
+  const inspectedChain =
+    inspected &&
+    !focusedGoal &&
+    !inspected.parent_id &&
+    !(view.items.get(inspected.id)?.progress.total ?? 0) &&
+    dependencies.some(
+      ({ item_id, blocked_by_id }) =>
+        item_id === inspected.id || blocked_by_id === inspected.id,
+    )
+      ? inspected.id
+      : null;
+  const inspectedLinks = useMemo(
+    () =>
+      inspected &&
+      dependencyLinks(
+        inspected.id,
+        view.items,
+        view.projects,
+        dependencies,
+        now,
+        timezone,
+      ),
+    [inspected, view.items, view.projects, dependencies, now, timezone],
+  );
   // A save can finish after its panel has been replaced by another.
   const closePanel = () =>
     setActivePanel((current) => (current === activePanel ? null : current));
@@ -436,9 +465,10 @@ function Workspace({
   }
 
   function changeDependency(edge: Dependency, action: "add" | "remove") {
-    if (!live || !focusedGoal) return;
+    const scope = dependencyScope;
+    if (!live || !scope) return;
     void dependencyEdit.run(() => {
-      setDependencyEditGoal(focusedGoal);
+      setDependencyEditGoal(scope);
       return connection.save(
         { type: "SET_DEPENDENCY", input: { ...edge, action } },
         { callerReportsError: true },
@@ -462,7 +492,10 @@ function Workspace({
     setSelectedItem({ id });
     setRadarSelection(null);
     if (lens.id === "dependencies") {
-      if (!focusedGoal) focusGoal(dependencyGoal(id));
+      const linked = dependencies.some(
+        ({ item_id, blocked_by_id }) => item_id === id || blocked_by_id === id,
+      );
+      if (!focusedGoal && !linked) focusGoal(dependencyGoal(id));
       return;
     }
     if (id === focusedGoal) return;
@@ -521,14 +554,18 @@ function Workspace({
     timeZone: timezone,
   }).format(now);
   const openGraph =
-    dependenciesLens &&
-    inspectedGoal &&
-    (lens.id !== "dependencies" || focusedGoal !== inspectedGoal)
-      ? () => {
-          focusGoal(inspectedGoal);
-          setLensId(dependenciesLens.id);
-        }
-      : undefined;
+    dependenciesLens && inspectedChain
+      ? lens.id !== "dependencies"
+        ? () => setLensId(dependenciesLens.id)
+        : undefined
+      : dependenciesLens &&
+          inspectedGoal &&
+          (lens.id !== "dependencies" || focusedGoal !== inspectedGoal)
+        ? () => {
+            focusGoal(inspectedGoal);
+            setLensId(dependenciesLens.id);
+          }
+        : undefined;
 
   const visibleItems = [...view.items.values()].filter(
     (item) =>
@@ -566,8 +603,11 @@ function Workspace({
       setLensId(null);
       setRadarZoom(undefined);
     }
-    return ack.ignored_fields?.length
-      ? `Skipped ${ack.ignored_fields.join(", ")}.`
+    if (ack.ignored_fields?.length)
+      return `Skipped ${ack.ignored_fields.join(", ")}.`;
+    // Finishing a prerequisite says which items it opened up.
+    return ack.unblocked?.length
+      ? `${result} Ready now: ${ack.unblocked.map(({ title }) => title).join(", ")}.`
       : result;
   }
 
@@ -621,7 +661,8 @@ function Workspace({
 
   function switchLens(id: string) {
     if (!registry.some((entry) => entry.id === id)) return false;
-    if (id === "dependencies" && inspectedGoal) focusGoal(inspectedGoal);
+    if (id === "dependencies" && inspectedGoal && !inspectedChain)
+      focusGoal(inspectedGoal);
     setLensId(id);
     return true;
   }
@@ -805,9 +846,7 @@ function Workspace({
           case "what is blocked": {
             const needs = intent.command === "what needs me";
             const matches = visibleItems.filter((item) =>
-              needs
-                ? needsMe(item, now)
-                : isBlocked(item, view.items, dependencies),
+              needs ? needsMe(item, now) : isBlocked(item),
             );
             if (!matches.length)
               return needs ? "Nothing needs you." : "Nothing is blocked.";
@@ -1134,6 +1173,24 @@ function Workspace({
               item={inspected}
               activity={activity}
               openGraph={openGraph}
+              links={inspectedLinks ?? undefined}
+              selectItem={selectStreamItem}
+              unlink={
+                live
+                  ? (edge) =>
+                      connection.mutate({
+                        type: "SET_DEPENDENCY",
+                        input: { ...edge, action: "remove" },
+                      })
+                  : undefined
+              }
+              state={
+                derived.notes.get(inspected.id)?.after
+                  ? "waiting"
+                  : derived.notes.get(inspected.id)?.ready
+                    ? "ready"
+                    : undefined
+              }
               close={() => {
                 setSelectedItem(null);
                 setRadarSelection(null);
@@ -1144,6 +1201,7 @@ function Workspace({
         </section>
         <AttentionStream
           groups={derived.groups}
+          notes={derived.notes}
           timezone={timezone}
           items={view.items}
           now={now}

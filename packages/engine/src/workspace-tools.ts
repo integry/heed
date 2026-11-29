@@ -198,13 +198,16 @@ export const workspaceTools = [
   }),
   tool({
     name: "get_item",
-    description: `Read one item in full, with its ${MAX_ITEM_EVENTS} most recent events (status changes, notes, handoffs, answers). Long text is shortened.`,
+    description: `Read one item in full, with its ${MAX_ITEM_EVENTS} most recent events (status changes, notes, handoffs, answers), and waiting_on (open prerequisites) or ready. Long text is shortened.`,
     schema: ItemIdSchema,
     read: true,
     run: (workspace, input) => {
       const events = workspace.getItemEvents(input);
       return {
-        item: clipped(workspace.getItem(input)),
+        item: {
+          ...clipped(workspace.getItem(input)),
+          ...workspace.getItemDependencies(input),
+        },
         events: events.slice(0, MAX_ITEM_EVENTS).map(clipped),
         events_may_have_more: events.length > MAX_ITEM_EVENTS,
       };

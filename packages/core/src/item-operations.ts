@@ -228,8 +228,18 @@ export type FlagHandoffInput = z.infer<typeof FlagHandoffSchema>;
 export type AnswerHandoffInput = z.infer<typeof AnswerHandoffSchema>;
 export type SetDependencyInput = z.infer<typeof SetDependencySchema>;
 
+/** A short reference to another item, as agents read it. */
+export interface ItemReference {
+  id: string;
+  title: string;
+}
+
 export interface ItemOperationResult {
   item_id: string;
+  /** Items that became ready because this call finished their last prerequisite. */
+  unblocked?: ItemReference[];
+  /** How many became ready, when more than `unblocked` lists. */
+  unblocked_count?: number;
   handoff_answer?: string;
   handoff_note?: Item["handoff_note"];
   /** Changed rows, or the removed rows for deleteItem. */
