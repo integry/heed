@@ -21,6 +21,7 @@ export interface LensProps {
   changeDependency: (edge: Dependency, action: "add" | "remove") => void;
   savingDependency: boolean;
   selectedId: string | null;
+  selectedProjectId?: string;
   save: SaveMutation;
   radarZoom?: { band: RadarBand | null };
   now: number;

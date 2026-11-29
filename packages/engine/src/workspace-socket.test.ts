@@ -112,6 +112,37 @@ it("refuses upgrades without a signed session and same origin before looking up 
   expect(getByName).not.toHaveBeenCalled();
 });
 
+it("returns the IDs of items and projects created over the workspace socket", async () => {
+  const client = await connect();
+  await client.next();
+  client.send({
+    type: "CREATE_PROJECT",
+    requestId: "project",
+    input: { name: "Launch" },
+  });
+  const project = await client.next();
+  if (project.type !== "PROJECT_UPSERT")
+    throw new Error("Expected project upsert");
+  expect(await client.next()).toMatchObject({
+    type: "ACK",
+    requestId: "project",
+    project_id: project.project.id,
+  });
+
+  client.send({
+    type: "ADD_ITEM",
+    requestId: "item",
+    input: { title: "Review release notes", project: project.project.id },
+  });
+  const item = await client.next();
+  if (item.type !== "ITEM_UPSERT") throw new Error("Expected item upsert");
+  expect(await client.next()).toMatchObject({
+    type: "ACK",
+    requestId: "item",
+    item_id: item.item.id,
+  });
+});
+
 it("snapshots open items and 24-hour ghosts with counts from older history", async () => {
   const parent = await addItem("Parent");
   const open = await addItem("Open", parent);

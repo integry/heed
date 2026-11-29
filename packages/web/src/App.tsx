@@ -18,6 +18,8 @@ import {
   matchCommandName,
   needsMe,
   type CommandCapabilities,
+  type CommandChange,
+  type CommandResult,
   type ConnectedApp,
   type CreatedToken,
   type Dependency,
@@ -28,7 +30,7 @@ import {
   type Scope,
   type TokenMetadata,
 } from "@heedwork/core";
-import { CommandBar, useCommandBar } from "./CommandBar";
+import { CommandBar, commandChangeLabel, useCommandBar } from "./CommandBar";
 import { AttentionStream } from "./AttentionStream";
 import { SelectedItem } from "./SelectedItem";
 import { isDescendant } from "./dependency-graph";
@@ -220,6 +222,7 @@ function Workspace({
   }>();
   const [goalId, focusGoal] = useState<string | null>(null);
   const [radarSelection, setRadarSelection] = useState<string | null>(null);
+  const [commandProject, setCommandProject] = useState<string>();
   // Dependency saves can outlive the graph that submitted them.
   const [dependencyEditGoal, setDependencyEditGoal] = useState<string | null>(
     null,
@@ -245,7 +248,11 @@ function Workspace({
     capabilities.transcription,
     capabilities.command,
     executeCommand,
-    () => inspectedId.current,
+    () => {
+      if (replyId) setReplyId(undefined);
+      return { selected: inspectedId.current, replyTo: replyId };
+    },
+    connection.getSnapshot,
   );
   const { line } = command;
   useLayoutEffect(() => {
@@ -487,11 +494,12 @@ function Workspace({
     return root && filtered.has(root.id) ? root.id : null;
   }
 
-  function selectStreamItem(id: string) {
+  function selectStreamItem(id: string, fromCommand = false) {
+    setCommandProject(undefined);
     setReplyId(undefined);
     setSelectedItem({ id });
-    setRadarSelection(null);
-    if (lens.id === "dependencies") {
+    setRadarSelection(fromCommand ? id : null);
+    if (!fromCommand && lens.id === "dependencies") {
       const linked = dependencies.some(
         ({ item_id, blocked_by_id }) => item_id === id || blocked_by_id === id,
       );
@@ -499,7 +507,8 @@ function Workspace({
       return;
     }
     if (id === focusedGoal) return;
-    const focusForRadar = lens.id === "radar" || lens.id === "list";
+    const focusForRadar =
+      fromCommand || lens.id === "radar" || lens.id === "list";
     let parent = view.items.get(id)?.parent_id ?? null;
     while (parent) {
       const row = filtered.get(parent);
@@ -507,6 +516,34 @@ function Workspace({
       parent = view.items.get(parent)?.parent_id ?? null;
     }
     focusGoal(parent);
+  }
+
+  function commandChangeTarget(change: CommandChange) {
+    const label = commandChangeLabel(change, view);
+    const id = change.id;
+    if (!label || !id || !radarLens) return label ?? {};
+    if (change.type === "project") {
+      return label.project?.hidden === 0
+        ? {
+            ...label,
+            select: () => {
+              zoomBand(null);
+              setSelectedItem(null);
+              setRadarSelection(null);
+              setReplyId(undefined);
+              setCommandProject(id);
+            },
+          }
+        : label;
+    }
+    return {
+      ...label,
+      select: () => {
+        setLensId(radarLens.id);
+        setRadarZoom({ band: null });
+        selectStreamItem(id, true);
+      },
+    };
   }
 
   function placeItem(
@@ -586,7 +623,10 @@ function Workspace({
       throw new Error("This command is unavailable in this workspace.");
   }
 
-  async function saveCommand(mutation: MutationInput, result: string) {
+  async function saveCommand(
+    mutation: MutationInput,
+    result: string,
+  ): Promise<Pick<CommandResult, "summary" | "changes">> {
     const ack = await connection.save(mutation, { callerReportsError: true });
     if (mutation.type === "CREATE_TOKEN") {
       if (!ack.createdToken)
@@ -601,14 +641,36 @@ function Workspace({
       setReplyId(undefined);
       focusGoal(null);
       setLensId(null);
+      setCommandProject(undefined);
       setRadarZoom(undefined);
     }
     if (ack.ignored_fields?.length)
-      return `Skipped ${ack.ignored_fields.join(", ")}.`;
+      return {
+        summary: `Skipped ${ack.ignored_fields.join(", ")}.`,
+        changes: [],
+      };
+    const changes: CommandChange[] = [];
+    const itemId =
+      "item_id" in mutation.input ? mutation.input.item_id : ack.item_id;
+    const projectId =
+      mutation.type === "UPDATE_PROJECT"
+        ? mutation.project_id
+        : "project_id" in mutation.input
+          ? mutation.input.project_id
+          : ack.project_id;
+    if (itemId) changes.push({ type: "item", id: itemId });
+    if (projectId)
+      changes.push({
+        type: "project",
+        id: projectId,
+        ...(mutation.type === "CREATE_PROJECT" && { created: true }),
+      });
+    if (mutation.type === "SET_GUIDANCE") changes.push({ type: "guidance" });
     // Finishing a prerequisite says which items it opened up.
-    return ack.unblocked?.length
+    const summary = ack.unblocked?.length
       ? `${result} Ready now: ${ack.unblocked.map(({ title }) => title).join(", ")}.`
       : result;
+    return { summary, changes };
   }
 
   function confirmMutation(mutation: MutationInput, result: string) {
@@ -656,7 +718,7 @@ function Workspace({
       { type: "ANSWER_HANDOFF", input: { item_id: id, text } },
       `Answered “${item?.title ?? "question"}”.`,
     );
-    command.setSummary(result);
+    command.setSummary(result.summary);
   }
 
   function switchLens(id: string) {
@@ -681,17 +743,29 @@ function Workspace({
     return true;
   }
 
-  async function executeCommand(text: string): Promise<string | undefined> {
-    if (replyId && !replyTarget) return "That question is no longer open.";
-    if (!replyTarget && assistant.current && /^open chat$/i.test(text))
+  async function executeCommand(
+    text: string,
+    { selected, replyTo }: { selected?: string; replyTo?: string },
+  ): Promise<string | Pick<CommandResult, "summary" | "changes"> | undefined> {
+    const selectedItem = selected
+      ? (view.items.get(selected) ??
+        (selected === inspected?.id ? inspected : undefined))
+      : undefined;
+    const reply = replyTo
+      ? (view.items.get(replyTo) ??
+        (replyTo === inspected?.id ? inspected : undefined))
+      : undefined;
+    if (replyTo && (!reply || !hasOpenHandoff(reply)))
+      return "That question is no longer open.";
+    if (!reply && assistant.current && /^open chat$/i.test(text))
       return assistant.current.open();
     const context = {
-      selected: inspected,
+      selected: selectedItem,
       items:
-        inspected && !view.items.has(inspected.id)
-          ? [...view.items.values(), inspected]
+        selectedItem && !view.items.has(selectedItem.id)
+          ? [...view.items.values(), selectedItem]
           : [...view.items.values()],
-      replyTo: replyTarget,
+      replyTo: reply,
       today: Date.now(),
       timezone,
       projects,
@@ -719,7 +793,7 @@ function Workspace({
         return `Selected “${context.items.find(({ id }) => id === intent.id)?.title}”.`;
       case "details": {
         const canvasItem = view.items.get(intent.id);
-        const item = canvasItem ?? inspected;
+        const item = canvasItem ?? selectedItem;
         if (!item) return "That item is unavailable.";
         const project =
           view.projects.get(item.project_id)?.name ?? item.project_id;
@@ -994,7 +1068,7 @@ function Workspace({
                 command.setDraft("add ");
                 command.line.current?.focus({ preventScroll: true });
               }}
-              disabled={!live || command.action.busy || Boolean(command.voice)}
+              disabled={!live || command.busy || Boolean(command.voice)}
             >
               Add item
             </button>
@@ -1069,6 +1143,13 @@ function Workspace({
           data-lens={lens.id}
           aria-keyshortcuts="1 2 3 4"
           aria-label={lens.id === "radar" ? "Attention field" : lens.label}
+          onClick={(event) => {
+            if (
+              event.target instanceof Element &&
+              event.target.closest(".radar-svg")
+            )
+              command.setHistoryOpen(false);
+          }}
         >
           <div className="day-sentence">
             <h1 data-needs={derived.groups.needs.length > 0}>
@@ -1086,6 +1167,7 @@ function Workspace({
               savingDependency={dependencyEdit.busy}
               dependencies={dependencies}
               selectedId={selection}
+              selectedProjectId={commandProject}
               now={now}
               timezone={timezone}
               live={live}
@@ -1098,6 +1180,7 @@ function Workspace({
                   : undefined
               }
               select={(id) => {
+                setCommandProject(undefined);
                 if (lens.id === "list" && id) selectStreamItem(id);
                 else {
                   setReplyId(undefined);
@@ -1151,7 +1234,7 @@ function Workspace({
                 <QuestionBubble
                   key={item.id}
                   item={item}
-                  disabled={!live || command.action.busy}
+                  disabled={!live || command.busy}
                   typeReplyDisabled={command.clarification}
                   answer={(text) => answerQuestion(item.id, text)}
                   typeReply={() => {
@@ -1240,6 +1323,7 @@ function Workspace({
         )}
         <CommandBar
           command={command}
+          changeTarget={commandChangeTarget}
           live={live}
           replyName={replyTarget?.agent_name ?? replyTarget?.title}
           exitReply={() => {
@@ -1355,7 +1439,8 @@ function Workspace({
             description={activePanel.description}
             confirm={async () => {
               command.setSummary(
-                await saveCommand(activePanel.mutation, activePanel.result),
+                (await saveCommand(activePanel.mutation, activePanel.result))
+                  .summary,
               );
               closePanel();
             }}
