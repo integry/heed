@@ -1102,7 +1102,7 @@ it("requests one replacement snapshot on a sequence gap", async () => {
   expect(screen.queryByRole("status")).toBeNull();
   expect(
     screen.getByRole("heading", {
-      name: "Nothing needs you. Nothing is scheduled.",
+      name: "Nothing needs you.",
     }),
   ).toBeTruthy();
 });
@@ -1153,7 +1153,7 @@ it("reconnects with backoff and accepts a fresh connection sequence", async () =
     TestSocket.current.receive({ ...snapshot, items: [] });
     expect(
       screen.getByRole("heading", {
-        name: "Nothing needs you. Nothing is scheduled.",
+        name: "Nothing needs you.",
       }),
     ).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
@@ -3985,7 +3985,7 @@ it("opens the empty attention field directly after sign-in", async () => {
   const field = screen.getByRole("region", { name: "Attention field" });
   expect(
     within(field).getByRole("heading", {
-      name: "Nothing needs you. Nothing is scheduled.",
+      name: "Nothing needs you.",
     }),
   ).toBeTruthy();
   expect(field.querySelectorAll(".radar-band")).toHaveLength(4);
@@ -4034,7 +4034,10 @@ it("groups the day and shows a read-only summary that follows selection in both 
     stream.getAllByRole("heading").map((heading) => heading.textContent),
   ).toEqual(["Needs you", "Working now", "Today", "Done", "This week"]);
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-    "One thing needs you. One agent is working. Two items left today.",
+    "One thing needs you.",
+  );
+  expect(document.querySelector(".day-outlook")?.textContent).toBe(
+    "2 left today",
   );
   const row = stream.getByRole("button", { name: review.title });
   row.focus();

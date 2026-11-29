@@ -137,11 +137,13 @@ const arrows = () =>
     }),
   );
 
-it("counts ready and waiting work in the day sentence", async () => {
+it("counts ready and waiting work in the status line, not the headline", async () => {
   await openWorkspace();
-  const sentence = screen.getByRole("heading", { level: 1 }).textContent;
-  expect(sentence).toContain("One thing is ready.");
-  expect(sentence).toContain("Three are waiting on other work.");
+  const headline = screen.getByRole("heading", { level: 1 }).textContent;
+  expect(headline).not.toMatch(/ready|waiting/);
+  const outlook = document.querySelector(".day-outlook")?.textContent;
+  expect(outlook).toMatch(/^1 ready · /);
+  expect(outlook).toMatch(/ · 3 waiting$/);
 });
 
 it("draws waiting bubbles faded with ⧗ and ready ones with a ring and READY", async () => {

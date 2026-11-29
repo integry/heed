@@ -67,5 +67,5 @@ it("counts ready items nested under a ready parent in the day sentence", () => {
   expect(view.groups.ready[0].children.map(({ item }) => item.id)).toEqual([
     child.id,
   ]);
-  expect(view.sentence.attention).toContain("Two things are ready.");
+  expect(view.sentence.outlook).toMatch(/^2 ready/);
 });

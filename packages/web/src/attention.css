@@ -113,17 +113,27 @@
 .day-sentence {
   flex: none;
   margin-block: 4px 8px;
+}
+
+.day-sentence h1 {
+  margin: 0;
   font: 600 clamp(24px, 2.6vw, 36px) / 1.05 var(--display);
   letter-spacing: -0.025em;
   text-wrap: balance;
+}
+
+/* Everything that doesn't need the person, kept small. */
+.day-outlook {
+  margin: 6px 0 0;
+  font: 0.8rem / 1.4 var(--mono);
   color: var(--muted);
 }
 
-.day-sentence [data-needs="true"] {
+.day-sentence h1[data-needs="true"] {
   color: var(--attention);
 }
 
-.day-sentence [data-needs="false"] {
+.day-sentence h1[data-needs="false"] {
   color: var(--text);
 }
 
@@ -578,10 +588,6 @@
     position: static;
     max-width: 100%;
     text-wrap: initial;
-  }
-
-  .day-sentence [data-needs] {
-    display: block;
   }
 
   .attention-stream {
