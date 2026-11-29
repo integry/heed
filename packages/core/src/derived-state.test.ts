@@ -758,22 +758,22 @@ it.each([
   [
     { attention: 0, agents: 0, remaining: 0, scheduled: false },
     "Nothing needs you.",
-    "Nothing is scheduled.",
+    "Nothing scheduled",
   ],
   [
     { attention: 1, agents: 1, remaining: 1, scheduled: true },
     "One thing needs you.",
-    "One agent is working. One item left today.",
+    "1 left today",
   ],
   [
     { attention: 2, agents: 3, remaining: 4, scheduled: true },
     "Two things need you.",
-    "Three agents are working. Four items left today.",
+    "4 left today",
   ],
   [
     { attention: 0, agents: 0, remaining: 0, scheduled: true },
     "Nothing needs you.",
-    "No agents are working. Nothing left today.",
+    "Nothing left today",
   ],
 ])("describes the day for %j", (counts, attention, outlook) => {
   expect(daySentence(counts)).toEqual({ attention, outlook });
@@ -934,20 +934,15 @@ describe("dependencies", () => {
     ]);
   });
 
-  it("adds ready and waiting clauses only when non-zero", () => {
+  it("keeps only what needs you in the headline", () => {
     const base = { attention: 0, agents: 0, remaining: 1, scheduled: true };
     expect(daySentence(base)).toEqual({
       attention: "Nothing needs you.",
-      outlook: "No agents are working. One item left today.",
+      outlook: "1 left today",
     });
-    expect(daySentence({ ...base, ready: 1, waiting: 3 })).toEqual({
-      attention: "Nothing needs you. One thing is ready.",
-      outlook:
-        "No agents are working. One item left today. Three are waiting on other work.",
-    });
-    expect(daySentence({ ...base, ready: 2, waiting: 1 })).toMatchObject({
-      attention: "Nothing needs you. Two things are ready.",
-      outlook: expect.stringMatching(/ One is waiting on other work\.$/),
+    expect(daySentence({ ...base, agents: 1, ready: 1, waiting: 3 })).toEqual({
+      attention: "Nothing needs you.",
+      outlook: "1 ready · 1 left today · 3 waiting",
     });
   });
 });

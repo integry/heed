@@ -780,32 +780,29 @@ export function daySentence({
   /** Items waiting on open prerequisites. */
   waiting?: number;
 }): { attention: string; outlook: string } {
-  // Dependency clauses appear only when they count something.
-  const needs = [
+  // Only what needs the person is a headline; the rest is a quiet status line.
+  // Working agents are already counted in the header.
+  const needs =
     attention === 0
       ? "Nothing needs you."
-      : `${sentenceCount(attention)} ${attention === 1 ? "thing needs" : "things need"} you.`,
-    ready > 0 &&
-      `${sentenceCount(ready)} ${ready === 1 ? "thing is" : "things are"} ready.`,
+      : `${sentenceCount(attention)} ${attention === 1 ? "thing needs" : "things need"} you.`;
+  const idle = !attention && !agents && !remaining && !scheduled;
+  const today = idle
+    ? "nothing scheduled"
+    : remaining === 0
+      ? scheduled || agents > 0
+        ? "nothing left today"
+        : "nothing scheduled"
+      : `${remaining} left today`;
+  const outlook = [
+    ready > 0 && `${ready} ready`,
+    today,
+    waiting > 0 && `${waiting} waiting`,
   ]
     .filter(Boolean)
-    .join(" ");
-  const waits =
-    waiting > 0
-      ? ` ${sentenceCount(waiting)} ${waiting === 1 ? "is" : "are"} waiting on other work.`
-      : "";
-  if (!attention && !agents && !remaining && !scheduled)
-    return { attention: needs, outlook: `Nothing is scheduled.${waits}` };
-
-  const working =
-    agents === 0
-      ? "No agents are working."
-      : `${sentenceCount(agents)} ${agents === 1 ? "agent is" : "agents are"} working.`;
-  const emptyToday =
-    scheduled || agents > 0 ? "Nothing left today." : "Nothing is scheduled.";
-  const today =
-    remaining === 0
-      ? emptyToday
-      : `${sentenceCount(remaining)} ${remaining === 1 ? "item" : "items"} left today.`;
-  return { attention: needs, outlook: `${working} ${today}${waits}` };
+    .join(" · ");
+  return {
+    attention: needs,
+    outlook: outlook.charAt(0).toUpperCase() + outlook.slice(1),
+  };
 }

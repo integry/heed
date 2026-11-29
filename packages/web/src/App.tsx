@@ -1070,12 +1070,12 @@ function Workspace({
           aria-keyshortcuts="1 2 3 4"
           aria-label={lens.id === "radar" ? "Attention field" : lens.label}
         >
-          <h1 className="day-sentence">
-            <span data-needs={derived.groups.needs.length > 0}>
+          <div className="day-sentence">
+            <h1 data-needs={derived.groups.needs.length > 0}>
               {derived.sentence.attention}
-            </span>{" "}
-            <span>{derived.sentence.outlook}</span>
-          </h1>
+            </h1>
+            <p className="day-outlook">{derived.sentence.outlook}</p>
+          </div>
           <div className="attention-lens">
             <LensComponent
               tree={tree}
