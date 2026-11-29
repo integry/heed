@@ -1,5 +1,6 @@
 import { useApi } from "./api";
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useId,
@@ -74,6 +75,7 @@ type Exchange = {
   text: string;
   sentAt: number;
   context: CommandContext;
+  answerTo?: Clarification;
 } & (
   | { status: "queued" | "thinking" }
   | { status: "failed"; error: string }
@@ -90,6 +92,24 @@ interface Clarification {
   replies: string[];
   question: string;
   context: CommandContext;
+}
+
+interface ChatState {
+  exchanges: Exchange[];
+  request?: Clarification;
+}
+
+function nextExchange({ exchanges, request }: ChatState) {
+  // A clarification can only be advanced by a submission for its question.
+  return exchanges.find(
+    (entry) =>
+      entry.status !== "done" &&
+      (!request || entry.answerTo?.id === request.id),
+  );
+}
+
+function replaceExchange(exchanges: Exchange[], next: Exchange) {
+  return exchanges.map((entry) => (entry.id === next.id ? next : entry));
 }
 
 function continuation(request: Clarification, answer: string) {
@@ -116,18 +136,30 @@ export function useCommandBar(
 ) {
   const { postJson, requestJson } = useApi();
   const line = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState("");
+  const [{ draft, retainedTranscript }, setEditor] = useState<{
+    draft: string;
+    retainedTranscript?: string;
+  }>({ draft: "" });
+  const setDraft = useCallback((draft: string) => {
+    setEditor((current) => ({ ...current, draft }));
+  }, []);
   const [notice, setSummary] = useState("");
-  const [exchanges, setExchanges] = useState<Exchange[]>([]);
+  const [chat, setChat] = useState<ChatState>({ exchanges: [] });
+  // Admissions and async completions share a snapshot before React renders.
+  const currentChat = useRef(chat);
+  const { exchanges, request } = chat;
+  function updateChat(next: ChatState) {
+    currentChat.current = next;
+    setChat(next);
+  }
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [closedThrough, setClosedThrough] = useState(0);
+  const [closedClarificationId, setClosedClarificationId] = useState<number>();
   const [undoTarget, setUndoTarget] = useState<{
     id: number;
     undoId: string;
   }>();
   const [voice, setVoice] = useState<"listening" | "transcribing">();
   const [voiceError, setVoiceError] = useState("");
-  const [request, setRequest] = useState<Clarification>();
   const [validation, setValidation] = useState("");
   const [preferRecording, setPreferRecording] = useState(false);
   const sequence = useRef(0);
@@ -145,11 +177,15 @@ export function useCommandBar(
     cancelled: AbortController;
   } | null>(null);
   const undoAction = useAction();
-  const head = exchanges.find(({ status }) => status !== "done");
-  const busy = Boolean(head) || undoAction.busy;
+  const head = nextExchange(chat);
+  const busy =
+    exchanges.some(({ status }) => status !== "done") || undoAction.busy;
+  const canAnswer = Boolean(request && !head && !undoAction.busy);
   const queueFull =
     exchanges.length >= SESSION_LIMIT &&
-    exchanges.every(({ status }) => status !== "done");
+    exchanges.every(
+      (entry) => entry.status !== "done" || entry.id === request?.id,
+    );
 
   // A radar prefix keeps its parent until the draft stops matching it.
   const [prefilled, setPrefilled] = useState<{
@@ -221,7 +257,9 @@ export function useCommandBar(
   );
 
   function startVoice() {
-    if (recording.current) return;
+    if (recording.current || retainedTranscript || (queueFull && !canAnswer))
+      return;
+    const answerTo = canAnswer ? request : undefined;
     const stopped = new AbortController();
     const cancelled = new AbortController();
     recording.current = { stopped, cancelled };
@@ -242,7 +280,8 @@ export function useCommandBar(
     })
       .then((text) => {
         if (cancelled.signal.aborted) return;
-        if (text.trim()) submitVoice(text.trim().slice(0, COMMAND_TEXT_LIMIT));
+        if (text.trim())
+          submitVoice(text.trim().slice(0, COMMAND_TEXT_LIMIT), answerTo);
         else
           setVoiceError("No speech detected. Try again or type your command.");
       })
@@ -272,42 +311,84 @@ export function useCommandBar(
     recording.current?.cancelled.abort();
   }
 
-  function submit(value = draft, spoken = false) {
+  function submit(value = draft) {
+    return enqueue(value, canAnswer ? request : undefined, "typed");
+  }
+
+  function submitAnswer(value: string) {
+    if (canAnswer) enqueue(value, request, "option");
+  }
+
+  function enqueue(
+    value: string,
+    answerTo: Clarification | undefined,
+    source: "typed" | "option" | "spoken",
+  ) {
     const text = value.trim();
     if (!text) return false;
-    if (queueFull) {
+    const current = currentChat.current;
+    if (
+      answerTo &&
+      (answerTo !== current.request ||
+        inFlight.current ||
+        nextExchange(current))
+    ) {
+      setValidation(
+        "The question changed. Review your answer before sending it again.",
+      );
+      return false;
+    }
+    const oldest = current.exchanges.find(
+      (entry) => entry.status === "done" && entry.id !== current.request?.id,
+    );
+    if (current.exchanges.length >= SESSION_LIMIT && !oldest && !answerTo) {
       setValidation(
         "The command queue is full. Try again when a reply arrives.",
       );
       return false;
     }
     if (
-      !spoken &&
-      !head &&
-      request &&
-      continuation(request, text).text.length > COMMAND_TEXT_LIMIT
+      source !== "spoken" &&
+      answerTo &&
+      continuation(answerTo, text).text.length > COMMAND_TEXT_LIMIT
     ) {
       setValidation(clarificationTooLong);
       return false;
     }
-    const context = getContext();
-    if (!spoken && prefilled && text.startsWith(prefilled.text.trim()))
+    const context = answerTo?.context ?? getContext();
+    if (
+      !answerTo &&
+      source === "typed" &&
+      prefilled &&
+      text.startsWith(prefilled.text.trim())
+    )
       context.selected = prefilled.parentId;
     const exchange: Exchange = {
       id: ++sequence.current,
       sentAt: Date.now(),
       text,
       context,
+      answerTo,
       status: "queued",
     };
-    setExchanges((current) => {
-      if (current.length < SESSION_LIMIT) return [...current, exchange];
-      const oldest = current.find(({ status }) => status === "done");
-      return oldest
-        ? [...current.filter(({ id }) => id !== oldest.id), exchange]
-        : current;
+    const entries =
+      current.exchanges.length >= SESSION_LIMIT && oldest
+        ? current.exchanges.filter(({ id }) => id !== oldest.id)
+        : current.exchanges;
+    // An explicit answer can use one extra slot when the active question and
+    // the paused queue occupy every slot.
+    const index = answerTo
+      ? entries.findIndex(({ id }) => id === answerTo.id) + 1
+      : entries.length;
+    updateChat({
+      ...current,
+      exchanges: [
+        ...entries.slice(0, index),
+        exchange,
+        ...entries.slice(index),
+      ],
     });
-    if (!spoken) {
+    if (source === "typed") {
       setDraft("");
       setPrefilled(undefined);
     }
@@ -317,27 +398,52 @@ export function useCommandBar(
     return true;
   }
 
-  const submitVoice = useEffectEvent((text: string) => submit(text, true));
+  const submitVoice = useEffectEvent(
+    (text: string, answerTo?: Clarification) => {
+      if (enqueue(text, answerTo, "spoken")) return;
+      setEditor((current) =>
+        current.draft
+          ? { ...current, retainedTranscript: text }
+          : { ...current, draft: text },
+      );
+    },
+  );
+
+  function useTranscript() {
+    setEditor((current) =>
+      !current.draft && current.retainedTranscript
+        ? { draft: current.retainedTranscript }
+        : current,
+    );
+    line.current?.focus({ preventScroll: true });
+  }
+
+  function discardTranscript() {
+    setEditor((current) => ({ draft: current.draft }));
+  }
 
   const runExchange = useEffectEvent(async (exchange: Exchange) => {
-    if (inFlight.current) return;
+    if (inFlight.current || nextExchange(currentChat.current) !== exchange)
+      return;
     inFlight.current = true;
     const update = (next: Exchange) => {
-      setExchanges((current) =>
-        current.map((entry) => (entry.id === exchange.id ? next : entry)),
-      );
+      const current = currentChat.current;
+      updateChat({
+        ...current,
+        exchanges: replaceExchange(current.exchanges, next),
+      });
     };
     update({ ...exchange, status: "thinking" });
     try {
       const before = getCanvas();
-      const context = request?.context ?? exchange.context;
-      const original = request?.original ?? exchange.text;
-      const followUp = request && continuation(request, exchange.text);
+      const { context, answerTo } = exchange;
+      const original = answerTo?.original ?? exchange.text;
+      const followUp = answerTo && continuation(answerTo, exchange.text);
       const text = followUp?.text ?? exchange.text;
       if (text.length > COMMAND_TEXT_LIMIT)
         throw new Error(clarificationTooLong);
 
-      const local = request ? undefined : await execute(text, context);
+      const local = answerTo ? undefined : await execute(text, context);
       let result: CommandResult;
       if (local !== undefined || !model) {
         result = {
@@ -347,7 +453,7 @@ export function useCommandBar(
           needsClarification: false,
         };
       } else {
-        const recent = request
+        const recent = answerTo
           ? []
           : previous.current
               .filter(({ at }) => Date.now() - at < CORRECTION_WINDOW_MS)
@@ -387,17 +493,15 @@ export function useCommandBar(
           },
         ];
       }
-      setRequest(
-        result.needsClarification
-          ? {
-              id: exchange.id,
-              original,
-              replies: followUp?.replies ?? [],
-              question: result.summary,
-              context,
-            }
-          : undefined,
-      );
+      const nextRequest = result.needsClarification
+        ? {
+            id: exchange.id,
+            original,
+            replies: followUp?.replies ?? [],
+            question: result.summary,
+            context,
+          }
+        : undefined;
       if (local === undefined && result.changes.length) {
         setUndoTarget(
           result.undoId
@@ -411,7 +515,20 @@ export function useCommandBar(
           commandChangeLabel(change, after) ??
           commandChangeLabel(change, before),
       );
-      update({ ...exchange, status: "done", result, labels });
+      const current = currentChat.current;
+      const entries = replaceExchange(current.exchanges, {
+        ...exchange,
+        status: "done",
+        result,
+        labels,
+      });
+      updateChat({
+        request: nextRequest,
+        exchanges:
+          entries.length > SESSION_LIMIT
+            ? entries.filter(({ id }) => id !== answerTo?.id)
+            : entries,
+      });
     } catch (cause) {
       update({
         ...exchange,
@@ -428,32 +545,52 @@ export function useCommandBar(
   }, [head, undoAction.busy]);
 
   function retry(id: number) {
-    setExchanges((current) =>
-      current.map((entry) =>
+    const current = currentChat.current;
+    updateChat({
+      ...current,
+      exchanges: current.exchanges.map((entry) =>
         entry.id === id && entry.status === "failed"
           ? { ...entry, status: "queued" }
           : entry,
       ),
-    );
+    });
   }
 
   function dismiss(id: number) {
-    setExchanges((current) => current.filter((entry) => entry.id !== id));
+    const current = currentChat.current;
+    updateChat({
+      ...current,
+      exchanges: current.exchanges.filter(
+        (entry) => entry.id !== id || entry.status !== "failed",
+      ),
+    });
   }
 
   function undo() {
-    if (!undoTarget || head || voice) return;
+    if (
+      !undoTarget ||
+      undoAction.busy ||
+      recording.current ||
+      inFlight.current ||
+      currentChat.current.exchanges.some(({ status }) => status !== "done")
+    )
+      return;
     setVoiceError("");
     void undoAction.run(async () => {
-      await save(
-        { type: "UNDO_COMMAND", input: { id: undoTarget.undoId } },
-        { callerReportsError: true },
-      );
+      inFlight.current = true;
+      try {
+        await save(
+          { type: "UNDO_COMMAND", input: { id: undoTarget.undoId } },
+          { callerReportsError: true },
+        );
+      } finally {
+        inFlight.current = false;
+      }
       setUndoTarget(undefined);
       previous.current = [];
-      setRequest(undefined);
-      setExchanges((current) =>
-        current.map((entry) =>
+      const current = currentChat.current;
+      updateChat({
+        exchanges: current.exchanges.map((entry) =>
           entry.id === undoTarget.id && entry.status === "done"
             ? {
                 ...entry,
@@ -466,14 +603,23 @@ export function useCommandBar(
               }
             : entry,
         ),
-      );
-      if (exchanges.at(-1)?.id !== undoTarget.id) setSummary("Command undone.");
+      });
+      if (current.exchanges.at(-1)?.id !== undoTarget.id)
+        setSummary("Command undone.");
     });
   }
 
   function newCommand() {
-    if (request) setClosedThrough(request.id);
-    setRequest(undefined);
+    const current = currentChat.current;
+    if (
+      request &&
+      request === current.request &&
+      !nextExchange(current) &&
+      !inFlight.current
+    ) {
+      setClosedClarificationId(request.id);
+      updateChat({ exchanges: current.exchanges });
+    }
     setValidation("");
     setSummary("");
     setHistoryOpen(false);
@@ -491,9 +637,14 @@ export function useCommandBar(
     head,
     historyOpen,
     setHistoryOpen,
-    closedThrough,
+    closedClarificationId,
     undoTarget,
     voice,
+    canAnswer,
+    queueFull,
+    retainedTranscript,
+    useTranscript,
+    discardTranscript,
     error: validation || voiceError || undoAction.error,
     busy,
     undoing: undoAction.busy,
@@ -506,6 +657,7 @@ export function useCommandBar(
     prefilled: untouched,
     drafting,
     submit,
+    submitAnswer,
     retry,
     dismiss,
     undo,
@@ -572,6 +724,7 @@ function ChatExchange({
     <article
       className="chat-exchange"
       data-faded={faded || status === "queued"}
+      data-clarification={id === command.clarificationId || undefined}
     >
       <div className="chat-user">
         <ChatMessage text={exchange.text} />
@@ -654,8 +807,8 @@ function ChatExchange({
                     key={option}
                     type="button"
                     className="chat-chip"
-                    disabled={!live || command.busy}
-                    onClick={() => command.submit(option)}
+                    disabled={!live || !command.canAnswer}
+                    onClick={() => command.submitAnswer(option)}
                   >
                     {option}
                   </button>
@@ -669,7 +822,7 @@ function ChatExchange({
                 <button
                   type="button"
                   className="text-control"
-                  disabled={command.busy}
+                  disabled={!command.canAnswer}
                   onClick={command.newCommand}
                 >
                   New command
@@ -716,11 +869,17 @@ function Conversation({
   collapsed: boolean;
   reopen: () => void;
 }) {
-  const { exchanges, head, historyOpen, setHistoryOpen, closedThrough } =
-    command;
+  const {
+    exchanges,
+    head,
+    historyOpen,
+    setHistoryOpen,
+    closedClarificationId,
+    clarificationId,
+  } = command;
   const completed = exchanges.filter((entry) => entry.status === "done");
   const last = completed.at(-1);
-  const latest = last && last.id > closedThrough ? last : undefined;
+  const latest = last?.id === closedClarificationId ? undefined : last;
   const earlier = latest ? completed.slice(0, -1) : completed;
   const pending = exchanges.filter((entry) => entry.status !== "done");
   const scroll = useRef<HTMLDivElement>(null);
@@ -728,8 +887,16 @@ function Conversation({
 
   useLayoutEffect(() => {
     const panel = scroll.current;
-    if (panel && historyOpen) panel.scrollTop = panel.scrollHeight;
-  }, [historyOpen, exchanges]);
+    if (!panel) return;
+    const question = panel.querySelector("[data-clarification]");
+    if (question) {
+      panel.scrollTop +=
+        question.getBoundingClientRect().top -
+        panel.getBoundingClientRect().top;
+    } else if (historyOpen) {
+      panel.scrollTop = panel.scrollHeight;
+    }
+  }, [historyOpen, exchanges, clarificationId]);
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -834,11 +1001,12 @@ export function CommandBar({
       input.current?.focus({ preventScroll: true });
   }, [input]);
 
-  const { voice, exchanges, head, setHistoryOpen, error } = command;
+  const { voice, exchanges, head, clarification, setHistoryOpen, error } =
+    command;
   const latest = exchanges.at(-1);
   const collapsed = latest !== undefined && latest.id === collapsedId;
   useEffect(() => {
-    if (!latest || head || focused || collapsed) return;
+    if (!latest || head || clarification || focused || collapsed) return;
     const { id, sentAt } = latest;
     const inactiveFor = () => Date.now() - Math.max(sentAt, lastActivity);
     // One deadline while unfocused. The timestamp also handles delayed tabs.
@@ -858,7 +1026,15 @@ export function CommandBar({
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", checkIdle);
     };
-  }, [latest, head, focused, collapsed, lastActivity, setHistoryOpen]);
+  }, [
+    latest,
+    head,
+    clarification,
+    focused,
+    collapsed,
+    lastActivity,
+    setHistoryOpen,
+  ]);
 
   function submit(text?: string) {
     if (command.submit(text)) reopen();
@@ -877,6 +1053,32 @@ export function CommandBar({
           <Conversation
             {...{ command, live, changeTarget, collapsed, reopen }}
           />
+          {command.retainedTranscript && (
+            <div
+              className="command-feedback"
+              role="group"
+              aria-label="Unsent transcript"
+            >
+              <p>
+                <ChatMessage text={command.retainedTranscript} />
+              </p>
+              <button
+                type="button"
+                className="text-control"
+                disabled={Boolean(command.draft)}
+                onClick={command.useTranscript}
+              >
+                Use transcript
+              </button>
+              <button
+                type="button"
+                className="text-control"
+                onClick={command.discardTranscript}
+              >
+                Discard transcript
+              </button>
+            </div>
+          )}
           {(error || message || replyName) && (
             <div className="command-feedback">
               {error && <p role="alert">{error}</p>}
@@ -911,7 +1113,13 @@ export function CommandBar({
               aria-label="Hold to speak"
               title="Hold to speak"
               aria-pressed={voice === "listening"}
-              disabled={!live || voice === "transcribing"}
+              disabled={
+                !live ||
+                voice === "transcribing" ||
+                (!voice &&
+                  (Boolean(command.retainedTranscript) ||
+                    (command.queueFull && !command.canAnswer)))
+              }
               onPointerDown={(event) => {
                 if (event.button !== 0) return;
                 event.currentTarget.setPointerCapture(event.pointerId);
@@ -936,7 +1144,7 @@ export function CommandBar({
             placeholder={
               replyName
                 ? `Reply to ${replyName}…`
-                : command.clarification
+                : command.canAnswer
                   ? "Answer the question…"
                   : "Tell Heed what to change…"
             }

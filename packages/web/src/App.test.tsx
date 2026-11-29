@@ -733,6 +733,223 @@ it("shows answer chips for a clarification and submits the selected answer", asy
   ]);
 });
 
+it.each(["answer", "New command"])(
+  "keeps independent commands queued until the user chooses %s",
+  async (action) => {
+    const first = deferredCommandResult();
+    const answer = deferredCommandResult();
+    const next = deferredCommandResult();
+    const original = "Move the review";
+    const question = "Which project?";
+    const { send, submit, bodies, draft } = await openCommandBar(
+      first.promise,
+      ...(action === "answer"
+        ? [answer.promise, commandResult("Moved the review.")]
+        : []),
+      next.promise,
+    );
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    fireEvent.click(radar.getByRole("button", { name: goal.title }));
+    send(original);
+    fireEvent.click(radar.getByRole("button", { name: tomorrow.title }));
+    send("Prepare the release notes");
+    send("add release checklist");
+    fireEvent.click(radar.getByRole("button", { name: child.title }));
+    first.resolve(
+      commandResult(question, {
+        needsClarification: true,
+        options: ["Billing"],
+      }),
+    );
+    await screen.findByText(question);
+    expect(screen.getAllByText("queued")).toHaveLength(2);
+    expect(submit.mock.calls.flat()).toEqual([original]);
+    expect(draft.placeholder).toBe("Answer the question…");
+
+    if (action === "answer") {
+      fireEvent.click(screen.getByRole("button", { name: "Billing" }));
+      await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+      expect(bodies[1]).toMatchObject({
+        text: `Original request: ${original}\nClarifying question: ${question}\nUser's answer: Billing`,
+        selected_item_id: goal.id,
+      });
+      expect(screen.getAllByText("queued")).toHaveLength(2);
+      answer.resolve(
+        Response.json(
+          { error: { message: "Try the answer again." } },
+          { status: 502 },
+        ),
+      );
+      await screen.findByText("Try the answer again.");
+      expect(submit).toHaveBeenCalledTimes(2);
+      expect(screen.getAllByText("queued")).toHaveLength(2);
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    } else {
+      fireEvent.click(screen.getByRole("button", { name: "New command" }));
+    }
+
+    await waitFor(() =>
+      expect(submit).toHaveBeenCalledTimes(action === "answer" ? 4 : 2),
+    );
+    if (action === "answer") expect(bodies[2]).toEqual(bodies[1]);
+    expect(bodies.at(-1)).toMatchObject({
+      text: "Prepare the release notes",
+      selected_item_id: tomorrow.id,
+    });
+    const socket = TestSocket.current;
+    expect(socket.send).not.toHaveBeenCalled();
+    next.resolve(commandResult("Prepared the release notes."));
+    await waitFor(() =>
+      expect(socket.latestRequest()).toMatchObject({
+        type: "ADD_ITEM",
+        input: { title: "release checklist" },
+      }),
+    );
+    socket.receive({
+      type: "ACK",
+      seq: 2,
+      requestId: socket.latestRequest().requestId,
+    });
+    await screen.findByText(/Added.*release checklist/);
+  },
+);
+
+function holdTranscript() {
+  let finish: (text: string) => void;
+  vi.stubGlobal(
+    "SpeechRecognition",
+    class extends EventTarget {
+      start() {
+        finish = (text) => {
+          this.dispatchEvent(
+            Object.assign(new Event("result"), {
+              results: [[{ transcript: text }]],
+            }),
+          );
+          this.dispatchEvent(new Event("end"));
+        };
+      }
+      stop() {}
+      abort() {}
+    },
+  );
+  return async (text: string) => {
+    await act(async () => finish(text));
+  };
+}
+
+it("keeps speech started before a clarification independent and accepts a spoken answer", async () => {
+  const finishSpeech = holdTranscript();
+  const first = deferredCommandResult();
+  const original = "Move the review";
+  const question = "Which project?";
+  const { send, submit } = await openCommandBar(
+    first.promise,
+    commandResult("Moved the review."),
+    commandResult("Prepared the release notes."),
+  );
+  send(original);
+  const microphone = screen.getByRole("button", { name: "Hold to speak" });
+  fireEvent.click(microphone);
+  first.resolve(commandResult(question, { needsClarification: true }));
+  await screen.findByText(question);
+  await finishSpeech("Prepare the release notes");
+  expect(screen.getByText("queued")).toBeTruthy();
+  expect(submit.mock.calls.flat()).toEqual([original]);
+
+  fireEvent.click(microphone);
+  await finishSpeech("Billing");
+  await screen.findByText("Prepared the release notes.");
+  expect(submit.mock.calls.flat()).toEqual([
+    original,
+    `Original request: ${original}\nClarifying question: ${question}\nUser's answer: Billing`,
+    "Prepare the release notes",
+  ]);
+});
+
+it("retains a spoken answer when its question is replaced during recognition", async () => {
+  const finishSpeech = holdTranscript();
+  const firstQuestion = "Which project?";
+  const secondQuestion = "Which goal?";
+  const { draft, send, submit } = await openCommandBar(
+    commandResult(firstQuestion, { needsClarification: true }),
+    commandResult(secondQuestion, { needsClarification: true }),
+  );
+  send("Move the review");
+  await screen.findByText(firstQuestion);
+  fireEvent.click(screen.getByRole("button", { name: "Hold to speak" }));
+  send("Billing");
+  await screen.findByText(secondQuestion);
+  await finishSpeech("Invoices");
+  expect(draft.value).toBe("Invoices");
+  expect(screen.getByRole("alert").textContent).toContain("question changed");
+  expect(submit).toHaveBeenCalledTimes(2);
+});
+
+it.each(["", "Keep this draft"])(
+  "preserves a transcript if the queue fills during recording (draft: %j)",
+  async (existingDraft) => {
+    const finishSpeech = holdTranscript();
+    const first = deferredCommandResult();
+    const answer = deferredCommandResult();
+    const next = deferredCommandResult();
+    const { draft, send, submit } = await openCommandBar(
+      first.promise,
+      answer.promise,
+      next.promise,
+    );
+    send("Move the review");
+    const microphone = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Hold to speak",
+    });
+    fireEvent.click(microphone);
+    for (let index = 1; index < 30; index++) send(`Queued command ${index}`);
+    fireEvent.change(draft, { target: { value: existingDraft } });
+
+    expect(microphone.disabled).toBe(false);
+    await finishSpeech("Prepare the release notes");
+    expect(microphone.disabled).toBe(true);
+    expect(screen.getAllByText("queued")).toHaveLength(29);
+    expect(screen.getByRole("alert").textContent).toContain("queue is full");
+    expect(draft.value).toBe(existingDraft || "Prepare the release notes");
+    if (existingDraft) {
+      const recovery = within(
+        screen.getByRole("group", { name: "Unsent transcript" }),
+      );
+      expect(recovery.getByText("Prepare the release notes")).toBeTruthy();
+      const useTranscript = recovery.getByRole<HTMLButtonElement>("button", {
+        name: "Use transcript",
+      });
+      expect(useTranscript.disabled).toBe(true);
+      fireEvent.change(draft, { target: { value: "" } });
+      fireEvent.click(useTranscript);
+      expect(draft.value).toBe("Prepare the release notes");
+    }
+
+    first.resolve(
+      commandResult("Which project?", {
+        needsClarification: true,
+        options: ["Billing"],
+      }),
+    );
+    const option = await screen.findByRole("button", { name: "Billing" });
+    fireEvent.click(option);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(submit.mock.lastCall?.[0]).toContain("User's answer: Billing");
+    expect(screen.getAllByText("queued")).toHaveLength(29);
+    expect(draft.value).toBe("Prepare the release notes");
+    answer.resolve(commandResult("Moved the review."));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
+    expect(submit.mock.lastCall?.[0]).toBe("Queued command 1");
+    send();
+    expect(draft.value).toBe("");
+    expect(screen.getByText("Prepare the release notes")).toBeTruthy();
+    expect(screen.getAllByText("queued")).toHaveLength(29);
+  },
+);
+
 it.each(["Retry", "Dismiss"])(
   "holds queued sends after failure until %s",
   async (action) => {
