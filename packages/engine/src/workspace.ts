@@ -440,6 +440,8 @@ export class Workspace<
       return;
     }
     let createdToken: CreatedToken | undefined;
+    let itemId: string | undefined;
+    let projectId: string | undefined;
     let ignoredFields: ItemOperationResult["ignored_fields"] | undefined;
     let unblocked: ItemOperationResult["unblocked"];
     try {
@@ -459,21 +461,24 @@ export class Workspace<
         case "UNDO_COMMAND":
           this.#undoCommand(mutation.input.id, actor);
           break;
-        case "ADD_ITEM":
-          if (limits && this.ctx.id.name)
-            await addItemWithLimit(
-              () => {
-                if (socket.readyState !== WebSocket.OPEN)
-                  throw new Error("Workspace socket closed");
-                return this;
-              },
-              actor,
-              mutation.input,
-              limits,
-              this.ctx.id.name,
-            );
-          else this.addItem(actor, mutation.input);
+        case "ADD_ITEM": {
+          const item =
+            limits && this.ctx.id.name
+              ? await addItemWithLimit(
+                  () => {
+                    if (socket.readyState !== WebSocket.OPEN)
+                      throw new Error("Workspace socket closed");
+                    return this;
+                  },
+                  actor,
+                  mutation.input,
+                  limits,
+                  this.ctx.id.name,
+                )
+              : this.addItem(actor, mutation.input);
+          itemId = item.item_id;
           break;
+        }
         case "DELETE_ITEM":
           this.deleteItem(actor, mutation.input);
           break;
@@ -522,7 +527,7 @@ export class Workspace<
           this.updateProject(mutation.project_id, mutation.input);
           break;
         case "CREATE_PROJECT":
-          this.createProject(mutation.input);
+          projectId = this.createProject(mutation.input).id;
           break;
         case "MOVE_PROJECT":
           this.moveProject(mutation.input);
@@ -574,6 +579,8 @@ export class Workspace<
       type: "ACK",
       requestId,
       createdToken,
+      ...(itemId && { item_id: itemId }),
+      ...(projectId && { project_id: projectId }),
       ...(ignoredFields?.length && { ignored_fields: ignoredFields }),
       ...(unblocked && { unblocked }),
     });
