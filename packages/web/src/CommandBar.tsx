@@ -893,7 +893,7 @@ function Conversation({
       panel.scrollTop +=
         question.getBoundingClientRect().top -
         panel.getBoundingClientRect().top;
-    } else if (historyOpen) {
+    } else {
       panel.scrollTop = panel.scrollHeight;
     }
   }, [historyOpen, exchanges, clarificationId]);

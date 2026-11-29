@@ -618,9 +618,13 @@ it("clears the line, shows thinking, and drains queued commands in order", async
   expect(screen.getByText("Prepare the next release")).toBeTruthy();
   expect(screen.getByRole("status", { name: "Thinking" })).toBeTruthy();
 
+  const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
+  vi.spyOn(thread, "scrollHeight", "get").mockReturnValue(640);
   send("Also check its changelog");
   expect(draft.value).toBe("");
   expect(screen.getByText("queued")).toBeTruthy();
+  expect(thread.dataset.open).toBe("false");
+  expect(thread.scrollTop).toBe(640);
   await waitFor(() =>
     expect(submit.mock.calls).toEqual([["Prepare the next release"]]),
   );
@@ -654,6 +658,33 @@ it("clears the line, shows thinking, and drains queued commands in order", async
   fireEvent.click(within(field).getByRole("button", { name: goal.title }));
   fireEvent.click(field.querySelector(".radar-svg")!);
   expect(earlier.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("scrolls a new command into view below an expanded reply", async () => {
+  const summary = "Release readiness review";
+  const next = deferredCommandResult();
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.classList.contains("chat-message") &&
+        this.textContent === summary
+        ? 720
+        : 0;
+    },
+  );
+  const { send } = await openCommandBar(commandResult(summary), next.promise);
+  send("Review the deployment plan");
+  const reply = await screen.findByRole("button", { name: summary });
+  fireEvent.click(reply);
+  expect(reply.getAttribute("aria-expanded")).toBe("true");
+
+  const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
+  vi.spyOn(thread, "scrollHeight", "get").mockReturnValue(800);
+  send("Summarize the rollout risks");
+
+  expect(reply.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("status", { name: "Thinking" })).toBeTruthy();
+  expect(thread.dataset.open).toBe("false");
+  expect(thread.scrollTop).toBe(800);
 });
 
 it("links changed items and projects to the radar and undoes the latest changes", async () => {
