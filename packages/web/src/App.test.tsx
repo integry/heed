@@ -1299,7 +1299,7 @@ it.each([
     expectLabels(1);
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
     expectLabels(1.35);
-    fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset view" }));
     expect(svg.getAttribute("viewBox")).toBe(viewBox);
     expect(outer.parentElement?.parentElement?.getAttribute("transform")).toBe(
       "translate(0,0) scale(1)",
@@ -1391,7 +1391,7 @@ it.each(RADAR_BANDS)(
     fireEvent.click(next);
     expect(expanded()).toBe("false");
     expect(next.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(radar.getByRole("button", { name: "Reset zoom" }));
+    fireEvent.click(radar.getByRole("button", { name: "Reset view" }));
     expect(next.getAttribute("aria-expanded")).toBe("false");
     expect(radar.getByText("Whole radar.")).toBeTruthy();
   },
@@ -2782,6 +2782,28 @@ it.each(["Radar", "List"])(
     ).toBe("true");
   },
 );
+
+it("resets the radar to its starting view from the button or the 0 key", async () => {
+  await openWorkspace();
+  const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  const breadcrumb = () =>
+    radar.queryByRole("navigation", { name: "Goal breadcrumb" });
+
+  fireEvent.click(radar.getByRole("button", { name: goal.title }));
+  expect(breadcrumb()).toBeTruthy();
+  fireEvent.click(radar.getByRole("button", { name: "Reset view" }));
+  expect(breadcrumb()).toBeNull();
+  expect(
+    radar
+      .getByRole("button", { name: goal.title })
+      .getAttribute("aria-pressed"),
+  ).not.toBe("true");
+
+  fireEvent.click(radar.getByRole("button", { name: goal.title }));
+  expect(breadcrumb()).toBeTruthy();
+  fireEvent.keyDown(window, { key: "0" });
+  expect(breadcrumb()).toBeNull();
+});
 
 it("offers a registered Dependencies lens for the focused goal", async () => {
   const dependencies: Lens = {

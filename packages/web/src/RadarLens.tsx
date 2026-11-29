@@ -1235,6 +1235,37 @@ export function RadarLens({
     [select, navigate],
   );
 
+  /** Back to the starting view: whole radar, no split ring, no zoom, nothing selected. */
+  function resetView() {
+    setSplitBand(null);
+    resetZoom();
+    if (goal) navigate(null);
+    select(null);
+  }
+  const resetViewEvent = useEffectEvent(resetView);
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (
+        (event.key !== "0" && event.key !== "Home") ||
+        event.defaultPrevented ||
+        event.repeat ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.isComposing ||
+        (event.target instanceof Element &&
+          event.target.closest(
+            "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog",
+          ))
+      )
+        return;
+      event.preventDefault();
+      resetViewEvent();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   function goBack(id: string | null) {
     const index =
       id === null ? -1 : path.findIndex(({ item }) => item.id === id);
@@ -1417,13 +1448,12 @@ export function RadarLens({
           <button
             className="subtle"
             type="button"
-            aria-label="Reset zoom"
-            onClick={() => {
-              setSplitBand(null);
-              resetZoom();
-            }}
+            aria-label="Reset view"
+            aria-keyshortcuts="0 Home"
+            title="Reset view (0)"
+            onClick={resetView}
           >
-            Fit
+            Reset
           </button>
           <button
             className="subtle"
