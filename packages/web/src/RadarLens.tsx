@@ -5,6 +5,7 @@ import {
   itemShape,
   projectCode,
   projectColor,
+  projectIdentity,
   readTags,
 } from "@heedwork/core";
 import {
@@ -201,6 +202,7 @@ function goalDropTarget(point: Point) {
 
 function RadarField({
   projects,
+  selectedProjectId,
   highlight,
   scale,
   showLabels,
@@ -208,6 +210,7 @@ function RadarField({
   subrings,
 }: {
   projects: readonly Project[];
+  selectedProjectId?: string;
   highlight: Cell | null;
   scale: number;
   showLabels: boolean;
@@ -265,6 +268,18 @@ function RadarField({
         );
         return (
           <g key={project.id}>
+            {selectedProjectId === project.id && (
+              <path
+                className="chat-project-sector"
+                data-project={projectIdentity(project)?.color}
+                d={pathForCell({
+                  band: "backlog",
+                  sector,
+                  sectors,
+                  radial: { inner: 0, outer: RADAR_RADIUS },
+                })}
+              />
+            )}
             {sectors > 1 && (
               <line
                 x1={CENTER.x}
@@ -384,6 +399,7 @@ export function RadarLens({
   items,
   dependencies,
   selectedId,
+  selectedProjectId,
   goalId,
   now,
   timezone,
@@ -1608,6 +1624,7 @@ export function RadarLens({
             ) : (
               <RadarField
                 projects={projects}
+                selectedProjectId={selectedProjectId}
                 highlight={highlight}
                 scale={labelScale}
                 showLabels={viewport.scale >= MIN_FIELD_SCALE}
