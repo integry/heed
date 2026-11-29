@@ -33,6 +33,7 @@ import {
 import { CommandBar, commandChangeLabel, useCommandBar } from "./CommandBar";
 import { AttentionStream } from "./AttentionStream";
 import { SelectedItem } from "./SelectedItem";
+import type { DependencyPick } from "./DependencyPicker";
 import { isDescendant } from "./dependency-graph";
 import { Guidance } from "./Guidance";
 import {
@@ -201,6 +202,7 @@ function Workspace({
   const HeaderEnd = options?.headerEnd;
   const signOut = options?.onSignOut;
   const [lensId, setLensId] = useState<string | null>(null);
+  const [dependencyPick, setDependencyPick] = useState<DependencyPick>();
   const [finishTargetsShown, setFinishTargetsShown] = useState(false);
   const [selectedItem, setSelectedItem] = useState<{
     id: string;
@@ -362,6 +364,22 @@ function Workspace({
       ? linkedItem.item
       : undefined;
   const inspected = selected ?? fallback;
+  const canPickDependency =
+    radarLens &&
+    live &&
+    (role === "owner" || role === "editor") &&
+    inspected &&
+    inspected.status !== "done" &&
+    inspected.status !== "cancelled";
+  const activePick =
+    canPickDependency &&
+    lens.id === "radar" &&
+    dependencyPick?.sourceId === inspected?.id
+      ? dependencyPick
+      : undefined;
+  useEffect(() => {
+    if (!activePick) setDependencyPick(undefined);
+  }, [activePick]);
   inspectedId.current = inspected?.id;
   const replyTarget =
     replyId && inspected?.id === replyId && hasOpenHandoff(inspected)
@@ -483,6 +501,26 @@ function Workspace({
     });
   }
 
+  function startDependencyPick(direction: DependencyPick["direction"]) {
+    if (!canPickDependency || !radarLens || !inspected) return;
+    focusGoal(visibleParent(inspected.id, true));
+    setRadarSelection(inspected.id);
+    setLensId(radarLens.id);
+    command.clearPrefill();
+    setDependencyPick({ direction, sourceId: inspected.id });
+  }
+
+  function visibleParent(id: string, forRadar: boolean) {
+    let parent = view.items.get(id)?.parent_id ?? null;
+    while (parent) {
+      const row = filtered.get(parent);
+      if (row && (!forRadar || isRadarRowVisible(row, showGhosts)))
+        return parent;
+      parent = view.items.get(parent)?.parent_id ?? null;
+    }
+    return null;
+  }
+
   function dependencyGoal(id: string) {
     if (
       focusedGoal &&
@@ -509,13 +547,7 @@ function Workspace({
     if (id === focusedGoal) return;
     const focusForRadar =
       fromCommand || lens.id === "radar" || lens.id === "list";
-    let parent = view.items.get(id)?.parent_id ?? null;
-    while (parent) {
-      const row = filtered.get(parent);
-      if (row && (!focusForRadar || isRadarRowVisible(row, showGhosts))) break;
-      parent = view.items.get(parent)?.parent_id ?? null;
-    }
-    focusGoal(parent);
+    focusGoal(visibleParent(id, focusForRadar));
   }
 
   function commandChangeTarget(change: CommandChange) {
@@ -1165,6 +1197,8 @@ function Workspace({
               filtered={filtered}
               changeDependency={changeDependency}
               savingDependency={dependencyEdit.busy}
+              dependencyPick={activePick}
+              endDependencyPick={() => setDependencyPick(undefined)}
               dependencies={dependencies}
               selectedId={selection}
               selectedProjectId={commandProject}
@@ -1258,6 +1292,9 @@ function Workspace({
               openGraph={openGraph}
               links={inspectedLinks ?? undefined}
               selectItem={selectStreamItem}
+              startDependencyPick={
+                canPickDependency ? startDependencyPick : undefined
+              }
               unlink={
                 live
                   ? (edge) =>

@@ -34,8 +34,9 @@ import {
   type StreamRow,
 } from "@heedwork/core";
 import type { CanvasItem } from "@heedwork/core";
-import type { Project, RadarBand } from "@heedwork/core";
+import type { Dependency, Project, RadarBand } from "@heedwork/core";
 import type { LensProps } from "./lenses";
+import { DependencyPicker, dependencyPickExclusions } from "./DependencyPicker";
 import { Outline, RadarBubble, type Bubble } from "./RadarBubble";
 import { itemRing } from "./workspace-view";
 import {
@@ -101,10 +102,10 @@ type Preview = {
 type Subring = RadarSubgroup & RadialBounds;
 type FinishStatus = "done" | "cancelled";
 /**
- * A message under the radar; `undo` names an item whose finish can be undone.
+ * A message under the radar with an optional undo action.
  * A `brief` message clears itself after a moment.
  */
-type DropMessage = { text: string; undo?: string; brief?: boolean };
+type DropMessage = { text: string; undo?: () => void; brief?: boolean };
 
 const FINISH_TARGETS = [
   { status: "done", glyph: "✓", label: "Done" },
@@ -393,6 +394,9 @@ export function RadarLens({
   projects: allProjects,
   items,
   dependencies,
+  dependencyPick,
+  endDependencyPick,
+  save,
   selectedId,
   selectedProjectId,
   goalId,
@@ -446,6 +450,37 @@ export function RadarLens({
   );
   const drag = useCanvasDrag<Gesture>(clearPreview, cancelled);
   const { cancel: cancelGesture, start: startDrag } = drag;
+  const pickSource = dependencyPick && items.get(dependencyPick.sourceId);
+  const picking = Boolean(pickSource);
+  useLayoutEffect(() => {
+    if (picking) cancelGesture();
+  }, [picking, cancelGesture]);
+  const excluded = useMemo(
+    () =>
+      dependencyPick && dependencyPickExclusions(dependencyPick, dependencies),
+    [dependencyPick, dependencies],
+  );
+
+  function saveDependency(edge: Dependency, action: "add" | "remove") {
+    void save(
+      { type: "SET_DEPENDENCY", input: { ...edge, action } },
+      { callerReportsError: true },
+    ).catch((error: Error) => setDropMessage({ text: error.message }));
+  }
+
+  function pickDependency(item: CanvasItem) {
+    if (!dependencyPick || !isOpen(item) || excluded?.has(item.id)) return;
+    const { sourceId, direction } = dependencyPick;
+    const edge =
+      direction === "needs"
+        ? { item_id: sourceId, blocked_by_id: item.id }
+        : { item_id: item.id, blocked_by_id: sourceId };
+    saveDependency(edge, "add");
+    setDropMessage({
+      text: "Linked ·",
+      undo: () => saveDependency(edge, "remove"),
+    });
+  }
   const [tooltip, setTooltip] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [splitBand, setSplitBand] = useState<RadarBand | null>(null);
@@ -1119,7 +1154,7 @@ export function RadarLens({
   /** Whether an item can be finished from the Done or Won't do targets. */
   function canFinish(id: string) {
     const item = items.get(id);
-    return Boolean(live && finish && item && isOpen(item));
+    return Boolean(!pickSource && live && finish && item && isOpen(item));
   }
 
   /** The finish target under the pointer for a bubble being moved. */
@@ -1138,7 +1173,7 @@ export function RadarLens({
         : "";
     setDropMessage({
       text: `Marked ${item.title} ${status === "done" ? "done" : "won't do"}.${children}`,
-      undo: item.id,
+      undo: undoFinish && (() => undoFinish(item.id)),
     });
   }
 
@@ -1390,6 +1425,20 @@ export function RadarLens({
         }
       }}
     >
+      {dependencyPick && pickSource && endDependencyPick && (
+        <DependencyPicker
+          key={`${dependencyPick.sourceId}:${dependencyPick.direction}`}
+          direction={dependencyPick.direction}
+          title={pickSource.title}
+          targets={allItems.filter(
+            (item) => isOpen(item) && !excluded?.has(item.id),
+          )}
+          projects={allProjects}
+          bands={streamBands}
+          pick={pickDependency}
+          done={endDependencyPick}
+        />
+      )}
       <div className="radar-toolbar">
         {goal && (
           <nav className="radar-breadcrumb" aria-label="Goal breadcrumb">
@@ -1512,6 +1561,10 @@ export function RadarLens({
           }}
           onPointerUp={release}
           onClick={(event) => {
+            if (pickSource) {
+              endDependencyPick?.();
+              return;
+            }
             // With an item selected, the first click only deselects it.
             if (selectedId === null) startAt(event);
             select(null);
@@ -1647,14 +1700,22 @@ export function RadarLens({
                 project={identities.get(bubble.item.project_id)}
                 shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                 selected={selectedId === bubble.item.id}
-                live={live}
+                live={live && !pickSource}
+                disabled={Boolean(
+                  pickSource &&
+                  (!isOpen(bubble.item) || excluded?.has(bubble.item.id)),
+                )}
                 now={now}
                 labelScale={labelScale}
                 outsideLabel={
                   preview ? undefined : callouts?.get(bubble.item.id)
                 }
                 timeFormatter={timeFormatter}
-                onActivate={openBubbleDetails}
+                onActivate={
+                  pickSource
+                    ? ({ item }) => pickDependency(item)
+                    : openBubbleDetails
+                }
                 onGesture={onGesture}
                 onPriority={setPriority}
                 onTooltip={setTooltip}
@@ -1804,15 +1865,15 @@ export function RadarLens({
           {dropMessage && (
             <p
               className="radar-tooltip"
-              data-actionable={Boolean(dropMessage.undo && undoFinish)}
+              data-actionable={Boolean(dropMessage.undo)}
             >
               {dropMessage.text}
-              {dropMessage.undo && undoFinish && (
+              {dropMessage.undo && (
                 <button
                   type="button"
                   className="subtle radar-undo"
                   onClick={() => {
-                    undoFinish(dropMessage.undo!);
+                    dropMessage.undo?.();
                     setDropMessage(null);
                   }}
                 >

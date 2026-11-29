@@ -217,10 +217,21 @@ export function workspaceView(state: WorkspaceState): WorkspaceData {
   let { settings } = state;
   const projects = new Map(state.projects);
   const items = new Map(state.items);
+  let dependencies = state.dependencies;
   // Replay pending changes over the latest server state. A rejection can then
   // remove just its own changes without undoing broadcasts or newer edits.
   for (const mutation of state.pending.values()) {
     switch (mutation.type) {
+      case "SET_DEPENDENCY": {
+        const { item_id, blocked_by_id, action } = mutation.input;
+        const edge = { item_id, blocked_by_id };
+        const key = dependencyKey(edge);
+        dependencies =
+          action === "add"
+            ? setEntry(dependencies, key, edge)
+            : removeEntry(dependencies, key);
+        break;
+      }
       case "UPDATE_PROJECT": {
         const project = projects.get(mutation.project_id);
         if (project)
@@ -270,5 +281,5 @@ export function workspaceView(state: WorkspaceState): WorkspaceData {
         break;
     }
   }
-  return { settings, projects, items, dependencies: state.dependencies };
+  return { settings, projects, items, dependencies };
 }

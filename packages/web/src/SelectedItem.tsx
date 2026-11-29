@@ -6,6 +6,7 @@ import {
 } from "@heedwork/core";
 import type { Resource } from "./api";
 import type { DependencyLink } from "./workspace-view";
+import type { DependencyPick } from "./DependencyPicker";
 
 export function safeLink(value: string) {
   const url = URL.parse(value);
@@ -101,6 +102,7 @@ export function SelectedItem({
   close,
   links,
   selectItem,
+  startDependencyPick,
   unlink,
   state,
 }: {
@@ -111,6 +113,7 @@ export function SelectedItem({
   /** Read first: what this item needs first and what it then unblocks. */
   links?: { needs: DependencyLink[]; unblocks: DependencyLink[] };
   selectItem?: (id: string) => void;
+  startDependencyPick?: (direction: DependencyPick["direction"]) => void;
   /** Removes an edge; absent while the workspace is offline. */
   unlink?: (edge: { item_id: string; blocked_by_id: string }) => void;
   /** "waiting" or "ready", shown beside the owner. */
@@ -131,6 +134,26 @@ export function SelectedItem({
   const verdict =
     latest && verdictMatches(latest, criteria) ? latest : undefined;
   const link = item.ref_url && safeLink(item.ref_url);
+  const actions = startDependencyPick && (
+    <div className="selected-actions selected-dependency-actions">
+      <button
+        className="text-control"
+        type="button"
+        aria-label="＋ Needs first"
+        onClick={() => startDependencyPick("needs")}
+      >
+        + Needs first
+      </button>
+      <button
+        className="text-control"
+        type="button"
+        aria-label="＋ Unblocks"
+        onClick={() => startDependencyPick("unblocks")}
+      >
+        + Unblocks
+      </button>
+    </div>
+  );
   return (
     <section className="selected-summary" aria-label="Selected item">
       <div className="selected-heading">
@@ -169,9 +192,10 @@ export function SelectedItem({
           ))}
         </ul>
       )}
-      {links && (links.needs.length > 0 || links.unblocks.length > 0) && (
+      {(actions ||
+        Boolean(links && (links.needs.length || links.unblocks.length))) && (
         <div className="selected-dependencies">
-          {links.needs.length > 0 && (
+          {!!links?.needs.length && (
             <>
               <h3>Needs first</h3>
               <LinkRows
@@ -185,7 +209,7 @@ export function SelectedItem({
               />
             </>
           )}
-          {links.unblocks.length > 0 && (
+          {!!links?.unblocks.length && (
             <>
               <h3>Then unblocks</h3>
               <LinkRows
@@ -199,6 +223,7 @@ export function SelectedItem({
               />
             </>
           )}
+          {actions}
         </div>
       )}
       <div className="selected-actions">

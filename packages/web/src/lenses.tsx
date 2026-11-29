@@ -11,6 +11,7 @@ import { RadarLens } from "./RadarLens";
 import { TreemapLens } from "./TreemapLens";
 import type { SaveMutation } from "./workspace-controls";
 import type { RadarPlacement } from "./radar-geometry";
+import type { DependencyPick } from "./DependencyPicker";
 
 export interface LensProps {
   tree: readonly StreamRow<CanvasItem>[];
@@ -20,6 +21,8 @@ export interface LensProps {
   filtered: ReadonlyMap<string, CanvasItem>;
   changeDependency: (edge: Dependency, action: "add" | "remove") => void;
   savingDependency: boolean;
+  dependencyPick?: DependencyPick;
+  endDependencyPick?: () => void;
   selectedId: string | null;
   selectedProjectId?: string;
   save: SaveMutation;

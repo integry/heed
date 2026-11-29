@@ -56,6 +56,84 @@
   flex: none;
 }
 
+.radar-picker {
+  flex: none;
+  display: grid;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--ring);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 0.82rem;
+}
+
+.radar-picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.radar-picker-bar p {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.radar-picker .subtle {
+  min-height: 28px;
+  color: var(--text);
+}
+
+.radar-picker input {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  font: inherit;
+}
+
+.radar-picker-results {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.radar .radar-picker-results .subtle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 6px;
+  border: 1px solid var(--ring);
+  border-radius: 6px;
+}
+
+.radar-picker-results .selected-link-dot {
+  flex: none;
+  margin: 0;
+}
+
+.radar-picker-results button span + span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.radar-picker-results small {
+  flex: none;
+  color: var(--muted);
+}
+
+.radar-bubble[aria-disabled="true"] {
+  cursor: default;
+}
+
+.radar-bubble[aria-disabled="true"] > :not(.radar-selection) {
+  opacity: 0.35;
+}
+
 :root {
   /* The finish targets' height at rest, while an open item is selected. */
   --radar-finish-rest: 48px;
