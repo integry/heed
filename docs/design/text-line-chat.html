@@ -1,0 +1,488 @@
+<title>Heed Text Line Chat</title>
+<meta name="claude:viewport-fit-sides" content="cover" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link
+  rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Hanken+Grotesk:wght@400;500;600&family=IBM+Plex+Mono:wght@400;600&display=swap"
+/>
+<style>
+  /* Layout: three frames of the bottom of Heed (idle, just sent, expanded), each over a faded radar. Dark-first, Heed tokens. */
+  :root {
+    --page: #0d1422;
+    --surface: #141d30;
+    --raised: #1a2540;
+    --ring: #26324c;
+    --text: #f1ece1;
+    --muted: #8e9ab3;
+    --faint: #79869f;
+    --attention: #ffb347;
+    --live: #5fd6c4;
+    --violet: #9b8cff;
+    --display: "Bricolage Grotesque", "Trebuchet MS", sans-serif;
+    --body: "Hanken Grotesk", "Segoe UI", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --page: #f3efe6;
+      --surface: #e9e3d6;
+      --raised: #fbf8f2;
+      --ring: #d6cebd;
+      --text: #151b2b;
+      --muted: #5d6679;
+      --faint: #6b7282;
+      --attention: #a65000;
+      --live: #0f7f72;
+      --violet: #6a55d8;
+      color-scheme: light;
+    }
+  }
+  :root[data-theme="light"] {
+    --page: #f3efe6;
+    --surface: #e9e3d6;
+    --raised: #fbf8f2;
+    --ring: #d6cebd;
+    --text: #151b2b;
+    --muted: #5d6679;
+    --faint: #6b7282;
+    --attention: #a65000;
+    --live: #0f7f72;
+    --violet: #6a55d8;
+    color-scheme: light;
+  }
+
+  body {
+    background: var(--page);
+    color: var(--text);
+    font: 15px/1.5 var(--body);
+  }
+  .wrap {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding-block: 24px 48px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .note {
+    font: 12px var(--mono);
+    color: var(--muted);
+    margin: 0 0 14px;
+  }
+  .frames {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+  @media (max-width: 960px) {
+    .frames {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .frame {
+    min-width: 0;
+  }
+  .frame h2 {
+    font: 600 11px var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 8px;
+  }
+  .screen {
+    position: relative;
+    height: 520px;
+    border: 1px solid var(--ring);
+    border-radius: 14px;
+    overflow: hidden;
+    background: var(--page);
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: 14px;
+    gap: 8px;
+  }
+  .radar {
+    position: absolute;
+    left: 50%;
+    top: 24px;
+    width: 360px;
+    max-width: 90%;
+    aspect-ratio: 1;
+    transform: translateX(-50%);
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      var(--page) 0 22%,
+      var(--surface) 22% 45%,
+      var(--page) 45% 68%,
+      var(--surface) 68%
+    );
+    border: 1px solid var(--ring);
+    opacity: 0.55;
+  }
+  .radar::after {
+    content: "";
+    position: absolute;
+    left: 62%;
+    top: 38%;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: var(--violet);
+    opacity: 0.8;
+  }
+
+  .convo {
+    position: relative;
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+  }
+  .convo.panel {
+    background: var(--surface);
+    border: 1px solid var(--ring);
+    border-radius: 12px;
+    padding: 10px 12px;
+    max-height: 300px;
+    overflow: auto;
+  }
+  .earlier {
+    font: 12px var(--mono);
+    color: var(--muted);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    justify-self: start;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  .msg {
+    max-width: 88%;
+    font-size: 14px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .me {
+    justify-self: end;
+    background: var(--raised);
+    border: 1px solid var(--ring);
+    border-radius: 12px 12px 3px 12px;
+    padding: 6px 10px;
+  }
+  .me.queued {
+    opacity: 0.6;
+  }
+  .me small,
+  .bot small {
+    display: block;
+    font: 11px var(--mono);
+    color: var(--faint);
+    margin-top: 2px;
+  }
+  .bot {
+    justify-self: start;
+    padding: 2px 0;
+  }
+  .bot .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    margin-top: 5px;
+  }
+  .chip {
+    font: 600 11.5px var(--mono);
+    border: 1px solid var(--ring);
+    border-radius: 999px;
+    padding: 1px 8px;
+    color: var(--text);
+    background: var(--page);
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .chip i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--violet);
+    flex: none;
+  }
+  .chip.undo {
+    color: var(--muted);
+    text-decoration: underline;
+    border-color: transparent;
+    background: none;
+    padding: 1px 2px;
+  }
+  .chip.answer {
+    border-color: var(--muted);
+  }
+  .thinking {
+    color: var(--muted);
+    font: 13px var(--mono);
+  }
+  .thinking b {
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--live);
+    margin-left: 3px;
+    animation: pulse 1.2s infinite;
+  }
+  .thinking b:nth-child(2) {
+    animation-delay: 0.2s;
+  }
+  .thinking b:nth-child(3) {
+    animation-delay: 0.4s;
+  }
+  @keyframes pulse {
+    0%,
+    100% {
+      opacity: 0.25;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .thinking b {
+      animation: none;
+      opacity: 0.7;
+    }
+  }
+  .dim {
+    opacity: 0.55;
+  }
+  .collapsed {
+    justify-self: start;
+    font: 12.5px var(--mono);
+    color: var(--muted);
+    border: 1px solid var(--ring);
+    border-radius: 999px;
+    padding: 3px 10px;
+    background: var(--surface);
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .collapsed u {
+    color: var(--text);
+  }
+
+  .bar {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid var(--ring);
+    border-radius: 12px;
+    padding: 9px 12px;
+    background: var(--page);
+    min-width: 0;
+  }
+  .bar.focus {
+    border-color: var(--muted);
+  }
+  .bar .p {
+    color: var(--live);
+    font: 14px var(--mono);
+  }
+  .bar .in {
+    flex: 1;
+    min-width: 0;
+    color: var(--faint);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .bar .in.typed {
+    color: var(--text);
+  }
+  .bar .send {
+    font: 600 13px var(--body);
+    color: var(--muted);
+  }
+  .caret {
+    display: inline-block;
+    width: 1px;
+    height: 15px;
+    background: var(--text);
+    vertical-align: -2px;
+    margin-left: 1px;
+  }
+
+  .notes {
+    margin-top: 26px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px 28px;
+  }
+  @media (max-width: 960px) {
+    .notes {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .notes h4 {
+    font: 600 11px var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 4px;
+  }
+  .notes p {
+    margin: 0;
+    max-width: 60ch;
+  }
+</style>
+
+<div class="wrap">
+  <p class="note">
+    Mock-up · the text line as a light chat · three moments · not built yet
+  </p>
+  <div class="frames">
+    <section class="frame">
+      <h2>1 · Idle</h2>
+      <div class="screen">
+        <div class="radar" aria-hidden="true"></div>
+        <div class="convo">
+          <span class="collapsed"
+            >✓ Moved 8 items to ProPR · <u>Undo</u> · <u>5 messages</u></span
+          >
+        </div>
+        <div class="bar">
+          <span class="p">›</span
+          ><span class="in">Tell Heed what to change…</span
+          ><span class="send">Send</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="frame">
+      <h2>2 · Just sent</h2>
+      <div class="screen">
+        <div class="radar" aria-hidden="true"></div>
+        <div class="convo">
+          <button class="earlier" type="button">4 earlier ›</button>
+          <div class="msg me dim">
+            move all propr related items to propr project
+          </div>
+          <div class="msg bot dim">
+            Created ProPR and moved 8 items.
+            <div class="chips">
+              <span class="chip"><i></i>ProPR</span
+              ><span class="chip">8 items</span
+              ><span class="chip undo">Undo</span>
+            </div>
+          </div>
+          <div class="msg me">
+            and make the Katja setup due friday<small>just now</small>
+          </div>
+          <div class="msg bot thinking">thinking<b></b><b></b><b></b></div>
+          <div class="msg me queued">
+            also tag it client<small>queued</small>
+          </div>
+        </div>
+        <div class="bar focus">
+          <span class="p">›</span
+          ><span class="in typed"><span class="caret"></span></span
+          ><span class="send">Send</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="frame">
+      <h2>3 · Expanded</h2>
+      <div class="screen">
+        <div class="radar" aria-hidden="true"></div>
+        <div class="convo panel" aria-label="Conversation">
+          <div class="msg me">what is blocked?</div>
+          <div class="msg bot">
+            Nothing is blocked. Two items are waiting on Cloudflare setup.
+          </div>
+          <div class="msg me">add docs for propr self hosting</div>
+          <div class="msg bot">
+            Which project should it go in?
+            <div class="chips">
+              <span class="chip answer">ProPR</span
+              ><span class="chip answer">Inbox</span>
+            </div>
+          </div>
+          <div class="msg me">propr</div>
+          <div class="msg bot">
+            Added “Docs for ProPR self-hosting” to ProPR backlog.
+            <div class="chips">
+              <span class="chip"><i></i>Docs for ProPR self-hosting</span
+              ><span class="chip undo">Undo</span>
+            </div>
+          </div>
+          <div class="msg me">and make the Katja setup due friday</div>
+          <div class="msg bot">
+            Set “Set up hosted propr for Katja” due Fri, Dec 4.
+            <div class="chips">
+              <span class="chip"><i></i>Set up hosted propr for Katja</span
+              ><span class="chip undo">Undo</span>
+            </div>
+            <small>Esc or click the radar to fold</small>
+          </div>
+        </div>
+        <div class="bar focus">
+          <span class="p">›</span
+          ><span class="in">Tell Heed what to change…</span
+          ><span class="send">Send</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="notes">
+    <section>
+      <h4>Send clears at once</h4>
+      <p>
+        Your message moves up as a bubble with a thinking line. You can keep
+        typing; messages sent before the reply are queued in order and shown as
+        queued.
+      </p>
+    </section>
+    <section>
+      <h4>One exchange open</h4>
+      <p>
+        Only the latest message and reply stay visible, each up to two lines.
+        Earlier ones sit behind “4 earlier”, which opens a scrolling panel
+        capped at about 40% of the screen.
+      </p>
+    </section>
+    <section>
+      <h4>Folds when idle</h4>
+      <p>
+        After two minutes without typing, the exchange shrinks to one chip with
+        the last outcome and Undo. Focusing the text line opens it again. The
+        radar stays clear while you work.
+      </p>
+    </section>
+    <section>
+      <h4>Changes are chips</h4>
+      <p>
+        Each reply lists what it changed as chips that select the item or
+        project on the radar, plus Undo for that exchange.
+      </p>
+    </section>
+    <section>
+      <h4>Questions are messages</h4>
+      <p>
+        A clarification is a normal reply with tap-to-answer chips; typing an
+        answer works too.
+      </p>
+    </section>
+    <section>
+      <h4>Remembers a few turns</h4>
+      <p>
+        Heed sees the last few exchanges, not just one, so follow-ups like “and
+        make it due friday” work. History lasts the session; the radar and
+        Stream remain the record.
+      </p>
+    </section>
+  </div>
+</div>
