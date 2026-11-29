@@ -151,6 +151,8 @@ export type WorkspaceMessage =
       type: "ACK";
       requestId: string;
       createdToken?: CreatedToken;
+      item_id?: string;
+      project_id?: string;
       ignored_fields?: ItemOperationResult["ignored_fields"];
       unblocked?: ItemOperationResult["unblocked"];
     }

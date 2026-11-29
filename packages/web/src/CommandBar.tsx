@@ -1,7 +1,24 @@
 import { useApi } from "./api";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { COMMAND_TEXT_LIMIT, VOICE_SECONDS } from "@heedwork/core";
-import type { CommandResult } from "@heedwork/core";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  COMMAND_BODY_BYTES_LIMIT,
+  COMMAND_TEXT_LIMIT,
+  projectIdentity,
+  VOICE_SECONDS,
+} from "@heedwork/core";
+import type {
+  CommandChange,
+  CommandResult,
+  Item,
+  Project,
+} from "@heedwork/core";
 import { voiceAvailable, voiceTranscript } from "./command-voice";
 import { useAction } from "./workspace-controls";
 import type { SaveMutation } from "./workspace-controls";
@@ -23,67 +40,132 @@ export function Microphone() {
 }
 
 const CORRECTION_WINDOW_MS = 10 * 60 * 1000;
+const CHAT_IDLE_MS = 2 * 60 * 1000;
+const SESSION_LIMIT = 30;
+const clarificationTooLong = `This request and its answers exceed ${COMMAND_TEXT_LIMIT} characters. Shorten your answer or use New command to restate the complete request.`;
+
+type CommandContext = { selected?: string; replyTo?: string };
+
+type ChatCanvas = {
+  items: ReadonlyMap<string, Item>;
+  projects: ReadonlyMap<string, Project>;
+};
+
+type ChangeLabel = { name: string; project?: Project };
+
+export function commandChangeLabel(
+  change: CommandChange,
+  canvas: ChatCanvas,
+): ChangeLabel | undefined {
+  if (change.type === "guidance") return { name: "Guidance" };
+  if (!change.id) return;
+  if (change.type === "project") {
+    const project = canvas.projects.get(change.id);
+    return project && { name: project.name, project };
+  }
+  const item = canvas.items.get(change.id);
+  return (
+    item && { name: item.title, project: canvas.projects.get(item.project_id) }
+  );
+}
+
+type Exchange = {
+  id: number;
+  text: string;
+  sentAt: number;
+  context: CommandContext;
+} & (
+  | { status: "queued" | "thinking" }
+  | { status: "failed"; error: string }
+  | {
+      status: "done";
+      result: CommandResult;
+      labels: (ChangeLabel | undefined)[];
+    }
+);
+
+interface Clarification {
+  id: number;
+  original: string;
+  replies: string[];
+  question: string;
+  context: CommandContext;
+}
+
+function continuation(request: Clarification, answer: string) {
+  const replies = [
+    ...request.replies,
+    `Clarifying question: ${request.question}\nUser's answer: ${answer}`,
+  ];
+  return {
+    replies,
+    text: [`Original request: ${request.original}`, ...replies].join("\n"),
+  };
+}
 
 export function useCommandBar(
   save: SaveMutation,
   transcription: boolean,
   model: boolean,
-  execute: (text: string) => Promise<string | undefined>,
-  selectedItemId?: () => string | undefined,
+  execute: (
+    text: string,
+    context: CommandContext,
+  ) => Promise<string | Pick<CommandResult, "summary" | "changes"> | undefined>,
+  getContext: () => CommandContext,
+  getCanvas: () => ChatCanvas,
 ) {
   const { postJson, requestJson } = useApi();
   const line = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState("");
-  const [summary, setSummary] = useState("");
-  const [undoId, setUndoId] = useState<string>();
+  const [notice, setSummary] = useState("");
+  const [exchanges, setExchanges] = useState<Exchange[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [closedThrough, setClosedThrough] = useState(0);
+  const [undoTarget, setUndoTarget] = useState<{
+    id: number;
+    undoId: string;
+  }>();
   const [voice, setVoice] = useState<"listening" | "transcribing">();
   const [voiceError, setVoiceError] = useState("");
-  const [request, setRequest] = useState<{
-    original: string;
-    replies: string[];
-    question: string;
-    prefix?: { text: string; parentId?: string };
-  }>();
-  const [clarificationTooLong, setClarificationTooLong] = useState(false);
-  const [previous, setPrevious] = useState<{
-    text: string;
-    summary: string;
-    changes: CommandResult["changes"];
-    at: number;
-  }>();
+  const [request, setRequest] = useState<Clarification>();
+  const [validation, setValidation] = useState("");
   const [preferRecording, setPreferRecording] = useState(false);
+  const sequence = useRef(0);
+  const inFlight = useRef(false);
+  const previous = useRef<
+    {
+      text: string;
+      summary: string;
+      changes: CommandResult["changes"];
+      at: number;
+    }[]
+  >([]);
   const recording = useRef<{
     stopped: AbortController;
     cancelled: AbortController;
   } | null>(null);
-  const action = useAction();
-  const [undoing, setUndoing] = useState(false);
-  // Text a lens put in the line to start an item ("Acme backlog: "). Until the
-  // draft first differs from it, it can be replaced or removed; after that the
-  // draft is the person's, even if they delete back to the prefix.
-  // `parentId` goes with the request as its context.
+  const undoAction = useAction();
+  const head = exchanges.find(({ status }) => status !== "done");
+  const busy = Boolean(head) || undoAction.busy;
+  const queueFull =
+    exchanges.length >= SESSION_LIMIT &&
+    exchanges.every(({ status }) => status !== "done");
+
+  // A radar prefix keeps its parent until the draft stops matching it.
   const [prefilled, setPrefilled] = useState<{
     text: string;
     parentId?: string;
     edited?: boolean;
-    /** Set once the draft is sent; the context stays for a retry. */
-    submitted?: boolean;
   }>();
-  // Typing after the prefix keeps it in force; emptying the line or editing
-  // the prefix itself drops it, so it cannot come back later.
-  const inForce = Boolean(
+  const drafting = Boolean(
     prefilled && draft.trim().startsWith(prefilled.text.trim()),
   );
-  // Sending ends the drafting, even before the response arrives or if the
-  // request fails and the draft stays for another try.
-  const drafting = inForce && !prefilled?.submitted;
-  if (prefilled && !inForce) setPrefilled(undefined);
+  if (prefilled && !drafting) setPrefilled(undefined);
   else if (prefilled && !prefilled.edited && draft !== prefilled.text)
     setPrefilled({ ...prefilled, edited: true });
   const untouched =
     Boolean(prefilled) && !prefilled?.edited && draft === prefilled?.text;
-  const canPrefill =
-    !action.busy && !voice && !request && (!draft || untouched);
+  const canPrefill = !busy && !voice && !request && (!draft || untouched);
 
   function prefill(text: string, parentId?: string) {
     if (!canPrefill) return false;
@@ -100,7 +182,6 @@ export function useCommandBar(
     setPrefilled(undefined);
   }
 
-  // Put the caret after the inserted prefix.
   useLayoutEffect(() => {
     const input = line.current;
     if (!prefilled || prefilled.edited || input?.value !== prefilled.text)
@@ -108,21 +189,20 @@ export function useCommandBar(
     input.setSelectionRange(prefilled.text.length, prefilled.text.length);
   }, [prefilled]);
 
-  // An untouched prefix goes away when the person clicks anything other than
-  // the text line, or presses Escape. A lens that prefills again on the same
-  // click runs after this capture listener and replaces it.
+  // A lens can replace an untouched prefix later in the same click.
   useEffect(() => {
     if (!untouched) return;
-    function onClick(event: MouseEvent) {
-      const form = line.current?.form;
-      if (event.target instanceof Node && form?.contains(event.target)) return;
+    function clear() {
       setDraft("");
       setPrefilled(undefined);
     }
+    function onClick(event: MouseEvent) {
+      const form = line.current?.form;
+      if (event.target instanceof Node && form?.contains(event.target)) return;
+      clear();
+    }
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.isComposing) return;
-      setDraft("");
-      setPrefilled(undefined);
+      if (event.key === "Escape" && !event.isComposing) clear();
     }
     document.addEventListener("click", onClick, true);
     document.addEventListener("keydown", onKeyDown, true);
@@ -141,7 +221,7 @@ export function useCommandBar(
   );
 
   function startVoice() {
-    if (recording.current || action.busy) return;
+    if (recording.current) return;
     const stopped = new AbortController();
     const cancelled = new AbortController();
     recording.current = { stopped, cancelled };
@@ -162,7 +242,7 @@ export function useCommandBar(
     })
       .then((text) => {
         if (cancelled.signal.aborted) return;
-        if (text.trim()) setDraft(text.trim().slice(0, COMMAND_TEXT_LIMIT));
+        if (text.trim()) submitVoice(text.trim().slice(0, COMMAND_TEXT_LIMIT));
         else
           setVoiceError("No speech detected. Try again or type your command.");
       })
@@ -192,141 +272,535 @@ export function useCommandBar(
     recording.current?.cancelled.abort();
   }
 
-  function submit(value = draft) {
-    const input = value.trim();
-    if (!input || voice || action.busy) return;
-    // A prefix from the radar carries its own context: a goal, or none. A
-    // clarification round keeps the context of the request it answers.
-    const prefix =
-      request?.prefix ??
-      (prefilled && input.startsWith(prefilled.text.trim())
-        ? prefilled
-        : undefined);
-    if (prefilled && !prefilled.submitted)
-      setPrefilled({ ...prefilled, submitted: true });
-    void action.run(async () => {
-      setClarificationTooLong(false);
-      setVoiceError("");
-      if (!request) {
-        const local = await execute(input);
-        if (local !== undefined) {
-          setDraft("");
-          setPrefilled(undefined);
-          setSummary(local);
-          return;
-        }
-        if (!model) return;
-      }
-      const original = request?.original ?? input;
-      const replies = request
-        ? [
-            ...request.replies,
-            `Clarifying question: ${request.question}\nUser's answer: ${input}`,
-          ]
-        : [];
-      const text = request
-        ? [`Original request: ${original}`, ...replies].join("\n")
-        : input;
-      if (text.length > COMMAND_TEXT_LIMIT) {
-        setClarificationTooLong(true);
-        return;
-      }
-      // The open item and a recent exchange give the model its context, so
-      // "done" applies to what is on screen and "no, under Acme" corrects.
-      const recent =
-        !request && previous && Date.now() - previous.at < CORRECTION_WINDOW_MS
-          ? previous
-          : undefined;
-      const selected = prefix ? prefix.parentId : selectedItemId?.();
-      const result = await postJson<CommandResult>("/api/command", {
-        text,
-        ...(selected && { selected_item_id: selected }),
-        ...(recent && {
-          previous: {
-            text: recent.text,
-            summary: recent.summary.slice(0, 1_000),
-            changes: recent.changes.slice(0, 20),
-          },
-        }),
-      });
-      setPrevious(
-        result.needsClarification || result.refusal
-          ? undefined
-          : {
-              text: original.slice(0, COMMAND_TEXT_LIMIT),
-              summary: result.summary,
-              changes: result.changes,
-              at: Date.now(),
-            },
+  function submit(value = draft, spoken = false) {
+    const text = value.trim();
+    if (!text) return false;
+    if (queueFull) {
+      setValidation(
+        "The command queue is full. Try again when a reply arrives.",
       );
+      return false;
+    }
+    if (
+      !spoken &&
+      !head &&
+      request &&
+      continuation(request, text).text.length > COMMAND_TEXT_LIMIT
+    ) {
+      setValidation(clarificationTooLong);
+      return false;
+    }
+    const context = getContext();
+    if (!spoken && prefilled && text.startsWith(prefilled.text.trim()))
+      context.selected = prefilled.parentId;
+    const exchange: Exchange = {
+      id: ++sequence.current,
+      sentAt: Date.now(),
+      text,
+      context,
+      status: "queued",
+    };
+    setExchanges((current) => {
+      if (current.length < SESSION_LIMIT) return [...current, exchange];
+      const oldest = current.find(({ status }) => status === "done");
+      return oldest
+        ? [...current.filter(({ id }) => id !== oldest.id), exchange]
+        : current;
+    });
+    if (!spoken) {
       setDraft("");
       setPrefilled(undefined);
-      setSummary(
-        result.refusal && !result.summary.includes(result.refusal.message)
-          ? `${result.summary} ${result.refusal.message}`
-          : result.summary,
+    }
+    setSummary("");
+    setValidation("");
+    setVoiceError("");
+    return true;
+  }
+
+  const submitVoice = useEffectEvent((text: string) => submit(text, true));
+
+  const runExchange = useEffectEvent(async (exchange: Exchange) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const update = (next: Exchange) => {
+      setExchanges((current) =>
+        current.map((entry) => (entry.id === exchange.id ? next : entry)),
       );
+    };
+    update({ ...exchange, status: "thinking" });
+    try {
+      const before = getCanvas();
+      const context = request?.context ?? exchange.context;
+      const original = request?.original ?? exchange.text;
+      const followUp = request && continuation(request, exchange.text);
+      const text = followUp?.text ?? exchange.text;
+      if (text.length > COMMAND_TEXT_LIMIT)
+        throw new Error(clarificationTooLong);
+
+      const local = request ? undefined : await execute(text, context);
+      let result: CommandResult;
+      if (local !== undefined || !model) {
+        result = {
+          ...(typeof local === "object"
+            ? local
+            : { summary: local ?? "", changes: [] }),
+          needsClarification: false,
+        };
+      } else {
+        const recent = request
+          ? []
+          : previous.current
+              .filter(({ at }) => Date.now() - at < CORRECTION_WINDOW_MS)
+              .map(({ text, summary, changes }) => ({
+                text,
+                summary,
+                changes,
+              }));
+        const body = {
+          text,
+          ...(context.selected && { selected_item_id: context.selected }),
+          ...(recent.length && { previous: recent }),
+        };
+        const encoder = new TextEncoder();
+        while (
+          recent.length &&
+          encoder.encode(JSON.stringify(body)).byteLength >
+            COMMAND_BODY_BYTES_LIMIT
+        ) {
+          recent.shift();
+        }
+        result = await postJson<CommandResult>("/api/command", body);
+        if (result.refusal && !result.summary.includes(result.refusal.message))
+          result = {
+            ...result,
+            summary: `${result.summary} ${result.refusal.message}`,
+          };
+      }
+      if (result.summary && !result.needsClarification && !result.refusal) {
+        previous.current = [
+          ...previous.current.slice(-2),
+          {
+            text: text.slice(0, 600),
+            summary: result.summary.slice(0, 1_000),
+            changes: result.changes.slice(0, 20),
+            at: Date.now(),
+          },
+        ];
+      }
       setRequest(
         result.needsClarification
-          ? { original, replies, question: result.summary, prefix }
+          ? {
+              id: exchange.id,
+              original,
+              replies: followUp?.replies ?? [],
+              question: result.summary,
+              context,
+            }
           : undefined,
       );
-      if (result.changes.length) setUndoId(result.undoId);
-    });
+      if (local === undefined && result.changes.length) {
+        setUndoTarget(
+          result.undoId
+            ? { id: exchange.id, undoId: result.undoId }
+            : undefined,
+        );
+      }
+      const after = getCanvas();
+      const labels = result.changes.map(
+        (change) =>
+          commandChangeLabel(change, after) ??
+          commandChangeLabel(change, before),
+      );
+      update({ ...exchange, status: "done", result, labels });
+    } catch (cause) {
+      update({
+        ...exchange,
+        status: "failed",
+        error: cause instanceof Error ? cause.message : "The request failed.",
+      });
+    } finally {
+      inFlight.current = false;
+    }
+  });
+
+  useEffect(() => {
+    if (head?.status === "queued" && !undoAction.busy) void runExchange(head);
+  }, [head, undoAction.busy]);
+
+  function retry(id: number) {
+    setExchanges((current) =>
+      current.map((entry) =>
+        entry.id === id && entry.status === "failed"
+          ? { ...entry, status: "queued" }
+          : entry,
+      ),
+    );
+  }
+
+  function dismiss(id: number) {
+    setExchanges((current) => current.filter((entry) => entry.id !== id));
   }
 
   function undo() {
-    if (!undoId || action.busy || voice) return;
-    setUndoing(true);
+    if (!undoTarget || head || voice) return;
     setVoiceError("");
-    void action
-      .run(async () => {
-        await save(
-          { type: "UNDO_COMMAND", input: { id: undoId } },
-          { callerReportsError: true },
-        );
-        setUndoId(undefined);
-        setPrevious(undefined);
-        setRequest(undefined);
-        setClarificationTooLong(false);
-        setSummary("Command undone.");
-      })
-      .finally(() => setUndoing(false));
+    void undoAction.run(async () => {
+      await save(
+        { type: "UNDO_COMMAND", input: { id: undoTarget.undoId } },
+        { callerReportsError: true },
+      );
+      setUndoTarget(undefined);
+      previous.current = [];
+      setRequest(undefined);
+      setExchanges((current) =>
+        current.map((entry) =>
+          entry.id === undoTarget.id && entry.status === "done"
+            ? {
+                ...entry,
+                labels: [],
+                result: {
+                  summary: "Command undone.",
+                  needsClarification: false,
+                  changes: [],
+                },
+              }
+            : entry,
+        ),
+      );
+      if (exchanges.at(-1)?.id !== undoTarget.id) setSummary("Command undone.");
+    });
   }
 
   function newCommand() {
+    if (request) setClosedThrough(request.id);
     setRequest(undefined);
-    setClarificationTooLong(false);
+    setValidation("");
     setSummary("");
+    setHistoryOpen(false);
   }
 
   return {
     line,
     setSummary,
+    notice,
     clarification: Boolean(request),
-    clarificationTooLong,
+    clarificationId: request?.id,
     draft,
     setDraft,
-    summary: request?.question ?? summary,
-    undoId,
+    exchanges,
+    head,
+    historyOpen,
+    setHistoryOpen,
+    closedThrough,
+    undoTarget,
     voice,
-    voiceError,
-    action,
-    undoing,
+    error: validation || voiceError || undoAction.error,
+    busy,
+    undoing: undoAction.busy,
     startVoice,
     stopVoice,
     cancelVoice,
     newCommand,
     prefill,
     clearPrefill,
-    /** Whether a prefix is in the line and the person has not edited it. */
     prefilled: untouched,
-    /** Whether the line still starts with the prefix, edited or not. */
     drafting,
     submit,
+    retry,
+    dismiss,
     undo,
     microphone: voiceAvailable(transcription),
   };
+}
+
+function ChatMessage({ text }: { text: string }) {
+  const message = useRef<HTMLSpanElement>(null);
+  const [clamped, setClamped] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  useLayoutEffect(() => {
+    const node = message.current;
+    if (!node || expanded) return;
+    function measure() {
+      if (node) setClamped(node.scrollHeight > node.clientHeight);
+    }
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [clamped, expanded, text]);
+
+  const content = (
+    <span ref={message} className="chat-message" data-expanded={expanded}>
+      {text}
+    </span>
+  );
+  return clamped || expanded ? (
+    <button
+      type="button"
+      className="chat-message-toggle"
+      aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}
+    >
+      {content}
+    </button>
+  ) : (
+    content
+  );
+}
+
+type ChangeTarget = Partial<ChangeLabel> & { select?: () => void };
+
+type Command = ReturnType<typeof useCommandBar>;
+
+function ChatExchange({
+  exchange,
+  command,
+  faded,
+  live,
+  changeTarget,
+}: {
+  exchange: Exchange;
+  command: Command;
+  faded?: boolean;
+  live: boolean;
+  changeTarget: (change: CommandChange) => ChangeTarget;
+}) {
+  const { id, status } = exchange;
+  return (
+    <article
+      className="chat-exchange"
+      data-faded={faded || status === "queued"}
+    >
+      <div className="chat-user">
+        <ChatMessage text={exchange.text} />
+        {status === "queued" && <small>queued</small>}
+      </div>
+      {status === "thinking" && (
+        <div className="chat-thinking" role="status" aria-label="Thinking">
+          thinking
+          <span aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+        </div>
+      )}
+      {status === "failed" && (
+        <div className="chat-reply">
+          <p role="alert">{exchange.error}</p>
+          <div className="chat-actions">
+            <button
+              type="button"
+              className="text-control"
+              onClick={() => command.retry(id)}
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              className="text-control"
+              onClick={() => command.dismiss(id)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+      {status === "done" &&
+        (exchange.result.summary || exchange.result.changes.length > 0) && (
+          <div className="chat-reply">
+            {exchange.result.summary && (
+              <div role="status">
+                <ChatMessage text={exchange.result.summary} />
+              </div>
+            )}
+            <div className="chat-actions">
+              {exchange.result.changes.map((change, index) => {
+                const { name, project, select } = changeTarget(change);
+                const label = exchange.labels[index];
+                const displayedName = name ?? label?.name ?? change.type;
+                const displayedProject = name ? project : label?.project;
+                const color =
+                  displayedProject && projectIdentity(displayedProject)?.color;
+                const dot = (
+                  <span
+                    className="chat-dot"
+                    data-project={color}
+                    aria-hidden="true"
+                  />
+                );
+                return select ? (
+                  <button
+                    type="button"
+                    key={index}
+                    className="chat-chip"
+                    onClick={select}
+                  >
+                    {dot}
+                    {displayedName}
+                  </button>
+                ) : (
+                  <span key={index} className="chat-chip">
+                    {dot}
+                    {displayedName}
+                  </span>
+                );
+              })}
+              {exchange.result.options?.map((option) =>
+                id === command.clarificationId ? (
+                  <button
+                    key={option}
+                    type="button"
+                    className="chat-chip"
+                    disabled={!live || command.busy}
+                    onClick={() => command.submit(option)}
+                  >
+                    {option}
+                  </button>
+                ) : (
+                  <span key={option} className="chat-chip">
+                    {option}
+                  </span>
+                ),
+              )}
+              {id === command.clarificationId && (
+                <button
+                  type="button"
+                  className="text-control"
+                  disabled={command.busy}
+                  onClick={command.newCommand}
+                >
+                  New command
+                </button>
+              )}
+              {id === command.undoTarget?.id && (
+                <Undo command={command} live={live} />
+              )}
+            </div>
+          </div>
+        )}
+    </article>
+  );
+}
+
+function Undo({ command, live }: { command: Command; live: boolean }) {
+  return (
+    <button
+      type="button"
+      className="text-control"
+      disabled={!live || command.busy || Boolean(command.voice)}
+      onClick={command.undo}
+    >
+      {command.undoing ? "Undoing…" : "Undo"}
+    </button>
+  );
+}
+
+function shortOutcome(summary: string) {
+  const normalized = summary.replace(/\s+/g, " ").trim();
+  return normalized.match(/^.*?[.!?](?=\s|$)/)?.[0] || normalized;
+}
+
+function Conversation({
+  command,
+  live,
+  changeTarget,
+  collapsed,
+  reopen,
+}: {
+  command: Command;
+  live: boolean;
+  changeTarget: (change: CommandChange) => ChangeTarget;
+  collapsed: boolean;
+  reopen: () => void;
+}) {
+  const { exchanges, head, historyOpen, setHistoryOpen, closedThrough } =
+    command;
+  const completed = exchanges.filter((entry) => entry.status === "done");
+  const last = completed.at(-1);
+  const latest = last && last.id > closedThrough ? last : undefined;
+  const earlier = latest ? completed.slice(0, -1) : completed;
+  const pending = exchanges.filter((entry) => entry.status !== "done");
+  const scroll = useRef<HTMLDivElement>(null);
+  const historyId = useId();
+
+  useLayoutEffect(() => {
+    const panel = scroll.current;
+    if (panel && historyOpen) panel.scrollTop = panel.scrollHeight;
+  }, [historyOpen, exchanges]);
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.isComposing) setHistoryOpen(false);
+    }
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [historyOpen, setHistoryOpen]);
+
+  if (!exchanges.length) return null;
+  if (collapsed && latest && !head) {
+    return (
+      <div className="chat-idle">
+        <button type="button" className="chat-idle-outcome" onClick={reopen}>
+          ✓ {shortOutcome(latest.result.summary) || latest.text}
+        </button>
+        {latest.id === command.undoTarget?.id && (
+          <>
+            {" "}
+            · <Undo command={command} live={live} />
+          </>
+        )}
+        <span aria-hidden="true">·</span>
+        <button type="button" className="text-control" onClick={reopen}>
+          {completed.length} {completed.length === 1 ? "message" : "messages"}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <section className="command-conversation" aria-label="Command conversation">
+      {earlier.length > 0 && (
+        <button
+          type="button"
+          className="text-control chat-earlier"
+          onClick={() => setHistoryOpen(!historyOpen)}
+          aria-expanded={historyOpen}
+          aria-controls={historyId}
+        >
+          {earlier.length} earlier {historyOpen ? "⌄" : "›"}
+        </button>
+      )}
+      <div className="chat-thread" ref={scroll} data-open={historyOpen}>
+        <div id={historyId} className="chat-history" hidden={!historyOpen}>
+          {historyOpen &&
+            earlier.map((exchange) => (
+              <ChatExchange
+                key={exchange.id}
+                {...{ exchange, command, live, changeTarget }}
+              />
+            ))}
+        </div>
+        {latest && (
+          <ChatExchange
+            key={latest.id}
+            exchange={latest}
+            faded={Boolean(head)}
+            {...{ command, live, changeTarget }}
+          />
+        )}
+        {pending.map((exchange) => (
+          <ChatExchange
+            key={exchange.id}
+            {...{ exchange, command, live, changeTarget }}
+          />
+        ))}
+      </div>
+    </section>
+  );
 }
 
 export function CommandBar({
@@ -334,13 +808,24 @@ export function CommandBar({
   live,
   replyName,
   exitReply,
+  changeTarget,
 }: {
-  command: ReturnType<typeof useCommandBar>;
+  command: Command;
   live: boolean;
   replyName?: string;
   exitReply: () => void;
+  changeTarget: (change: CommandChange) => ChangeTarget;
 }) {
   const input = command.line;
+  const [focused, setFocused] = useState(false);
+  const [lastActivity, setLastActivity] = useState(Date.now);
+  const [collapsedId, setCollapsedId] = useState<number>();
+
+  function reopen() {
+    setLastActivity(Date.now());
+    setCollapsedId(undefined);
+  }
+
   useEffect(() => {
     if (
       window.matchMedia?.("(min-width: 761px)").matches &&
@@ -348,131 +833,146 @@ export function CommandBar({
     )
       input.current?.focus({ preventScroll: true });
   }, [input]);
-  const { voice, action, undoing } = command;
-  const busy = action.busy || Boolean(voice);
-  const message = action.busy
-    ? undoing
-      ? "Undoing…"
-      : "Working…"
-    : voice === "listening"
+
+  const { voice, exchanges, head, setHistoryOpen, error } = command;
+  const latest = exchanges.at(-1);
+  const collapsed = latest !== undefined && latest.id === collapsedId;
+  useEffect(() => {
+    if (!latest || head || focused || collapsed) return;
+    const { id, sentAt } = latest;
+    const inactiveFor = () => Date.now() - Math.max(sentAt, lastActivity);
+    // One deadline while unfocused. The timestamp also handles delayed tabs.
+    function checkIdle() {
+      if (inactiveFor() >= CHAT_IDLE_MS) {
+        setCollapsedId(id);
+        setHistoryOpen(false);
+      }
+    }
+    checkIdle();
+    const timer = window.setTimeout(
+      checkIdle,
+      Math.max(0, CHAT_IDLE_MS - inactiveFor()),
+    );
+    document.addEventListener("visibilitychange", checkIdle);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", checkIdle);
+    };
+  }, [latest, head, focused, collapsed, lastActivity, setHistoryOpen]);
+
+  function submit(text?: string) {
+    if (command.submit(text)) reopen();
+  }
+
+  const message =
+    voice === "listening"
       ? "Listening…"
       : voice === "transcribing"
         ? "Transcribing…"
-        : command.summary;
-  const error = command.clarificationTooLong
-    ? `This request and its answers exceed ${COMMAND_TEXT_LIMIT} characters. Shorten your answer or use New command to restate the complete request.`
-    : command.voiceError || action.error;
+        : command.notice;
   return (
     <div className="command-bar">
-      <div
-        className="command-feedback"
-        hidden={!message && !error && !command.undoId && !replyName}
-      >
-        {error && (
-          <p role="alert" title={error}>
-            {error}
-          </p>
-        )}
-        {(!error || command.clarification) && (
-          <p role="status" title={message}>
-            {message}
-          </p>
-        )}
-        {replyName && (
-          <button type="button" className="text-control" onClick={exitReply}>
-            Exit reply
-          </button>
-        )}
-        {command.clarification && (
-          <button
-            type="button"
-            className="subtle"
-            disabled={busy}
-            onClick={command.newCommand}
-          >
-            New command
-          </button>
-        )}
-        {command.undoId && (
-          <button
-            type="button"
-            className="subtle"
-            disabled={!live || busy}
-            onClick={command.undo}
-          >
-            Undo
-          </button>
-        )}
-      </div>
-
-      <form
-        className="command-controls"
-        onSubmit={(event) => {
-          event.preventDefault();
-          command.submit();
-        }}
-      >
-        <span className="command-prompt" aria-hidden="true">
-          ›
-        </span>
-        {command.microphone && (
-          <button
-            type="button"
-            className="subtle command-mic"
-            aria-label="Hold to speak"
-            title="Hold to speak"
-            aria-pressed={voice === "listening"}
-            disabled={!live || action.busy || voice === "transcribing"}
-            onPointerDown={(event) => {
-              if (event.button !== 0) return;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              command.startVoice();
-            }}
-            onLostPointerCapture={command.stopVoice}
-            onPointerUp={command.stopVoice}
-            onPointerCancel={command.cancelVoice}
-            onClick={(event) => {
-              // Keyboard and assistive technology can toggle recording.
-              if (event.detail !== 0) return;
-              if (voice) command.stopVoice();
-              else command.startVoice();
-            }}
-          >
-            <Microphone />
-          </button>
-        )}
-        <input
-          ref={input}
-          aria-label="Workspace command"
-          enterKeyHint="send"
-          placeholder={
-            replyName
-              ? `Reply to ${replyName}…`
-              : command.clarification
-                ? "Answer the question…"
-                : "Tell Heed what to change…"
-          }
-          value={command.draft}
-          maxLength={COMMAND_TEXT_LIMIT}
-          autoComplete="off"
-          readOnly={busy}
-          onChange={(event) => command.setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-              if (replyName) exitReply();
-              else event.currentTarget.blur();
-            }
-            if (event.key === "Enter" && event.nativeEvent.isComposing)
-              event.preventDefault();
+      <div className="command-dock">
+        <div className="command-overlay" onClick={reopen}>
+          <Conversation
+            {...{ command, live, changeTarget, collapsed, reopen }}
+          />
+          {(error || message || replyName) && (
+            <div className="command-feedback">
+              {error && <p role="alert">{error}</p>}
+              {message && <p role="status">{message}</p>}
+              {replyName && (
+                <button
+                  type="button"
+                  className="text-control"
+                  onClick={exitReply}
+                >
+                  Exit reply
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <form
+          className="command-controls"
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit();
+            input.current?.focus({ preventScroll: true });
           }}
-        />
-        <button
-          className="text-control command-send"
-          disabled={busy || !command.draft.trim()}
         >
-          Send
-        </button>
-      </form>
+          <span className="command-prompt" aria-hidden="true">
+            ›
+          </span>
+          {command.microphone && (
+            <button
+              type="button"
+              className="subtle command-mic"
+              aria-label="Hold to speak"
+              title="Hold to speak"
+              aria-pressed={voice === "listening"}
+              disabled={!live || voice === "transcribing"}
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                command.startVoice();
+              }}
+              onLostPointerCapture={command.stopVoice}
+              onPointerUp={command.stopVoice}
+              onPointerCancel={command.cancelVoice}
+              onClick={(event) => {
+                if (event.detail !== 0) return;
+                if (voice) command.stopVoice();
+                else command.startVoice();
+              }}
+            >
+              <Microphone />
+            </button>
+          )}
+          <input
+            ref={input}
+            aria-label="Workspace command"
+            enterKeyHint="send"
+            placeholder={
+              replyName
+                ? `Reply to ${replyName}…`
+                : command.clarification
+                  ? "Answer the question…"
+                  : "Tell Heed what to change…"
+            }
+            value={command.draft}
+            maxLength={COMMAND_TEXT_LIMIT}
+            autoComplete="off"
+            onFocus={() => {
+              reopen();
+              setFocused(true);
+            }}
+            onBlur={() => {
+              setLastActivity(Date.now());
+              setFocused(false);
+            }}
+            onChange={(event) => {
+              reopen();
+              command.setDraft(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                if (command.historyOpen) return;
+                if (replyName) exitReply();
+                else event.currentTarget.blur();
+              }
+              if (event.key === "Enter" && event.nativeEvent.isComposing)
+                event.preventDefault();
+            }}
+          />
+          <button
+            className="text-control command-send"
+            disabled={!command.draft.trim()}
+          >
+            Send
+          </button>
+        </form>
+      </div>
       {!replyName && !command.clarification && (
         <div className="command-examples" aria-label="Example commands">
           {[
@@ -484,8 +984,8 @@ export function CommandBar({
             <button
               key={example}
               type="button"
-              disabled={!live || busy}
-              onClick={() => command.submit(example)}
+              disabled={!live}
+              onClick={() => submit(example)}
             >
               {example}
             </button>

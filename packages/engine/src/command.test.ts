@@ -425,7 +425,10 @@ it.each([
         if (format === "native") {
           return {
             tool_calls: [
-              { name: "request_clarification", arguments: { question } },
+              {
+                name: "request_clarification",
+                arguments: { question, options: ["Billing", "Invoices"] },
+              },
             ],
           };
         }
@@ -453,6 +456,7 @@ it.each([
       summary: question.slice(0, 500),
       needsClarification: true,
       changes: [],
+      ...(format === "native" && { options: ["Billing", "Invoices"] }),
     });
     expect(run).toHaveBeenCalledTimes(2);
     expect(run.mock.calls[0][1].messages[0].content).toContain(
@@ -1034,46 +1038,71 @@ it("returns the user's handoff reply from a command and records their identity",
   });
 });
 
-it("gives the model the selected item and the previous exchange", async () => {
-  const { item_id } = await workspace.addItem(human, {
-    title: "Checkout redesign",
-  });
-  const fetchMessage = vi
-    .spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(
-      Response.json({ content: [{ type: "text", text: "Moved it." }] }),
-    );
-  try {
-    const response = await post(
-      "/api/command",
-      JSON.stringify({
-        text: "no, under Goforex",
-        selected_item_id: item_id,
-        previous: {
-          text: "goforex: fix the menu",
-          summary: "Added fix the menu to a new Gofx project.",
-          changes: [{ type: "project", id: "p1", created: true }],
-        },
-      }),
-      {
-        ...bindings,
-        ANTHROPIC_API_KEY: "fixture-key",
-        ANTHROPIC_COMMAND_MODEL: "fixture-model",
-      } as typeof bindings,
-    );
-    expect(response.status).toBe(200);
-    const body = JSON.parse(String(fetchMessage.mock.calls[0][1]?.body));
-    expect(body.system).toContain(`"selected_item":{"id":"${item_id}"`);
-    const [message] = body.messages;
-    expect(message.content).toContain(
-      "Previous request: goforex: fix the menu",
-    );
-    expect(message.content).toContain('"created":true');
-    expect(message.content).toMatch(/New message: no, under Goforex$/);
-  } finally {
-    fetchMessage.mockRestore();
-  }
-});
+it.each(["object", "array"])(
+  "gives the model the selected item and previous exchanges as an %s",
+  async (format) => {
+    const { item_id } = await workspace.addItem(human, {
+      title: "Checkout redesign",
+    });
+    const fetchMessage = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        Response.json({ content: [{ type: "text", text: "Moved it." }] }),
+      );
+    try {
+      const previous = {
+        text: "goforex: fix the menu",
+        summary: "Added fix the menu to a new Gofx project.",
+        changes: [{ type: "project", id: "p1", created: true }],
+      };
+      const response = await post(
+        "/api/command",
+        JSON.stringify({
+          text: "no, under Goforex",
+          selected_item_id: item_id,
+          previous:
+            format === "object"
+              ? previous
+              : [
+                  {
+                    text: "What is blocked?",
+                    summary: "Nothing is blocked.",
+                    changes: [],
+                  },
+                  {
+                    text: "What needs me?",
+                    summary: "Nothing needs you.",
+                    changes: [],
+                  },
+                  previous,
+                ],
+        }),
+        {
+          ...bindings,
+          ANTHROPIC_API_KEY: "fixture-key",
+          ANTHROPIC_COMMAND_MODEL: "fixture-model",
+        } as typeof bindings,
+      );
+      expect(response.status).toBe(200);
+      const body = JSON.parse(String(fetchMessage.mock.calls[0][1]?.body));
+      expect(body.system).toContain(`"selected_item":{"id":"${item_id}"`);
+      const [message] = body.messages;
+      expect(message.content).toContain(
+        "Previous request: goforex: fix the menu",
+      );
+      expect(message.content).toContain('"created":true');
+      expect(message.content).toMatch(/^Earlier in this conversation:/);
+      if (format === "array") {
+        expect(message.content).toMatch(
+          /What is blocked\?[\s\S]*Nothing is blocked\.[\s\S]*What needs me\?[\s\S]*goforex: fix the menu/,
+        );
+      }
+      expect(message.content).toMatch(/New message: no, under Goforex$/);
+    } finally {
+      fetchMessage.mockRestore();
+    }
+  },
+);
 
 it("creates a radar-prefixed item in that project and band, under the goal", async () => {
   const project = await workspace.createProject({ name: "Zupaflow" });

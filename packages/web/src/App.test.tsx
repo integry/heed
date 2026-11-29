@@ -226,9 +226,16 @@ it("mounts host settings and header slots and drops workspace state on switch", 
   expect(screen.queryByText(/Configure Workers AI/)).toBeNull();
 
   fireEvent.click(within(settings).getByRole("button", { name: "Close" }));
+  await sendCommand("what is blocked?");
+  expect(
+    screen.getByRole("region", { name: "Command conversation" }),
+  ).toBeTruthy();
   fireEvent.click(menuAction("launch"));
   await findMenuAction("research");
-  expect(TestSocket.current).not.toBe(first);
+  await waitFor(() => expect(TestSocket.current).not.toBe(first));
+  expect(
+    screen.queryByRole("region", { name: "Command conversation" }),
+  ).toBeNull();
   expect(first.readyState).toBe(3);
   TestSocket.current.receive({ ...snapshot, items: [] });
   expect(
@@ -545,8 +552,9 @@ async function openWorkspace(
   return view;
 }
 
-async function openCommandBar(...results: Response[]) {
-  const submit = vi.fn<(_text: string) => Response>();
+async function openCommandBar(...results: (Response | Promise<Response>)[]) {
+  const submit = vi.fn<(_text: string) => Response | Promise<Response>>();
+  const bodies: Record<string, unknown>[] = [];
   for (const result of results) submit.mockReturnValueOnce(result);
   fetchSession.mockImplementation(
     async (path: string, options?: RequestInit) => {
@@ -558,7 +566,9 @@ async function openCommandBar(...results: Response[]) {
         });
       }
       if (path === "/api/command") {
-        return submit(JSON.parse(String(options?.body)).text);
+        const body = JSON.parse(String(options?.body));
+        bodies.push(body);
+        return submit(body.text);
       }
       return Response.json([]);
     },
@@ -575,8 +585,183 @@ async function openCommandBar(...results: Response[]) {
       fireEvent.change(draft, { target: { value: text } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
   };
-  return { draft, send, submit };
+  return { draft, send, submit, bodies };
 }
+
+function deferredCommandResult() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
+function commandResult(summary: string, extra: Record<string, unknown> = {}) {
+  return Response.json({
+    summary,
+    needsClarification: false,
+    changes: [],
+    ...extra,
+  });
+}
+
+it("clears the line, shows thinking, and drains queued commands in order", async () => {
+  const first = deferredCommandResult();
+  const second = deferredCommandResult();
+  const { draft, send, submit, bodies } = await openCommandBar(
+    first.promise,
+    second.promise,
+  );
+  send("Prepare the next release");
+  expect(draft.value).toBe("");
+  expect(draft.readOnly).toBe(false);
+  expect(screen.getByText("Prepare the next release")).toBeTruthy();
+  expect(screen.getByRole("status", { name: "Thinking" })).toBeTruthy();
+
+  send("Also check its changelog");
+  expect(draft.value).toBe("");
+  expect(screen.getByText("queued")).toBeTruthy();
+  await waitFor(() =>
+    expect(submit.mock.calls).toEqual([["Prepare the next release"]]),
+  );
+  fireEvent.change(draft, { target: { value: "Work in progress" } });
+
+  first.resolve(commandResult("Prepared the release."));
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText("queued")).toBeNull();
+  expect(bodies[1].previous).toEqual([
+    {
+      text: "Prepare the next release",
+      summary: "Prepared the release.",
+      changes: [],
+    },
+  ]);
+  second.resolve(commandResult("Checked the changelog."));
+  await screen.findByText("Checked the changelog.");
+  expect(draft.value).toBe("Work in progress");
+  expect(screen.queryByText("Prepared the release.")).toBeNull();
+
+  const earlier = screen.getByRole("button", { name: /1 earlier/ });
+  fireEvent.click(earlier);
+  expect(earlier.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByText("Prepared the release.")).toBeTruthy();
+  fireEvent.keyDown(draft, { key: "Escape" });
+  expect(earlier.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByText("Prepared the release.")).toBeNull();
+
+  fireEvent.click(earlier);
+  const field = screen.getByRole("region", { name: "Attention field" });
+  fireEvent.click(within(field).getByRole("button", { name: goal.title }));
+  fireEvent.click(field.querySelector(".radar-svg")!);
+  expect(earlier.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("links changed items and projects to the radar and undoes the latest changes", async () => {
+  const { send } = await openCommandBar(
+    commandResult("Updated the release plan.", {
+      changes: [
+        { type: "item", id: goal.id },
+        { type: "project", id: project.id },
+      ],
+      undoId: "undo-1",
+    }),
+  );
+  send("Revise the release plan");
+  const chat = await screen.findByRole("region", {
+    name: "Command conversation",
+  });
+  const itemChip = await within(chat).findByRole("button", {
+    name: goal.title,
+  });
+  fireEvent.click(itemChip);
+  expect(
+    screen.getByRole("region", { name: "Selected item" }).textContent,
+  ).toContain(goal.title);
+  fireEvent.click(within(chat).getByRole("button", { name: project.name }));
+  expect(document.querySelector(".chat-project-sector")).toBeTruthy();
+
+  fireEvent.click(within(chat).getByRole("button", { name: "Undo" }));
+  const socket = TestSocket.current;
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UNDO_COMMAND",
+    input: { id: "undo-1" },
+  });
+  socket.receive({
+    type: "ACK",
+    seq: 2,
+    requestId: socket.latestRequest().requestId,
+  });
+  await screen.findByText("Command undone.");
+  expect(within(chat).queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+it("collapses an unfocused exchange after two minutes and reopens on focus", async () => {
+  const { send, draft } = await openCommandBar(
+    commandResult("Release notes are ready. Review them today."),
+  );
+  send("Prepare release notes");
+  await screen.findByText("Release notes are ready. Review them today.");
+  act(() => draft.blur());
+  vi.mocked(Date.now).mockReturnValue(Date.now() + 120_000);
+  fireEvent(document, new Event("visibilitychange"));
+  expect(
+    screen.getByRole("button", { name: "✓ Release notes are ready." }),
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "1 message" })).toBeTruthy();
+  act(() => draft.focus());
+  expect(
+    screen.getByText("Release notes are ready. Review them today."),
+  ).toBeTruthy();
+});
+
+it("shows answer chips for a clarification and submits the selected answer", async () => {
+  const question = "Which project should I use?";
+  const original = "Move the release notes";
+  const { send, submit } = await openCommandBar(
+    commandResult(question, {
+      needsClarification: true,
+      options: ["Billing", "Invoices"],
+    }),
+    commandResult("Moved them to Billing."),
+  );
+  send(original);
+  await screen.findByText(question);
+  fireEvent.click(screen.getByRole("button", { name: "Billing" }));
+  await screen.findByText("Moved them to Billing.");
+  expect(submit.mock.lastCall).toEqual([
+    `Original request: ${original}\nClarifying question: ${question}\nUser's answer: Billing`,
+  ]);
+});
+
+it.each(["Retry", "Dismiss"])(
+  "holds queued sends after failure until %s",
+  async (action) => {
+    const first = deferredCommandResult();
+    const { send, submit } = await openCommandBar(
+      first.promise,
+      ...(action === "Retry" ? [commandResult("Accepted the release.")] : []),
+      commandResult("Checked the changelog."),
+    );
+    send("Prepare the next release");
+    send("Also check its changelog");
+    first.resolve(
+      Response.json(
+        { error: { message: "Try again shortly." } },
+        { status: 502 },
+      ),
+    );
+    await screen.findByText("Try again shortly.");
+    expect(screen.getByText("queued")).toBeTruthy();
+    expect(submit).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    await screen.findByText("Checked the changelog.");
+    expect(submit.mock.calls.flat()).toEqual([
+      "Prepare the next release",
+      ...(action === "Retry" ? ["Prepare the next release"] : []),
+      "Also check its changelog",
+    ]);
+  },
+);
 
 it("keeps each clarification reply once, including when retrying a failed submission", async () => {
   const firstQuestion =
@@ -623,8 +808,8 @@ it("keeps each clarification reply once, including when retrying a failed submis
   await screen.findByText(secondQuestion);
   send("Invoices");
   await screen.findByText("Try again shortly.");
-  expect(draft.value).toBe("Invoices");
-  send();
+  expect(draft.value).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByText("Moved the review to Today.");
   expect(submit.mock.calls).toEqual([
     [original],
@@ -817,15 +1002,15 @@ it("keeps an oversized spoken clarification local and lets the user restate the 
   send(original);
   await screen.findByText(question);
   fireEvent.click(screen.getByRole("button", { name: "Hold to speak" }));
-  await waitFor(() => expect(draft.value).toBe("Billing"));
-  send();
+  await screen.findByText("Billing");
   expect((await screen.findByRole("alert")).textContent).toContain(
     "restate the complete request",
   );
   expect(submit.mock.calls).toEqual([[original]]);
-  expect(draft.value).toBe("Billing");
+  expect(draft.value).toBe("");
   expect(screen.getByText(question)).toBeTruthy();
 
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   fireEvent.click(screen.getByRole("button", { name: "New command" }));
   expect(screen.queryByRole("alert")).toBeNull();
   send(restated);
@@ -4349,13 +4534,22 @@ it("applies built-in commands before handing unknown input to the host", async (
       scheduled_on: "2024-04-03",
     },
   });
+  const created = { ...goal, id: "billing-logs", title: "Check billing logs" };
+  socket.receive({ type: "ITEM_UPSERT", seq: 2, item: created });
   await act(async () =>
     socket.receive({
       type: "ACK",
-      seq: 2,
+      seq: 3,
       requestId: socket.latestRequest().requestId,
+      item_id: created.id,
     }),
   );
+  const conversation = within(
+    screen.getByRole("region", { name: "Command conversation" }),
+  );
+  expect(
+    conversation.getByRole("button", { name: created.title }),
+  ).toBeTruthy();
   await sendCommand("Please summarize last quarter");
   expect(freeText).toHaveBeenCalledWith(
     "Please summarize last quarter",
@@ -4850,26 +5044,20 @@ it("removes the placeholder bubble as soon as the draft is sent", async () => {
   fireEvent.change(draft, { target: { value: "dig.vin backlog: Fix menu" } });
   expect(placeholder()).not.toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  // Gone while the command is still pending, with the draft kept.
   expect(placeholder()).toBeNull();
+  expect(draft.value).toBe("");
   await waitFor(() => expect(responses).toHaveLength(1));
-  expect(placeholder()).toBeNull();
-  expect(draft.value).toBe("dig.vin backlog: Fix menu");
 
-  // A failed request keeps the draft for another try but not the bubble.
+  // The failed exchange stays in the conversation for a retry.
   await act(async () => {
     responses[0](Response.json({ error: "Unavailable" }, { status: 503 }));
   });
-  await waitFor(() =>
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled,
-    ).toBe(false),
-  );
-  expect(draft.value).toBe("dig.vin backlog: Fix menu");
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(draft.value).toBe("");
   expect(placeholder()).toBeNull();
 
-  // The retry keeps the prefix's context (the top level, not a selection).
-  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  // The retry keeps the prefix's top-level context.
+  fireEvent.click(retry);
   await waitFor(() => expect(responses).toHaveLength(2));
   expect(placeholder()).toBeNull();
   await act(async () => {
