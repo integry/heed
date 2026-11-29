@@ -323,6 +323,72 @@ describe("dependency phrases", () => {
     ).toEqual({ type: "message", text: "An item can’t wait on itself." });
   });
 
+  it.each([
+    ["Add Google Analytics needs Fix Google login first", "analytics", "login"],
+    ["Select vendor waits on Approval", "vendor", "approval"],
+    ["Hide banner waits on Approval", "banner", "approval"],
+    ["Rename button needs Approval first", "button", "approval"],
+    [
+      "Done criteria must be finished before Select vendor",
+      "vendor",
+      "criteria",
+    ],
+  ])(
+    "%s links titles that start with a command verb",
+    (text, item_id, blocked_by_id) => {
+      const verbTitles: CommandContext = {
+        ...context,
+        items: [
+          { id: "analytics", title: "Add Google Analytics" },
+          { id: "login", title: "Fix Google login" },
+          { id: "vendor", title: "Select vendor" },
+          { id: "approval", title: "Approval" },
+          { id: "banner", title: "Hide banner" },
+          { id: "button", title: "Rename button" },
+          { id: "criteria", title: "Done criteria" },
+        ],
+      };
+      expect(interpretCommand(text, verbTitles)).toMatchObject(
+        edge(item_id, blocked_by_id),
+      );
+    },
+  );
+
+  it("keeps ordinary commands when a phrase names no existing item", () => {
+    expect(
+      interpretCommand("add Website needs a new logo first", crossProject),
+    ).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: { title: "Website needs a new logo first" },
+      },
+    });
+    expect(
+      interpretCommand("select Test iOS app waits on payroll", crossProject),
+    ).toEqual({
+      type: "message",
+      text: "No match for “Test iOS app waits on payroll”.",
+    });
+  });
+
+  it("keeps explicit reply mode ahead of dependency phrases", () => {
+    const asked = {
+      id: ios.id,
+      title: ios.title,
+      handoff: 1,
+      status: "active",
+    } as const;
+    const replied = interpretCommand("Test iOS app waits on Cloudflare", {
+      ...crossProject,
+      replyTo: asked,
+    });
+    expect(replied).toMatchObject({
+      type: "mutate",
+      mutation: { type: "ANSWER_HANDOFF", input: { item_id: "ios" } },
+    });
+  });
+
   it("leaves new work with unknown names to the model", () => {
     expect(
       interpretCommand("Website needs a new logo first", crossProject),

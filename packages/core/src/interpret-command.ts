@@ -211,6 +211,56 @@ function dependencyPhrase(
   if (match) return { dependent: match[1], prerequisite: match[2] };
 }
 
+/**
+ * Links two existing items named in a dependency phrase. Runs before the
+ * command prefixes so titles such as “Add Google Analytics” or “Select vendor”
+ * still link instead of being read as “add …” or “select …”. Returns nothing
+ * when either side names no existing item, so ordinary commands still apply.
+ */
+function dependencyIntent(
+  text: string,
+  context: CommandContext,
+): CommandIntent | undefined {
+  const edge = dependencyPhrase(text);
+  if (!edge) return undefined;
+  const named = (name: string) =>
+    /^(?:it|this)$/i.test(name)
+      ? context.selected
+        ? [context.selected]
+        : []
+      : matchCommandName(name, context.items);
+  const dependents = named(edge.dependent);
+  const prerequisites = named(edge.prerequisite);
+  // Unknown names read as new work for the model, not a failed link.
+  if (dependents.length && prerequisites.length) {
+    const ambiguous = [
+      [edge.dependent, dependents],
+      [edge.prerequisite, prerequisites],
+    ].find(([, matches]) => matches.length > 1) as
+      [string, CommandItem[]] | undefined;
+    if (ambiguous)
+      return {
+        type: "message",
+        text: `“${ambiguous[0]}” matches ${ambiguous[1].map(({ title }) => title).join(", ")}. Use a more specific name.`,
+      };
+    const [dependent] = dependents;
+    const [prerequisite] = prerequisites;
+    if (dependent.id === prerequisite.id)
+      return { type: "message", text: "An item can’t wait on itself." };
+    return mutate(
+      {
+        type: "SET_DEPENDENCY",
+        input: {
+          item_id: dependent.id,
+          blocked_by_id: prerequisite.id,
+          action: "add",
+        },
+      },
+      `“${dependent.title}” now waits on “${prerequisite.title}”.`,
+    );
+  }
+}
+
 export function interpretCommand(
   raw: string,
   context: CommandContext,
@@ -223,6 +273,8 @@ export function interpretCommand(
     !replyTo && selected && hasOpenHandoff(selected) ? selected : undefined;
   const reply = /^reply(?: with)? (.+)$/i.exec(text);
   if (reply && selectedHandoff) return answer(selectedHandoff, reply[1]);
+  const dependency = dependencyIntent(text, context);
+  if (dependency) return dependency;
 
   const command = text.replace(/\?$/, "").toLowerCase();
   const dates = () => workspaceCalendar(context.today, context.timezone);
@@ -543,46 +595,6 @@ export function interpretCommand(
         ),
       ),
     );
-  }
-
-  const edge = dependencyPhrase(text);
-  if (edge) {
-    const named = (name: string) =>
-      /^(?:it|this)$/i.test(name)
-        ? context.selected
-          ? [context.selected]
-          : []
-        : matchCommandName(name, context.items);
-    const dependents = named(edge.dependent);
-    const prerequisites = named(edge.prerequisite);
-    // Unknown names read as new work for the model, not a failed link.
-    if (dependents.length && prerequisites.length) {
-      const ambiguous = [
-        [edge.dependent, dependents],
-        [edge.prerequisite, prerequisites],
-      ].find(([, matches]) => matches.length > 1) as
-        [string, CommandItem[]] | undefined;
-      if (ambiguous)
-        return {
-          type: "message",
-          text: `“${ambiguous[0]}” matches ${ambiguous[1].map(({ title }) => title).join(", ")}. Use a more specific name.`,
-        };
-      const [dependent] = dependents;
-      const [prerequisite] = prerequisites;
-      if (dependent.id === prerequisite.id)
-        return { type: "message", text: "An item can’t wait on itself." };
-      return mutate(
-        {
-          type: "SET_DEPENDENCY",
-          input: {
-            item_id: dependent.id,
-            blocked_by_id: prerequisite.id,
-            action: "add",
-          },
-        },
-        `“${dependent.title}” now waits on “${prerequisite.title}”.`,
-      );
-    }
   }
 
   if ((match = /^(?:set )?timezone (.+)$/i.exec(text)))
