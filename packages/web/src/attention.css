@@ -1,6 +1,7 @@
 .attention-app {
   height: var(--attention-height, 100dvh);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 8px;
   padding: max(18px, env(safe-area-inset-top))
@@ -107,6 +108,13 @@
 @media (min-width: 1100px) {
   .attention-field[data-lens="radar"] .attention-lens {
     padding-left: calc(var(--sentence-width) - 40px);
+  }
+}
+
+@media (760px < width < 1100px) {
+  .attention-field[data-lens="radar"]:has(.radar-picker) .day-sentence {
+    position: static;
+    max-width: 100%;
   }
 }
 
@@ -321,6 +329,11 @@
   text-transform: uppercase;
 }
 
+.selected-dependency-actions {
+  flex-wrap: wrap;
+  margin-block: 4px;
+}
+
 .selected-summary ul.selected-links {
   margin-block: 0;
   padding: 0;
@@ -394,6 +407,7 @@
 
 .command-bar {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
@@ -603,6 +617,14 @@
   /* The resting finish buttons add a row under the radar without shrinking it. */
   .attention-lens:has(.radar-finish-slot[data-shown]) {
     height: calc(var(--radar-height) + var(--radar-finish-rest) + 8px);
+  }
+
+  .attention-lens:has(.radar-picker) {
+    height: auto;
+  }
+
+  .radar-picker ~ .radar-chart {
+    min-height: clamp(190px, 31dvh, 310px);
   }
 
   .attention-field[data-lens="list"] .attention-lens {

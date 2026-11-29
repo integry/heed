@@ -4,6 +4,7 @@ import { z, type ZodType } from "zod";
 import {
   bandsFor,
   completionBand,
+  dependencyPaths,
   isGhost,
   workspaceCalendar,
 } from "@heedwork/core";
@@ -2304,36 +2305,26 @@ export class Workspace<
   }
 
   #rejectDependencyCycle(itemId: string, blockedById: string): void {
-    const previous = new Map<string, string | undefined>([
-      [blockedById, undefined],
-    ]);
-    const pending = [blockedById];
-    for (let index = 0; index < pending.length; index++) {
-      const current = pending[index];
-      if (current === itemId) {
-        const path: string[] = [];
-        for (
-          let id: string | undefined = current;
-          id !== undefined;
-          id = previous.get(id)
-        ) {
-          path.push(id);
-        }
-        path.push(itemId);
-        throw new Error(
-          `Dependency would create a cycle: ${path.reverse().join(" -> ")}`,
-        );
-      }
-      const blockers = this.#sql.exec<Pick<Dependency, "blocked_by_id">>(
-        "SELECT blocked_by_id FROM dependencies WHERE item_id = ?",
-        current,
-      );
-      for (const { blocked_by_id } of blockers) {
-        if (previous.has(blocked_by_id)) continue;
-        previous.set(blocked_by_id, current);
-        pending.push(blocked_by_id);
-      }
-    }
+    const previous = dependencyPaths(
+      blockedById,
+      (id) =>
+        this.#sql
+          .exec<Pick<Dependency, "blocked_by_id">>(
+            "SELECT blocked_by_id FROM dependencies WHERE item_id = ?",
+            id,
+          )
+          .toArray()
+          .map(({ blocked_by_id }) => blocked_by_id),
+      itemId,
+    );
+    if (!previous.has(itemId)) return;
+    const path = [itemId];
+    for (let id = previous.get(itemId); id !== undefined; id = previous.get(id))
+      path.push(id);
+    path.push(itemId);
+    throw new Error(
+      `Dependency would create a cycle: ${path.reverse().join(" -> ")}`,
+    );
   }
 
   async #notifyHandoff(

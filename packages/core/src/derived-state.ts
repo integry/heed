@@ -411,6 +411,26 @@ export function dependentIds(
   );
 }
 
+/** Walks dependency edges breadth-first, recording the path to each item. */
+export function dependencyPaths(
+  start: string,
+  neighbors: (id: string) => Iterable<string>,
+  end?: string,
+): ReadonlyMap<string, string | undefined> {
+  const previous = new Map<string, string | undefined>([[start, undefined]]);
+  const pending = [start];
+  for (let index = 0; index < pending.length; index++) {
+    const current = pending[index];
+    if (current === end) break;
+    for (const next of neighbors(current)) {
+      if (previous.has(next)) continue;
+      previous.set(next, current);
+      pending.push(next);
+    }
+  }
+  return previous;
+}
+
 /** Prerequisites that are still open: not done and not cancelled. */
 export function openPrerequisites<T extends Pick<Item, "status">>(
   item: Pick<Item, "id">,

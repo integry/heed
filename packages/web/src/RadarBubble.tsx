@@ -130,6 +130,7 @@ export function Outline({
 export const RadarBubble = memo(function RadarBubble({
   bubble,
   selected,
+  disabled,
   live,
   now,
   labelScale,
@@ -146,6 +147,7 @@ export const RadarBubble = memo(function RadarBubble({
 }: {
   bubble: Bubble;
   selected: boolean;
+  disabled?: boolean;
   live: boolean;
   now: number;
   labelScale: number;
@@ -218,14 +220,15 @@ export const RadarBubble = memo(function RadarBubble({
         aria-label={item.title}
         aria-description={detail}
         aria-pressed={selected}
+        aria-disabled={disabled || undefined}
         onClick={(event) => {
           event.stopPropagation();
-          onActivate(bubble);
+          if (!disabled) onActivate(bubble);
         }}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
-            onActivate(bubble);
+            if (!disabled) onActivate(bubble);
           }
         }}
         onPointerDown={(event) =>

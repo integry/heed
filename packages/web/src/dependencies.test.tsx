@@ -110,10 +110,14 @@ const chain = {
   dependencies: edges,
 } satisfies SocketMessage;
 
-async function openWorkspace(snapshot: SocketMessage = chain) {
+async function openWorkspace(snapshot: SocketMessage = chain, role = "owner") {
   fetchSession.mockImplementation(async (path: string) =>
     path === "/api/me"
-      ? Response.json({ workspaceId: "default", email: "person@example.test" })
+      ? Response.json({
+          workspaceId: "default",
+          email: "person@example.test",
+          role,
+        })
       : Response.json([]),
   );
   const previous = TestSocket.current;
@@ -126,7 +130,17 @@ const field = () => screen.getByRole("region", { name: "Attention field" });
 const stream = () =>
   within(screen.getByRole("complementary", { name: "Day stream" }));
 const bubble = (title: string) =>
-  within(field()).getByRole("button", { name: title });
+  within(field().querySelector(".radar-svg") as HTMLElement).getByRole(
+    "button",
+    { name: title },
+  );
+const card = () =>
+  within(screen.getByRole("region", { name: "Selected item" }));
+const picker = () => within(screen.getByLabelText("Pick a dependency"));
+const latestRequest = () =>
+  JSON.parse(TestSocket.current.send.mock.lastCall![0]);
+const startPicking = (label = "＋ Needs first") =>
+  fireEvent.click(card().getByRole("button", { name: label }));
 const arrows = () =>
   [...field().querySelectorAll<SVGPathElement>(".radar-dependency")].map(
     (path) => ({
@@ -350,3 +364,176 @@ it("opens the Dependencies lens on the selected item's chain outside a goal", as
     expect(titles.some((text) => text.startsWith(title))).toBe(true);
   expect(titles.some((text) => text.startsWith(analytics.title))).toBe(false);
 });
+
+it("switches to the radar to pick a prerequisite across projects, then undoes it", async () => {
+  await openWorkspace({ ...chain, dependencies: edges.slice(0, 3) });
+  fireEvent.keyDown(window, { key: "2" });
+  expect(screen.getByRole("region", { name: "Board" })).toBeTruthy();
+  fireEvent.click(stream().getByRole("button", { name: analytics.title }));
+  expect(card().queryByRole("heading", { name: "Needs first" })).toBeNull();
+  startPicking();
+
+  expect(
+    picker().getByText(/needs first · Esc to cancel/).textContent,
+  ).toContain(analytics.title);
+  expect(bubble(analytics.title).getAttribute("aria-pressed")).toBe("true");
+  expect(field().querySelector("[data-radar-resize]")).toBeNull();
+  expect(
+    within(field()).queryByRole("button", { name: /^Mark .* done$/ }),
+  ).toBeNull();
+  fireEvent.click(bubble(cloudflare.title));
+  const edge = { item_id: analytics.id, blocked_by_id: cloudflare.id };
+  const add = latestRequest();
+  expect(add).toMatchObject({
+    type: "SET_DEPENDENCY",
+    input: { ...edge, action: "add" },
+  });
+  expect(arrows()).toContainEqual(
+    expect.objectContaining({
+      from: cloudflare.id,
+      to: analytics.id,
+    }),
+  );
+  expect(card().getByRole("button", { name: cloudflare.title })).toBeTruthy();
+  expect(bubble(cloudflare.title).getAttribute("aria-disabled")).toBe("true");
+  expect(bubble(analytics.title).getAttribute("aria-pressed")).toBe("true");
+
+  TestSocket.current.receive({
+    type: "DEPENDENCY_ADD",
+    seq: 2,
+    dependency: edge,
+  });
+  TestSocket.current.receive({ type: "ACK", seq: 3, requestId: add.requestId });
+  fireEvent.click(within(field()).getByRole("button", { name: "Undo" }));
+  expect(latestRequest()).toMatchObject({
+    type: "SET_DEPENDENCY",
+    input: { ...edge, action: "remove" },
+  });
+  expect(arrows()).not.toContainEqual(
+    expect.objectContaining({ from: cloudflare.id }),
+  );
+  expect(card().queryByRole("button", { name: cloudflare.title })).toBeNull();
+  expect(picker().getByRole("button", { name: "Done" })).toBeTruthy();
+});
+
+it("picks in the Unblocks direction and dims duplicate, finished, source and cycle targets", async () => {
+  await openWorkspace();
+  fireEvent.click(bubble(cloudflare.title));
+  startPicking("＋ Unblocks");
+  expect(picker().getByText(/Pick what waits on/).textContent).toContain(
+    cloudflare.title,
+  );
+  for (const item of [cloudflare, trading, login]) {
+    expect(bubble(item.title).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(bubble(item.title));
+  }
+  expect(TestSocket.current.send).not.toHaveBeenCalled();
+  fireEvent.click(bubble(analytics.title));
+  expect(latestRequest()).toMatchObject({
+    type: "SET_DEPENDENCY",
+    input: {
+      item_id: analytics.id,
+      blocked_by_id: cloudflare.id,
+      action: "add",
+    },
+  });
+
+  fireEvent.click(picker().getByRole("button", { name: "Done" }));
+  startPicking();
+  for (const item of [trading, ios, russian, analytics]) {
+    expect(bubble(item.title).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(bubble(item.title));
+  }
+  expect(TestSocket.current.send).toHaveBeenCalledTimes(1);
+});
+
+it.each(["Escape", "Done", "empty space"])(
+  "exits picking with %s without starting an item",
+  async (exit) => {
+    await openWorkspace();
+    fireEvent.click(bubble(cloudflare.title));
+    startPicking();
+    if (exit === "Escape") fireEvent.keyDown(window, { key: "Escape" });
+    else if (exit === "Done")
+      fireEvent.click(picker().getByRole("button", { name: "Done" }));
+    else fireEvent.click(field().querySelector(".radar-svg")!);
+
+    expect(screen.queryByLabelText("Pick a dependency")).toBeNull();
+    expect(
+      screen.getByRole("textbox", { name: "Workspace command" }),
+    ).toHaveProperty("value", "");
+    expect(bubble(cloudflare.title).getAttribute("aria-pressed")).toBe("true");
+  },
+);
+
+it("types to find items in a hidden project, clears search with Escape, and links a nested result", async () => {
+  const nested = {
+    ...analytics,
+    id: "nested",
+    title: "Publish rollout notes",
+    parent_id: analytics.id,
+    depth: 2,
+  };
+  await openWorkspace({
+    ...chain,
+    projects: chain.projects.map((p) =>
+      p.id === digvin.id ? { ...p, hidden: 1 } : p,
+    ),
+    items: [...chain.items, nested],
+  });
+  fireEvent.click(bubble(cloudflare.title));
+  startPicking();
+  expect(
+    within(field()).queryByRole("button", { name: nested.title }),
+  ).toBeNull();
+  fireEvent.keyDown(document.body, { key: "P" });
+  const search = picker().getByRole("searchbox");
+  expect(document.activeElement).toBe(search);
+  expect(search).toHaveProperty("value", "P");
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(search).toHaveProperty("value", "");
+  fireEvent.change(search, { target: { value: "ROLLOUT" } });
+  const chip = picker().getByRole("button", {
+    name: "Publish rollout notes · dig.vin · Today",
+  });
+  expect(
+    chip.querySelector("[data-project]")?.getAttribute("data-project"),
+  ).toBe(digvin.color);
+  fireEvent.click(chip);
+  expect(latestRequest()).toMatchObject({
+    type: "SET_DEPENDENCY",
+    input: { item_id: cloudflare.id, blocked_by_id: nested.id, action: "add" },
+  });
+});
+
+it("shows socket rejections by the radar, removes the provisional link and keeps picking", async () => {
+  await openWorkspace();
+  fireEvent.click(bubble(cloudflare.title));
+  startPicking();
+  fireEvent.click(bubble(analytics.title));
+  TestSocket.current.receive({
+    type: "ERROR",
+    seq: 2,
+    requestId: latestRequest().requestId,
+    error: { code: "forbidden", message: "You cannot link those items." },
+  });
+  expect(
+    await within(field()).findByText("You cannot link those items."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(bubble(analytics.title).hasAttribute("aria-disabled")).toBe(false);
+  expect(picker().getByRole("button", { name: "Done" })).toBeTruthy();
+});
+
+it.each([
+  ["owner", login.title],
+  ["viewer", cloudflare.title],
+])(
+  "hides dependency actions for %s when inspecting %s",
+  async (role, title) => {
+    await openWorkspace(chain, role);
+    fireEvent.click(bubble(title));
+    expect(card().queryByRole("button", { name: "＋ Needs first" })).toBeNull();
+    expect(card().queryByRole("button", { name: "＋ Unblocks" })).toBeNull();
+  },
+);
