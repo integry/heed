@@ -1288,6 +1288,7 @@ function Workspace({
             <SelectedItem
               key={inspected.id}
               item={inspected}
+              hidden={finishTargetsShown}
               activity={activity}
               openGraph={openGraph}
               links={inspectedLinks ?? undefined}
@@ -1369,6 +1370,9 @@ function Workspace({
             command.setSummary("");
           }}
         />
+        <small className="heed-version">
+          Heed {import.meta.env.HEED_VERSION}
+        </small>
       </footer>
 
       {panel === "agents" && (

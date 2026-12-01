@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   GuidanceTextSchema,
   ScopeSchema,
+  ShortTitleSchema,
   WorkspaceUserSchema,
   StatusSchema,
   TimeTypeSchema,
@@ -73,6 +74,7 @@ const placement = {
 const itemFields = {
   ...placement,
   title,
+  short_title: ShortTitleSchema.nullable(),
   tags: z.array(z.string()),
   acceptance: z
     .array(

@@ -398,6 +398,15 @@
   background: var(--page);
 }
 
+.heed-version {
+  display: block;
+  margin-block-start: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: end;
+}
+
 .attention-footer .connection-status {
   margin: 0 0 5px;
   padding: 0;

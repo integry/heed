@@ -25,7 +25,7 @@ it("migrates a fresh object and seeds Inbox", async () => {
   const stub = newWorkspace();
   const settings = await stub.getSettings();
   expect(SettingsSchema.parse(settings)).toEqual({
-    schema_version: 12,
+    schema_version: 13,
     timezone: "UTC",
     guidance: "",
     guidance_updated_at: null,
@@ -71,7 +71,8 @@ it("migrates a fresh object and seeds Inbox", async () => {
 });
 
 it.each([
-  { layout: "current", version: 11, dropColumns: [], hasOAuth: true },
+  { layout: "version 12", version: 12, dropColumns: [], hasOAuth: true },
+  { layout: "version 11", version: 11, dropColumns: [], hasOAuth: true },
   {
     layout: "target branch version 9",
     version: 9,
@@ -147,9 +148,10 @@ it.each([
     };
     if (hasOAuth) await stub.registerOAuthClient(client);
 
-    if (version < 11) {
-      // Recreate the schema persisted by the older workspace.
-      await runInDurableObject(stub, (_, { storage: { sql } }) => {
+    // Recreate the schema persisted by the older workspace.
+    await runInDurableObject(stub, (_, { storage: { sql } }) => {
+      sql.exec("ALTER TABLE items DROP COLUMN short_title");
+      if (version < 11) {
         if (!hasHandoffColumns)
           sql.exec(`
             ALTER TABLE items DROP COLUMN handoff_options;
@@ -171,16 +173,16 @@ it.each([
             DROP TABLE oauth_clients;
           `);
         }
-        sql.exec(
-          "UPDATE settings SET value = ? WHERE key = 'schema_version'",
-          String(version),
-        );
-      });
-    }
+      }
+      sql.exec(
+        "UPDATE settings SET value = ? WHERE key = 'schema_version'",
+        String(version),
+      );
+    });
     await evictDurableObject(stub);
 
     expect(await stub.getSettings()).toEqual({
-      schema_version: 12,
+      schema_version: 13,
       timezone: "Europe/Tallinn",
       ...guidance,
     });
@@ -426,6 +428,7 @@ it("retires legacy demo rows after eviction and retains real descendants and tok
   const token = await stub.createToken("Real token", "report", demo.id);
   await runInDurableObject(stub, (_, { storage: { sql } }) => {
     sql.exec("ALTER TABLE oauth_grants DROP COLUMN assistant_user");
+    sql.exec("ALTER TABLE items DROP COLUMN short_title");
     sql.exec("UPDATE settings SET value = '9' WHERE key = 'schema_version'");
     sql.exec("UPDATE projects SET demo = 1 WHERE id = ?", demo.id);
     sql.exec("UPDATE items SET demo = 1 WHERE id = ?", sample.item_id);

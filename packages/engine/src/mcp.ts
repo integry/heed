@@ -166,7 +166,7 @@ const tools = [
   ),
   defineTool(
     "add_item",
-    'Add work to the user\'s view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Call get_canvas first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. project takes a project name or ID; call create_project first if it does not exist. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements.',
+    'Add work to the user\'s view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Call get_canvas first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. project takes a project name or ID; call create_project first if it does not exist. Supply a short_title of up to 24 characters for the radar when the title is longer than 24 characters. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements.',
     AddItemSchema,
     async (workspace, actor, input, { limits, workspaceId }) =>
       itemResult(
@@ -191,7 +191,7 @@ const tools = [
   ),
   defineTool(
     "update_item",
-    "Use when the details or placement of an existing item change. Pass only the fields you intend to edit and follow the user's guidance for placement. Check ignored_fields for edits the user's locks prevented. project takes a project name or ID. Changing project, visibility, sort order, layout position or field locks requires a steer token.",
+    "Use when the details or placement of an existing item change. Pass only the fields you intend to edit and follow the user's guidance for placement. When renaming to a title longer than 24 characters, supply a short_title of up to 24 characters for the radar. Check ignored_fields for edits the user's locks prevented. project takes a project name or ID. Changing project, visibility, sort order, layout position or field locks requires a steer token.",
     UpdateItemSchema,
     async (workspace, actor, input) =>
       itemResult(await workspace.updateItem(actor, input)),

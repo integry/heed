@@ -449,7 +449,13 @@ it("hands free text to the configured widget and exposes four view-only page act
   await screen.findByRole("banner");
   const initialSocket = TestSocket.current;
   initialSocket.receive(snapshot);
-  const script = document.querySelector(`script[src="${solv.widgetUrl}"]`)!;
+  const script = await waitFor(() => {
+    const widgetScript = document.querySelector(
+      `script[src="${solv.widgetUrl}"]`,
+    );
+    expect(widgetScript).not.toBeNull();
+    return widgetScript!;
+  });
   await act(async () => script.dispatchEvent(new Event("load")));
   expect(setToolCredential).toHaveBeenCalledWith(
     new URL("/mcp", location.href).href,
@@ -1717,21 +1723,36 @@ it.each([
       bubble.querySelector(".radar-disc")!.getAttribute("d")!.split(" ")[2],
     );
     expect(badgeTop).toBeGreaterThan(-discTop);
+    const labelBox = document.querySelector(
+      `[data-label-for="${parent.id}"] foreignObject`,
+    )!;
+    expect(badgeTop).toBeGreaterThan(
+      Number(labelBox.getAttribute("height")) / 2,
+    );
   },
 );
 
 it.each([
+  [320, 272, 245],
   [360, 360, 560],
   [390, 390, 560],
   [768, 410, 655],
   [1440, 800, 655],
 ])(
-  "fits the radar and keeps labels at 11px through zoom at %ipx",
+  "fits the radar and keeps label sizes readable through zoom at %ipx",
   async (width, chartWidth, chartHeight) => {
     mockViewport(width >= 768);
     mockRadarSize(chartWidth, chartHeight);
     const { container } = await openWorkspace(undefined, {
       ...snapshot,
+      projects: [
+        ...snapshot.projects,
+        {
+          ...snapshot.projects[0],
+          id: "engineering",
+          name: "Platform Engineering and Developer Productivity Infrastructure",
+        },
+      ],
       items: [
         { ...goal, title: "Review payment reconciliation", priority: 10 },
       ],
@@ -1747,26 +1768,32 @@ it.each([
       Math.min(chartWidth, chartHeight) - 50,
     );
     function expectLabels(zoom: number) {
-      const labels = [
-        ...svg.querySelectorAll(
-          ".radar-band-label, .radar-project-label, .radar-bubble-title",
-        ),
-      ];
-      expect(labels).toHaveLength(
-        4 + svg.querySelectorAll(".radar-bubble-title").length,
-      );
-      expect(
-        labels.some((label) => label.classList.contains("radar-bubble-title")),
-      ).toBe(true);
-      for (const label of labels) {
-        const font = Number(
-          label.closest("[font-size]")!.getAttribute("font-size"),
+      const projectLabels = svg.querySelectorAll(".radar-project-label");
+      expect(projectLabels).toHaveLength(2);
+      if (width === 320)
+        expect(projectLabels[1].querySelector("textPath")?.textContent).toMatch(
+          /…$/,
         );
-        expect(font * viewport.scale * zoom).toBeCloseTo(11);
+      for (const label of projectLabels) {
+        expect(
+          Number(label.getAttribute("font-size")) * viewport.scale * zoom,
+        ).toBeCloseTo(15);
       }
-      for (const label of svg.querySelectorAll(".radar-bubble-title")) {
-        expect(label.querySelectorAll("tspan").length).toBeLessThanOrEqual(2);
-      }
+      const label = svg.querySelector<HTMLElement>(".radar-label-box")!;
+      expect(label.textContent).toBe("Review payment reconciliation");
+      expect(
+        parseFloat(label.style.fontSize) * viewport.scale * zoom,
+      ).toBeCloseTo(11);
+      const labelBox = label.closest("foreignObject")!;
+      expect(
+        Number(labelBox.getAttribute("width")) * viewport.scale * zoom,
+      ).toBeCloseTo(132);
+      expect(Number(labelBox.getAttribute("x"))).toBe(
+        -Number(labelBox.getAttribute("width")) / 2,
+      );
+      expect(Number(labelBox.getAttribute("y"))).toBe(
+        -Number(labelBox.getAttribute("height")) / 2,
+      );
     }
 
     expectLabels(1);
@@ -1780,6 +1807,53 @@ it.each([
     expectLabels(1);
   },
 );
+
+it("shows a short title on the radar and the full title in the Stream and detail", async () => {
+  const fullTitle = "Review the payment reconciliation report";
+  const task = {
+    ...tomorrow,
+    parent_id: null,
+    depth: 1,
+    title: fullTitle,
+    short_title: "Payment report",
+  };
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    items: [task, goal],
+  });
+  const label = container.querySelector(`[data-label-for="${task.id}"]`)!;
+  const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  const bubble = radar.getByRole("button", { name: fullTitle });
+  expect(label.textContent).toBe("Payment report");
+  expect(label.getAttribute("style")).toBe(
+    bubble.parentElement?.getAttribute("style"),
+  );
+  expect(
+    within(screen.getByRole("complementary", { name: "Day stream" })).getByText(
+      fullTitle,
+    ),
+  ).toBeTruthy();
+  fireEvent.click(bubble);
+  expect(
+    within(screen.getByRole("region", selectedRegion)).getByText(fullTitle),
+  ).toBeTruthy();
+  expect(label.parentElement?.lastElementChild).toBe(label);
+
+  const other = container.querySelector(`[data-label-for="${goal.id}"]`)!;
+  fireEvent.pointerEnter(radar.getByRole("button", { name: goal.title }), {
+    pointerType: "mouse",
+  });
+  expect(label.parentElement?.lastElementChild).toBe(other);
+});
+
+it("shows the built web version below the text line", async () => {
+  const { container } = await openWorkspace();
+  const version = container.querySelector(".heed-version")!;
+  expect(version.textContent).toMatch(/^Heed \d+\.\d+\.\d+/);
+  expect(
+    version.previousElementSibling?.classList.contains("command-bar"),
+  ).toBe(true);
+});
 
 function radarBubbleGeometry(bubble: Element) {
   const [x, y] = bubble
@@ -2621,6 +2695,36 @@ function startRadarFinishDrag(bubble: HTMLElement) {
 const finishTarget = (status: "done" | "cancelled") =>
   document.querySelector<HTMLElement>(`[data-drop-finish="${status}"]`);
 
+it.each([
+  [390, 320],
+  [800, 655],
+])(
+  "hides the selected item detail during a drag and restores it on cancel at %ipx",
+  async (width, height) => {
+    mockRadarSize(width, height);
+    await openWorkspace();
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    fireEvent.click(radar.getByRole("button", { name: goal.title }));
+    const bubble = radar.getByRole("button", { name: tomorrow.title });
+    fireEvent.click(bubble);
+    const card = screen.getByRole("region", selectedRegion);
+    const drag = startRadarFinishDrag(bubble);
+    const point = { x: CENTER.x, y: CENTER.y + 120 };
+    drag.move(point);
+    expect(screen.queryByRole("region", selectedRegion)).toBeNull();
+    for (const status of ["done", "cancelled"] as const) {
+      const target = finishTarget(status)!;
+      expect(target.closest(".radar-chart")).toBeTruthy();
+      drag.move(point, [target]);
+      expect(target.dataset.target).toBe("true");
+    }
+    fireEvent.pointerCancel(bubble, { pointerId: 1 });
+    expect(screen.getByRole("region", selectedRegion)).toBe(card);
+  },
+);
+
 it("shows the finish targets while an open item is selected or a bubble is moved", async () => {
   await openWorkspace();
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
@@ -2666,6 +2770,7 @@ it("shows the finish targets while an open item is selected or a bubble is moved
   fireEvent.lostPointerCapture(bubble, { pointerId: 1 });
   expect(finishTarget("done")).toBeTruthy();
   drag.release(inside);
+  expect(screen.getByRole("region", selectedRegion)).toBeTruthy();
   // Back to the selected item's buttons.
   expect(finishTarget("done")!.getAttribute("aria-label")).toBe(
     `Mark ${goal.title} done`,

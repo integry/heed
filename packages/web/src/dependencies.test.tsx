@@ -416,6 +416,41 @@ it("switches to the radar to pick a prerequisite across projects, then undoes it
   expect(picker().getByRole("button", { name: "Done" })).toBeTruthy();
 });
 
+it("shows a tappable Linked toast alongside the picker on a phone", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  await openWorkspace({ ...chain, dependencies: edges.slice(0, 3) });
+  fireEvent.click(bubble(analytics.title));
+  startPicking();
+
+  fireEvent.pointerEnter(bubble(cloudflare.title), { pointerType: "touch" });
+  fireEvent.click(bubble(cloudflare.title));
+  const add = latestRequest();
+  const edge = { item_id: analytics.id, blocked_by_id: cloudflare.id };
+  expect(add).toMatchObject({
+    type: "SET_DEPENDENCY",
+    input: { ...edge, action: "add" },
+  });
+  const toast = within(field()).getByText("Linked ·").closest("[role=status]")!;
+  expect(toast.classList.contains("radar-toast")).toBe(true);
+  expect(toast.previousElementSibling?.classList.contains("radar-picker")).toBe(
+    true,
+  );
+
+  TestSocket.current.receive({
+    type: "DEPENDENCY_ADD",
+    seq: 2,
+    dependency: edge,
+  });
+  TestSocket.current.receive({ type: "ACK", seq: 3, requestId: add.requestId });
+  fireEvent.click(
+    within(toast as HTMLElement).getByRole("button", { name: "Undo" }),
+  );
+  expect(latestRequest()).toMatchObject({
+    type: "SET_DEPENDENCY",
+    input: { ...edge, action: "remove" },
+  });
+});
+
 it("picks in the Unblocks direction and dims duplicate, finished, source and cycle targets", async () => {
   await openWorkspace();
   fireEvent.click(bubble(cloudflare.title));

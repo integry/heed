@@ -1,5 +1,5 @@
 import { nestProblem, nestTarget } from "./radar-nesting";
-import { shapeContains, shapeReach, shapeTop } from "./radar-shapes";
+import { shapeContains, shapeReach } from "./radar-shapes";
 import {
   INBOX_PROJECT_ID,
   itemShape,
@@ -38,9 +38,9 @@ import type { Dependency, Project, RadarBand } from "@heedwork/core";
 import type { LensProps } from "./lenses";
 import { DependencyPicker, dependencyPickExclusions } from "./DependencyPicker";
 import {
-  childCountBadge,
   Outline,
   RadarBubble,
+  RadarBubbleLabel,
   type Bubble,
 } from "./RadarBubble";
 import { itemRing } from "./workspace-view";
@@ -57,8 +57,6 @@ import {
   HEIGHT,
   layoutGoal,
   layoutRadar,
-  labelWidth,
-  MIN_FIELD_SCALE,
   polar,
   priorityForRadius,
   snapStart,
@@ -79,7 +77,6 @@ import {
   type Point,
   type RadialBounds,
 } from "./radar-geometry";
-import { outsideLabels, radarTimeBadge, type LabelBox } from "./radar-labels";
 import { useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasZoom } from "./use-canvas-zoom";
 import "./radar.css";
@@ -110,7 +107,12 @@ type FinishStatus = "done" | "cancelled";
  * A message under the radar with an optional undo action.
  * A `brief` message clears itself after a moment.
  */
-type DropMessage = { text: string; undo?: () => void; brief?: boolean };
+type DropMessage = {
+  text: string;
+  undo?: () => void;
+  brief?: boolean;
+  link?: boolean;
+};
 
 const FINISH_TARGETS = [
   { status: "done", glyph: "✓", label: "Done" },
@@ -206,7 +208,6 @@ function RadarField({
   selectedProjectId,
   highlight,
   scale,
-  showLabels,
   edges,
   subrings,
 }: {
@@ -214,13 +215,12 @@ function RadarField({
   selectedProjectId?: string;
   highlight: Cell | null;
   scale: number;
-  showLabels: boolean;
   edges: number[];
   subrings: readonly Subring[];
 }) {
   const sectors = projects.length || 1;
   const labelId = useId();
-  const font = RADAR_LABEL_FONT / scale;
+  const font = 15 / scale;
   const labelRadius = RADAR_RADIUS + 16 / scale;
   return (
     <g aria-hidden="true" className="radar-field">
@@ -264,7 +264,7 @@ function RadarField({
         const id = `${labelId}-${sector}`;
         const label = truncateLabel(
           project.name,
-          halfArc * 2 * labelRadius,
+          halfArc * 2 * labelRadius - 4 / scale,
           font,
         );
         return (
@@ -290,7 +290,7 @@ function RadarField({
                 className="radar-sector-line"
               />
             )}
-            {showLabels && sectors > 1 && (
+            {sectors > 1 && (
               <>
                 <path
                   id={id}
@@ -470,7 +470,9 @@ export function RadarLens({
     void save(
       { type: "SET_DEPENDENCY", input: { ...edge, action } },
       { callerReportsError: true },
-    ).catch((error: Error) => setDropMessage({ text: error.message }));
+    ).catch((error: Error) =>
+      setDropMessage({ text: error.message, link: true }),
+    );
   }
 
   function pickDependency(item: CanvasItem) {
@@ -483,10 +485,18 @@ export function RadarLens({
     saveDependency(edge, "add");
     setDropMessage({
       text: "Linked ·",
+      link: true,
       undo: () => saveDependency(edge, "remove"),
     });
   }
-  const [tooltip, setTooltip] = useState<string | null>(null);
+  const [tooltip, setTooltip] = useState<{ id: string; text: string } | null>(
+    null,
+  );
+  const showTooltip = useCallback((id: string, text: string | null) => {
+    setTooltip((current) =>
+      text ? { id, text } : current?.id === id ? null : current,
+    );
+  }, []);
   const [zoom, setZoom] = useState(1);
   const [splitBand, setSplitBand] = useState<RadarBand | null>(null);
   const chart = useRef<HTMLDivElement>(null);
@@ -803,107 +813,6 @@ export function RadarLens({
     splitView,
     readyIds,
   ]);
-  const callouts = useMemo(() => {
-    const reserved: LabelBox[] = [];
-    // At Fit, callouts can use space outside the rings if the chart has room.
-    const area =
-      zoom === 1
-        ? {
-            ...CENTER,
-            halfWidth: (width / 2 - 4) / labelScale,
-            halfHeight: (height / 2 - 4) / labelScale,
-          }
-        : undefined;
-    if (area && !goal && projects.length > 1 && labelScale >= MIN_FIELD_SCALE) {
-      const radius = RADAR_RADIUS + 16 / labelScale;
-      for (const [sector, { name }] of projects.entries()) {
-        const { start, span } = cellBounds({
-          band: "backlog",
-          sector,
-          sectors: projects.length,
-        });
-        const angle = start + span / 2;
-        const halfArc = Math.min(span * 0.45, Math.PI / 3);
-        const halfLength = Math.min(
-          halfArc * radius,
-          labelWidth(name, RADAR_LABEL_FONT / labelScale) / 2,
-        );
-        const padding =
-          (RADAR_LABEL_FONT * 0.75) / labelScale +
-          halfLength ** 2 / (2 * radius);
-        reserved.push({
-          ...polar(angle, radius),
-          halfWidth: Math.abs(Math.sin(angle)) * halfLength + padding,
-          halfHeight: Math.abs(Math.cos(angle)) * halfLength + padding,
-        });
-      }
-    }
-    const labelItems = bubbles.map((bubble) => {
-      const { item, point, radius, ring } = bubble;
-      const shape = itemShape(readTags(item.tags), tagShapes);
-      const identity = identities.get(item.project_id);
-      const childBadge = childCountBadge(bubble, shape, labelScale);
-      if (childBadge) reserved.push(childBadge);
-      if (identity && radius * labelScale >= 14) {
-        reserved.push({
-          x: point.x,
-          y: point.y - shapeTop(shape, radius) - (ring ? 3 : 0),
-          halfWidth: (identity.code.length * 4 + 8) / labelScale,
-          halfHeight: 8 / labelScale,
-        });
-      }
-      return {
-        id: item.id,
-        title: item.title,
-        point,
-        radius,
-        shape,
-        ...radarTimeBadge(item, timeFormatter),
-      };
-    });
-    if (split) {
-      const font = RADAR_LABEL_FONT / labelScale;
-      for (const { point, text } of [
-        ...shownBands.map((band) => ringLabel(band, edges, band === split)),
-        ...subrings.map((group) => ({
-          point: subgroupLabel(group),
-          text: group.label,
-        })),
-        ...rim.map(({ point, stamp }) => ({ point, text: stamp })),
-      ]) {
-        reserved.push({
-          ...point,
-          halfWidth: labelWidth(text, font) / 2 + 5 / labelScale,
-          halfHeight: font / 2 + 5 / labelScale,
-        });
-      }
-    }
-    return outsideLabels(
-      labelItems,
-      labelScale,
-      split ? [] : visibleBands,
-      reserved,
-      goal ? GOAL_RADIUS : RADAR_RADIUS,
-      area,
-    );
-  }, [
-    bubbles,
-    goal,
-    projects,
-    width,
-    height,
-    zoom,
-    labelScale,
-    timeFormatter,
-    visibleBands,
-    split,
-    shownBands,
-    edges,
-    subrings,
-    rim,
-    identities,
-    tagShapes,
-  ]);
   const drawOrder = useMemo(
     () =>
       [...bubbles].sort(
@@ -923,6 +832,13 @@ export function RadarLens({
           : bubbleRadius(preview.priority) * bubble.scale,
     };
   });
+  const isPickDisabled = (item: CanvasItem) =>
+    Boolean(pickSource && (!isOpen(item) || excluded?.has(item.id)));
+  const topLabelId = preview?.id ?? tooltip?.id ?? selectedId;
+  const labelOrder = [
+    ...displayed.filter(({ item }) => item.id !== topLabelId),
+    ...displayed.filter(({ item }) => item.id === topLabelId),
+  ];
   const bubbleById = new Map(
     displayed.map((bubble) => [bubble.item.id, bubble]),
   );
@@ -1388,7 +1304,7 @@ export function RadarLens({
   const reportFinishTargets = useEffectEvent((shown: boolean) =>
     finishTargetsShown?.(shown),
   );
-  // Before paint, so question cards never cover the targets for a frame.
+  // Hide the inspector and question cards before the targets are painted.
   useLayoutEffect(() => {
     if (!showFinish) return;
     reportFinishTargets(true);
@@ -1463,6 +1379,28 @@ export function RadarLens({
     setDropMessage(null);
   }
 
+  const toast = dropMessage && (
+    <div
+      className="radar-toast"
+      data-link={dropMessage.link || undefined}
+      role="status"
+    >
+      <span>{dropMessage.text}</span>
+      {dropMessage.undo && (
+        <button
+          type="button"
+          className="subtle radar-undo"
+          onClick={() => {
+            dropMessage.undo?.();
+            setDropMessage(null);
+          }}
+        >
+          Undo
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div
       className="radar"
@@ -1487,6 +1425,7 @@ export function RadarLens({
           done={endDependencyPick}
         />
       )}
+      {dropMessage?.link && toast}
       <div className="radar-toolbar">
         {goal && (
           <nav className="radar-breadcrumb" aria-label="Goal breadcrumb">
@@ -1680,7 +1619,6 @@ export function RadarLens({
                 selectedProjectId={selectedProjectId}
                 highlight={highlight}
                 scale={labelScale}
-                showLabels={viewport.scale >= MIN_FIELD_SCALE}
                 edges={edges}
                 subrings={subrings}
               />
@@ -1752,15 +1690,9 @@ export function RadarLens({
                 shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                 selected={selectedId === bubble.item.id}
                 live={live && !pickSource}
-                disabled={Boolean(
-                  pickSource &&
-                  (!isOpen(bubble.item) || excluded?.has(bubble.item.id)),
-                )}
+                disabled={isPickDisabled(bubble.item)}
                 now={now}
                 labelScale={labelScale}
-                outsideLabel={
-                  preview ? undefined : callouts?.get(bubble.item.id)
-                }
                 timeFormatter={timeFormatter}
                 onActivate={
                   pickSource
@@ -1769,7 +1701,7 @@ export function RadarLens({
                 }
                 onGesture={onGesture}
                 onPriority={setPriority}
-                onTooltip={setTooltip}
+                onTooltip={showTooltip}
                 pulse={freshReady.has(bubble.item.id)}
                 finishing={
                   bubble.item.id === preview?.id
@@ -1868,6 +1800,18 @@ export function RadarLens({
                 })}
               </>
             )}
+            {labelOrder.map((bubble) =>
+              finishing && bubble.item.id === preview?.id ? null : (
+                <RadarBubbleLabel
+                  key={bubble.item.id}
+                  bubble={bubble}
+                  scale={labelScale}
+                  disabled={
+                    bubble.item.id !== selectedId && isPickDisabled(bubble.item)
+                  }
+                />
+              ),
+            )}
           </g>
         </svg>
         {showFinish && finishTargets(finishSubject!)}
@@ -1912,35 +1856,14 @@ export function RadarLens({
             </svg>
           </div>
         )}
-        <div aria-live="polite">
-          {dropMessage && (
-            <p
-              className="radar-tooltip"
-              data-actionable={Boolean(dropMessage.undo)}
-            >
-              {dropMessage.text}
-              {dropMessage.undo && (
-                <button
-                  type="button"
-                  className="subtle radar-undo"
-                  onClick={() => {
-                    dropMessage.undo?.();
-                    setDropMessage(null);
-                  }}
-                >
-                  Undo
-                </button>
-              )}
-            </p>
-          )}
-        </div>
+        {toast && !dropMessage?.link && toast}
         <div className="sr-only" aria-live="polite">
           {split
             ? `${RADAR_LABELS[split]} split${subrings.length ? `: ${subrings.map(({ label }) => label).join(", ")}` : ""}.`
             : "Whole radar."}
         </div>
-        {!dropMessage && tooltip && !preview && (
-          <p className="radar-tooltip">{tooltip}</p>
+        {!dropMessage && tooltip && !preview && !picking && (
+          <p className="radar-tooltip">{tooltip.text}</p>
         )}
       </div>
       {live && finish && (
