@@ -730,9 +730,10 @@ export function interpretCommand(
     return project(name, (id) => patch(target, { project: id }));
   }
   if ((match = /^(hide|show|delete) project (.+)$/i.exec(text))) {
-    const [, action, name] = match;
+    const [, verb, name] = match;
+    const action = verb.toLowerCase();
     return project(name, (id, title) =>
-      action.toLowerCase() === "delete"
+      action === "delete"
         ? mutate(
             { type: "DELETE_PROJECT", input: { project_id: id } },
             `Deleted project “${title}”.`,
@@ -742,9 +743,9 @@ export function interpretCommand(
             {
               type: "UPDATE_PROJECT",
               project_id: id,
-              input: { hidden: action.toLowerCase() === "hide" ? 1 : 0 },
+              input: { hidden: action === "hide" ? 1 : 0 },
             },
-            `Updated project “${title}”.`,
+            `${action === "hide" ? "Hid" : "Showed"} project “${title}”.`,
           ),
     );
   }

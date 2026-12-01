@@ -691,3 +691,22 @@ describe("dependency phrases", () => {
     ).toEqual({ type: "unknown" });
   });
 });
+
+it.each([
+  ["hide", 1],
+  ["show", 0],
+])("can %s a named project", (verb, hidden) => {
+  expect(
+    interpretCommand(`${verb} project Launch Plan`, {
+      ...context,
+      projects: [{ id: "launch", name: "Launch Plan" }],
+    }),
+  ).toMatchObject({
+    type: "mutate",
+    mutation: {
+      type: "UPDATE_PROJECT",
+      project_id: "launch",
+      input: { hidden },
+    },
+  });
+});

@@ -1,18 +1,15 @@
-import {
-  memo,
-  type PointerEvent,
-  type RefCallback,
-  type SVGProps,
-} from "react";
+import { memo, useMemo, type PointerEvent, type SVGProps } from "react";
 import type { ItemShape, ProjectColor } from "@heedwork/core";
 import { shapePath, shapeTop } from "./radar-shapes";
 import { workspaceInstant, type Ring } from "@heedwork/core";
 import type { CanvasItem } from "@heedwork/core";
 import { labelWidth, RADAR_LABEL_FONT, type Point } from "./radar-geometry";
 import {
+  fitRadarLabel,
   RADAR_LABEL_HEIGHT,
   RADAR_LABEL_WIDTH,
   radarTimeBadge,
+  useRadarLabelMeasure,
 } from "./radar-labels";
 import { ringLabels } from "./workspace-view";
 
@@ -91,23 +88,29 @@ function childCountBadge(bubble: Bubble, shape: ItemShape, scale: number) {
 export const RadarBubbleLabel = memo(function RadarBubbleLabel({
   bubble,
   scale,
-  backed,
-  observeTitle,
+  shape,
+  measure,
   disabled,
 }: {
   bubble: Bubble;
   scale: number;
-  backed: boolean;
-  observeTitle: RefCallback<HTMLSpanElement>;
+  shape: ItemShape;
+  measure: ReturnType<typeof useRadarLabelMeasure>;
   disabled?: boolean;
 }) {
   const text = bubble.item.short_title ?? bubble.item.title;
   const { x, y } = bubble.point;
+  const radius = bubble.radius * scale;
+  const fit = useMemo(
+    () => measure && fitRadarLabel(text, shape, radius, measure),
+    [text, shape, radius, measure],
+  );
+  const width = Math.max(RADAR_LABEL_WIDTH, Math.ceil(fit?.width ?? 0) + 2);
   return (
     <g
       className="radar-bubble-label"
       data-label-for={bubble.item.id}
-      data-backed={backed || undefined}
+      data-backed={(measure && !fit) || undefined}
       data-disabled={disabled || undefined}
       data-waiting={
         (bubble.waiting && bubble.item.status !== "done") || undefined
@@ -117,14 +120,20 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
     >
       <foreignObject
         transform={`scale(${1 / scale})`}
-        x={-RADAR_LABEL_WIDTH / 2}
+        x={-width / 2}
         y={-RADAR_LABEL_HEIGHT / 2}
-        width={RADAR_LABEL_WIDTH}
+        width={width}
         height={RADAR_LABEL_HEIGHT}
       >
-        <div className="radar-label-box" style={{ fontSize: RADAR_LABEL_FONT }}>
-          <span ref={observeTitle} className="radar-bubble-title">
-            {text}
+        <div
+          className="radar-label-box"
+          style={{ fontSize: fit?.fontSize ?? RADAR_LABEL_FONT }}
+        >
+          <span
+            className="radar-bubble-title"
+            data-fitted={Boolean(fit) || undefined}
+          >
+            {fit ? fit.lines.join("\n") : text}
           </span>
         </div>
       </foreignObject>
@@ -145,6 +154,64 @@ export function Outline({
     <circle r={r} {...rest} />
   ) : (
     <path d={shapePath(shape, r)} {...(rest as SVGProps<SVGPathElement>)} />
+  );
+}
+
+type RadarBadgeProject = {
+  color: ProjectColor;
+  code: string;
+  logo?: string | null;
+};
+
+const PROJECT_BADGE_FONT = RADAR_LABEL_FONT - 2.5;
+
+export function radarProjectBadgeWidth(code: string, scale: number) {
+  return (code.length * PROJECT_BADGE_FONT * 0.68 + 10) / scale;
+}
+
+export function RadarProjectBadge({
+  project,
+  scale,
+  x = 0,
+  y,
+}: {
+  project: RadarBadgeProject;
+  scale: number;
+  x?: number;
+  y: number;
+}) {
+  const font = PROJECT_BADGE_FONT / scale;
+  const height = 14 / scale;
+  const width = radarProjectBadgeWidth(project.code, scale);
+  const imageSize = 12 / scale;
+  return (
+    <g
+      className="radar-project-badge"
+      data-project={project.color}
+      aria-hidden="true"
+      transform={`translate(${x},${y})`}
+    >
+      <rect
+        x={-width / 2}
+        y={-height / 2}
+        width={width}
+        height={height}
+        rx={height / 2}
+      />
+      {project.logo ? (
+        <image
+          href={project.logo}
+          x={-imageSize / 2}
+          y={-imageSize / 2}
+          width={imageSize}
+          height={imageSize}
+        />
+      ) : (
+        <text textAnchor="middle" dy="0.35em" fontSize={font}>
+          {project.code}
+        </text>
+      )}
+    </g>
   );
 }
 
@@ -172,7 +239,7 @@ export const RadarBubble = memo(function RadarBubble({
   now: number;
   labelScale: number;
   /** The item's project, unless it is in Inbox. */
-  project?: { color: ProjectColor; code: string };
+  project?: RadarBadgeProject;
   shape?: ItemShape;
   timeFormatter: Intl.DateTimeFormat;
   onActivate: (bubble: Bubble) => void;
@@ -200,11 +267,6 @@ export const RadarBubble = memo(function RadarBubble({
   const { done, total } = item.progress;
   const progressRadius = radius + (ring ? 5 : 2);
   const handle = (radius + 6) / Math.SQRT2;
-  const badgeFont = (RADAR_LABEL_FONT - 2.5) / labelScale;
-  const badgeHeight = 14 / labelScale;
-  const badgeWidth = project
-    ? project.code.length * badgeFont * 0.68 + 10 / labelScale
-    : 0;
   const top = shapeTop(shape, radius);
   const badgeTop = top + (ring ? 3 : 0);
   // Like the project badge, the small marks need room on screen.
@@ -331,23 +393,11 @@ export const RadarBubble = memo(function RadarBubble({
         )}
         {/* Too small a bubble keeps only the tint; a badge would cover it. */}
         {project && roomy && !finishing && (
-          <g
-            className="radar-project-badge"
-            data-project={project.color}
-            aria-hidden="true"
-            transform={`translate(0,${-badgeTop})`}
-          >
-            <rect
-              x={-badgeWidth / 2}
-              y={-badgeHeight / 2}
-              width={badgeWidth}
-              height={badgeHeight}
-              rx={badgeHeight / 2}
-            />
-            <text textAnchor="middle" dy="0.35em" fontSize={badgeFont}>
-              {project.code}
-            </text>
-          </g>
+          <RadarProjectBadge
+            project={project}
+            scale={labelScale}
+            y={-badgeTop}
+          />
         )}
         {timeText && (
           <g

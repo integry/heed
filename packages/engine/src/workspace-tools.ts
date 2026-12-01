@@ -8,7 +8,7 @@ import {
   projectIdentity,
   TimezoneSchema,
 } from "@heedwork/core";
-import type { Actor } from "@heedwork/core";
+import type { Actor, Project } from "@heedwork/core";
 import type { LimitAction } from "./seams.js";
 import type { Workspace } from "./workspace.js";
 
@@ -59,6 +59,11 @@ function clipped(row: object): Record<string, unknown> {
   );
 }
 
+function toolProject(project: Project) {
+  const { logo, ...fields } = project;
+  return { ...fields, has_logo: Boolean(logo) };
+}
+
 /**
  * Workspace operations beyond item reporting. MCP and the text line expose the
  * same list, and the Workspace enforces scope for both.
@@ -79,6 +84,7 @@ export const workspaceTools = [
           color: projectIdentity(project)?.color ?? null,
           code: projectIdentity(project)?.code ?? null,
           hidden: Boolean(project.hidden),
+          has_logo: Boolean(project.logo),
         })),
         may_have_more: projects.length > MAX_PROJECTS,
       };
@@ -97,33 +103,37 @@ export const workspaceTools = [
     run: (workspace, { name, color, code }) => {
       const existing = workspace.findProject(name, false);
       return {
-        project:
+        project: toolProject(
           existing ??
-          workspace.createProject({
-            name,
-            ...(color !== undefined && { color }),
-            ...(code !== undefined && { code }),
-          }),
+            workspace.createProject({
+              name,
+              ...(color !== undefined && { color }),
+              ...(code !== undefined && { code }),
+            }),
+        ),
         created: !existing,
       };
     },
   }),
   tool({
     name: "update_project",
-    description: `Rename, recolour, re-badge, hide or show a project. Pass only the fields to change. Colours: ${PROJECT_COLORS.join(", ")}. code is the badge shown on its items: one to four letters or digits; null restores the default from the name.`,
+    description: `Rename, recolour, re-badge, hide or show a project. Pass only the fields to change. Colours: ${PROJECT_COLORS.join(", ")}. code is the badge shown on its items: one to four letters or digits; null restores the default from the name. Use hidden: true for "hide project X" and hidden: false for "show project X". Inbox cannot be hidden. Pass logo: null to remove a logo.`,
     schema: z.strictObject({
       project: projectRef,
       name: projectName.optional(),
-      color: color.optional(),
+      color: color.nullable().optional(),
       code: ProjectCodeSchema.nullable().optional(),
+      logo: z.null().optional(),
       hidden: z.boolean().optional(),
     }),
     steer: "change a project",
     run: (workspace, { project, hidden, ...patch }) => ({
-      project: workspace.updateProject(workspace.findProject(project).id, {
-        ...patch,
-        ...(hidden !== undefined && { hidden: hidden ? 1 : 0 }),
-      }),
+      project: toolProject(
+        workspace.updateProject(workspace.findProject(project).id, {
+          ...patch,
+          ...(hidden !== undefined && { hidden: hidden ? 1 : 0 }),
+        }),
+      ),
     }),
   }),
   tool({

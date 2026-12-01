@@ -265,7 +265,8 @@ function Rows({
                       title={project.name}
                       aria-hidden="true"
                     >
-                      {projectCode(project)}
+                      <span>{projectCode(project)}</span>
+                      {project.logo && <img src={project.logo} alt="" />}
                     </span>
                   )}
                   {item.title}

@@ -236,6 +236,13 @@ const migrations = [
   (sql: SqlStorage) => {
     sql.exec("ALTER TABLE items ADD COLUMN short_title TEXT");
   },
+  (sql: SqlStorage) => {
+    sql.exec("ALTER TABLE projects ADD COLUMN logo TEXT");
+    sql.exec(
+      "UPDATE projects SET hidden = 0 WHERE id = ? AND hidden = 1",
+      INBOX_PROJECT_ID,
+    );
+  },
 ];
 
 export function migrateWorkspace(storage: DurableObjectStorage): void {

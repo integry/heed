@@ -218,33 +218,13 @@
   pointer-events: none;
 }
 
-.radar-project-label[role="button"],
-.radar-project-labels foreignObject {
-  pointer-events: auto;
-}
-
 .radar-project-label[role="button"] {
+  pointer-events: auto;
   cursor: pointer;
 }
 
 .radar-project-label[role="button"]:is(:hover, :focus-visible) {
   text-decoration: underline;
-}
-
-.radar-project-name-input {
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  padding: 0 0.45em;
-  border: 0;
-  box-shadow: inset 0 0 0 0.08em var(--muted);
-  outline: none;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  text-align: center;
-  user-select: text;
-  touch-action: manipulation;
 }
 
 .radar-band-label {
@@ -378,6 +358,7 @@
   display: grid;
   place-items: center;
   height: 100%;
+  font-family: var(--body);
 }
 
 .radar-bubble-title {
@@ -396,8 +377,15 @@
   text-align: center;
 }
 
+.radar-bubble-title[data-fitted] {
+  display: block;
+  padding: 0;
+  border: 0;
+  white-space: pre;
+}
+
 .radar-bubble-label[data-backed] .radar-bubble-title {
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  background: color-mix(in srgb, var(--surface) 68%, transparent);
 }
 
 .radar-bubble-label[data-waiting] .radar-bubble-title {

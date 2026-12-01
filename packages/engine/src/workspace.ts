@@ -154,7 +154,7 @@ type CanvasRow = Pick<
   | "scheduled_on"
   | "time_at"
   | "completed_at"
-> & { project: string };
+> & { project: string; has_logo: 0 | 1 };
 
 export function getWorkspaceStub(
   env: { WORKSPACE: DurableObjectNamespace<Workspace> },
@@ -1380,7 +1380,7 @@ export class Workspace<
       .exec<CanvasRow>(
         `SELECT i.id, i.title, i.short_title, i.status, i.parent_id, i.ref_url, i.scheduled_on,
               i.time_at, i.completed_at, i.agent_name, i.acceptance,
-              i.handoff_answer, i.handoff_note, p.name AS project
+              i.handoff_answer, i.handoff_note, p.name AS project, p.logo IS NOT NULL AS has_logo
        FROM items i JOIN projects p ON p.id = i.project_id
        WHERE (?1 IS NULL OR p.id = ?1 OR p.name = ?1)
          AND (?2 OR i.parent_id IS ?3)
@@ -1438,6 +1438,7 @@ export class Workspace<
           title,
           short_title,
           project,
+          has_logo,
           status,
           parent_id,
           ref_url,
@@ -1450,6 +1451,7 @@ export class Workspace<
           title,
           ...(short_title && { short_title }),
           project,
+          has_logo: Boolean(has_logo),
           status,
           parent_id,
           ref_url,
@@ -1575,6 +1577,7 @@ export class Workspace<
     name,
     color,
     code = null,
+    logo = null,
     sort = 0,
     hidden = 0,
   }: z.output<typeof CreateProjectSchema>): Project {
@@ -1592,12 +1595,13 @@ export class Workspace<
       );
     return this.#sql
       .exec<Project>(
-        `INSERT INTO projects (id, name, color, code, sort, hidden)
-         VALUES (?, ?, ?, ?, ?, ?) RETURNING *`,
+        `INSERT INTO projects (id, name, color, code, logo, sort, hidden)
+         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`,
         crypto.randomUUID(),
         name,
         assigned,
         code,
+        logo,
         sort,
         hidden,
       )
@@ -1615,16 +1619,21 @@ export class Workspace<
       name = current.name,
       color = current.color,
       code = current.code ?? null,
+      logo = current.logo ?? null,
       sort = current.sort,
       hidden = current.hidden,
     } = patch;
     if (id === INBOX_PROJECT_ID && name !== current.name) {
       throw new Error("Inbox cannot be renamed");
     }
+    if (id === INBOX_PROJECT_ID && hidden === 1) {
+      throw new Error("Inbox cannot be hidden");
+    }
     if (
       name === current.name &&
       color === current.color &&
       code === (current.code ?? null) &&
+      logo === (current.logo ?? null) &&
       sort === current.sort &&
       hidden === current.hidden
     ) {
@@ -1632,10 +1641,11 @@ export class Workspace<
     }
     const project = this.#sql
       .exec<Project>(
-        "UPDATE projects SET name = ?, color = ?, code = ?, sort = ?, hidden = ? WHERE id = ? RETURNING *",
+        "UPDATE projects SET name = ?, color = ?, code = ?, logo = ?, sort = ?, hidden = ? WHERE id = ? RETURNING *",
         name,
         color,
         code,
+        logo,
         sort,
         hidden,
         id,
@@ -1646,7 +1656,9 @@ export class Workspace<
       project.name === current.name &&
       project.color === current.color &&
       project.code === current.code &&
-      project.sort === current.sort;
+      project.logo === current.logo &&
+      project.sort === current.sort &&
+      project.hidden !== current.hidden;
     this.#commandEffects?.push({
       changes: [{ type: "project", id }],
       ...(visibilityOnly && {
