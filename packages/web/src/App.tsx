@@ -204,7 +204,7 @@ function Workspace({
   const [lensId, setLensId] = useState<string | null>(null);
   const [dependencyPick, setDependencyPick] = useState<DependencyPick>();
   const [finishTargetsShown, setFinishTargetsShown] = useState(false);
-  const [selectedItem, setSelectedItem] = useState<{
+  const [selectedItem, updateSelectedItem] = useState<{
     id: string;
     fromNotification?: boolean;
     titleEditRequest?: number;
@@ -212,6 +212,11 @@ function Workspace({
     const id = new URLSearchParams(window.location.search).get("item");
     return id ? { id, fromNotification: true } : null;
   });
+  const selectionRevision = useRef(0);
+  function setSelectedItem(item: typeof selectedItem) {
+    selectionRevision.current++;
+    updateSelectedItem(item);
+  }
   const selectedId = selectedItem?.id ?? null;
   const titleEditRequest = useRef(0);
   const [connection] = useState(() => createWorkspaceConnection(selectedId));
@@ -1226,6 +1231,8 @@ function Workspace({
                   setSelectedItem(id ? { id } : null);
                   setRadarSelection(id);
                 }
+                const revision = selectionRevision.current;
+                return () => selectionRevision.current === revision;
               }}
               editTitle={
                 canEdit

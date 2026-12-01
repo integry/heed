@@ -29,6 +29,7 @@ import {
   radarViewport,
   type Cell,
 } from "./radar-geometry";
+import { ITEM_DOUBLE_TAP_MS } from "./SelectedItem";
 import { child, goal, project, snapshot, tomorrow } from "./workspace-fixtures";
 
 class TestSocket extends EventTarget {
@@ -6495,6 +6496,48 @@ it("shows only connection instructions when the host hides tokens", async () => 
   expect(panel.queryByText(/appears in the list above/)).toBeNull();
   expect(fetchSession.mock.calls.map(([path]) => path)).toEqual(["/api/me"]);
 });
+
+it.each([
+  { source: "bubble", next: tomorrow, action: "a different row selection" },
+  { source: "label", next: goal, action: "a repeat row selection" },
+  { source: "bubble", next: null, action: "no further selection" },
+])(
+  "opens a goal from its $source only if its selection is still current ($action)",
+  async ({ source, next }) => {
+    const standalone = { ...tomorrow, parent_id: null, depth: 1 };
+    const { container } = await openWorkspace(undefined, {
+      ...snapshot,
+      items: [goal, child, standalone],
+    });
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    const target =
+      source === "bubble"
+        ? radar.getByRole("button", { name: goal.title })
+        : container.querySelector(
+            `[data-label-for="${goal.id}"] .radar-bubble-title`,
+          )!;
+    const breadcrumb = () =>
+      radar.queryByRole("navigation", { name: "Goal breadcrumb" });
+    fireEvent.click(target, { detail: 1 });
+    expect(breadcrumb()).toBeNull();
+    if (next) selectItem(next.title);
+
+    act(() => vi.advanceTimersByTime(ITEM_DOUBLE_TAP_MS));
+
+    if (next) expect(breadcrumb()).toBeNull();
+    else expect(breadcrumb()).toBeTruthy();
+    const selected = within(screen.getByRole("region", selectedRegion));
+    expect(
+      selected.getByRole("button", { name: `Rename ${(next ?? goal).title}` }),
+    ).toBeTruthy();
+  },
+);
 
 it.each(["bubble", "label", "attention row"] as const)(
   "double-clicks an item through its %s to edit its title",

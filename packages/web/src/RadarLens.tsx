@@ -776,6 +776,11 @@ function radarTree(
   return { roots: visit(tree, null), rows, parents };
 }
 
+type RadarLensProps = Omit<LensProps, "select"> & {
+  // The host can report whether a selection still owns deferred navigation.
+  select: (id: string | null) => void | (() => boolean);
+};
+
 export function RadarLens({
   tree,
   projects: allProjects,
@@ -806,7 +811,7 @@ export function RadarLens({
   tagShapes,
   startItem,
   startingItem,
-}: LensProps) {
+}: RadarLensProps) {
   // Projects other than Inbox carry a colour and a badge on their bubbles.
   const identities = useMemo(
     () =>
@@ -1786,14 +1791,14 @@ export function RadarLens({
 
   function openBubbleDetails(bubble: Bubble, event?: MouseEvent<SVGElement>) {
     clearTimeout(goalTimer.current);
-    select(bubble.item.id);
+    const isCurrentSelection = select(bubble.item.id);
     if (!bubble.opensGoal) return;
     if (editTitle && event && event.detail > 0) {
       // Keep the bubble in place long enough to receive the second click.
-      goalTimer.current = setTimeout(
-        () => navigate(bubble.item.id),
-        ITEM_DOUBLE_TAP_MS,
-      );
+      goalTimer.current = setTimeout(() => {
+        if (!isCurrentSelection || isCurrentSelection())
+          navigate(bubble.item.id);
+      }, ITEM_DOUBLE_TAP_MS);
     } else navigate(bubble.item.id);
   }
 
