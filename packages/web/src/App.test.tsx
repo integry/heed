@@ -4614,7 +4614,14 @@ it("orders fixed, manual and priority work, and shows quiet time metadata", asyn
     "Carried over",
     "Low priority",
   ]);
-  expect(today.getByText("16:00")).toBeTruthy();
+  expect(today.getByText("08:00")).toBeTruthy();
+  expect(today.getByText("12:00")).toBeTruthy();
+  expect(today.getByText("1d").getAttribute("title")).toBe("Overdue since Tue");
+  expect(
+    today
+      .getByRole("button", { name: "Manual" })
+      .querySelector(".attention-time")?.textContent,
+  ).toBe("");
   expect(today.getAllByText(/fixed time/)).toHaveLength(2);
 });
 
@@ -5180,6 +5187,115 @@ it("groups the day and shows an item summary that follows selection in both dire
   expect(
     stream.getByRole("button", { name: tomorrow.title, pressed: true }),
   ).toBeTruthy();
+});
+
+it("shows the highest-priority fact in the attention row's left column", async () => {
+  const task = { ...goal, progress: { done: 0, total: 0 } };
+  const billing = { ...project, id: "billing", name: "Billing" };
+  const active = {
+    status: "active",
+    last_heartbeat_at: "2024-04-03T11:59:00Z",
+  } as const;
+  const parent = {
+    ...task,
+    title: "Rollout",
+    progress: { done: 1, total: 3 },
+  };
+  const overdue = {
+    ...task,
+    id: "past",
+    title: "Missed rollout",
+    scheduled_on: "2024-04-01",
+  };
+  const blocked = {
+    ...task,
+    id: "blocked",
+    title: "Missing access",
+    status: "blocked",
+  } as const;
+  const waits = {
+    ...blocked,
+    id: "waits",
+    title: "Ship release",
+    scheduled_on: "2024-04-05",
+  };
+  await openWorkspace(undefined, {
+    ...snapshot,
+    settings: { ...snapshot.settings, timezone: "America/Los_Angeles" },
+    projects: [project, billing],
+    dependencies: [
+      { item_id: waits.id, blocked_by_id: blocked.id },
+      { item_id: overdue.id, blocked_by_id: blocked.id },
+    ],
+    items: [
+      parent,
+      overdue,
+      blocked,
+      waits,
+      {
+        ...task,
+        ...active,
+        id: "fixed",
+        title: "Fixed sync",
+        time_type: "fixed",
+        time_at: "2024-04-04T00:00:00Z",
+      },
+      {
+        ...task,
+        ...active,
+        id: "live",
+        title: "Running tests",
+        scheduled_on: overdue.scheduled_on,
+      },
+      {
+        ...task,
+        id: "inherited",
+        title: "Missed follow-up",
+        parent_id: overdue.id,
+        scheduled_on: null,
+      },
+      {
+        ...task,
+        id: "friday",
+        title: "Friday prep",
+        scheduled_on: "2024-04-05",
+        progress: parent.progress,
+      },
+      { ...task, id: "untimed", title: "Tidy notes" },
+      {
+        ...task,
+        id: "shipped",
+        title: "Shipped parser",
+        project_id: billing.id,
+        status: "done",
+        completed_at: "2024-04-03T11:00:00Z",
+      },
+    ],
+  });
+  const stream = within(
+    screen.getByRole("complementary", { name: "Day stream" }),
+  );
+  const row = (name: string) => stream.getByRole("button", { name });
+  const fact = (name: string) => row(name).querySelector(".attention-time")!;
+
+  expect(fact("Fixed sync").textContent).toBe("17:00");
+  expect(fact("Running tests").textContent).toBe("now");
+  expect(fact("Running tests").getAttribute("data-tone")).toBe("live");
+  expect(fact(overdue.title).textContent).toBe("2d");
+  expect(fact(overdue.title).getAttribute("title")).toBe("Overdue since Mon");
+  expect(fact(overdue.title).getAttribute("data-tone")).toBe("overdue");
+  expect(fact("Missed follow-up").textContent).toBe("2d");
+  expect(fact(waits.title).textContent).toBe("waits");
+  expect(fact(blocked.title).textContent).toBe("blkd");
+  expect(fact(blocked.title).getAttribute("title")).toBe("Blocked");
+  expect(fact("Friday prep").textContent).toBe("Fri");
+  expect(fact(parent.title).textContent).toBe("1/3");
+  expect(fact("Tidy notes").textContent).toBe("");
+  expect(fact("Tidy notes").getAttribute("aria-hidden")).toBe("true");
+  expect(fact("Shipped parser").textContent).toBe("04:00");
+  expect(row("Shipped parser").hasAttribute("data-finished")).toBe(true);
+  expect(within(row("Shipped parser")).getByTitle(billing.name)).toBeTruthy();
+  expect(row("Tidy notes").hasAttribute("data-finished")).toBe(false);
 });
 
 it("shows only the selected completion's verdict as item updates and verdicts arrive", async () => {

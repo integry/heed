@@ -1,8 +1,11 @@
 import {
   effectiveSchedule,
   INBOX_PROJECT_ID,
+  isBlocked,
+  isLive,
   projectCode,
   projectColor,
+  workspaceCalendar,
   workspaceInstant,
   type CanvasItem,
   type Project,
@@ -42,7 +45,8 @@ type RowProps = {
   items: ReadonlyMap<string, CanvasItem>;
   projects: ReadonlyMap<string, Project>;
   notes: ReadonlyMap<string, DependencyNote>;
-  formats: ReturnType<typeof streamTimeFormats>;
+  calendar: ReturnType<typeof workspaceCalendar>;
+  timeFormat: Intl.DateTimeFormat;
   collapsed: ReadonlySet<string>;
   toggle: (id: string) => void;
   now: number;
@@ -62,25 +66,10 @@ function scrollPane(stream: HTMLElement) {
   return stage && getComputedStyle(stage).overflowY === "auto" ? stage : stream;
 }
 
-const scheduledDay = new Intl.DateTimeFormat(undefined, {
+const scheduledDay = new Intl.DateTimeFormat("en", {
   weekday: "short",
   timeZone: "UTC",
 });
-
-function streamTimeFormats(timezone: string) {
-  return {
-    time: new Intl.DateTimeFormat(undefined, {
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-      timeZone: timezone,
-    }),
-    weekday: new Intl.DateTimeFormat(undefined, {
-      weekday: "short",
-      timeZone: timezone,
-    }),
-  };
-}
 
 /** How long ago, as the Stream's time column reads it: "now", "10 min", "3 h". */
 export function agoLabel(at: number, now: number) {
@@ -90,30 +79,70 @@ export function agoLabel(at: number, now: number) {
   return `${Math.floor(minutes / 60)} h`;
 }
 
-function rowTime({
+type RowFact = {
+  text: string;
+  tone?: "live" | "overdue" | "blocked";
+  title?: string;
+};
+
+function rowFact({
   item,
   group,
-  formats,
+  calendar,
+  timeFormat,
   items,
   notes,
   now,
-}: Pick<RowProps, "group" | "formats" | "items" | "notes" | "now"> & {
+}: Pick<
+  RowProps,
+  "group" | "calendar" | "timeFormat" | "items" | "notes" | "now"
+> & {
   item: CanvasItem;
-}) {
-  if (group === "working") return "now";
-  const ready = notes.get(item.id)?.ready;
-  if (group === "ready" && ready) return agoLabel(ready.at, now);
-  const timestamp = workspaceInstant(
-    group === "done" ? item.completed_at : item.time_at,
-  );
-  if (group === "week") {
-    const scheduled = effectiveSchedule(item, items);
-    if (scheduled) return scheduledDay.format(Date.parse(scheduled));
-    if (Number.isFinite(timestamp)) return formats.weekday.format(timestamp);
-  } else if (Number.isFinite(timestamp)) {
-    return formats.time.format(timestamp);
+}): RowFact | undefined {
+  if (group === "done") {
+    const completed = workspaceInstant(item.completed_at);
+    if (Number.isFinite(completed))
+      return { text: timeFormat.format(completed) };
+    return;
   }
-  return "·";
+  if (item.status === "cancelled") return;
+
+  const timestamp = workspaceInstant(item.time_at);
+  const timeDate = Number.isFinite(timestamp)
+    ? calendar.localDate(timestamp)
+    : null;
+  if (item.time_type === "fixed" && timeDate === calendar.today)
+    return { text: timeFormat.format(timestamp) };
+  if (isLive(item, now)) return { text: "now", tone: "live" };
+
+  const scheduled = effectiveSchedule(item, items) ?? timeDate;
+  if (scheduled && scheduled < calendar.today) {
+    const date = Date.parse(scheduled);
+    const days = (Date.parse(calendar.today) - date) / 86_400_000;
+    return {
+      text: days < 100_000 ? `${days}d` : `${Math.floor(days / 1_000)}kd`,
+      tone: "overdue",
+      title: `Overdue since ${scheduledDay.format(date)}`,
+    };
+  }
+
+  const note = notes.get(item.id);
+  if (note?.after) return { text: "waits" };
+  if (isBlocked(item))
+    return { text: "blkd", tone: "blocked", title: "Blocked" };
+  if (group === "ready" && note?.ready)
+    return { text: agoLabel(note.ready.at, now) };
+  if (group === "week" && scheduled)
+    return { text: scheduledDay.format(Date.parse(scheduled)) };
+
+  const { done, total } = item.progress;
+  if (total > 0) {
+    const count = `${done}/${total}`;
+    return {
+      text: count.length <= 6 ? count : `${Math.floor((done / total) * 100)}%`,
+      title: `${done} of ${total} children complete`,
+    };
+  }
 }
 
 /** "ready: X is done", "after: X (+2 more) · that is This week", "2 items wait on this". */
@@ -179,7 +208,7 @@ function Rows({
   return (
     <ul className="attention-rows" id={listId}>
       {rows.map(({ item, children }) => {
-        const stamp = rowTime({ item, ...props });
+        const fact = rowFact({ item, ...props });
         const project =
           item.project_id === INBOX_PROJECT_ID
             ? undefined
@@ -214,10 +243,11 @@ function Rows({
             <button
               className="attention-row"
               type="button"
-              aria-labelledby={`${id}-title`}
-              aria-describedby={
-                stamp === "·" ? `${id}-agent` : `${id}-time ${id}-agent`
+              data-finished={
+                group === "done" || item.status === "cancelled" || undefined
               }
+              aria-labelledby={`${id}-title`}
+              aria-describedby={fact ? `${id}-time ${id}-agent` : `${id}-agent`}
               aria-pressed={selectedId === item.id}
               aria-keyshortcuts={
                 reorderable ? "Alt+ArrowUp Alt+ArrowDown" : undefined
@@ -252,9 +282,12 @@ function Rows({
               <span
                 id={`${id}-time`}
                 className="attention-time"
-                aria-hidden={stamp === "·"}
+                data-tone={fact?.tone}
+                title={fact?.title}
+                aria-label={fact?.title}
+                aria-hidden={!fact}
               >
-                {stamp}
+                {fact?.text}
               </span>
               <span className="attention-copy">
                 <span id={`${id}-title`} className="attention-title">
@@ -340,7 +373,20 @@ export function AttentionStream({
   reorder?: (mutation: StreamMove) => boolean;
 }) {
   const id = useId();
-  const formats = useMemo(() => streamTimeFormats(timezone), [timezone]);
+  const calendar = useMemo(
+    () => workspaceCalendar(now, timezone),
+    [now, timezone],
+  );
+  const timeFormat = useMemo(
+    () =>
+      new Intl.DateTimeFormat("en", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone: timezone,
+      }),
+    [timezone],
+  );
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -468,7 +514,8 @@ export function AttentionStream({
                 items={items}
                 projects={projects}
                 notes={notes}
-                formats={formats}
+                calendar={calendar}
+                timeFormat={timeFormat}
                 collapsed={collapsed}
                 toggle={toggle}
                 now={now}

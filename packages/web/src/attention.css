@@ -295,6 +295,20 @@
 
 .attention-time {
   padding-top: 3px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.attention-time[data-tone="live"] {
+  color: var(--live);
+}
+
+.attention-time[data-tone="overdue"] {
+  color: var(--attention);
+}
+
+.attention-time[data-tone="blocked"] {
+  color: color-mix(in srgb, var(--attention) 55%, var(--muted));
 }
 
 .attention-agent {
@@ -326,13 +340,18 @@
   color: var(--attention);
 }
 
-[data-group="done"] .attention-title {
+.attention-row[data-finished] .attention-title {
   color: var(--done);
   text-decoration: line-through;
 }
 
-[data-group="done"] .attention-row[aria-pressed="true"] .attention-title {
+.attention-row[data-finished][aria-pressed="true"] .attention-title {
   text-decoration: line-through underline;
+}
+
+.attention-row[data-finished]:not(:hover, :focus) .attention-project-badge {
+  filter: grayscale(1);
+  opacity: 0.55;
 }
 
 .selected-summary {
