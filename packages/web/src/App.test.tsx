@@ -1764,7 +1764,8 @@ it.each([
       `[data-label-for="${parent.id}"] foreignObject`,
     )!;
     expect(badgeTop).toBeGreaterThan(
-      Number(labelBox.getAttribute("height")) / 2,
+      Number(labelBox.getAttribute("height")) /
+        (2 * radarViewport(chartWidth, chartHeight, false).scale),
     );
   },
 );
@@ -1812,19 +1813,20 @@ it.each([
           /…$/,
         );
       for (const label of projectLabels) {
+        expect(label.closest(".radar-project-labels")?.parentElement).toBe(svg);
         expect(
-          Number(label.getAttribute("font-size")) * viewport.scale * zoom,
+          Number(label.getAttribute("font-size")) * viewport.scale,
         ).toBeCloseTo(15);
       }
       const label = svg.querySelector<HTMLElement>(".radar-label-box")!;
       expect(label.textContent).toBe("Review payment reconciliation");
-      expect(
-        parseFloat(label.style.fontSize) * viewport.scale * zoom,
-      ).toBeCloseTo(11);
+      expect(parseFloat(label.style.fontSize)).toBeCloseTo(11);
       const labelBox = label.closest("foreignObject")!;
-      expect(
-        Number(labelBox.getAttribute("width")) * viewport.scale * zoom,
-      ).toBeCloseTo(132);
+      const counterScale = Number(
+        labelBox.getAttribute("transform")!.slice(6, -1),
+      );
+      expect(counterScale * viewport.scale * zoom).toBeCloseTo(1);
+      expect(Number(labelBox.getAttribute("width"))).toBeCloseTo(132);
       expect(Number(labelBox.getAttribute("x"))).toBe(
         -Number(labelBox.getAttribute("width")) / 2,
       );
@@ -1844,6 +1846,66 @@ it.each([
     expectLabels(1);
   },
 );
+
+it("renames a project on the radar with Enter or blur and skips cancelled edits", async () => {
+  const engineering = { ...project, id: "engineering", name: "Engineering" };
+  await openWorkspace(undefined, {
+    ...snapshot,
+    projects: [project, engineering],
+  });
+  const socket = TestSocket.current;
+  const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  const label = () => radar.getByRole("button", { name: "Rename Engineering" });
+  const input = () =>
+    radar.getByRole<HTMLInputElement>("textbox", {
+      name: "Rename Engineering",
+    });
+  expect(radar.queryByRole("button", { name: "Rename Inbox" })).toBeNull();
+
+  const before = socket.send.mock.calls.length;
+  fireEvent.click(label());
+  expect(document.activeElement).toBe(input());
+  expect(input().selectionStart).toBe(0);
+  expect(input().selectionEnd).toBe("Engineering".length);
+  fireEvent.change(input(), { target: { value: "Cancelled" } });
+  fireEvent.keyDown(input(), { key: "Escape" });
+  fireEvent.keyDown(label(), { key: "Enter" });
+  fireEvent.change(input(), { target: { value: "  " } });
+  fireEvent.blur(input());
+  expect(socket.send).toHaveBeenCalledTimes(before);
+
+  fireEvent.click(label());
+  fireEvent.change(input(), { target: { value: " Platform " } });
+  fireEvent.keyDown(input(), { key: "Enter" });
+  expect(socket.send).toHaveBeenCalledTimes(before + 1);
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_PROJECT",
+    project_id: engineering.id,
+    input: { name: "Platform" },
+  });
+  expect(
+    radar.queryByRole("textbox", { name: "Rename Engineering" }),
+  ).toBeNull();
+  const { requestId } = socket.latestRequest();
+  socket.receive({
+    type: "PROJECT_UPSERT",
+    seq: 2,
+    project: { ...engineering, name: "Platform" },
+  });
+  socket.receive({ type: "ACK", seq: 3, requestId });
+
+  fireEvent.click(radar.getByRole("button", { name: "Rename Platform" }));
+  fireEvent.change(radar.getByRole("textbox", { name: "Rename Platform" }), {
+    target: { value: "Infrastructure" },
+  });
+  fireEvent.blur(radar.getByRole("textbox", { name: "Rename Platform" }));
+  expect(socket.send).toHaveBeenCalledTimes(before + 2);
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_PROJECT",
+    project_id: engineering.id,
+    input: { name: "Infrastructure" },
+  });
+});
 
 it("shows a short title on the radar and the full title in the Stream and detail", async () => {
   const fullTitle = "Review the payment reconciliation report";
@@ -3482,10 +3544,10 @@ function radarZoomGesture(
   input: "wheel" | "pinch",
   { x, y }: { x: number; y: number },
 ) {
-  const touches = (spread: number) =>
+  const touches = (spread: number, shift = 0) =>
     [-1, 1].map((side, identifier) => ({
       identifier,
-      clientX: x + (side * spread) / 2,
+      clientX: x + shift + (side * spread) / 2,
       clientY: y,
     }));
   let fingers = touches(100);
@@ -3493,7 +3555,7 @@ function radarZoomGesture(
   if (input === "pinch")
     fireEvent.touchStart(svg, { touches: fingers, changedTouches: fingers });
   return {
-    scale(factor: number) {
+    scale(factor: number, shift = 0) {
       if (input === "wheel") {
         fireEvent.wheel(svg, {
           clientX: x,
@@ -3502,7 +3564,7 @@ function radarZoomGesture(
         });
         lastFactor = factor;
       } else {
-        fingers = touches(100 * factor);
+        fingers = touches(100 * factor, shift);
         fireEvent.touchMove(svg, { touches: fingers, changedTouches: fingers });
       }
     },
@@ -3515,7 +3577,7 @@ function radarZoomGesture(
 }
 
 it.each(["wheel", "pinch"] as const)(
-  "steps back one radar level per %s gesture and resets the whole radar",
+  "steps back one radar level per %s gesture and keeps the overview fitted",
   async (input) => {
     await openWorkspace();
     vi.useFakeTimers();
@@ -3560,16 +3622,24 @@ it.each(["wheel", "pinch"] as const)(
     expect(bubble.getAttribute("aria-pressed")).toBe("true");
 
     const fromOverview = radarZoomGesture(svg, input, CENTER);
-    fromOverview.scale(0.85);
-    fromOverview.scale(0.65);
+    for (const [factor, shift] of [
+      [0.98, 3],
+      [0.85, 6],
+      [0.65, 12],
+    ]) {
+      fromOverview.scale(factor, shift);
+      expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
+    }
     fromOverview.end();
+    expect(bubble.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(radar.getByRole("button", { name: "Reset view" }));
     expect(bubble.getAttribute("aria-pressed")).toBe("false");
     expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
   },
 );
 
 it.each(["wheel", "pinch"] as const)(
-  "resets the radar when a %s gesture zooms out at minimum scale",
+  "steps back from a split band when a %s gesture zooms out at minimum scale",
   async (input) => {
     await openWorkspace();
     vi.useFakeTimers();
@@ -3580,7 +3650,11 @@ it.each(["wheel", "pinch"] as const)(
     const radar = within(region);
     const svg = region.querySelector("svg.radar-svg")!;
     const scene = svg.querySelector(":scope > g")!;
+    const band = () => radar.getByRole("button", { name: "This week" });
     const zoomOut = radar.getByRole("button", { name: "Zoom out" });
+    fireEvent.click(zoomOut);
+    expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
+    fireEvent.click(band());
     fireEvent.click(zoomOut);
     fireEvent.click(zoomOut);
     expect(scene.getAttribute("transform")).toContain("scale(0.65)");
@@ -3591,6 +3665,7 @@ it.each(["wheel", "pinch"] as const)(
     gesture.scale(0.98);
     gesture.scale(0.95);
     gesture.end();
+    expect(band().getAttribute("aria-expanded")).toBe("false");
     expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
   },
 );
@@ -3613,6 +3688,27 @@ it("opens the goal's band on zoom-out when no band was previously split", async 
       .getByRole("button", { name: "This week" })
       .getAttribute("aria-expanded"),
   ).toBe("true");
+});
+
+it("fits the overview when a split band closes below the overview zoom floor", async () => {
+  await openWorkspace();
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const region = screen.getByRole("region", { name: "Attention field" });
+  const radar = within(region);
+  const band = () => radar.getByRole("button", { name: "This week" });
+  const svg = region.querySelector("svg.radar-svg")!;
+  const scene = region.querySelector("svg.radar-svg > g")!;
+  fireEvent.click(band());
+  fireEvent.click(radar.getByRole("button", { name: "Zoom out" }));
+  const wheel = radarZoomGesture(svg, "wheel", CENTER);
+  wheel.scale(1.05);
+  fireEvent.click(band());
+  expect(band().getAttribute("aria-expanded")).toBe("false");
+  expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
+  wheel.end();
 });
 
 it("offers a registered Dependencies lens for the focused goal", async () => {

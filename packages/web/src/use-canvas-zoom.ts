@@ -1,8 +1,15 @@
 import { pointer, select as d3Select } from "d3-selection";
-import { zoom, zoomIdentity, zoomTransform, type ZoomBehavior } from "d3-zoom";
-import { useEffect, useEffectEvent, useRef } from "react";
+import {
+  zoom,
+  zoomIdentity,
+  zoomTransform,
+  type ZoomBehavior,
+  type ZoomTransform,
+} from "d3-zoom";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 
 const MIN_SCALE = 0.65;
+const MAX_SCALE = 6;
 const SEMANTIC_ZOOM_FACTOR = 1.12;
 // Match d3-zoom's wheel idle interval, including events it skips at minimum scale.
 const WHEEL_IDLE_MS = 150;
@@ -34,6 +41,7 @@ export function useCanvasZoom<
   dragging: () => boolean,
   {
     doubleTapZoom = true,
+    minScale = MIN_SCALE,
     x = 0,
     y = 0,
     onZoom,
@@ -41,9 +49,10 @@ export function useCanvasZoom<
     onZoomOut,
   }: {
     doubleTapZoom?: boolean;
+    minScale?: number;
     x?: number;
     y?: number;
-    onZoom?: (scale: number) => void;
+    onZoom?: (transform: ZoomTransform) => void;
     onZoomIn?: (point: { x: number; y: number }) => void;
     onZoomOut?: () => void;
   } = {},
@@ -52,7 +61,8 @@ export function useCanvasZoom<
   const layer = useRef<Layer>(null);
   const behavior = useRef<ZoomBehavior<Canvas, unknown>>(null);
   const reportsFocus = Boolean(onZoomIn);
-  const reportsZoomOut = Boolean(onZoomOut);
+  const minimum = useEffectEvent(() => minScale);
+  const reportsZoomOut = useEffectEvent(() => Boolean(onZoomOut));
   const wheel = useRef<
     (ZoomGesture & { lastAt: number; previousScale: number }) | null
   >(null);
@@ -85,10 +95,10 @@ export function useCanvasZoom<
         [x - width / 2, y - height / 2],
         [x + width * 1.5, y + height * 1.5],
       ])
-      .scaleExtent([MIN_SCALE, 6])
+      .scaleExtent([minimum(), MAX_SCALE])
       .filter((event: MouseEvent | TouchEvent) => {
         if (event.type === "wheel") {
-          if (!reportsFocus && !reportsZoomOut) return true;
+          if (!reportsFocus && !reportsZoomOut()) return true;
           const now = performance.now();
           const scale = zoomTransform(element).k;
           if (!wheel.current || now - wheel.current.lastAt >= WHEEL_IDLE_MS)
@@ -105,6 +115,8 @@ export function useCanvasZoom<
           }
           return true;
         }
+        if ((event.target as Element).closest("[data-canvas-zoom-ignore]"))
+          return false;
         if (event.type === "touchstart") {
           const { touches, changedTouches } = event as TouchEvent;
           if (touches.length === changedTouches.length)
@@ -144,9 +156,9 @@ export function useCanvasZoom<
           : contracting;
         const atMinimum =
           (fromWheel ? wheel.current?.previousScale : previousScale) ===
-          MIN_SCALE;
+          minimum();
         const shouldZoomOut =
-          reportsZoomOut &&
+          reportsZoomOut() &&
           current &&
           !current.zoomedOut &&
           freshInput &&
@@ -164,6 +176,7 @@ export function useCanvasZoom<
           !current.zoomedOut &&
           transform.k >= current.startScale * SEMANTIC_ZOOM_FACTOR &&
           sourceEvent &&
+          ((!fromWheel && !pinch) || freshInput) &&
           !dragging()
         ) {
           const points =
@@ -180,12 +193,19 @@ export function useCanvasZoom<
           scene.setAttribute("transform", String(transform));
         else
           scene.style.transform = `translate(${transform.x}px, ${transform.y}px) scale(${transform.k})`;
-        onZoom?.(transform.k);
+        onZoom?.(transform);
         if (shouldZoomOut) {
           if (pinch) pinchZoomedOut.current = true;
           zoomOutOnce(current);
         }
       });
+    const constrain = control.constrain();
+    // Keep the radar fitted at the overview floor while the pinch centre shifts.
+    control.constrain((transform, extent, translateExtent) =>
+      minimum() === 1 && transform.k === 1
+        ? zoomIdentity
+        : constrain(transform, extent, translateExtent),
+    );
     const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     const updateMotion = () => control.duration(motion?.matches ? 0 : 250);
     updateMotion();
@@ -203,11 +223,11 @@ export function useCanvasZoom<
         current &&
         !current.zoomedOut &&
         (event as WheelEvent).deltaY > 0 &&
-        current.previousScale === MIN_SCALE &&
+        current.previousScale === minimum() &&
         !dragging()
       ) {
         event.preventDefault();
-        zoomOutOnce(current);
+        if (reportsZoomOut()) zoomOutOnce(current);
       }
     }
 
@@ -221,8 +241,7 @@ export function useCanvasZoom<
       event.preventDefault();
       event.stopImmediatePropagation();
     }
-    if (reportsZoomOut)
-      element.addEventListener("wheel", wheelAtLimit, { passive: false });
+    element.addEventListener("wheel", wheelAtLimit, { passive: false });
     element.addEventListener("touchmove", filterTouchMove, {
       capture: true,
       passive: false,
@@ -234,17 +253,16 @@ export function useCanvasZoom<
       canvas.on(".zoom", null);
       behavior.current = null;
     };
-  }, [
-    width,
-    height,
-    dragging,
-    doubleTapZoom,
-    x,
-    y,
-    onZoom,
-    reportsFocus,
-    reportsZoomOut,
-  ]);
+  }, [width, height, dragging, doubleTapZoom, x, y, onZoom, reportsFocus]);
+
+  useLayoutEffect(() => {
+    const control = behavior.current;
+    const element = svg.current;
+    if (!control || !element) return;
+    control.scaleExtent([minScale, MAX_SCALE]);
+    if (zoomTransform(element).k <= minScale)
+      d3Select(element).call(control.scaleTo, minScale);
+  }, [minScale]);
 
   function resetZoom() {
     if (behavior.current)
