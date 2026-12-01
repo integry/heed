@@ -241,6 +241,8 @@ export function workspaceView(state: WorkspaceState): WorkspaceData {
       case "UPDATE_ITEM": {
         const {
           item_id,
+          title,
+          short_title,
           project,
           scheduled_on,
           sort_key,
@@ -252,6 +254,13 @@ export function workspaceView(state: WorkspaceState): WorkspaceData {
         const nextProject = item.parent_id === null ? project : undefined;
         items.set(item_id, {
           ...item,
+          title: title ?? item.title,
+          short_title:
+            short_title !== undefined
+              ? short_title
+              : title !== undefined && title !== item.title
+                ? null
+                : item.short_title,
           project_id: nextProject ?? item.project_id,
           scheduled_on:
             scheduled_on === undefined ? item.scheduled_on : scheduled_on,

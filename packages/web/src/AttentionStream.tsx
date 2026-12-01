@@ -1,11 +1,24 @@
 import {
   effectiveSchedule,
+  INBOX_PROJECT_ID,
+  projectCode,
+  projectColor,
   workspaceInstant,
   type CanvasItem,
+  type Project,
   type StreamRow,
 } from "@heedwork/core";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { lastSeen } from "./RadarBubble";
+import { hasFixedOrder, reorderMove, type StreamMove } from "./stream-move";
+import { useItemDrag, type DropSlot } from "./use-item-drag";
 import type {
   AttentionGroup,
   AttentionGroups,
@@ -21,9 +34,13 @@ const labels: Record<AttentionGroup, string> = {
   week: "This week",
 };
 
+type AttentionSlot = DropSlot & { anchor: string };
+type AttentionDrag = ReturnType<typeof useItemDrag<AttentionSlot, HTMLElement>>;
+
 type RowProps = {
   group: AttentionGroup;
   items: ReadonlyMap<string, CanvasItem>;
+  projects: ReadonlyMap<string, Project>;
   notes: ReadonlyMap<string, DependencyNote>;
   formats: ReturnType<typeof streamTimeFormats>;
   collapsed: ReadonlySet<string>;
@@ -31,7 +48,19 @@ type RowProps = {
   now: number;
   selectedId: string | null;
   select: (id: string) => void;
+  ordering?: AttentionDrag;
+  move: (
+    id: string,
+    anchor: string,
+    side: DropSlot["side"],
+    focusedRow?: HTMLButtonElement,
+  ) => void;
 };
+
+function scrollPane(stream: HTMLElement) {
+  const stage = stream.closest<HTMLElement>(".attention-stage");
+  return stage && getComputedStyle(stage).overflowY === "auto" ? stage : stream;
+}
 
 const scheduledDay = new Intl.DateTimeFormat(undefined, {
   weekday: "short",
@@ -131,13 +160,34 @@ function Rows({
   id: listId,
   ...props
 }: RowProps & { rows: StreamRow<CanvasItem>[]; id?: string }) {
-  const { group, now, selectedId, select, collapsed, toggle, notes } = props;
+  const {
+    group,
+    now,
+    selectedId,
+    select,
+    collapsed,
+    toggle,
+    notes,
+    projects,
+    ordering,
+    move,
+  } = props;
   const prefix = useId();
+  const movable = ordering
+    ? rows.map(({ item }) => item).filter((item) => !hasFixedOrder(item))
+    : [];
   return (
     <ul className="attention-rows" id={listId}>
       {rows.map(({ item, children }) => {
         const stamp = rowTime({ item, ...props });
+        const project =
+          item.project_id === INBOX_PROJECT_ID
+            ? undefined
+            : projects.get(item.project_id);
         const expanded = !collapsed.has(item.id);
+        const index = movable.indexOf(item);
+        const reorderable = index >= 0 && movable.length > 1;
+        const drag = ordering?.drag;
         const detail =
           group === "needs" && !item.handoff
             ? lastSeen(item.last_heartbeat_at, now)
@@ -154,6 +204,12 @@ function Rows({
           <li
             key={item.id}
             data-has-children={children.length > 0 || undefined}
+            data-attention-item={item.id}
+            data-reorderable={reorderable || undefined}
+            data-reordering={drag?.id === item.id || undefined}
+            data-insert={
+              drag?.slot?.anchor === item.id ? drag.slot.side : undefined
+            }
           >
             <button
               className="attention-row"
@@ -163,7 +219,35 @@ function Rows({
                 stamp === "·" ? `${id}-agent` : `${id}-time ${id}-agent`
               }
               aria-pressed={selectedId === item.id}
+              aria-keyshortcuts={
+                reorderable ? "Alt+ArrowUp Alt+ArrowDown" : undefined
+              }
               onClick={() => select(item.id)}
+              onKeyDown={
+                reorderable
+                  ? (event) => {
+                      if (
+                        !event.altKey ||
+                        event.ctrlKey ||
+                        event.metaKey ||
+                        event.shiftKey
+                      )
+                        return;
+                      if (event.key !== "ArrowUp" && event.key !== "ArrowDown")
+                        return;
+                      event.preventDefault();
+                      const up = event.key === "ArrowUp";
+                      const anchor = movable[index + (up ? -1 : 1)];
+                      if (anchor)
+                        move(
+                          item.id,
+                          anchor.id,
+                          up ? "before" : "after",
+                          event.currentTarget,
+                        );
+                    }
+                  : undefined
+              }
             >
               <span
                 id={`${id}-time`}
@@ -174,6 +258,16 @@ function Rows({
               </span>
               <span className="attention-copy">
                 <span id={`${id}-title`} className="attention-title">
+                  {project && (
+                    <span
+                      className="attention-project-badge"
+                      data-project={projectColor(project)}
+                      title={project.name}
+                      aria-hidden="true"
+                    >
+                      {projectCode(project)}
+                    </span>
+                  )}
                   {item.title}
                 </span>
                 <span id={`${id}-agent`} className="attention-agent">
@@ -184,6 +278,23 @@ function Rows({
                 </span>
               </span>
             </button>
+            {reorderable && ordering && (
+              <button
+                className="text-control attention-grip"
+                type="button"
+                tabIndex={-1}
+                aria-label={`Drag to reorder ${item.title}`}
+                onPointerDown={(event) =>
+                  ordering.startDrag(event, item.id, { touchHold: false })
+                }
+                onPointerMove={ordering.dragPointer}
+                onPointerUp={ordering.endDrag}
+                onPointerCancel={ordering.endDrag}
+                onLostPointerCapture={ordering.endDrag}
+              >
+                <span aria-hidden="true">⠿</span>
+              </button>
+            )}
             {children.length > 0 && (
               <>
                 <button
@@ -211,25 +322,101 @@ function Rows({
 export function AttentionStream({
   groups,
   items,
+  projects,
   notes,
   timezone,
   now,
   selectedId,
   select,
   radarSelection,
-  activity,
-}: Pick<RowProps, "items" | "notes" | "now" | "selectedId" | "select"> & {
+  reorder,
+}: Pick<
+  RowProps,
+  "items" | "projects" | "notes" | "now" | "selectedId" | "select"
+> & {
   groups: AttentionGroups;
   timezone: string;
   radarSelection: string | null;
-  activity?: React.ReactNode;
+  reorder?: (mutation: StreamMove) => boolean;
 }) {
-  const list = useRef<HTMLElement>(null);
   const id = useId();
   const formats = useMemo(() => streamTimeFormats(timezone), [timezone]);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const keyboardRow = useRef<HTMLButtonElement>(null);
+  const peers = useMemo(() => {
+    const peers = new Map<string, CanvasItem[]>();
+    function collect(rows: StreamRow<CanvasItem>[]) {
+      const siblings = rows.map(({ item }) => item);
+      for (const { item, children } of rows) {
+        peers.set(item.id, siblings);
+        if (children.length) collect(children);
+      }
+    }
+    collect(groups.today);
+    collect(groups.week);
+    return peers;
+  }, [groups]);
+
+  function move(
+    itemId: string,
+    anchor: string,
+    side: DropSlot["side"],
+    focusedRow?: HTMLButtonElement,
+  ) {
+    const siblings = peers.get(itemId);
+    if (!reorder || !siblings || peers.get(anchor) !== siblings) return;
+    const mutation = reorderMove(siblings, itemId, anchor, side);
+    if (!mutation) return;
+    keyboardRow.current = focusedRow ?? null;
+    if (!reorder(mutation)) keyboardRow.current = null;
+  }
+
+  useLayoutEffect(() => {
+    const row = keyboardRow.current;
+    keyboardRow.current = null;
+    if (!row?.isConnected) return;
+    if (document.activeElement === document.body)
+      row.focus({ preventScroll: true });
+    if (document.activeElement === row)
+      row.scrollIntoView?.({ block: "nearest" });
+  }, [groups]);
+
+  const ordering = useItemDrag<AttentionSlot, HTMLElement>(
+    Boolean(reorder),
+    (itemId, slot) => {
+      if (slot) move(itemId, slot.anchor, slot.side);
+    },
+    (x, y, stream, itemId) => {
+      const siblings = peers.get(itemId);
+      let row = document
+        .elementFromPoint(x, y)
+        ?.closest<HTMLElement>("[data-attention-item]");
+      while (siblings && row && stream.contains(row)) {
+        const anchor = row.dataset.attentionItem!;
+        if (peers.get(anchor) === siblings) {
+          if (anchor === itemId || !row.dataset.reorderable) return null;
+          const rect = row.firstElementChild!.getBoundingClientRect();
+          return {
+            band:
+              row.closest("[data-group]")?.getAttribute("data-group") ===
+              "today"
+                ? "today"
+                : "this-week",
+            anchor,
+            side: y < rect.top + rect.height / 2 ? "before" : "after",
+          };
+        }
+        row = row.parentElement?.closest<HTMLElement>("[data-attention-item]");
+      }
+      return null;
+    },
+    () => {},
+    false,
+    scrollPane,
+  );
+  const { root } = ordering;
 
   useEffect(() => {
     if (!selectedId) return;
@@ -250,10 +437,10 @@ export function AttentionStream({
   useEffect(() => {
     // Preserve the field in view on phones. The selected row is still marked.
     if (radarSelection && window.matchMedia?.("(min-width: 761px)").matches)
-      list.current
+      root.current
         ?.querySelector('[aria-pressed="true"]')
         ?.scrollIntoView?.({ block: "nearest" });
-  }, [collapsed, radarSelection]);
+  }, [collapsed, radarSelection, root]);
 
   function toggle(itemId: string) {
     setCollapsed((previous) => {
@@ -265,7 +452,7 @@ export function AttentionStream({
   }
 
   return (
-    <aside ref={list} className="attention-stream" aria-label="Day stream">
+    <aside ref={root} className="attention-stream" aria-label="Day stream">
       {(Object.keys(labels) as AttentionGroup[]).map(
         (group) =>
           groups[group].length > 0 && (
@@ -279,6 +466,7 @@ export function AttentionStream({
                 rows={groups[group]}
                 group={group}
                 items={items}
+                projects={projects}
                 notes={notes}
                 formats={formats}
                 collapsed={collapsed}
@@ -286,11 +474,16 @@ export function AttentionStream({
                 now={now}
                 selectedId={selectedId}
                 select={select}
+                ordering={
+                  reorder && (group === "today" || group === "week")
+                    ? ordering
+                    : undefined
+                }
+                move={move}
               />
             </section>
           ),
       )}
-      {activity}
     </aside>
   );
 }

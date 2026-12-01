@@ -25,20 +25,30 @@ export function streamDropSlot(
   };
 }
 
-export function useItemDrag<Slot extends DropSlot & { project?: string }>(
+export function useItemDrag<
+  Slot extends DropSlot & { project?: string },
+  Root extends HTMLElement = HTMLDivElement,
+>(
   live: boolean,
   onDrop: (id: string, slot: Slot | null) => void,
-  resolveSlot: (x: number, y: number, pane: HTMLElement) => Slot | null,
+  resolveSlot: (
+    x: number,
+    y: number,
+    pane: NoInfer<Root>,
+    id: string,
+  ) => Slot | null,
   onStart: () => void,
   horizontal = false,
+  scrollPane: (root: Root) => HTMLElement = (root) => root,
 ) {
   const [drag, setDrag] = useState<{
     id: string;
     slot: Slot | null;
   } | null>(null);
-  const root = useRef<HTMLDivElement>(null);
+  const root = useRef<Root>(null);
   const pointer = useRef<{
     id: string;
+    handle: HTMLButtonElement;
     pointerId: number;
     startX: number;
     startY: number;
@@ -69,19 +79,26 @@ export function useItemDrag<Slot extends DropSlot & { project?: string }>(
     return () => window.removeEventListener("keydown", onKey, true);
   }, [dragging]);
 
-  function startDrag(event: PointerEvent<HTMLButtonElement>, id: string) {
-    if (event.button !== 0 || pointer.current || !live) return;
+  function startDrag(
+    event: PointerEvent<HTMLButtonElement>,
+    id: string,
+    { touchHold = true } = {},
+  ) {
+    if (event.button !== 0 || pointer.current?.handle.isConnected || !live)
+      return;
     event.currentTarget.setPointerCapture(event.pointerId);
     const { pointerId, clientX: x, clientY: y } = event;
     pointer.current = {
       id,
+      handle: event.currentTarget,
       pointerId,
       startX: x,
       startY: y,
       x,
       y,
       moving: false,
-      holdUntil: event.pointerType === "touch" ? event.timeStamp + 420 : 0,
+      holdUntil:
+        touchHold && event.pointerType === "touch" ? event.timeStamp + 420 : 0,
     };
     onStart();
   }
@@ -90,19 +107,25 @@ export function useItemDrag<Slot extends DropSlot & { project?: string }>(
     const current = pointer.current;
     const pane = root.current;
     if (!current?.moving || !pane) return;
+    if (!current.handle.isConnected) {
+      pointer.current = null;
+      setDrag(null);
+      return;
+    }
     const { x, y, id } = current;
-    const { top, bottom, left, right } = pane.getBoundingClientRect();
+    const scroller = scrollPane(pane);
+    const { top, bottom, left, right } = scroller.getBoundingClientRect();
     if (x >= left && x <= right && y >= top && y <= bottom) {
       const edge = 36;
-      if (y < top + edge) pane.scrollTop -= Math.ceil((top + edge - y) / 3);
+      if (y < top + edge) scroller.scrollTop -= Math.ceil((top + edge - y) / 3);
       if (y > bottom - edge)
-        pane.scrollTop += Math.ceil((y - bottom + edge) / 3);
+        scroller.scrollTop += Math.ceil((y - bottom + edge) / 3);
       if (horizontal && x < left + edge)
-        pane.scrollLeft -= Math.ceil((left + edge - x) / 3);
+        scroller.scrollLeft -= Math.ceil((left + edge - x) / 3);
       if (horizontal && x > right - edge)
-        pane.scrollLeft += Math.ceil((x - right + edge) / 3);
+        scroller.scrollLeft += Math.ceil((x - right + edge) / 3);
     }
-    const slot = resolveSlot(x, y, pane);
+    const slot = resolveSlot(x, y, pane, id);
     setDrag((previous) =>
       previous?.id === id &&
       previous.slot?.band === slot?.band &&
@@ -142,7 +165,7 @@ export function useItemDrag<Slot extends DropSlot & { project?: string }>(
     if (current.moving && root.current && event.type === "pointerup") {
       onDrop(
         current.id,
-        resolveSlot(event.clientX, event.clientY, root.current),
+        resolveSlot(event.clientX, event.clientY, root.current, current.id),
       );
     }
   }

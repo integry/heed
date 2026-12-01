@@ -323,6 +323,7 @@ function Workspace({
   useEffect(() => clearPrefill(), [lens.id]);
   const LensComponent = lens.component;
   const live = state.connection === "live";
+  const canEdit = live && (role === "owner" || role === "editor");
   const dependencyError = dependencyEditGoal ? dependencyEdit.error : "";
   // The Dependencies lens shows a goal's graph, or outside a goal the
   // selected item's chain; edits there report errors in that view.
@@ -366,8 +367,7 @@ function Workspace({
   const inspected = selected ?? fallback;
   const canPickDependency =
     radarLens &&
-    live &&
-    (role === "owner" || role === "editor") &&
+    canEdit &&
     inspected &&
     inspected.status !== "done" &&
     inspected.status !== "cancelled";
@@ -1287,9 +1287,23 @@ function Workspace({
           {inspected && (
             <SelectedItem
               key={inspected.id}
-              item={inspected}
+              item={view.items.get(inspected.id) ?? inspected}
               hidden={finishTargetsShown}
               activity={activity}
+              rename={
+                canEdit
+                  ? (title) => updateItem(inspected.id, { title })
+                  : undefined
+              }
+              history={
+                <ItemActivity
+                  item={inspected}
+                  activity={activity}
+                  timezone={timezone}
+                  live={live}
+                  save={connection.save}
+                />
+              }
               openGraph={openGraph}
               links={inspectedLinks ?? undefined}
               selectItem={selectStreamItem}
@@ -1325,22 +1339,12 @@ function Workspace({
           notes={derived.notes}
           timezone={timezone}
           items={view.items}
+          projects={view.projects}
           now={now}
           selectedId={selectedId}
           radarSelection={radarSelection}
           select={selectStreamItem}
-          activity={
-            inspected && (
-              <ItemActivity
-                key={inspected.id}
-                item={inspected}
-                activity={activity}
-                timezone={timezone}
-                live={live}
-                save={connection.save}
-              />
-            )
-          }
+          reorder={canEdit ? connection.mutate : undefined}
         />
       </main>
 

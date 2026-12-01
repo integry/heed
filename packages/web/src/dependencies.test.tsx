@@ -260,7 +260,9 @@ it("shows Ready, waiting and prerequisite notes in the Stream, and keeps waiting
   );
   // Holding up work sorts first where no manual order applies.
   expect(
-    today.getAllByRole("button").map((button) => button.textContent),
+    today
+      .getAllByRole("button", { pressed: false })
+      .map((button) => button.textContent),
   ).toEqual([
     expect.stringContaining(cloudflare.title),
     expect.stringContaining(ios.title),

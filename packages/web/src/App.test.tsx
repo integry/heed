@@ -4064,7 +4064,194 @@ function selectItem(title: string) {
   return within(screen.getByRole("region", selectedRegion));
 }
 
-it("shows evidence and the latest shadow verdict in the mobile day stream and changes feedback over the socket", async () => {
+it("edits the selected card title and clears the short radar title", async () => {
+  const item = { ...goal, short_title: "Payments" };
+  await openWorkspace(undefined, { ...snapshot, items: [item] });
+  const summary = selectItem(item.title);
+  const socket = TestSocket.current;
+  const sentBefore = socket.send.mock.calls.length;
+  function edit(title: string) {
+    fireEvent.click(summary.getByRole("button", { name: `Rename ${title}` }));
+    return summary.getByRole<HTMLInputElement>("textbox", {
+      name: "Item title",
+    });
+  }
+
+  const input = edit(item.title);
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([
+    0,
+    item.title.length,
+  ]);
+  fireEvent.change(input, { target: { value: "Cancelled edit" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(document.activeElement).toBe(
+    summary.getByRole("button", { name: `Rename ${item.title}` }),
+  );
+
+  const empty = edit(item.title);
+  fireEvent.change(empty, { target: { value: "  " } });
+  fireEvent.keyDown(empty, { key: "Enter" });
+  expect(socket.send).toHaveBeenCalledTimes(sentBefore);
+
+  const rename = edit(item.title);
+  fireEvent.change(rename, { target: { value: "Payment recovery" } });
+  fireEvent.keyDown(rename, { key: "Enter" });
+  expect(socket.send).toHaveBeenCalledTimes(sentBefore + 1);
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: item.id, title: "Payment recovery" },
+  });
+  const field = within(screen.getByRole("region", { name: "Attention field" }));
+  expect(field.queryByText("Payments")).toBeNull();
+  expect(
+    field.getByRole("button", { name: "Payment recovery", pressed: true }),
+  ).toBeTruthy();
+
+  const blur = edit("Payment recovery");
+  fireEvent.change(blur, { target: { value: "Payment roadmap" } });
+  fireEvent.blur(blur);
+  expect(socket.send).toHaveBeenCalledTimes(sentBefore + 2);
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: item.id, title: "Payment roadmap" },
+  });
+});
+
+it("reorders a Today parent on touch drop and keeps its children under it", async () => {
+  const product = {
+    ...project,
+    id: "product",
+    name: "Product",
+    code: "PR",
+    color: "sky",
+  };
+  const parent = { ...goal, project_id: product.id };
+  const nested = { ...child, project_id: product.id, handoff: 0 } as const;
+  const peer = { ...goal, id: "peer", title: "Tidy the inbox" };
+  const fixed = {
+    ...goal,
+    id: "fixed",
+    title: "Design review",
+    time_type: "fixed",
+    time_at: "2024-04-03T14:00:00Z",
+  } as const;
+  await openWorkspace(undefined, {
+    ...snapshot,
+    projects: [project, product],
+    items: [parent, nested, peer, fixed],
+  });
+  const today = screen.getByRole("region", { name: "Today" });
+  const withinToday = within(today);
+  const parentRow = withinToday.getByRole("button", { name: parent.title });
+  const peerRow = withinToday.getByRole("button", { name: peer.title });
+  const fixedRow = withinToday.getByRole("button", { name: fixed.title });
+  const childRow = withinToday.getByRole("button", { name: nested.title });
+  expect(parentRow.querySelector('[data-project="sky"]')?.textContent).toBe(
+    "PR",
+  );
+  expect(childRow.querySelector('[data-project="sky"]')?.textContent).toBe(
+    "PR",
+  );
+  expect(peerRow.querySelector("[data-project]")).toBeNull();
+  expect(fixedRow.hasAttribute("aria-keyshortcuts")).toBe(false);
+  expect(childRow.hasAttribute("aria-keyshortcuts")).toBe(false);
+
+  const handle = withinToday.getByRole("button", {
+    name: `Drag to reorder ${parent.title}`,
+  });
+  Object.defineProperty(handle, "setPointerCapture", { value: vi.fn() });
+  const hitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: () => peerRow,
+  });
+  vi.spyOn(peerRow, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 40, 100, 40),
+  );
+  const socket = TestSocket.current;
+  const sentBefore = socket.send.mock.calls.length;
+  const pointer = {
+    pointerId: 1,
+    pointerType: "touch",
+    button: 0,
+    clientX: 50,
+  };
+  function drag() {
+    fireEvent.pointerDown(handle, { ...pointer, clientY: 20 });
+    fireEvent.pointerMove(handle, { ...pointer, clientY: 70 });
+    expect(peerRow.parentElement?.dataset.insert).toBe("after");
+    expect(socket.send).toHaveBeenCalledTimes(sentBefore);
+  }
+  function drop() {
+    fireEvent.pointerUp(handle, { ...pointer, clientY: 70 });
+  }
+  try {
+    drag();
+    fireEvent.keyDown(handle, { key: "Escape" });
+    expect(peerRow.parentElement?.dataset.insert).toBeUndefined();
+    drop();
+    expect(socket.send).toHaveBeenCalledTimes(sentBefore);
+
+    drag();
+    drop();
+    expect(socket.send).toHaveBeenCalledTimes(sentBefore + 1);
+    expect(socket.latestRequest()).toMatchObject({
+      type: "REORDER_ITEMS",
+      input: [
+        { item_id: peer.id, sort_key: 0 },
+        { item_id: parent.id, sort_key: 1 },
+      ],
+    });
+    expect([...today.querySelectorAll(".attention-row")]).toEqual([
+      fixedRow,
+      peerRow,
+      parentRow,
+      childRow,
+    ]);
+    expect(parentRow.parentElement?.contains(childRow)).toBe(true);
+  } finally {
+    if (hitTest) Object.defineProperty(document, "elementFromPoint", hitTest);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  }
+});
+
+it("orders different days within This week by keyboard without rescheduling", async () => {
+  const nextDay = { ...tomorrow, sort_key: 10 };
+  const later = {
+    ...goal,
+    id: "later",
+    title: "Prepare next release",
+    scheduled_on: "2024-04-05",
+    sort_key: 20,
+  };
+  await openWorkspace(undefined, {
+    ...snapshot,
+    items: [goal, child, nextDay, later],
+  });
+  const week = screen.getByRole("region", { name: "This week" });
+  const first = within(week).getByRole("button", { name: nextDay.title });
+  const second = within(week).getByRole("button", { name: later.title });
+  expect([...week.querySelectorAll(".attention-row")]).toEqual([first, second]);
+  second.focus();
+  fireEvent.keyDown(second, { key: "ArrowUp", altKey: true });
+  expect(TestSocket.current.latestRequest()).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: later.id, sort_key: 9 },
+  });
+  expect([...week.querySelectorAll(".attention-row")]).toEqual([second, first]);
+  expect(document.activeElement).toBe(second);
+
+  const needs = within(screen.getByRole("region", { name: "Needs you" }));
+  expect(
+    needs
+      .getByRole("button", { name: child.title })
+      .hasAttribute("aria-keyshortcuts"),
+  ).toBe(false);
+  expect(needs.queryByRole("button", { name: /Drag to reorder/ })).toBeNull();
+});
+
+it("discloses activity and the latest shadow verdict in the mobile item card", async () => {
   mockViewport(false);
   const evidence = "  Test suite\n    12 passed\n";
   const baseEvent = { item_id: goal.id, at: goal.updated_at, actor: "Runner" };
@@ -4107,11 +4294,15 @@ it("shows evidence and the latest shadow verdict in the mobile day stream and ch
     Response.json(events),
   );
   const summary = selectItem(goal.title);
-  const stream = within(
-    screen.getByRole("complementary", { name: "Day stream" }),
-  );
+  const history = summary.getByText("History").closest("details")!;
+  expect(history.open).toBe(false);
+  fireEvent.click(summary.getByText("History"));
+  expect(history.open).toBe(true);
+  expect(
+    summary.getByRole("heading", { name: "Activity" }).closest("details"),
+  ).toBe(history);
   const result = within(
-    await stream.findByRole("region", { name: "Shadow verdict" }),
+    await summary.findByRole("region", { name: "Shadow verdict" }),
   );
   expect(result.getByText("judge/example · Evidence supplied")).toBeTruthy();
   for (const score of [
@@ -4123,8 +4314,8 @@ it("shows evidence and the latest shadow verdict in the mobile day stream and ch
     expect(result.getByText(score)).toBeTruthy();
   }
   expect(result.getByText(/Advisory only/)).toBeTruthy();
-  expect(stream.queryByText(/judge\/older/)).toBeNull();
-  const disclosure = stream.getByText("Evidence").closest("details")!;
+  expect(summary.queryByText(/judge\/older/)).toBeNull();
+  const disclosure = summary.getByText("Evidence").closest("details")!;
   expect(disclosure.open).toBe(false);
   expect(disclosure.querySelector("pre")?.textContent).toBe(evidence);
 
@@ -4174,7 +4365,10 @@ it("shows evidence and the latest shadow verdict in the mobile day stream and ch
   });
   expect(result.getByText("Judged against earlier criteria")).toBeTruthy();
   expect(result.getByText("Likely met · 70%")).toBeTruthy();
-  const currentDocs = summary.getByText("Docs published").closest("li")!;
+  const criteria = within(
+    summary.getByRole("list", { name: "Acceptance criteria" }),
+  );
+  const currentDocs = criteria.getByText("Docs published").closest("li")!;
   expect(within(currentDocs).queryByText(/%|No probability/)).toBeNull();
 });
 
@@ -4832,7 +5026,7 @@ it("opens the empty attention field directly after sign-in", async () => {
   expect(document.querySelector("select, .board-card")).toBeNull();
 });
 
-it("groups the day and shows a read-only summary that follows selection in both directions", async () => {
+it("groups the day and shows an item summary that follows selection in both directions", async () => {
   const review = {
     ...child,
     note: "Check the backoff settings.",

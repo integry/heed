@@ -202,6 +202,12 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
     }
   }
   for (const band of STREAM_BANDS) addRows(bands[band], band);
+  // Tomorrow and This week share one attention section and one manual order.
+  const weekRows = new Map(groups.week.map((row) => [row.item.id, row]));
+  groups.week = streamOrder(
+    groups.week.map(({ item }) => item),
+    holds,
+  ).map(({ id }) => weekRows.get(id)!);
   const liveCount = agentsLive([...data.items.values()], now).length;
   const sentence = daySentence({
     attention,

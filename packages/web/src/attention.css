@@ -199,14 +199,65 @@
 }
 
 .attention-rows [data-has-children] > .attention-row {
-  padding-inline-end: 22px;
+  padding-inline-end: 24px;
 }
 
-.attention-expand {
+.attention-rows [data-reorderable] > .attention-row {
+  padding-inline-end: 26px;
+}
+
+.attention-rows [data-reorderable][data-has-children] > .attention-row {
+  padding-inline-end: 50px;
+}
+
+.attention-expand,
+.attention-grip {
   position: absolute;
   inset: 4px 0 auto auto;
-  min-width: 22px;
+  min-width: 24px;
   min-height: 26px;
+}
+
+.attention-rows [data-reorderable] > .attention-expand {
+  inset-inline-end: 26px;
+}
+
+.attention-grip {
+  cursor: grab;
+  font-size: 15px;
+  touch-action: none;
+  user-select: none;
+}
+
+.attention-grip:active {
+  cursor: grabbing;
+}
+
+.attention-grip:hover {
+  text-decoration: none;
+}
+
+.attention-rows [data-reordering] {
+  opacity: 0.55;
+}
+
+.attention-rows [data-insert]::after {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--text);
+  content: "";
+  pointer-events: none;
+}
+
+.attention-rows [data-insert="before"]::after {
+  top: 0;
+}
+
+.attention-rows [data-insert="after"]::after {
+  bottom: 0;
 }
 
 .attention-row:focus-visible {
@@ -216,6 +267,18 @@
 .attention-title {
   font-weight: 500;
   overflow-wrap: anywhere;
+}
+
+.attention-project-badge {
+  display: inline-block;
+  margin-inline-end: 5px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--project);
+  color: var(--project-ink);
+  font: 600 10px / 1 var(--mono);
+  letter-spacing: 0.06em;
+  vertical-align: 1px;
 }
 
 .attention-row:is(:hover, [aria-pressed="true"]) .attention-title {
@@ -294,8 +357,44 @@
 }
 
 .selected-heading h2 {
+  min-width: 0;
+  flex: 1;
   font-size: 16px;
   line-height: 1.2;
+}
+
+.selected-title,
+.selected-title-input {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.selected-title {
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.selected-title:hover {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.selected-title-input {
+  width: 100%;
+}
+
+.selected-history {
+  margin-block-start: 6px;
+}
+
+.selected-history > summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
 }
 
 .selected-note,
