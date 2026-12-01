@@ -1,3 +1,4 @@
+import { zoomIdentity, type ZoomTransform } from "d3-zoom";
 import { nestProblem, nestTarget } from "./radar-nesting";
 import { shapeContains, shapeReach } from "./radar-shapes";
 import {
@@ -79,6 +80,7 @@ import {
 } from "./radar-geometry";
 import { useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasZoom } from "./use-canvas-zoom";
+import { radarLabelBackings, useRadarLabelSizes } from "./radar-labels";
 import "./radar.css";
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -207,21 +209,16 @@ function RadarField({
   projects,
   selectedProjectId,
   highlight,
-  scale,
   edges,
   subrings,
 }: {
   projects: readonly Project[];
   selectedProjectId?: string;
   highlight: Cell | null;
-  scale: number;
   edges: number[];
   subrings: readonly Subring[];
 }) {
   const sectors = projects.length || 1;
-  const labelId = useId();
-  const font = 15 / scale;
-  const labelRadius = RADAR_RADIUS + 16 / scale;
   return (
     <g aria-hidden="true" className="radar-field">
       {[...RADAR_BANDS].reverse().map((band) => {
@@ -247,26 +244,8 @@ function RadarField({
         />
       ))}
       {projects.map((project, sector) => {
-        const { start, span } = cellBounds({
-          band: "backlog",
-          sector,
-          sectors,
-        });
+        const { start } = cellBounds({ band: "backlog", sector, sectors });
         const edge = polar(start, RADAR_RADIUS);
-        const middle = start + span / 2;
-        const halfArc = Math.min(span * 0.45, Math.PI / 3);
-        const reverse = Math.sin(middle) > 0;
-        const from = polar(
-          middle + (reverse ? halfArc : -halfArc),
-          labelRadius,
-        );
-        const to = polar(middle + (reverse ? -halfArc : halfArc), labelRadius);
-        const id = `${labelId}-${sector}`;
-        const label = truncateLabel(
-          project.name,
-          halfArc * 2 * labelRadius - 4 / scale,
-          font,
-        );
         return (
           <g key={project.id}>
             {selectedProjectId === project.id && (
@@ -290,31 +269,169 @@ function RadarField({
                 className="radar-sector-line"
               />
             )}
-            {sectors > 1 && (
-              <>
-                <path
-                  id={id}
-                  d={`M ${from.x} ${from.y} A ${labelRadius} ${labelRadius} 0 0 ${Number(!reverse)} ${to.x} ${to.y}`}
-                  fill="none"
-                />
-                <text
-                  textAnchor="middle"
-                  fontSize={font}
-                  className="radar-project-label"
-                >
-                  <textPath href={`#${id}`} startOffset="50%">
-                    {label}
-                  </textPath>
-                  <title>{project.name}</title>
-                </text>
-              </>
-            )}
           </g>
         );
       })}
       {highlight && (
         <path d={pathForCell(highlight)} className="radar-drop-cell" />
       )}
+    </g>
+  );
+}
+
+function focusProjectName(input: HTMLInputElement | null) {
+  input?.focus({ preventScroll: true });
+  input?.select();
+}
+
+function RadarProjectLabels({
+  projects,
+  viewport,
+  zoom,
+  rename,
+}: {
+  projects: readonly Project[];
+  viewport: ReturnType<typeof radarViewport>;
+  zoom: ZoomTransform;
+  rename?: (projectId: string, name: string) => void;
+}) {
+  const labelId = useId();
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(
+    null,
+  );
+  const restoreFocus = useRef<string>(null);
+  const { scale, x, y, width, height } = viewport;
+  const font = 15 / scale;
+  const labelRadius = RADAR_RADIUS * zoom.k + 16 / scale;
+  const [cx, cy] = zoom.apply([CENTER.x, CENTER.y]);
+  const pixelScale = scale * window.devicePixelRatio;
+  const at = (angle: number): Point => ({
+    x:
+      x +
+      Math.round((cx + labelRadius * Math.cos(angle) - x) * pixelScale) /
+        pixelScale,
+    y:
+      y +
+      Math.round((cy + labelRadius * Math.sin(angle) - y) * pixelScale) /
+        pixelScale,
+  });
+  const sectors = projects.length;
+
+  return (
+    <g className="radar-project-labels">
+      {projects.map((project, sector) => {
+        if (sectors === 1 && project.id === INBOX_PROJECT_ID) return null;
+        const { start, span } = cellBounds({
+          band: "backlog",
+          sector,
+          sectors,
+        });
+        const middle = sectors === 1 ? start : start + span / 2;
+        const halfArc = Math.min(span * 0.45, Math.PI / 3);
+        // Reverse the path below the centre so the letters stay upright.
+        const reverse = Math.sin(middle) > 0;
+        const from = at(middle + (reverse ? halfArc : -halfArc));
+        const to = at(middle + (reverse ? -halfArc : halfArc));
+        const id = `${labelId}-${sector}`;
+        const canRename = rename && project.id !== INBOX_PROJECT_ID;
+        if (canRename && editing?.id === project.id) {
+          const point = at(middle);
+          const inputWidth = Math.min(176 / scale, width);
+          const inputHeight = 32 / scale;
+          return (
+            <foreignObject
+              key={project.id}
+              data-canvas-zoom-ignore
+              x={Math.max(
+                x,
+                Math.min(x + width - inputWidth, point.x - inputWidth / 2),
+              )}
+              y={Math.max(
+                y,
+                Math.min(y + height - inputHeight, point.y - inputHeight / 2),
+              )}
+              width={inputWidth}
+              height={inputHeight}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <input
+                ref={focusProjectName}
+                className="radar-project-name-input"
+                aria-label={`Rename ${editing.name}`}
+                defaultValue={editing.name}
+                style={{ fontSize: 16 / scale, borderRadius: 6 / scale }}
+                onBlur={(event) => {
+                  const name = event.currentTarget.value.trim();
+                  setEditing(null);
+                  if (name && name !== editing.name) rename(project.id, name);
+                }}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key !== "Escape" && event.key !== "Enter") return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  restoreFocus.current = project.id;
+                  if (event.key === "Escape") event.currentTarget.value = "";
+                  event.currentTarget.blur();
+                }}
+              />
+            </foreignObject>
+          );
+        }
+        const label = truncateLabel(
+          project.name,
+          halfArc * 2 * labelRadius - 4 / scale,
+          font,
+        );
+        const edit = () => setEditing({ id: project.id, name: project.name });
+        return (
+          <g key={project.id}>
+            <path
+              id={id}
+              d={`M ${from.x} ${from.y} A ${labelRadius} ${labelRadius} 0 0 ${Number(!reverse)} ${to.x} ${to.y}`}
+              fill="none"
+            />
+            <text
+              ref={(label) => {
+                if (label && restoreFocus.current === project.id) {
+                  restoreFocus.current = null;
+                  label.focus({ preventScroll: true });
+                }
+              }}
+              textAnchor="middle"
+              fontSize={font}
+              className="radar-project-label"
+              role={canRename ? "button" : undefined}
+              tabIndex={canRename ? 0 : undefined}
+              aria-label={canRename ? `Rename ${project.name}` : undefined}
+              data-canvas-drag={canRename || undefined}
+              onClick={
+                canRename
+                  ? (event) => {
+                      event.stopPropagation();
+                      edit();
+                    }
+                  : undefined
+              }
+              onKeyDown={
+                canRename
+                  ? (event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        edit();
+                      }
+                    }
+                  : undefined
+              }
+            >
+              <textPath href={`#${id}`} startOffset="50%">
+                {label}
+              </textPath>
+              <title>{project.name}</title>
+            </text>
+          </g>
+        );
+      })}
     </g>
   );
 }
@@ -497,7 +614,7 @@ export function RadarLens({
       text ? { id, text } : current?.id === id ? null : current,
     );
   }, []);
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(zoomIdentity);
   const [splitBand, setSplitBand] = useState<RadarBand | null>(null);
   const chart = useRef<HTMLDivElement>(null);
   const [{ width, height }, setSize] = useState({
@@ -544,7 +661,7 @@ export function RadarLens({
   const split = goal ? null : splitBand;
   const entries = goal?.children ?? roots;
   const viewport = radarViewport(width, height, Boolean(goal));
-  const labelScale = viewport.scale * zoom;
+  const labelScale = viewport.scale * zoom.k;
   const layoutKey = goal ? `radar-goal:${goal.item.id}` : "radar";
   const bandById = useMemo(
     () =>
@@ -919,23 +1036,25 @@ export function RadarLens({
     {
       x: viewport.x,
       y: viewport.y,
+      minScale: goal || split ? undefined : 1,
       onZoom: setZoom,
       onZoomIn: (point) => {
         if (goal) return;
         const cell = targetCell(point, Math.max(1, projects.length), edges);
         if (cell) setSplitBand(cell.band);
       },
-      onZoomOut: () => {
-        if (goal) {
-          setSplitBand(splitBand ?? bandById.get(goal.item.id) ?? null);
-          goBack(null);
-        } else if (split) {
-          toggleBand(split);
-          resetZoom();
-        } else {
-          resetView();
-        }
-      },
+      onZoomOut:
+        goal || split
+          ? () => {
+              if (goal) {
+                setSplitBand(splitBand ?? bandById.get(goal.item.id) ?? null);
+                goBack(null);
+              } else if (split) {
+                toggleBand(split);
+                resetZoom();
+              }
+            }
+          : undefined,
     },
   );
 
@@ -946,6 +1065,15 @@ export function RadarLens({
   useEffect(() => {
     if (radarZoom) applyZoom(radarZoom.band);
   }, [radarZoom]);
+
+  function renameProject(projectId: string, name: string) {
+    void save(
+      { type: "UPDATE_PROJECT", project_id: projectId, input: { name } },
+      { callerReportsError: true },
+    ).catch((error: Error) =>
+      setDropMessage({ text: error.message, brief: true }),
+    );
+  }
 
   function scenePoint(event: MouseEvent): Point {
     const matrix = layer.current?.getScreenCTM();
@@ -1384,6 +1512,17 @@ export function RadarLens({
   }
 
   const font = RADAR_LABEL_FONT / labelScale;
+  const { sizes, observeTitle } = useRadarLabelSizes();
+  const backedLabels = radarLabelBackings(
+    displayed,
+    sizes,
+    labelScale,
+    goal
+      ? [GOAL_RADIUS]
+      : [...edges.slice(1), ...subrings.slice(0, -1).map(({ outer }) => outer)],
+    tagShapes,
+    finishing ? preview?.id : undefined,
+  );
 
   function toggleBand(band: RadarBand) {
     setSplitBand((previous) => (previous === band ? null : band));
@@ -1630,7 +1769,6 @@ export function RadarLens({
                 projects={projects}
                 selectedProjectId={selectedProjectId}
                 highlight={highlight}
-                scale={labelScale}
                 edges={edges}
                 subrings={subrings}
               />
@@ -1818,6 +1956,8 @@ export function RadarLens({
                   key={bubble.item.id}
                   bubble={bubble}
                   scale={labelScale}
+                  backed={backedLabels.has(bubble.item.id)}
+                  observeTitle={observeTitle}
                   disabled={
                     bubble.item.id !== selectedId && isPickDisabled(bubble.item)
                   }
@@ -1825,6 +1965,14 @@ export function RadarLens({
               ),
             )}
           </g>
+          {!goal && (
+            <RadarProjectLabels
+              projects={projects}
+              viewport={viewport}
+              zoom={zoom}
+              rename={live ? renameProject : undefined}
+            />
+          )}
         </svg>
         {showFinish && finishTargets(finishSubject!)}
         {preview && !preview.touch && (

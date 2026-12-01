@@ -1,11 +1,19 @@
-import { memo, type PointerEvent } from "react";
-import type { SVGProps } from "react";
+import {
+  memo,
+  type PointerEvent,
+  type RefCallback,
+  type SVGProps,
+} from "react";
 import type { ItemShape, ProjectColor } from "@heedwork/core";
 import { shapePath, shapeTop } from "./radar-shapes";
 import { workspaceInstant, type Ring } from "@heedwork/core";
 import type { CanvasItem } from "@heedwork/core";
 import { labelWidth, RADAR_LABEL_FONT, type Point } from "./radar-geometry";
-import { RADAR_LABEL_HEIGHT, radarLabel, radarTimeBadge } from "./radar-labels";
+import {
+  RADAR_LABEL_HEIGHT,
+  RADAR_LABEL_WIDTH,
+  radarTimeBadge,
+} from "./radar-labels";
 import { ringLabels } from "./workspace-view";
 
 export interface Bubble {
@@ -83,18 +91,23 @@ function childCountBadge(bubble: Bubble, shape: ItemShape, scale: number) {
 export const RadarBubbleLabel = memo(function RadarBubbleLabel({
   bubble,
   scale,
+  backed,
+  observeTitle,
   disabled,
 }: {
   bubble: Bubble;
   scale: number;
+  backed: boolean;
+  observeTitle: RefCallback<HTMLSpanElement>;
   disabled?: boolean;
 }) {
-  const { text, font, width, height } = radarLabel(bubble.item, scale);
+  const text = bubble.item.short_title ?? bubble.item.title;
   const { x, y } = bubble.point;
   return (
     <g
       className="radar-bubble-label"
       data-label-for={bubble.item.id}
+      data-backed={backed || undefined}
       data-disabled={disabled || undefined}
       data-waiting={
         (bubble.waiting && bubble.item.status !== "done") || undefined
@@ -103,13 +116,16 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
       style={{ transform: `translate(${x}px,${y}px)` }}
     >
       <foreignObject
-        x={-width / 2}
-        y={-height / 2}
-        width={width}
-        height={height}
+        transform={`scale(${1 / scale})`}
+        x={-RADAR_LABEL_WIDTH / 2}
+        y={-RADAR_LABEL_HEIGHT / 2}
+        width={RADAR_LABEL_WIDTH}
+        height={RADAR_LABEL_HEIGHT}
       >
-        <div className="radar-label-box" style={{ fontSize: font }}>
-          <span className="radar-bubble-title">{text}</span>
+        <div className="radar-label-box" style={{ fontSize: RADAR_LABEL_FONT }}>
+          <span ref={observeTitle} className="radar-bubble-title">
+            {text}
+          </span>
         </div>
       </foreignObject>
     </g>
