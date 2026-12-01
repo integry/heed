@@ -1002,6 +1002,20 @@
   touch-action: none;
 }
 
+/* Let the overview's rotation guard see labels and their badge backgrounds. */
+.radar-chart[data-overview] > .radar-svg text,
+.radar-chart[data-overview]
+  > .radar-svg
+  .radar-bubble
+  :is(
+    .radar-project-badge,
+    .radar-child-count,
+    .radar-time-badge,
+    .radar-waiting-mark
+  ) {
+  pointer-events: auto;
+}
+
 .radar-chart[data-rotating] .radar-svg {
   cursor: grabbing;
 }

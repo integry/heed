@@ -1417,6 +1417,16 @@ export function RadarLens({
     chart.current?.style.setProperty("--radar-rotation", `${angle}deg`);
   }
 
+  function isOverviewItemDecoration(target: EventTarget) {
+    return (
+      !goal &&
+      !split &&
+      (target as Element).closest(
+        ".radar-bubble :is(text, .radar-project-badge, .radar-child-count, .radar-time-badge, .radar-waiting-mark)",
+      )
+    );
+  }
+
   function startRotation(event: PointerEvent<SVGSVGElement>) {
     if (
       goal ||
@@ -2143,6 +2153,12 @@ export function RadarLens({
               endRotation(true);
               suppressRotationClick.current = true;
             }
+            if (isOverviewItemDecoration(event.target)) {
+              // Keep a release over empty space from becoming a canvas click.
+              if (event.isPrimary && event.button === 0)
+                (event.target as Element).setPointerCapture?.(event.pointerId);
+              event.stopPropagation();
+            }
           }}
           onPointerDown={startRotation}
           onPointerMove={(event) => {
@@ -2178,6 +2194,7 @@ export function RadarLens({
               suppressRotationClick.current = false;
               event.stopPropagation();
             }
+            if (isOverviewItemDecoration(event.target)) event.stopPropagation();
             if (event.isPropagationStopped() || picking || !editTitle) return;
             const bubble = itemAt(event.target);
             if (bubble && doubleTap(event, bubble.item.id)) {
@@ -2186,6 +2203,7 @@ export function RadarLens({
             }
           }}
           onDoubleClick={(event) => {
+            if (isOverviewItemDecoration(event.target)) return;
             const bubble = itemAt(event.target);
             if (!bubble || picking || !editTitle) return;
             event.stopPropagation();
