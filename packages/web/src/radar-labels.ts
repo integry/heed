@@ -4,11 +4,38 @@ import {
   type ItemShape,
 } from "@heedwork/core";
 import { useLayoutEffect, useState } from "react";
-import { RADAR_LABEL_FONT } from "./radar-geometry";
+import {
+  CENTER,
+  RADAR_LABEL_FONT,
+  RADAR_RADIUS,
+  type Point,
+} from "./radar-geometry";
 import { shapeContains } from "./radar-shapes";
 
 export const RADAR_LABEL_WIDTH = 132;
 export const RADAR_LABEL_HEIGHT = 30;
+
+const RIM_LABEL_PADDING = 35;
+
+/** Reserve screen space on every side for the rotating names and wide logos. */
+export function radarRimViewport(width: number, height: number) {
+  const side = Math.min(width, height);
+  const padding = Math.min(RIM_LABEL_PADDING, side / 5);
+  const scale = (side - 2 * padding) / (2 * RADAR_RADIUS);
+  const sceneWidth = width / scale;
+  const sceneHeight = height / scale;
+  return {
+    scale,
+    x: CENTER.x - sceneWidth / 2,
+    y: CENTER.y - sceneHeight / 2,
+    width: sceneWidth,
+    height: sceneHeight,
+  };
+}
+
+export function radarNodeTransform({ x, y }: Point, scale = 1) {
+  return `translate(${x}px,${y}px) rotate(var(--radar-counter-rotation, 0deg)) scale(${scale})`;
+}
 
 const MIN_LABEL_FONT = 9;
 

@@ -89,7 +89,12 @@ import {
 } from "./radar-geometry";
 import { useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasZoom, useRadarZoom } from "./use-canvas-zoom";
-import { radarLabelFont, useRadarLabelMeasure } from "./radar-labels";
+import {
+  radarLabelFont,
+  radarNodeTransform,
+  radarRimViewport,
+  useRadarLabelMeasure,
+} from "./radar-labels";
 import {
   readRotationSteps,
   recordRotationSample,
@@ -633,11 +638,12 @@ function RadarProjectLabels({
         );
         const labelStart =
           (arcLength + badgeWidth + badgeGap - labelWidth(label, font)) / 2;
-        // Anchor the trailing edge on the text path just before the name.
+        // Centre the badge on the arc just before the name.
         const direction = reverse ? -1 : 1;
         const badgeAngle =
           middle +
-          (direction * (labelStart - badgeGap - arcLength / 2)) / labelRadius;
+          (direction * (labelStart - badgeGap - (arcLength + badgeWidth) / 2)) /
+            labelRadius;
         const badgePoint = at(badgeAngle);
         const badgeRotation = (badgeAngle * 180) / Math.PI + direction * 90;
         return (
@@ -653,7 +659,6 @@ function RadarProjectLabels({
               >
                 <RadarProjectBadge
                   project={badge}
-                  x={-badgeWidth / 2}
                   y={-font / 3}
                   scale={scale}
                   alignLogoEnd
@@ -812,7 +817,7 @@ export function RadarLens({
   startItem,
   startingItem,
 }: RadarLensProps) {
-  // Projects other than Inbox carry a colour and a badge on their bubbles.
+  // Keep the project tint even when the bubble has no badge.
   const identities = useMemo(
     () =>
       new Map(
@@ -900,6 +905,7 @@ export function RadarLens({
   const ringLabels = useRef<SVGGElement>(null);
   const bandControls = useRef<HTMLDivElement>(null);
   const rotateProjectLabels = useRef<(angle: number) => void>(null);
+  const rotateArrows = useRef<() => void>(null);
   const rotation = useRef(0);
   const rotating = useRef<RotationDrag | null>(null);
   const rotationFrame = useRef<number | null>(null);
@@ -973,7 +979,13 @@ export function RadarLens({
   }, [projectPopover, editedProject, goal, live, hiddenProjects.length]);
   const edges = useMemo(() => radarBoundaries(layoutFocus), [layoutFocus]);
   const entries = goal?.children ?? roots;
-  const viewport = radarViewport(width, height, Boolean(goal));
+  const hasRimLabels =
+    !goal &&
+    (projects.length > 1 ||
+      (projects[0] && projects[0].id !== INBOX_PROJECT_ID));
+  const viewport = hasRimLabels
+    ? radarRimViewport(width, height)
+    : radarViewport(width, height, Boolean(goal));
   const labelScale = viewport.scale * (goal ? zoom.k : 1);
   const layoutKey = goal ? `radar-goal:${goal.item.id}` : "radar";
   const bandById = useMemo(
@@ -1020,6 +1032,8 @@ export function RadarLens({
         .sort((a, b) => a.id.localeCompare(b.id)),
     [entries, projectIds, layoutKey, bandById, projects.length],
   );
+  const showProjectBadges =
+    goal && new Set(setup.map(({ item }) => item.project_id)).size > 1;
   const signature = useMemo(
     () =>
       JSON.stringify([
@@ -1219,6 +1233,7 @@ export function RadarLens({
   })();
 
   function arrowPath(source: Bubble, target: Bubble, selected: Bubble) {
+    const rotationAngle = goal ? 0 : (rotation.current * Math.PI) / 180;
     const end = (bubble: Bubble) => {
       const shape = itemShape(readTags(bubble.item.tags), tagShapes);
       const extra =
@@ -1228,11 +1243,48 @@ export function RadarLens({
       return {
         point: bubble.point,
         reach: (angle: number) =>
-          shapeReach(shape, bubble.radius, angle) + extra,
+          shapeReach(shape, bubble.radius, angle + rotationAngle) + extra,
       };
     };
     return dependencyArrow(end(source), end(target), 3 / labelScale);
   }
+  function paintArrows(projected: ReadonlyMap<string, Bubble>) {
+    for (const [index, path] of [
+      ...(scene.current?.querySelectorAll<SVGPathElement>(
+        ".radar-dependency",
+      ) ?? []),
+    ].entries()) {
+      const { source, target, selectedBubble } = arrows[index];
+      const d = arrowPath(
+        projected.get(source.item.id)!,
+        projected.get(target.item.id)!,
+        selectedBubble,
+      );
+      if (d) path.setAttribute("d", d);
+      else path.removeAttribute("d");
+    }
+  }
+
+  useLayoutEffect(() => {
+    rotateArrows.current = () => {
+      if (goal || !arrows.length) return;
+      const value = shownFocus.current;
+      if (value === layoutFocus) {
+        paintArrows(bubbleById);
+        return;
+      }
+      const frameEdges = radarBoundaries(value);
+      paintArrows(
+        new Map(
+          displayed.map((bubble) => [
+            bubble.item.id,
+            bubble.slot ? projectBubble(bubble, frameEdges, value) : bubble,
+          ]),
+        ),
+      );
+    };
+  });
+
   const path: StreamRow<CanvasItem>[] = [];
   for (let current = goal; current;) {
     path.unshift(current);
@@ -1318,6 +1370,7 @@ export function RadarLens({
     rotation.current = angle;
     chart.current?.style.setProperty("--radar-rotation", `${angle % 360}deg`);
     rotateProjectLabels.current?.(angle);
+    rotateArrows.current?.();
   }
 
   function stopRotationAnimation() {
@@ -1371,7 +1424,7 @@ export function RadarLens({
     return (
       !goal &&
       (target as Element).closest(
-        ".radar-bubble :is(text, .radar-project-badge, .radar-child-count, .radar-time-badge, .radar-waiting-mark)",
+        ".radar-bubble :is(text, .radar-child-count, .radar-time-badge, .radar-waiting-mark)",
       )
     );
   }
@@ -1523,6 +1576,9 @@ export function RadarLens({
     const bubble = bubbles.find(({ item }) => item.id === active.id);
     if (!bubble) return;
     const cursor = scenePoint(event);
+    const angle = goal ? 0 : (rotation.current * Math.PI) / 180;
+    const dx = cursor.x - bubble.point.x;
+    const dy = cursor.y - bubble.point.y;
     const point = {
       x: active.origin.x + cursor.x - active.start.x,
       y: active.origin.y + cursor.y - active.start.y,
@@ -1538,8 +1594,8 @@ export function RadarLens({
           home: shapeContains(
             itemShape(readTags(bubble.item.tags), tagShapes),
             bubble.radius,
-            cursor.x - bubble.point.x,
-            cursor.y - bubble.point.y,
+            dx * Math.cos(angle) - dy * Math.sin(angle),
+            dx * Math.sin(angle) + dy * Math.cos(angle),
           ),
           touch: active.touch,
         },
@@ -1744,21 +1800,18 @@ export function RadarLens({
     )) {
       const bubble = projected.get(body.dataset.radarBubble!)!;
       const node = body.parentElement as unknown as SVGGElement;
-      const { x, y } = bubble.point;
       const baseline = bubbleById.get(bubble.item.id)!;
-      const scale = turning ? ` scale(${bubble.radius / baseline.radius})` : "";
-      node.style.transform = `translate(${x}px,${y}px)${scale}`;
+      const scale = turning ? bubble.radius / baseline.radius : 1;
+      node.style.transform = radarNodeTransform(bubble.point, scale);
       node.style.opacity = turning ? String(bubble.visibility) : "";
     }
     for (const label of element.querySelectorAll<SVGGElement>(
       "[data-label-for]",
     )) {
-      const {
-        point: { x, y },
-        visibility,
-        radius,
-      } = projected.get(label.dataset.labelFor!)!;
-      label.style.transform = `translate(${x}px,${y}px)`;
+      const { point, visibility, radius } = projected.get(
+        label.dataset.labelFor!,
+      )!;
+      label.style.transform = radarNodeTransform(point);
       label.style.opacity = turning ? String(visibility) : "";
       const box = label.querySelector<HTMLElement>(".radar-label-box")!;
       box.style.setProperty(
@@ -1766,18 +1819,7 @@ export function RadarLens({
         turning ? `${radarLabelFont(radius * labelScale)}px` : "",
       );
     }
-    for (const [index, path] of [
-      ...element.querySelectorAll<SVGPathElement>(".radar-dependency"),
-    ].entries()) {
-      const { source, target, selectedBubble } = arrows[index];
-      const d = arrowPath(
-        projected.get(source.item.id)!,
-        projected.get(target.item.id)!,
-        selectedBubble,
-      );
-      if (d) path.setAttribute("d", d);
-      else path.removeAttribute("d");
-    }
+    paintArrows(projected);
     const marker = element.querySelector<SVGGElement>(".radar-start-bubble");
     const framePlaceholder = marker && startBubble(frameEdges);
     if (marker && framePlaceholder && placeholder) {
@@ -2508,8 +2550,10 @@ export function RadarLens({
                   data-project={placeholder.color}
                   transform={translate(placeholder.point)}
                 >
-                  <circle r={placeholder.radius} />
-                  <path d={placeholderMark(placeholder.radius)} />
+                  <g className="radar-upright">
+                    <circle r={placeholder.radius} />
+                    <path d={placeholderMark(placeholder.radius)} />
+                  </g>
                 </g>
               )}
               {nestCandidate && (
@@ -2534,6 +2578,7 @@ export function RadarLens({
                   key={bubble.item.id}
                   bubble={bubble}
                   project={identities.get(bubble.item.project_id)}
+                  showProjectBadge={showProjectBadges}
                   shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                   selected={selectedId === bubble.item.id}
                   live={live && !pickSource}
@@ -2566,6 +2611,7 @@ export function RadarLens({
                   transform={translate(origin.point)}
                 >
                   <Outline
+                    className="radar-upright"
                     shape={itemShape(readTags(origin.item.tags), tagShapes)}
                     r={origin.radius}
                   />

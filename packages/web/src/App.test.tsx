@@ -37,6 +37,7 @@ import {
   type Cell,
   type Position,
 } from "./radar-geometry";
+import { radarRimViewport } from "./radar-labels";
 import { ITEM_DOUBLE_TAP_MS } from "./SelectedItem";
 import { child, goal, project, snapshot, tomorrow } from "./workspace-fixtures";
 
@@ -1815,13 +1816,13 @@ it.each([
     });
     const svg = container.querySelector(".radar-svg")!;
     const viewBox = svg.getAttribute("viewBox");
-    const viewport = radarViewport(chartWidth, chartHeight, false);
+    const viewport = radarRimViewport(chartWidth, chartHeight);
     expect(viewBox).toBe(
       `${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`,
     );
     const outer = svg.querySelector('.radar-band[data-band="backlog"]')!;
     expect(Number(outer.getAttribute("r")) * 2 * viewport.scale).toBeCloseTo(
-      Math.min(chartWidth, chartHeight) - 50,
+      Math.min(chartWidth, chartHeight) - 70,
     );
     function expectLabels() {
       const projectLabels = svg.querySelectorAll(".radar-project-label");
@@ -2001,7 +2002,7 @@ function radarBubbleGeometry(bubble: Element) {
 
 it("renders packed bubbles and hides a ring label when its reservation fills their cell", async () => {
   mockViewport(false);
-  const resize = mockRadarSize(360, 280);
+  const resize = mockRadarSize(360, 300);
   const titles = ["Review payment retries", "Test failover alerts"];
   const { container } = await openWorkspace(undefined, {
     ...snapshot,
@@ -6672,6 +6673,172 @@ it("lets pointer events through the globe shading", async () => {
   expect(getComputedStyle(shade).pointerEvents).toBe("none");
 });
 
+it.each([false, true])(
+  "shows project badges only inside mixed-project goals (mixed: %s)",
+  async (mixed) => {
+    mockRadarSize(800, 655);
+    const delivery = rotationProjects[1];
+    const design = rotationProjects[2];
+    const { container } = await openWorkspace(undefined, {
+      ...snapshot,
+      projects: [project, delivery, design],
+      items: [
+        { ...goal, project_id: delivery.id, priority: 10 },
+        { ...child, project_id: delivery.id, priority: 10 },
+        {
+          ...tomorrow,
+          project_id: mixed ? design.id : delivery.id,
+          priority: 10,
+        },
+      ],
+    });
+    const radar = container.querySelector(".radar-svg")!;
+    const parent = radar.querySelector(`[data-radar-bubble="${goal.id}"]`)!;
+    expect(
+      parent.querySelector(".radar-disc")?.hasAttribute("data-project"),
+    ).toBe(true);
+    expect(parent.querySelector(".radar-project-badge")).toBeNull();
+    expect(
+      radar.querySelectorAll(".radar-project-labels .radar-project-badge"),
+    ).toHaveLength(2);
+
+    fireEvent.click(parent);
+    expect(
+      container.querySelectorAll(".radar-bubble .radar-project-badge"),
+    ).toHaveLength(mixed ? 2 : 0);
+  },
+);
+
+it("counter-rotates the bubble, badges and title after a two-step drag", async () => {
+  mockViewport(true, true);
+  mockRadarSize(800, 655);
+  loadRadarStyles();
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    projects: [
+      ...rotationProjects,
+      { ...project, id: "ops", name: "Ops", sort: 4 },
+    ],
+    settings: { ...snapshot.settings, tag_shapes: { ops: "hexagon" } },
+    items: [
+      {
+        ...goal,
+        project_id: "delivery",
+        priority: 10,
+        tags: '["ops"]',
+        time_type: "fixed",
+        time_at: "2024-04-03T14:00:00Z",
+      },
+      { ...child, project_id: "delivery" },
+    ],
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  const chart = svg.parentElement!;
+  const scene = svg.querySelector<SVGGElement>(".radar-scene")!;
+  const bubble = svg.querySelector(`[data-radar-bubble="${goal.id}"]`)!;
+  const title = svg.querySelector(`[data-label-for="${goal.id}"]`)!;
+  const node = bubble.closest(".radar-node")!;
+  const position = node.getAttribute("transform");
+
+  rotationEvent(svg, "pointerDown", "mouse", 0, 0);
+  rotationEvent(svg, "pointerMove", "mouse", 100, 300);
+  rotationEvent(svg, "pointerUp", "mouse", 100, 450);
+
+  expect(localStorage.getItem("heed.radarRotationSteps")).toBe("2");
+  expect(chart.style.getPropertyValue("--radar-rotation")).toBe("144deg");
+  expect(scene.style.transform).toContain("rotate(var(--radar-rotation))");
+  expect(node.getAttribute("transform")).toBe(position);
+  expect(bubble.querySelector("path.radar-disc")).toBeTruthy();
+  expect(bubble.querySelector(".radar-child-count")?.textContent).toBe("0/2");
+  expect(bubble.querySelector(".radar-time-badge")?.textContent).toBe(
+    "Fixed 14:00",
+  );
+  expect(getComputedStyle(node).transform).toContain("rotate(-144deg)");
+  expect(getComputedStyle(title).transform).toContain("rotate(-144deg)");
+});
+
+it.each([
+  [272, 245],
+  [390, 560],
+  [800, 655],
+])(
+  "keeps rim labels and logo corners inside the viewBox at %i × %i",
+  async (width, height) => {
+    mockViewport(width >= 768, true);
+    mockRadarSize(width, height);
+    const { container } = await openWorkspace(undefined, {
+      ...snapshot,
+      projects: rotationProjects.map((entry) => ({
+        ...entry,
+        logo: entry.id === "inbox" ? undefined : "data:image/png;base64,AA==",
+      })),
+    });
+    const svg = container.querySelector(".radar-svg")!;
+    const [left, top, sceneWidth, sceneHeight] = svg
+      .getAttribute("viewBox")!
+      .split(" ")
+      .map(Number);
+    const right = left + sceneWidth;
+    const bottom = top + sceneHeight;
+    function expectInside(x: number, y: number) {
+      expect(x).toBeGreaterThanOrEqual(left);
+      expect(x).toBeLessThanOrEqual(right);
+      expect(y).toBeGreaterThanOrEqual(top);
+      expect(y).toBeLessThanOrEqual(bottom);
+    }
+    function expectRimInside() {
+      for (const name of svg.querySelectorAll(".radar-project-label")) {
+        const path = name.parentElement!.querySelector("path")!;
+        const [, , , , radius] = path.getAttribute("d")!.split(" ");
+        // Allow a full font height beyond the baseline at any point on the arc.
+        const reach = Number(radius) + Number(name.getAttribute("font-size"));
+        expectInside(CENTER.x - reach, CENTER.y - reach);
+        expectInside(CENTER.x + reach, CENTER.y + reach);
+      }
+      for (const image of svg.querySelectorAll(".radar-project-labels image")) {
+        const badge = image.parentElement!;
+        const [, x, y, angle] = badge
+          .parentElement!.getAttribute("transform")!
+          .match(/^translate\(([^,]+),([^)]+)\) rotate\(([^)]+)\)$/)!;
+        const offset = Number(badge.getAttribute("transform")!.slice(12, -1));
+        const theta = (Number(angle) * Math.PI) / 180;
+        const localX = Number(image.getAttribute("x"));
+        const localY = Number(image.getAttribute("y")) + offset;
+        for (const dx of [localX, -localX]) {
+          for (const dy of [
+            localY,
+            localY + Number(image.getAttribute("height")),
+          ]) {
+            expectInside(
+              Number(x) + dx * Math.cos(theta) - dy * Math.sin(theta),
+              Number(y) + dx * Math.sin(theta) + dy * Math.cos(theta),
+            );
+          }
+        }
+      }
+    }
+
+    const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+    expectRimInside();
+    for (let step = 1; step <= rotationProjects.length; step++) {
+      rotationEvent(svg, "pointerDown", "mouse", 0, 0);
+      rotationEvent(svg, "pointerMove", "mouse", 45, 300);
+      act(() => frame.mock.lastCall![0](300));
+      expect(
+        parseFloat(
+          svg.parentElement!.style.getPropertyValue("--radar-rotation"),
+        ),
+      ).toBeCloseTo((step - 1) * 90 + 45);
+      expectRimInside();
+      rotationEvent(svg, "pointerUp", "mouse", 45, 450);
+      expect(localStorage.getItem("heed.radarRotationSteps")).toBe(
+        String(step),
+      );
+      expectRimInside();
+    }
+  },
+);
+
 it("flips project names and badges during a drag and keeps band labels on the top spoke", async () => {
   mockViewport(true, true);
   const { container } = await openWorkspace(undefined, {
@@ -6816,8 +6983,8 @@ it.each(["mouse", "touch"])(
       clientY: CENTER.y,
     };
     const up = { ...down, clientX: CENTER.x, clientY: CENTER.y + 200 };
+    expect(svg.querySelector(".radar-bubble .radar-project-badge")).toBeNull();
     for (const selector of [
-      ".radar-project-badge",
       ".radar-child-count",
       ".radar-time-badge",
       ".radar-ready-chip",
