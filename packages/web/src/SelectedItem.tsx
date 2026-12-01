@@ -97,6 +97,7 @@ function LinkRows({
 
 export function SelectedItem({
   item,
+  hidden,
   activity,
   openGraph,
   close,
@@ -106,6 +107,7 @@ export function SelectedItem({
   unlink,
   state,
 }: {
+  hidden?: boolean;
   item: Item;
   activity: Resource<Event[]>;
   openGraph?: () => void;
@@ -155,7 +157,11 @@ export function SelectedItem({
     </div>
   );
   return (
-    <section className="selected-summary" aria-label="Selected item">
+    <section
+      className="selected-summary"
+      aria-label="Selected item"
+      hidden={hidden}
+    >
       <div className="selected-heading">
         <h2>{item.title}</h2>
         <button

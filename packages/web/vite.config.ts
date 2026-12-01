@@ -3,6 +3,13 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
+const { version } = JSON.parse(
+  readFileSync(new URL("./package.json", import.meta.url), "utf8"),
+) as { version: string };
+export const versionDefine = {
+  "import.meta.env.HEED_VERSION": JSON.stringify(version),
+};
+
 const publicShell = [
   "/manifest.webmanifest",
   "/icons/heed-180.png",
@@ -38,6 +45,7 @@ function staticHeaders() {
 export default defineConfig(({ mode }) => {
   if (mode === "library") {
     return {
+      define: versionDefine,
       publicDir: false,
       build: {
         outDir: fileURLToPath(new URL("./library/dist", import.meta.url)),
@@ -56,7 +64,7 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
-    define: { "import.meta.env.HEED_PREBUILT": "true" },
+    define: { ...versionDefine, "import.meta.env.HEED_PREBUILT": "true" },
     root: fileURLToPath(new URL("./src", import.meta.url)),
     plugins: [
       {

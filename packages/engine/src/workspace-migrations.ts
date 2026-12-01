@@ -233,6 +233,9 @@ const migrations = [
       .toArray().length;
     if (!hasCode) sql.exec("ALTER TABLE projects ADD COLUMN code TEXT");
   },
+  (sql: SqlStorage) => {
+    sql.exec("ALTER TABLE items ADD COLUMN short_title TEXT");
+  },
 ];
 
 export function migrateWorkspace(storage: DurableObjectStorage): void {

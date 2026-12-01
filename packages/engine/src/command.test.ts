@@ -325,6 +325,50 @@ it("copies the complete reference URL from a canvas search to another item", asy
   ).toMatchObject([{ ref_url }]);
 });
 
+it("carries short titles through command tools and clears a stale one on rename", async () => {
+  const title = "Update the documentation for payment reconciliation";
+  const created = await workspace.executeCommandTool("add_item", {
+    title,
+    short_title: "Reconciliation docs",
+  });
+  expect(created.isError).toBe(false);
+  const { item_id } = JSON.parse(created.content);
+  const lookup = async () =>
+    JSON.parse((await workspace.executeCommandTool("get_canvas", {})).content);
+  expect(await lookup()).toMatchObject({
+    items: expect.arrayContaining([
+      expect.objectContaining({
+        id: item_id,
+        title,
+        short_title: "Reconciliation docs",
+      }),
+    ]),
+  });
+  const renamed = await workspace.executeCommandTool("update_item", {
+    item_id,
+    title: "Publish the payment reconciliation docs",
+    short_title: "Publish payment docs",
+  });
+  expect(renamed.isError).toBe(false);
+  expect(await lookup()).toMatchObject({
+    items: expect.arrayContaining([
+      expect.objectContaining({
+        id: item_id,
+        short_title: "Publish payment docs",
+      }),
+    ]),
+  });
+  const shortened = await workspace.executeCommandTool("update_item", {
+    item_id,
+    title: "Publish docs",
+  });
+  expect(shortened.isError).toBe(false);
+  expect(await workspace.getItem({ item_id })).toMatchObject({
+    title: "Publish docs",
+    short_title: null,
+  });
+});
+
 it("sets acceptance criteria and reports completion evidence through command tools", async () => {
   const created = await workspace.executeCommandTool("add_item", {
     title: "Deploy",

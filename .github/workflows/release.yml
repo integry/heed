@@ -43,6 +43,9 @@ jobs:
         run: npm run check
       - name: Stamp release versions
         run: node scripts/release-packages.mjs stamp "$GITHUB_REF"
+      # Rebuild so the web bundle shows the stamped version, not the workspace 0.1.0.
+      - name: Rebuild with release versions
+        run: npm run build
       - name: Verify release tarballs
         run: npm run pack-check -- "$RUNNER_TEMP/heed-packages"
       # npm trusted publishing: the registry accepts this workflow's OIDC identity,

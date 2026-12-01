@@ -143,6 +143,7 @@ type CanvasRow = Pick<
   Item,
   | "id"
   | "title"
+  | "short_title"
   | "status"
   | "parent_id"
   | "ref_url"
@@ -1377,7 +1378,7 @@ export class Workspace<
     const { timezone, guidance, guidance_updated_at } = this.getSettings();
     const items = this.#sql
       .exec<CanvasRow>(
-        `SELECT i.id, i.title, i.status, i.parent_id, i.ref_url, i.scheduled_on,
+        `SELECT i.id, i.title, i.short_title, i.status, i.parent_id, i.ref_url, i.scheduled_on,
               i.time_at, i.completed_at, i.agent_name, i.acceptance,
               i.handoff_answer, i.handoff_note, p.name AS project
        FROM items i JOIN projects p ON p.id = i.project_id
@@ -1435,6 +1436,7 @@ export class Workspace<
         ({
           id,
           title,
+          short_title,
           project,
           status,
           parent_id,
@@ -1446,6 +1448,7 @@ export class Workspace<
         }) => ({
           id,
           title,
+          ...(short_title && { short_title }),
           project,
           status,
           parent_id,
@@ -2675,6 +2678,7 @@ export class Workspace<
     const patch: ItemPatch = {};
     for (const field of [
       "title",
+      "short_title",
       "ref_url",
       "time_type",
       "time_at",
@@ -2683,6 +2687,13 @@ export class Workspace<
       const value = input[field];
       if (value !== undefined) Object.assign(patch, { [field]: value });
     }
+    if (
+      item?.short_title &&
+      input.title !== undefined &&
+      input.title !== item.title &&
+      input.short_title === undefined
+    )
+      patch.short_title = null;
     if (input.tags !== undefined) patch.tags = JSON.stringify(input.tags);
     if (input.hidden !== undefined) patch.hidden = input.hidden ? 1 : 0;
     if (input.agent_name !== undefined) patch.agent_name = input.agent_name;

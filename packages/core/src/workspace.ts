@@ -95,12 +95,23 @@ export const UpdateProjectSchema = ProjectSchema.omit({ id: true, demo: true })
   .strict();
 export const CreateProjectSchema = UpdateProjectSchema.required({ name: true });
 
+export const ShortTitleSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(
+    (value) => [...value].length <= 24,
+    "Short title must be at most 24 characters",
+  )
+  .meta({ maxLength: 24 });
+
 export const ItemSchema = z.object({
   id: z.string(),
   project_id: z.string(),
   parent_id: nullableText,
   external_key: nullableText,
   title: z.string(),
+  short_title: ShortTitleSchema.nullish(),
   tags: z.string(),
   acceptance: z.string(),
   depth: z.int().min(1).max(3),

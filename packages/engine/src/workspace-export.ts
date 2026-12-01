@@ -21,7 +21,7 @@ const sections = [
   { name: "projects", columns: "id, name, color, code, sort, hidden" },
   {
     name: "items",
-    columns: `id, project_id, parent_id, external_key, title, tags, acceptance, depth,
+    columns: `id, project_id, parent_id, external_key, title, short_title, tags, acceptance, depth,
       priority, scheduled_on, sort_key, layout_pos, locked_fields, time_type,
       time_at, status, handoff, handoff_note, handoff_options, handoff_answer,
       handoff_answered_at, reopen_count, reopen_reason,

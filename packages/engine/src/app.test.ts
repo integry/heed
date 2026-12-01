@@ -203,6 +203,78 @@ function setupHost(
   };
 }
 
+it("round-trips optional radar titles through HTTP and MCP item operations", async () => {
+  const { alpha, fetch, human, workspace } = setupHost();
+  const { token } = await workspace(alpha).createToken("Radar titles");
+  const title = "Review the payment reconciliation report";
+  const created = await fetch(
+    human(alpha, "/api/items", {
+      title,
+      short_title: "Payment report",
+    }),
+  );
+  expect(created.status).toBe(201);
+  const { item_id } = await created.json<ItemOperationResult>();
+  const lookup = async () =>
+    (await toolResult(await fetch(rpc(token, "get_canvas")))).structuredContent;
+  expect(await lookup()).toMatchObject({
+    items: [{ id: item_id, title, short_title: "Payment report" }],
+  });
+
+  const updated = await toolResult(
+    await fetch(
+      rpc(token, "update_item", {
+        item_id,
+        title: "Verify the payment reconciliation totals",
+        short_title: "Verify payment totals",
+      }),
+    ),
+  );
+  expect(updated.isError).toBeUndefined();
+  expect(await lookup()).toMatchObject({
+    items: [{ id: item_id, short_title: "Verify payment totals" }],
+  });
+
+  const retry = await toolResult(
+    await fetch(
+      rpc(token, "add_item", {
+        title: "Deploy the reconciliation service",
+        short_title: "x".repeat(25),
+      }),
+    ),
+  );
+  expect(retry.isError).toBe(true);
+  const added = await toolResult(
+    await fetch(
+      rpc(token, "add_item", {
+        title: "Deploy the reconciliation service",
+        short_title: "Deploy reconciliation",
+      }),
+    ),
+  );
+  expect(added.isError).toBeUndefined();
+  expect(await lookup()).toMatchObject({
+    items: expect.arrayContaining([
+      expect.objectContaining({ short_title: "Deploy reconciliation" }),
+    ]),
+  });
+
+  const rename = human(alpha, `/api/items/${item_id}`, {
+    title: "Reconciliation totals",
+  });
+  expect((await fetch(new Request(rename, { method: "PATCH" }))).status).toBe(
+    200,
+  );
+  expect(await workspace(alpha).getItem({ item_id })).toMatchObject({
+    title: "Reconciliation totals",
+    short_title: null,
+  });
+  const canvas = (await lookup()) as { items: { id: string }[] };
+  expect(canvas.items.find(({ id }) => id === item_id)).not.toHaveProperty(
+    "short_title",
+  );
+});
+
 it("rejects editor export and reset before workspace lookup and ignores forged socket roles", async () => {
   const { alpha, fetch, human, getByName } = setupHost();
   const input = { confirmation: RESET_WORKSPACE_CONFIRMATION };

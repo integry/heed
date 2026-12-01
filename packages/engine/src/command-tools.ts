@@ -100,6 +100,7 @@ export function compactCanvas(
         ({
           id,
           title,
+          short_title,
           project,
           status,
           parent_id,
@@ -114,6 +115,7 @@ export function compactCanvas(
         }) => ({
           id,
           title,
+          ...(short_title && { short_title }),
           project: project.slice(0, 120),
           status,
           parent_id,
@@ -150,7 +152,7 @@ export const commandTools = [
   ),
   tool(
     "add_item",
-    "Add an item or child. project takes a project name or ID; create the project first if it does not exist. An existing external_key updates its item. Use acceptance for up to eight short, checkable completion criteria.",
+    "Add an item or child. project takes a project name or ID; create the project first if it does not exist. An existing external_key updates its item. Supply short_title (at most 24 characters) when the title is longer than 24 characters. Use acceptance for up to eight short, checkable completion criteria.",
     AddItemSchema,
     (workspace, input, actor, allowItemCreation) => {
       // Look up the external_key first so the reply says whether this call
@@ -170,7 +172,7 @@ export const commandTools = [
   ),
   tool(
     "update_item",
-    "Edit only the specified item fields. project takes a project name or ID. Use YYYY-MM-DD for scheduled_on; null clears the date. Pass hidden to hide or show an item.",
+    "Edit only the specified item fields. When renaming to a title longer than 24 characters, supply short_title (at most 24 characters). project takes a project name or ID. Use YYYY-MM-DD for scheduled_on; null clears the date. Pass hidden to hide or show an item.",
     UpdateItemSchema,
     (workspace, input, actor) => itemResult(workspace.updateItem(actor, input)),
   ),
