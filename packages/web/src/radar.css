@@ -1003,11 +1003,11 @@
 }
 
 /* Let the overview's rotation guard see labels and their badge backgrounds. */
-.radar-chart[data-overview] > .radar-svg text,
 .radar-chart[data-overview]
   > .radar-svg
   .radar-bubble
   :is(
+    text,
     .radar-project-badge,
     .radar-child-count,
     .radar-time-badge,

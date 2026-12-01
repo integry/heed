@@ -176,52 +176,75 @@ type RadarBadgeProject = {
 };
 
 const PROJECT_BADGE_FONT = RADAR_LABEL_FONT - 2.5;
+const PROJECT_LOGO_BADGE_HEIGHT = 18;
+/** Widest logo shape kept on upload and shown in badges (width : height). */
+export const PROJECT_LOGO_MAX_ASPECT = 3;
 
-export function radarProjectBadgeWidth(code: string, scale: number) {
-  return (code.length * PROJECT_BADGE_FONT * 0.68 + 10) / scale;
+export function radarProjectBadgeWidth(
+  project: RadarBadgeProject,
+  scale: number,
+) {
+  const width = project.logo
+    ? PROJECT_LOGO_BADGE_HEIGHT * PROJECT_LOGO_MAX_ASPECT
+    : project.code.length * PROJECT_BADGE_FONT * 0.68 + 10;
+  return width / scale;
 }
 
 export function RadarProjectBadge({
   project,
   scale,
   x = 0,
-  y,
+  y = 0,
+  alignLogoEnd,
+  upright,
 }: {
   project: RadarBadgeProject;
   scale: number;
   x?: number;
-  y: number;
+  y?: number;
+  alignLogoEnd?: boolean;
+  upright?: boolean;
 }) {
   const font = PROJECT_BADGE_FONT / scale;
   const height = 14 / scale;
-  const width = radarProjectBadgeWidth(project.code, scale);
-  const imageSize = 12 / scale;
+  const width = radarProjectBadgeWidth(project, scale);
+  // A logo stands on its own, taller than the initials pill so it is legible.
+  // The box allows wide wordmarks; the image keeps its own aspect inside it.
+  const imageHeight = PROJECT_LOGO_BADGE_HEIGHT / scale;
   return (
     <g
-      className="radar-project-badge"
+      className={
+        upright
+          ? "radar-project-badge radar-label-upright"
+          : "radar-project-badge"
+      }
       data-project={project.color}
+      data-logo={project.logo ? "true" : undefined}
       aria-hidden="true"
       transform={`translate(${x},${y})`}
     >
-      <rect
-        x={-width / 2}
-        y={-height / 2}
-        width={width}
-        height={height}
-        rx={height / 2}
-      />
       {project.logo ? (
         <image
           href={project.logo}
-          x={-imageSize / 2}
-          y={-imageSize / 2}
-          width={imageSize}
-          height={imageSize}
+          x={-width / 2}
+          y={-imageHeight / 2}
+          width={width}
+          height={imageHeight}
+          preserveAspectRatio={alignLogoEnd ? "xMaxYMid meet" : undefined}
         />
       ) : (
-        <text textAnchor="middle" dy="0.35em" fontSize={font}>
-          {project.code}
-        </text>
+        <>
+          <rect
+            x={-width / 2}
+            y={-height / 2}
+            width={width}
+            height={height}
+            rx={height / 2}
+          />
+          <text textAnchor="middle" dy="0.35em" fontSize={font}>
+            {project.code}
+          </text>
+        </>
       )}
     </g>
   );
@@ -405,11 +428,9 @@ export const RadarBubble = memo(function RadarBubble({
         )}
         {/* Too small a bubble keeps only the tint; a badge would cover it. */}
         {project && roomy && !finishing && (
-          <RadarProjectBadge
-            project={project}
-            scale={labelScale}
-            y={-badgeTop}
-          />
+          <g transform={`translate(0,${-badgeTop})`}>
+            <RadarProjectBadge project={project} scale={labelScale} upright />
+          </g>
         )}
         {timeText && (
           <g

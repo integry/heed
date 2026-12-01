@@ -41,12 +41,14 @@ import type { LensProps } from "./lenses";
 import { DependencyPicker, dependencyPickExclusions } from "./DependencyPicker";
 import {
   Outline,
+  PROJECT_LOGO_MAX_ASPECT,
   RadarBubble,
   RadarBubbleLabel,
   RadarProjectBadge,
   radarProjectBadgeWidth,
   type Bubble,
 } from "./RadarBubble";
+import { sizedSvg } from "./project-logo";
 import { itemRing } from "./workspace-view";
 import {
   bubbleRadius,
@@ -427,34 +429,42 @@ function RadarPopover({
   );
 }
 
+const PROJECT_LOGO_HEIGHT = 48;
+
 async function resizeProjectLogo(file: File) {
   if (!file.type.startsWith("image/")) throw new Error("Choose an image file.");
-  const source = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
   const image = new Image();
-  image.src = source;
+  image.src =
+    file.type === "image/svg+xml"
+      ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sizedSvg(await file.text()))}`
+      : await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as string);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
   await image.decode();
+  // An SVG with no size at all still reports none; treat it as square.
+  const width = image.naturalWidth || PROJECT_LOGO_HEIGHT;
+  const height = image.naturalHeight || PROJECT_LOGO_HEIGHT;
+  // Keep the logo's shape (wordmarks are wide), up to 3:1, instead of
+  // cropping its centre; badges size themselves from the stored image.
+  const scale = Math.min(
+    PROJECT_LOGO_HEIGHT / height,
+    (PROJECT_LOGO_HEIGHT * PROJECT_LOGO_MAX_ASPECT) / width,
+  );
   const canvas = document.createElement("canvas");
-  const size = 64;
-  canvas.width = canvas.height = size;
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Image resizing is unavailable.");
-  const side = Math.min(image.naturalWidth, image.naturalHeight);
-  context.drawImage(
-    image,
-    (image.naturalWidth - side) / 2,
-    (image.naturalHeight - side) / 2,
-    side,
-    side,
-    0,
-    0,
-    size,
-    size,
-  );
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+  let painted = false;
+  for (let index = 3; index < pixels.length && !painted; index += 4)
+    painted = pixels[index] > 0;
+  if (!painted)
+    throw new Error("That image came out empty. Try a PNG or JPEG.");
   const logo = canvas.toDataURL("image/webp", 0.85);
   if (logo.length > MAX_PROJECT_LOGO_LENGTH)
     throw new Error("Logo exceeds 16 KB.");
@@ -630,21 +640,24 @@ function RadarProjectLabels({
         const id = `${labelId}-${sector}`;
         const canEdit = openEditor && project.id !== INBOX_PROJECT_ID;
         const identity = projectIdentity(project);
+        const badge = identity && { ...identity, logo: project.logo };
         const arcLength = 2 * halfArc * labelRadius;
-        const badgeWidth = identity
-          ? radarProjectBadgeWidth(identity.code, scale)
-          : 0;
-        const badgeGap = identity ? 5 / scale : 0;
+        const badgeWidth = badge ? radarProjectBadgeWidth(badge, scale) : 0;
+        const badgeGap = badge ? 5 / scale : 0;
         const label = truncateLabel(
           project.name,
           arcLength - badgeWidth - badgeGap - 4 / scale,
           font,
         );
+        const labelStart =
+          (arcLength + badgeWidth + badgeGap - labelWidth(label, font)) / 2;
+        // Anchor the trailing edge on the text path just before the name.
+        const direction = reverse ? -1 : 1;
         const badgeAngle =
           middle +
-          ((reverse ? 1 : -1) * (labelWidth(label, font) + badgeGap)) /
-            (2 * labelRadius);
+          (direction * (labelStart - badgeGap - arcLength / 2)) / labelRadius;
         const badgePoint = at(badgeAngle);
+        const badgeRotation = (badgeAngle * 180) / Math.PI + direction * 90;
         return (
           <g key={project.id}>
             <path
@@ -652,16 +665,21 @@ function RadarProjectLabels({
               d={`M ${from.x} ${from.y} A ${labelRadius} ${labelRadius} 0 0 ${Number(!reverse)} ${to.x} ${to.y}`}
               fill="none"
             />
-            {identity && (
-              <RadarProjectBadge
-                project={{ ...identity, logo: project.logo }}
-                x={badgePoint.x - (3 / scale) * Math.cos(badgeAngle)}
-                y={badgePoint.y - (3 / scale) * Math.sin(badgeAngle)}
-                scale={scale}
-              />
+            {badge && (
+              <g
+                transform={`${translate(badgePoint)} rotate(${badgeRotation})`}
+              >
+                <RadarProjectBadge
+                  project={badge}
+                  x={-badgeWidth / 2}
+                  y={-font / 3}
+                  scale={scale}
+                  alignLogoEnd
+                />
+              </g>
             )}
             <text
-              textAnchor="middle"
+              textAnchor="start"
               fontSize={font}
               className="radar-project-label"
               role={canEdit ? "button" : undefined}
@@ -689,10 +707,7 @@ function RadarProjectLabels({
                   : undefined
               }
             >
-              <textPath
-                href={`#${id}`}
-                startOffset={(arcLength + badgeWidth + badgeGap) / 2}
-              >
+              <textPath href={`#${id}`} startOffset={labelStart}>
                 {label}
               </textPath>
               <title>{project.name}</title>

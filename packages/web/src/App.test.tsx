@@ -6713,7 +6713,7 @@ function loadRadarStyles() {
   onTestFinished(() => style.remove());
 }
 
-it("keeps date and rim text targetable in the overview and pass-through in split views", () => {
+it("keeps date and rim text pass-through in both radar views", () => {
   loadRadarStyles();
   const { getByText } = render(
     <div className="radar-chart" data-overview="true">
@@ -6727,11 +6727,77 @@ it("keeps date and rim text targetable in the overview and pass-through in split
   );
   const labels = [getByText("Thursday"), getByText("14:00")];
   for (const label of labels)
-    expect(getComputedStyle(label).pointerEvents).toBe("auto");
+    expect(getComputedStyle(label).pointerEvents).toBe("none");
 
   labels[0].closest(".radar-chart")!.removeAttribute("data-overview");
   for (const label of labels)
     expect(getComputedStyle(label).pointerEvents).toBe("none");
+});
+
+it("aligns project badges with their names and rotates them together during a drag", async () => {
+  localStorage.setItem("heed.radarRotation", "30");
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    projects: [
+      project,
+      {
+        ...project,
+        id: "delivery",
+        name: "Delivery",
+        sort: 1,
+        logo: "data:image/png;base64,AA==",
+      },
+      { ...project, id: "design", name: "Design", sort: 2 },
+    ],
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  const chart = svg.parentElement!;
+  const projectLabels = svg.querySelector<SVGGElement>(
+    ".radar-project-labels",
+  )!;
+  expect(projectLabels.parentElement).toBe(svg);
+  expect(projectLabels.style.transform).toContain(
+    "rotate(var(--radar-rotation))",
+  );
+  const names = projectLabels.querySelectorAll(".radar-project-label");
+  expect(names).toHaveLength(3);
+  for (const name of names) {
+    if (name.querySelector("textPath")?.textContent === project.name) continue;
+    const group = name.parentElement!;
+    const badge = group.querySelector(".radar-project-badge")!;
+    expect(badge.closest(".radar-project-labels")).toBe(projectLabels);
+    const [, x, y, angle] = badge
+      .parentElement!.getAttribute("transform")!
+      .match(/^translate\(([^,]+),([^)]+)\) rotate\(([^)]+)\)$/)!;
+    const radialAngle = Math.atan2(Number(y) - CENTER.y, Number(x) - CENTER.x);
+    const tangent = (Number(angle) * Math.PI) / 180 - radialAngle;
+    const sweep = Number(
+      group.querySelector("path")!.getAttribute("d")!.split(" ")[8],
+    );
+    expect(Math.sin(tangent)).toBeCloseTo(sweep === 1 ? 1 : -1);
+  }
+
+  const pointer = {
+    pointerType: "mouse",
+    pointerId: 1,
+    isPrimary: true,
+    button: 0,
+  };
+  const animationFrame = vi
+    .spyOn(window, "requestAnimationFrame")
+    .mockReturnValue(1);
+  const end = { ...pointer, clientX: CENTER.x, clientY: CENTER.y + 200 };
+  fireEvent.pointerDown(svg, {
+    ...pointer,
+    clientX: CENTER.x + 200,
+    clientY: CENTER.y,
+  });
+  fireEvent.pointerMove(svg, end);
+  expect(chart.dataset.rotating).toBe("true");
+  animationFrame.mock.lastCall![0](0);
+  expect(chart.style.getPropertyValue("--radar-rotation")).toBe("120deg");
+  fireEvent.pointerUp(svg, end);
+  expect(chart.style.getPropertyValue("--radar-rotation")).toBe("120deg");
 });
 
 it.each(["mouse", "touch"])(

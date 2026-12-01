@@ -283,19 +283,20 @@
 }
 
 .attention-project-badge:has(img) {
-  position: relative;
+  padding: 0;
+  background: none;
+  vertical-align: -3px;
 }
 
 .attention-project-badge:has(img) span {
-  visibility: hidden;
+  display: none;
 }
 
 .attention-project-badge img {
-  position: absolute;
-  inset: 0;
-  width: 14px;
-  height: 14px;
-  margin: auto;
+  display: block;
+  width: auto;
+  max-width: 48px;
+  height: 16px;
   border-radius: 3px;
 }
 
