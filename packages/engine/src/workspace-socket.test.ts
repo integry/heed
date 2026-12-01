@@ -539,18 +539,37 @@ it("shares project and guidance edits across sockets and initializes the timezon
   });
 
   first.send({
+    type: "CREATE_PROJECT",
+    requestId: "create",
+    input: { name: "Launch" },
+  });
+  const created = await first.next();
+  expect(created).toMatchObject({
+    type: "PROJECT_UPSERT",
+    project: { name: "Launch", logo: null },
+  });
+  if (created.type !== "PROJECT_UPSERT") throw new Error("Missing project");
+  expect(await second.next()).toMatchObject({ type: "PROJECT_UPSERT" });
+  expect(await first.next()).toMatchObject({
+    type: "ACK",
+    requestId: "create",
+  });
+
+  const logo =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0PYAAAAASUVORK5CYII=";
+  first.send({
     type: "UPDATE_PROJECT",
-    requestId: "hide",
-    project_id: "inbox",
-    input: { hidden: 1 },
+    requestId: "edit",
+    project_id: created.project.id,
+    input: { hidden: 1, color: null, logo },
   });
   for (const client of [first, second]) {
     expect(await client.next()).toMatchObject({
       type: "PROJECT_UPSERT",
-      project: { id: "inbox", hidden: 1 },
+      project: { id: created.project.id, hidden: 1, color: null, logo },
     });
   }
-  expect(await first.next()).toMatchObject({ type: "ACK", requestId: "hide" });
+  expect(await first.next()).toMatchObject({ type: "ACK", requestId: "edit" });
 
   second.send({
     type: "SET_GUIDANCE",

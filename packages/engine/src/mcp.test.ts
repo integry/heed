@@ -816,3 +816,25 @@ it("caps waiting_on at five with a count", async () => {
   expect(item.waiting_on).toHaveLength(5);
   expect(item.waiting_on_count).toBe(7);
 });
+
+it("reports project logo presence in the canvas and removes it with update_project", async () => {
+  const { token } = await workspace.createToken("Builder", "steer");
+  const project = await workspace.createProject({ name: "Launch" });
+  const logo =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0PYAAAAASUVORK5CYII=";
+  await workspace.updateProject(project.id, { logo });
+  await workspace.addItem(human, { title: "Test launch", project: project.id });
+
+  const canvas = () => call(token, "get_canvas", { project: project.id });
+  const result = await canvas();
+  expect(result.structuredContent).toMatchObject({
+    items: [{ project: "Launch", has_logo: true }],
+  });
+  expect(JSON.stringify(result)).not.toContain(logo);
+  expect(
+    await call(token, "update_project", { project: project.id, logo: null }),
+  ).toMatchObject({ structuredContent: { project: { has_logo: false } } });
+  expect((await canvas()).structuredContent).toMatchObject({
+    items: [{ has_logo: false }],
+  });
+});

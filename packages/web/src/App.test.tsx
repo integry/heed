@@ -1847,7 +1847,7 @@ it.each([
   },
 );
 
-it("renames a project on the radar with Enter or blur and skips cancelled edits", async () => {
+it("edits a radar project through its popover and restores it from the hidden list", async () => {
   const engineering = { ...project, id: "engineering", name: "Engineering" };
   await openWorkspace(undefined, {
     ...snapshot,
@@ -1855,56 +1855,71 @@ it("renames a project on the radar with Enter or blur and skips cancelled edits"
   });
   const socket = TestSocket.current;
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
-  const label = () => radar.getByRole("button", { name: "Rename Engineering" });
+  const label = (name = "Engineering") =>
+    radar.getByRole("button", { name: `Edit ${name}` });
   const input = () =>
-    radar.getByRole<HTMLInputElement>("textbox", {
-      name: "Rename Engineering",
-    });
-  expect(radar.queryByRole("button", { name: "Rename Inbox" })).toBeNull();
+    radar.getByRole<HTMLInputElement>("textbox", { name: "Project name" });
+  expect(radar.queryByRole("button", { name: "Edit Inbox" })).toBeNull();
 
   const before = socket.send.mock.calls.length;
   fireEvent.click(label());
   expect(document.activeElement).toBe(input());
+  expect(input().closest("svg")).toBeNull();
   expect(input().selectionStart).toBe(0);
   expect(input().selectionEnd).toBe("Engineering".length);
   fireEvent.change(input(), { target: { value: "Cancelled" } });
   fireEvent.keyDown(input(), { key: "Escape" });
   fireEvent.keyDown(label(), { key: "Enter" });
   fireEvent.change(input(), { target: { value: "  " } });
-  fireEvent.blur(input());
+  fireEvent.keyDown(input(), { key: "Enter" });
+  fireEvent.click(label());
+  fireEvent.change(input(), { target: { value: "Outside" } });
+  fireEvent.pointerDown(document.body);
+  expect(radar.queryByRole("textbox", { name: "Project name" })).toBeNull();
   expect(socket.send).toHaveBeenCalledTimes(before);
 
+  let seq = 2;
+  const ack = (patch: Partial<typeof engineering>) => {
+    const { requestId } = socket.latestRequest();
+    socket.receive({
+      type: "PROJECT_UPSERT",
+      seq: seq++,
+      project: { ...engineering, ...patch },
+    });
+    socket.receive({ type: "ACK", seq: seq++, requestId });
+  };
   fireEvent.click(label());
   fireEvent.change(input(), { target: { value: " Platform " } });
   fireEvent.keyDown(input(), { key: "Enter" });
-  expect(socket.send).toHaveBeenCalledTimes(before + 1);
   expect(socket.latestRequest()).toMatchObject({
     type: "UPDATE_PROJECT",
     project_id: engineering.id,
     input: { name: "Platform" },
   });
-  expect(
-    radar.queryByRole("textbox", { name: "Rename Engineering" }),
-  ).toBeNull();
-  const { requestId } = socket.latestRequest();
-  socket.receive({
-    type: "PROJECT_UPSERT",
-    seq: 2,
-    project: { ...engineering, name: "Platform" },
-  });
-  socket.receive({ type: "ACK", seq: 3, requestId });
+  expect(radar.queryByRole("textbox", { name: "Project name" })).toBeNull();
+  ack({ name: "Platform" });
 
-  fireEvent.click(radar.getByRole("button", { name: "Rename Platform" }));
-  fireEvent.change(radar.getByRole("textbox", { name: "Rename Platform" }), {
-    target: { value: "Infrastructure" },
-  });
-  fireEvent.blur(radar.getByRole("textbox", { name: "Rename Platform" }));
-  expect(socket.send).toHaveBeenCalledTimes(before + 2);
-  expect(socket.latestRequest()).toMatchObject({
-    type: "UPDATE_PROJECT",
-    project_id: engineering.id,
-    input: { name: "Infrastructure" },
-  });
+  fireEvent.click(label("Platform"));
+  fireEvent.click(radar.getByRole("button", { name: "rose" }));
+  expect(socket.latestRequest()).toMatchObject({ input: { color: "rose" } });
+  ack({ name: "Platform", color: "rose" });
+  expect(
+    radar.getByRole("button", { name: "rose" }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  fireEvent.click(radar.getByRole("button", { name: "Auto" }));
+  expect(socket.latestRequest()).toMatchObject({ input: { color: null } });
+  ack({ name: "Platform", color: null });
+
+  fireEvent.click(radar.getByRole("button", { name: "Hide from radar" }));
+  expect(socket.latestRequest()).toMatchObject({ input: { hidden: 1 } });
+  ack({ name: "Platform", hidden: 1 });
+  expect(radar.queryByRole("button", { name: "Edit Platform" })).toBeNull();
+  fireEvent.click(radar.getByRole("button", { name: "1 hidden" }));
+  fireEvent.click(radar.getByRole("button", { name: "Show Platform" }));
+  expect(socket.latestRequest()).toMatchObject({ input: { hidden: 0 } });
+  ack({ name: "Platform", hidden: 0 });
+  expect(label("Platform")).toBeDefined();
+  expect(radar.queryByRole("button", { name: "1 hidden" })).toBeNull();
 });
 
 it("shows a short title on the radar and the full title in the Stream and detail", async () => {

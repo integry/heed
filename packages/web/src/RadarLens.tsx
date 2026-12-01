@@ -3,9 +3,9 @@ import { nestProblem, nestTarget } from "./radar-nesting";
 import { shapeContains, shapeReach } from "./radar-shapes";
 import {
   INBOX_PROJECT_ID,
+  MAX_PROJECT_LOGO_LENGTH,
+  PROJECT_COLORS,
   itemShape,
-  projectCode,
-  projectColor,
   projectIdentity,
   readTags,
 } from "@heedwork/core";
@@ -20,6 +20,7 @@ import {
   useState,
   type MouseEvent,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 import {
   bandsFor,
@@ -42,6 +43,8 @@ import {
   Outline,
   RadarBubble,
   RadarBubbleLabel,
+  RadarProjectBadge,
+  radarProjectBadgeWidth,
   type Bubble,
 } from "./RadarBubble";
 import { itemRing } from "./workspace-view";
@@ -58,6 +61,7 @@ import {
   HEIGHT,
   layoutGoal,
   layoutRadar,
+  labelWidth,
   polar,
   priorityForRadius,
   snapStart,
@@ -80,7 +84,7 @@ import {
 } from "./radar-geometry";
 import { useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasZoom } from "./use-canvas-zoom";
-import { radarLabelBackings, useRadarLabelSizes } from "./radar-labels";
+import { useRadarLabelMeasure } from "./radar-labels";
 import "./radar.css";
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -279,28 +283,278 @@ function RadarField({
   );
 }
 
-function focusProjectName(input: HTMLInputElement | null) {
-  input?.focus({ preventScroll: true });
-  input?.select();
+type ProjectPatch = Partial<
+  Pick<Project, "name" | "color" | "logo" | "hidden">
+>;
+type UpdateProject = (id: string, patch: ProjectPatch) => Promise<void>;
+type ProjectPopover = { anchor: Element; projectId?: string };
+
+function RadarPopover({
+  anchor,
+  close,
+  children,
+}: {
+  anchor: Element;
+  close: (restoreFocus?: boolean) => void;
+  children: ReactNode;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const closePopover = useEffectEvent(close);
+  useLayoutEffect(() => {
+    const element = panel.current!;
+    element.showPopover?.();
+    const margin = 8;
+    const clamp = (value: number, limit: number, size: number) =>
+      Math.max(margin, Math.min(value, limit - size - margin));
+    function place() {
+      const rect = anchor.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const left = viewport?.offsetLeft ?? 0;
+      const top = viewport?.offsetTop ?? 0;
+      const width = viewport?.width ?? window.innerWidth;
+      const height = viewport?.height ?? window.innerHeight;
+      element.style.maxWidth = `${width - 2 * margin}px`;
+      element.style.maxHeight = `${height - 2 * margin}px`;
+      const { offsetWidth, offsetHeight } = element;
+      const below = rect.bottom + margin;
+      const above = rect.top - margin - offsetHeight;
+      const y =
+        below + offsetHeight <= top + height - margin || above < top + margin
+          ? below
+          : above;
+      element.style.left = `${
+        left +
+        clamp(
+          (rect.left + rect.right - offsetWidth) / 2 - left,
+          width,
+          offsetWidth,
+        )
+      }px`;
+      element.style.top = `${top + clamp(y - top, height, offsetHeight)}px`;
+    }
+    function dismiss(event: globalThis.PointerEvent) {
+      if (
+        event.target instanceof Node &&
+        !element.contains(event.target) &&
+        !anchor.contains(event.target)
+      )
+        closePopover();
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closePopover(true);
+    }
+    place();
+    const first = element.querySelector<HTMLElement>("input, button");
+    first?.focus({ preventScroll: true });
+    if (first instanceof HTMLInputElement) first.select();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(place);
+    observer?.observe(element);
+    observer?.observe(anchor);
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("keydown", escape, true);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    window.visualViewport?.addEventListener("resize", place);
+    window.visualViewport?.addEventListener("scroll", place);
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener("pointerdown", dismiss, true);
+      document.removeEventListener("keydown", escape, true);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      window.visualViewport?.removeEventListener("resize", place);
+      window.visualViewport?.removeEventListener("scroll", place);
+      element.hidePopover?.();
+    };
+  }, [anchor]);
+
+  return (
+    <div
+      ref={panel}
+      className="radar-popover"
+      popover={
+        typeof HTMLElement.prototype.showPopover === "function"
+          ? "manual"
+          : undefined
+      }
+    >
+      {children}
+    </div>
+  );
+}
+
+async function resizeProjectLogo(file: File) {
+  if (!file.type.startsWith("image/")) throw new Error("Choose an image file.");
+  const source = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+  const image = new Image();
+  image.src = source;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  const size = 64;
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Image resizing is unavailable.");
+  const side = Math.min(image.naturalWidth, image.naturalHeight);
+  context.drawImage(
+    image,
+    (image.naturalWidth - side) / 2,
+    (image.naturalHeight - side) / 2,
+    side,
+    side,
+    0,
+    0,
+    size,
+    size,
+  );
+  const logo = canvas.toDataURL("image/webp", 0.85);
+  if (logo.length > MAX_PROJECT_LOGO_LENGTH)
+    throw new Error("Logo exceeds 16 KB.");
+  return logo;
+}
+
+function RadarProjectEditor({
+  project,
+  update,
+  close,
+}: {
+  project: Project;
+  update: UpdateProject;
+  close: (restoreFocus?: boolean) => void;
+}) {
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const initialName = useRef(project.name).current;
+  return (
+    <>
+      <input
+        className="radar-project-name-input"
+        aria-label="Project name"
+        defaultValue={initialName}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const name = event.currentTarget.value.trim();
+          if (name && name !== initialName) void update(project.id, { name });
+          close(true);
+        }}
+      />
+      <div
+        className="radar-project-colours"
+        role="group"
+        aria-label="Project colour"
+      >
+        {PROJECT_COLORS.map((color) => (
+          <button
+            key={color}
+            className="radar-colour-swatch"
+            data-project={color}
+            type="button"
+            aria-label={color}
+            title={color}
+            aria-pressed={project.color === color}
+            onClick={() => void update(project.id, { color })}
+          />
+        ))}
+        <button
+          className="subtle"
+          type="button"
+          aria-pressed={project.color === null}
+          onClick={() => void update(project.id, { color: null })}
+        >
+          Auto
+        </button>
+      </div>
+      <div className="radar-project-actions">
+        <input
+          ref={inputRef}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={async (event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (!file) return;
+            setError("");
+            setUploading(true);
+            try {
+              await update(project.id, { logo: await resizeProjectLogo(file) });
+            } catch (error) {
+              setError(
+                error instanceof Error
+                  ? error.message
+                  : "Could not read the image.",
+              );
+            } finally {
+              setUploading(false);
+            }
+          }}
+        />
+        <button
+          className="subtle"
+          type="button"
+          disabled={uploading}
+          onClick={() => inputRef.current?.click()}
+        >
+          {uploading ? "Uploading…" : "Upload logo"}
+        </button>
+        {project.logo && (
+          <button
+            className="subtle"
+            type="button"
+            disabled={uploading}
+            onClick={() => void update(project.id, { logo: null })}
+          >
+            Remove logo
+          </button>
+        )}
+        <button
+          className="subtle"
+          type="button"
+          onClick={() => {
+            void update(project.id, { hidden: 1 });
+            close();
+          }}
+        >
+          Hide from radar
+        </button>
+      </div>
+      {error && (
+        <p className="radar-project-error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  );
 }
 
 function RadarProjectLabels({
   projects,
   viewport,
   zoom,
-  rename,
+  editingId,
+  openEditor,
 }: {
   projects: readonly Project[];
   viewport: ReturnType<typeof radarViewport>;
   zoom: ZoomTransform;
-  rename?: (projectId: string, name: string) => void;
+  editingId?: string;
+  openEditor?: (anchor: Element, id: string) => void;
 }) {
   const labelId = useId();
-  const [editing, setEditing] = useState<{ id: string; name: string } | null>(
-    null,
-  );
-  const restoreFocus = useRef<string>(null);
-  const { scale, x, y, width, height } = viewport;
+  const { scale, x, y } = viewport;
   const font = 15 / scale;
   const labelRadius = RADAR_RADIUS * zoom.k + 16 / scale;
   const [cx, cy] = zoom.apply([CENTER.x, CENTER.y]);
@@ -333,57 +587,23 @@ function RadarProjectLabels({
         const from = at(middle + (reverse ? halfArc : -halfArc));
         const to = at(middle + (reverse ? -halfArc : halfArc));
         const id = `${labelId}-${sector}`;
-        const canRename = rename && project.id !== INBOX_PROJECT_ID;
-        if (canRename && editing?.id === project.id) {
-          const point = at(middle);
-          const inputWidth = Math.min(176 / scale, width);
-          const inputHeight = 32 / scale;
-          return (
-            <foreignObject
-              key={project.id}
-              data-canvas-zoom-ignore
-              x={Math.max(
-                x,
-                Math.min(x + width - inputWidth, point.x - inputWidth / 2),
-              )}
-              y={Math.max(
-                y,
-                Math.min(y + height - inputHeight, point.y - inputHeight / 2),
-              )}
-              width={inputWidth}
-              height={inputHeight}
-              onClick={(event) => event.stopPropagation()}
-            >
-              <input
-                ref={focusProjectName}
-                className="radar-project-name-input"
-                aria-label={`Rename ${editing.name}`}
-                defaultValue={editing.name}
-                style={{ fontSize: 16 / scale, borderRadius: 6 / scale }}
-                onBlur={(event) => {
-                  const name = event.currentTarget.value.trim();
-                  setEditing(null);
-                  if (name && name !== editing.name) rename(project.id, name);
-                }}
-                onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing) return;
-                  if (event.key !== "Escape" && event.key !== "Enter") return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  restoreFocus.current = project.id;
-                  if (event.key === "Escape") event.currentTarget.value = "";
-                  event.currentTarget.blur();
-                }}
-              />
-            </foreignObject>
-          );
-        }
+        const canEdit = openEditor && project.id !== INBOX_PROJECT_ID;
+        const identity = projectIdentity(project);
+        const arcLength = 2 * halfArc * labelRadius;
+        const badgeWidth = identity
+          ? radarProjectBadgeWidth(identity.code, scale)
+          : 0;
+        const badgeGap = identity ? 5 / scale : 0;
         const label = truncateLabel(
           project.name,
-          halfArc * 2 * labelRadius - 4 / scale,
+          arcLength - badgeWidth - badgeGap - 4 / scale,
           font,
         );
-        const edit = () => setEditing({ id: project.id, name: project.name });
+        const badgeAngle =
+          middle +
+          ((reverse ? 1 : -1) * (labelWidth(label, font) + badgeGap)) /
+            (2 * labelRadius);
+        const badgePoint = at(badgeAngle);
         return (
           <g key={project.id}>
             <path
@@ -391,40 +611,46 @@ function RadarProjectLabels({
               d={`M ${from.x} ${from.y} A ${labelRadius} ${labelRadius} 0 0 ${Number(!reverse)} ${to.x} ${to.y}`}
               fill="none"
             />
+            {identity && (
+              <RadarProjectBadge
+                project={{ ...identity, logo: project.logo }}
+                x={badgePoint.x - (3 / scale) * Math.cos(badgeAngle)}
+                y={badgePoint.y - (3 / scale) * Math.sin(badgeAngle)}
+                scale={scale}
+              />
+            )}
             <text
-              ref={(label) => {
-                if (label && restoreFocus.current === project.id) {
-                  restoreFocus.current = null;
-                  label.focus({ preventScroll: true });
-                }
-              }}
               textAnchor="middle"
               fontSize={font}
               className="radar-project-label"
-              role={canRename ? "button" : undefined}
-              tabIndex={canRename ? 0 : undefined}
-              aria-label={canRename ? `Rename ${project.name}` : undefined}
-              data-canvas-drag={canRename || undefined}
+              role={canEdit ? "button" : undefined}
+              tabIndex={canEdit ? 0 : undefined}
+              aria-label={canEdit ? `Edit ${project.name}` : undefined}
+              aria-expanded={canEdit ? editingId === project.id : undefined}
+              data-canvas-drag={canEdit || undefined}
               onClick={
-                canRename
+                canEdit
                   ? (event) => {
                       event.stopPropagation();
-                      edit();
+                      openEditor(event.currentTarget, project.id);
                     }
                   : undefined
               }
               onKeyDown={
-                canRename
+                canEdit
                   ? (event) => {
                       if (event.key === "Enter" || event.key === " ") {
                         event.preventDefault();
-                        edit();
+                        openEditor(event.currentTarget, project.id);
                       }
                     }
                   : undefined
               }
             >
-              <textPath href={`#${id}`} startOffset="50%">
+              <textPath
+                href={`#${id}`}
+                startOffset={(arcLength + badgeWidth + badgeGap) / 2}
+              >
                 {label}
               </textPath>
               <title>{project.name}</title>
@@ -549,10 +775,13 @@ export function RadarLens({
           .filter(({ id }) => id !== INBOX_PROJECT_ID)
           .map((project) => [
             project.id,
-            { color: projectColor(project), code: projectCode(project) },
+            { ...projectIdentity(project)!, logo: project.logo },
           ]),
       ),
     [allProjects],
+  );
+  const [projectPopover, setProjectPopover] = useState<ProjectPopover | null>(
+    null,
   );
   const [preview, setPreview] = useState<Preview | null>(null);
   // The finish target under the pointer while moving a bubble.
@@ -651,6 +880,10 @@ export function RadarLens({
     () => allProjects.filter(({ hidden }) => hidden === 0),
     [allProjects],
   );
+  const hiddenProjects = allProjects.filter(({ hidden }) => hidden === 1);
+  const editedProject = projects.find(
+    ({ id }) => id === projectPopover?.projectId,
+  );
   const projectIds = useMemo(() => projects.map(({ id }) => id), [projects]);
   const { roots, rows, parents } = useMemo(
     () => radarTree(tree, showGhosts),
@@ -658,6 +891,15 @@ export function RadarLens({
   );
   const requestedGoal = goalId ? rows.get(goalId) : undefined;
   const goal = requestedGoal?.children.length ? requestedGoal : undefined;
+  useEffect(() => {
+    if (!projectPopover) return;
+    if (
+      projectPopover.projectId
+        ? !editedProject || goal || !live
+        : hiddenProjects.length === 0
+    )
+      setProjectPopover(null);
+  }, [projectPopover, editedProject, goal, live, hiddenProjects.length]);
   const split = goal ? null : splitBand;
   const entries = goal?.children ?? roots;
   const viewport = radarViewport(width, height, Boolean(goal));
@@ -1066,13 +1308,23 @@ export function RadarLens({
     if (radarZoom) applyZoom(radarZoom.band);
   }, [radarZoom]);
 
-  function renameProject(projectId: string, name: string) {
-    void save(
-      { type: "UPDATE_PROJECT", project_id: projectId, input: { name } },
+  const updateProject: UpdateProject = async (id, input) => {
+    await save(
+      { type: "UPDATE_PROJECT", project_id: id, input },
       { callerReportsError: true },
     ).catch((error: Error) =>
       setDropMessage({ text: error.message, brief: true }),
     );
+  };
+
+  function closeProjectPopover(restoreFocus = false) {
+    const anchor = projectPopover?.anchor;
+    if (
+      restoreFocus &&
+      (anchor instanceof HTMLElement || anchor instanceof SVGElement)
+    )
+      anchor.focus({ preventScroll: true });
+    setProjectPopover(null);
   }
 
   function scenePoint(event: MouseEvent): Point {
@@ -1512,17 +1764,7 @@ export function RadarLens({
   }
 
   const font = RADAR_LABEL_FONT / labelScale;
-  const { sizes, observeTitle } = useRadarLabelSizes();
-  const backedLabels = radarLabelBackings(
-    displayed,
-    sizes,
-    labelScale,
-    goal
-      ? [GOAL_RADIUS]
-      : [...edges.slice(1), ...subrings.slice(0, -1).map(({ outer }) => outer)],
-    tagShapes,
-    finishing ? preview?.id : undefined,
-  );
+  const measureLabel = useRadarLabelMeasure();
 
   function toggleBand(band: RadarBand) {
     setSplitBand((previous) => (previous === band ? null : band));
@@ -1666,6 +1908,24 @@ export function RadarLens({
           >
             +
           </button>
+          {hiddenProjects.length > 0 && (
+            <button
+              type="button"
+              className="subtle"
+              aria-expanded={Boolean(
+                projectPopover && !projectPopover.projectId,
+              )}
+              onClick={(event) =>
+                setProjectPopover(
+                  projectPopover && !projectPopover.projectId
+                    ? null
+                    : { anchor: event.currentTarget },
+                )
+              }
+            >
+              {hiddenProjects.length} hidden
+            </button>
+          )}
         </div>
       </div>
       <div
@@ -1767,7 +2027,7 @@ export function RadarLens({
             ) : (
               <RadarField
                 projects={projects}
-                selectedProjectId={selectedProjectId}
+                selectedProjectId={editedProject?.id ?? selectedProjectId}
                 highlight={highlight}
                 edges={edges}
                 subrings={subrings}
@@ -1956,8 +2216,8 @@ export function RadarLens({
                   key={bubble.item.id}
                   bubble={bubble}
                   scale={labelScale}
-                  backed={backedLabels.has(bubble.item.id)}
-                  observeTitle={observeTitle}
+                  shape={itemShape(readTags(bubble.item.tags), tagShapes)}
+                  measure={measureLabel}
                   disabled={
                     bubble.item.id !== selectedId && isPickDisabled(bubble.item)
                   }
@@ -1970,10 +2230,55 @@ export function RadarLens({
               projects={projects}
               viewport={viewport}
               zoom={zoom}
-              rename={live ? renameProject : undefined}
+              editingId={editedProject?.id}
+              openEditor={
+                live
+                  ? (anchor, projectId) =>
+                      setProjectPopover({ anchor, projectId })
+                  : undefined
+              }
             />
           )}
         </svg>
+        {projectPopover &&
+          (editedProject && !goal ? (
+            <RadarPopover
+              anchor={projectPopover.anchor}
+              close={closeProjectPopover}
+            >
+              <RadarProjectEditor
+                key={editedProject.id}
+                project={editedProject}
+                update={updateProject}
+                close={closeProjectPopover}
+              />
+            </RadarPopover>
+          ) : !projectPopover.projectId && hiddenProjects.length > 0 ? (
+            <RadarPopover
+              anchor={projectPopover.anchor}
+              close={closeProjectPopover}
+            >
+              <ul className="radar-hidden-projects">
+                {hiddenProjects.map((project) => (
+                  <li key={project.id}>
+                    <span>{project.name}</span>
+                    <button
+                      className="subtle"
+                      type="button"
+                      aria-label={`Show ${project.name}`}
+                      disabled={!live}
+                      onClick={() => {
+                        void updateProject(project.id, { hidden: 0 });
+                        if (hiddenProjects.length === 1) closeProjectPopover();
+                      }}
+                    >
+                      Show
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </RadarPopover>
+          ) : null)}
         {showFinish && finishTargets(finishSubject!)}
         {preview && !preview.touch && (
           <p

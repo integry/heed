@@ -76,6 +76,15 @@ export const SettingSchema = z.object({
 
 const sqliteFlag = z.union([z.literal(0), z.literal(1)]);
 const nullableText = z.string().nullable();
+export const MAX_PROJECT_LOGO_LENGTH = 16 * 1024;
+const projectLogo = z
+  .string()
+  .max(MAX_PROJECT_LOGO_LENGTH)
+  .regex(
+    /^data:image\/(?:webp|png);base64,[A-Za-z0-9+/]+={0,2}$/,
+    "Use a WebP or PNG data URL",
+  )
+  .nullable();
 
 // These schemas describe SQLite rows, including JSON columns stored as text.
 export const ProjectSchema = z.object({
@@ -84,6 +93,7 @@ export const ProjectSchema = z.object({
   color: nullableText,
   /** Badge code; null derives one from the name. */
   code: nullableText.optional(),
+  logo: projectLogo.optional(),
   sort: z.int(),
   hidden: sqliteFlag,
   demo: sqliteFlag.optional(),

@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import {
   INBOX_PROJECT_ID,
   MAX_GUIDANCE_LENGTH,
+  MAX_PROJECT_LOGO_LENGTH,
   SettingsSchema,
 } from "@heedwork/core";
 import { getWorkspaceStub } from "./workspace";
@@ -25,7 +26,7 @@ it("migrates a fresh object and seeds Inbox", async () => {
   const stub = newWorkspace();
   const settings = await stub.getSettings();
   expect(SettingsSchema.parse(settings)).toEqual({
-    schema_version: 13,
+    schema_version: 14,
     timezone: "UTC",
     guidance: "",
     guidance_updated_at: null,
@@ -36,6 +37,7 @@ it("migrates a fresh object and seeds Inbox", async () => {
       name: "Inbox",
       color: null,
       code: null,
+      logo: null,
       sort: 0,
       hidden: 0,
       demo: 0,
@@ -71,6 +73,7 @@ it("migrates a fresh object and seeds Inbox", async () => {
 });
 
 it.each([
+  { layout: "version 13", version: 13, dropColumns: [], hasOAuth: true },
   { layout: "version 12", version: 12, dropColumns: [], hasOAuth: true },
   { layout: "version 11", version: 11, dropColumns: [], hasOAuth: true },
   {
@@ -150,7 +153,9 @@ it.each([
 
     // Recreate the schema persisted by the older workspace.
     await runInDurableObject(stub, (_, { storage: { sql } }) => {
-      sql.exec("ALTER TABLE items DROP COLUMN short_title");
+      sql.exec("ALTER TABLE projects DROP COLUMN logo");
+      sql.exec("UPDATE projects SET hidden = 1 WHERE id = ?", INBOX_PROJECT_ID);
+      if (version < 13) sql.exec("ALTER TABLE items DROP COLUMN short_title");
       if (version < 11) {
         if (!hasHandoffColumns)
           sql.exec(`
@@ -182,13 +187,13 @@ it.each([
     await evictDurableObject(stub);
 
     expect(await stub.getSettings()).toEqual({
-      schema_version: 13,
+      schema_version: 14,
       timezone: "Europe/Tallinn",
       ...guidance,
     });
     expect(await stub.listProjects()).toEqual([
       project,
-      expect.objectContaining({ id: INBOX_PROJECT_ID }),
+      expect.objectContaining({ id: INBOX_PROJECT_ID, hidden: 0 }),
     ]);
     expect(await stub.getItem({ item_id })).toEqual(item);
     expect(await stub.getItemEvents({ item_id })).toMatchObject([
@@ -215,6 +220,7 @@ it("creates, lists, updates and deletes projects", async () => {
     name: "Dev",
     color: "#0033ff",
     code: null,
+    logo: null,
     sort: 0,
     hidden: 0,
     demo: 0,
@@ -270,12 +276,26 @@ it("rejects duplicate project names and protects Inbox", async () => {
     expect(() => workspace.deleteProject(INBOX_PROJECT_ID)).toThrow(
       "Inbox cannot be deleted",
     );
+    expect(() =>
+      workspace.updateProject(INBOX_PROJECT_ID, { hidden: 1 }),
+    ).toThrow("Inbox cannot be hidden");
   });
-  expect(
-    await stub.updateProject(INBOX_PROJECT_ID, { hidden: 1 }),
-  ).toMatchObject({
-    name: "Inbox",
-    hidden: 1,
+});
+
+it("rejects oversized project logos and data URLs outside the supported image formats", async () => {
+  const stub = newWorkspace();
+  const project = await stub.createProject({ name: "Design" });
+  await runInDurableObject(stub, (workspace) => {
+    const oversized = `data:image/png;base64,${"A".repeat(MAX_PROJECT_LOGO_LENGTH)}`;
+    expect(() =>
+      workspace.updateProject(project.id, { logo: oversized }),
+    ).toThrow();
+    expect(() =>
+      workspace.updateProject(project.id, {
+        logo: "data:image/svg+xml;base64,AAAA",
+      }),
+    ).toThrow("Use a WebP or PNG data URL");
+    expect(workspace.findProject(project.id).logo).toBeNull();
   });
 });
 
@@ -368,6 +388,7 @@ it("returns a compact canvas with bands inherited from ancestors outside the que
         id: "child",
         title: "Repair retries",
         project: "Inbox",
+        has_logo: false,
         status: "queued",
         parent_id: "task",
         ref_url: "https://example.com/pull/1",
@@ -428,6 +449,7 @@ it("retires legacy demo rows after eviction and retains real descendants and tok
   const token = await stub.createToken("Real token", "report", demo.id);
   await runInDurableObject(stub, (_, { storage: { sql } }) => {
     sql.exec("ALTER TABLE oauth_grants DROP COLUMN assistant_user");
+    sql.exec("ALTER TABLE projects DROP COLUMN logo");
     sql.exec("ALTER TABLE items DROP COLUMN short_title");
     sql.exec("UPDATE settings SET value = '9' WHERE key = 'schema_version'");
     sql.exec("UPDATE projects SET demo = 1 WHERE id = ?", demo.id);

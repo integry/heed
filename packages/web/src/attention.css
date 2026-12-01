@@ -281,6 +281,116 @@
   vertical-align: 1px;
 }
 
+.attention-project-badge:has(img) {
+  position: relative;
+}
+
+.attention-project-badge:has(img) span {
+  visibility: hidden;
+}
+
+.attention-project-badge img {
+  position: absolute;
+  inset: 0;
+  width: 14px;
+  height: 14px;
+  margin: auto;
+  border-radius: 3px;
+}
+
+.radar-popover {
+  position: fixed;
+  z-index: 20;
+  inset: auto;
+  box-sizing: border-box;
+  width: min(268px, calc(100vw - 16px));
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 6px 24px #0005;
+  font: 0.875rem var(--body);
+}
+
+.radar-project-name-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--page);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.radar-project-colours,
+.radar-project-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.radar-colour-swatch {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.radar-colour-swatch::before {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--project);
+  content: "";
+}
+
+.radar-colour-swatch[aria-pressed="true"]::before {
+  outline: 1px solid var(--text);
+  outline-offset: 3px;
+}
+
+.radar-project-colours .subtle[aria-pressed="true"] {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.radar-popover .subtle {
+  min-height: 30px;
+  padding: 3px 6px;
+  font-size: 0.8rem;
+}
+
+.radar-project-error {
+  margin: 6px 0 0;
+  color: var(--attention);
+}
+
+.radar-hidden-projects {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.radar-hidden-projects li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
 .attention-row:is(:hover, [aria-pressed="true"]) .attention-title {
   text-decoration: underline;
   text-underline-offset: 3px;

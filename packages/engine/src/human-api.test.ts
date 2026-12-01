@@ -249,7 +249,7 @@ it("exports workspace data and history without credentials or internal settings"
     },
     projects: expect.arrayContaining([
       expect.objectContaining({ id: INBOX_PROJECT_ID }),
-      withoutDemo(project),
+      withoutDemo({ ...project, logo: undefined }),
     ]),
     items: expect.arrayContaining([active, archived, blocker].map(withoutDemo)),
     dependencies: [{ item_id: active.id, blocked_by_id: blocker.id }],
@@ -397,6 +397,7 @@ it("requires exact confirmation and resets storage, sockets and agent access", a
       name: "Inbox",
       color: null,
       code: null,
+      logo: null,
       hidden: 0,
       sort: 0,
       demo: 0,
