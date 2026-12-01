@@ -3205,8 +3205,6 @@ it.each([
       input: { item_id: goal.id, status },
     });
     expect(radar.getByText(message)).toBeTruthy();
-    // The tap neither deselects the item nor counts as a background click.
-    expect(screen.getByRole("region", { name: "Selected item" })).toBeTruthy();
 
     // Once the item is finished the buttons go; Undo stays.
     socket.receive({
@@ -3220,6 +3218,65 @@ it.each([
       type: "UNDO_FINISH",
       input: { item_id: goal.id },
     });
+  },
+);
+
+it.each([
+  ["done", "drop"],
+  ["cancelled", "drop"],
+  ["done", "button"],
+  ["cancelled", "button"],
+] as const)(
+  "closes the detail card and clears selection after finishing as %s by %s",
+  async (status, method) => {
+    const item = { ...goal, progress: { done: 0, total: 0 } };
+    await openWorkspace(undefined, { ...snapshot, items: [item] });
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    const bubble = () => radar.getByRole("button", { name: item.title });
+    fireEvent.click(bubble());
+    const card = screen.getByRole("region", selectedRegion);
+    expect(bubble().getAttribute("aria-pressed")).toBe("true");
+
+    if (method === "drop") {
+      const drag = startRadarFinishDrag(bubble());
+      const point = cellPoint(
+        { band: "backlog", sector: 0, sectors: 1 },
+        { angle: 0.5, radius: 0.5 },
+      );
+      drag.move(point);
+      drag.release(point, [finishTarget(status)!]);
+    } else {
+      fireEvent.click(finishTarget(status)!);
+    }
+
+    const socket = TestSocket.current;
+    const request = socket.latestRequest();
+    expect(request).toMatchObject({
+      type: "SET_STATUS",
+      input: { item_id: item.id, status },
+    });
+    socket.receive(
+      status === "done"
+        ? {
+            type: "ITEM_UPSERT",
+            seq: 2,
+            item: {
+              ...item,
+              status,
+              completed_at: "2024-04-03T12:00:00Z",
+              completed_band: "today",
+            },
+          }
+        : { type: "ITEM_REMOVE", seq: 2, item_id: item.id },
+    );
+    socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+    expect.soft(card.isConnected, "the detail card should close").toBe(false);
+
+    // Reopening elsewhere exposes stale selection even if the bubble was removed.
+    socket.receive({ type: "ITEM_UPSERT", seq: 4, item });
+    expect(bubble().getAttribute("aria-pressed")).toBe("false");
   },
 );
 
