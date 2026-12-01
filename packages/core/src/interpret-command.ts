@@ -132,17 +132,17 @@ function commandDate(
   return dateSchema.safeParse(text).data;
 }
 
-export function matchCommandName<T extends Named>(
+function resolveCommandName<T extends Named>(
   name: string,
   candidates: readonly T[],
-) {
+): { matches: T[]; exact: boolean } {
   const query = name
     .trim()
     .replace(/^"(.+)"$/, "$1")
     .toLowerCase();
-  if (!query) return [];
+  if (!query) return { matches: [], exact: false };
   const exact = candidates.filter(({ title }) => title.toLowerCase() === query);
-  if (exact.length) return exact;
+  if (exact.length) return { matches: exact, exact: true };
   const partial = candidates.filter(({ title }) =>
     title.toLowerCase().includes(query),
   );
@@ -151,8 +151,15 @@ export function matchCommandName<T extends Named>(
     !query.startsWith("the ") ||
     name.trim().startsWith('"')
   )
-    return partial;
-  return matchCommandName(query.slice(4), candidates);
+    return { matches: partial, exact: false };
+  return resolveCommandName(query.slice(4), candidates);
+}
+
+export function matchCommandName<T extends Named>(
+  name: string,
+  candidates: readonly T[],
+) {
+  return resolveCommandName(name, candidates).matches;
 }
 
 function withName<T extends Named>(
@@ -160,7 +167,14 @@ function withName<T extends Named>(
   candidates: readonly T[],
   run: (item: T) => CommandIntent,
 ): CommandIntent {
-  const matches = matchCommandName(name, candidates);
+  return withMatches(name, matchCommandName(name, candidates), run);
+}
+
+function withMatches<T extends Named>(
+  name: string,
+  matches: readonly T[],
+  run: (item: T) => CommandIntent,
+): CommandIntent {
   if (matches.length === 1) return run(matches[0]);
   return {
     type: "message",
@@ -230,45 +244,39 @@ function itemAddition(context: CommandContext) {
   const inProject = (
     title: string,
     name: string,
+    matches: readonly Named[],
     when?: ReturnType<typeof schedule>,
-  ) => {
-    const matches = matchCommandName(name, projects);
-    if (matches.length)
-      return withName(name, matches, (target) => create(title, target, when));
-  };
+  ) => withMatches(name, matches, (target) => create(title, target, when));
+  const matchProject = (name: string) => resolveCommandName(name, projects);
 
-  return { projects, schedule, create, inProject };
+  return { matchProject, schedule, create, inProject };
 }
 
 function addItemIntent(title: string, context: CommandContext) {
-  const { projects, schedule, create, inProject } = itemAddition(context);
+  const { matchProject, schedule, create, inProject } = itemAddition(context);
   for (const separator of title.matchAll(/(?<=\s)(to|in|into|for)\s+/gi)) {
     const name = title.slice(separator.index + separator[0].length).trim();
     const itemTitle = title.slice(0, separator.index).trimEnd();
     if (!itemTitle) continue;
 
     // Let a full project name include words like "backlog" or "later".
-    const exact =
-      projects.some(
-        ({ title }) => title.toLowerCase() === name.toLowerCase(),
-      ) && inProject(itemTitle, name);
-    if (exact) return exact;
+    const { matches, exact } = matchProject(name);
+    if (exact) return inProject(itemTitle, name, matches);
 
     const placed = projectSchedulePattern.exec(name);
     if (placed) {
-      const when = schedule(placed[2]);
-      if (when) {
-        const intent = inProject(itemTitle, placed[1], when);
-        if (intent) return intent;
-      }
+      const [, projectName, band] = placed;
+      const when = schedule(band);
+      const projectMatch = matchProject(projectName);
+      if (when && projectMatch.matches.length)
+        return inProject(itemTitle, projectName, projectMatch.matches, when);
     }
     if (/^(?:to|in)$/i.test(separator[1])) {
       const when = schedule(name);
       if (when) return create(itemTitle, undefined, when);
     }
 
-    const intent = inProject(itemTitle, name);
-    if (intent) return intent;
+    if (matches.length) return inProject(itemTitle, name, matches);
   }
   return create(title);
 }
@@ -277,21 +285,23 @@ function radarPrefillIntent(text: string, context: CommandContext) {
   const delimiters = [...text.matchAll(radarPrefillDelimiter)];
   if (!delimiters.length) return;
 
-  const { projects, schedule, inProject } = itemAddition(context);
+  const { matchProject, schedule, inProject } = itemAddition(context);
+  let longestExact: CommandIntent | undefined;
   let partial: CommandIntent | undefined;
   for (const delimiter of delimiters) {
     const name = text.slice(0, delimiter.index).trim();
     const when = schedule(delimiter[1]);
     if (!name || !when) continue;
 
+    const { matches, exact } = matchProject(name);
+    if (!matches.length) continue;
+
     const title = text.slice(delimiter.index + delimiter[0].length).trimStart();
-    // A band delimiter can also appear inside a project name or item title.
-    const query = name.replace(/^"(.+)"$/, "$1").toLowerCase();
-    if (projects.some(({ title }) => title.toLowerCase() === query))
-      return inProject(title, name, when);
-    partial ??= inProject(title, name, when);
+    // Keep scanning for a longer exact name that includes a band delimiter.
+    if (exact) longestExact = inProject(title, name, matches, when);
+    else partial ??= inProject(title, name, matches, when);
   }
-  return partial;
+  return longestExact ?? partial;
 }
 
 function answer(item: CommandItem, text: string) {

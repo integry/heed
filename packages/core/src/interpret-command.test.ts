@@ -358,6 +358,40 @@ describe("add destinations", () => {
     });
   });
 
+  it("gives a full project name with an article precedence over the band", () => {
+    expect(
+      interpretCommand("add Review to the Propr backlog", {
+        ...withProjects,
+        projects: [
+          ...withProjects.projects,
+          { id: "propr-backlog", name: "Propr Backlog" },
+        ],
+      }),
+    ).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: {
+          title: "Review",
+          project: "propr-backlog",
+          scheduled_on: "2026-11-22",
+        },
+      },
+    });
+  });
+
+  it("keeps band precedence when the article fallback only finds a partial project name", () => {
+    expect(
+      interpretCommand("add Review to the Propr backlog", withProjects),
+    ).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: { title: "Review", project: "propr", scheduled_on: null },
+      },
+    });
+  });
+
   it.each([
     [
       "note today: Call Anna",
@@ -404,7 +438,18 @@ describe("add destinations", () => {
   it.each([
     [
       "Ops today: Support backlog: Review",
-      [{ id: "support", name: "Ops today: Support" }],
+      [
+        { id: "ops", name: "Ops" },
+        { id: "support", name: "Ops today: Support" },
+      ],
+      "Review",
+    ],
+    [
+      "the Ops today: Support backlog: Review",
+      [
+        { id: "ops-tools", name: "The Ops Tools" },
+        { id: "support", name: "Ops today: Support" },
+      ],
       "Review",
     ],
     [
