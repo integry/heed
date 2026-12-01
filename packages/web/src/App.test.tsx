@@ -4851,11 +4851,11 @@ it("cancels a Board drag with Escape", async () => {
   }
 });
 
-function mockViewport(desktop: boolean) {
+function mockViewport(desktop: boolean, reducedMotion = false) {
   const media = Object.assign(new EventTarget(), { matches: desktop });
   vi.stubGlobal("matchMedia", (query: string) => {
     if (query === "(prefers-reduced-motion: reduce)")
-      return Object.assign(new EventTarget(), { matches: false });
+      return Object.assign(new EventTarget(), { matches: reducedMotion });
     expect(query).toBe("(min-width: 761px)");
     return media;
   });
@@ -6476,64 +6476,156 @@ it.each(["radar", "attention row"] as const)(
   },
 );
 
+function rotationPointer(pointerType: string, degrees: number) {
+  const angle = (degrees * Math.PI) / 180;
+  return {
+    pointerType,
+    pointerId: 1,
+    isPrimary: true,
+    button: 0,
+    clientX: CENTER.x + 200 * Math.cos(angle),
+    clientY: CENTER.y + 200 * Math.sin(angle),
+  };
+}
+
+function rotationEvent(
+  svg: Element,
+  name: "pointerDown" | "pointerMove" | "pointerUp",
+  pointerType: string,
+  degrees: number,
+  time: number,
+) {
+  const event = createEvent[name](svg, rotationPointer(pointerType, degrees));
+  Object.defineProperty(event, "timeStamp", { value: time });
+  fireEvent(svg, event);
+}
+
+const rotationProjects = [
+  project,
+  { ...project, id: "delivery", name: "Delivery", sort: 1 },
+  { ...project, id: "design", name: "Design", sort: 2 },
+  { ...project, id: "operations", name: "Operations", sort: 3 },
+];
+
 it.each(["mouse", "touch"])(
-  "rotates only the radar overview on a %s drag, persists it, and cancels or resets",
+  "snaps a %s drag, stores steps across a project count change, and cancels or resets",
   async (pointerType) => {
-    localStorage.setItem("heed.radarRotation", "30");
-    const { container } = await openWorkspace();
+    mockViewport(true, true);
+    localStorage.setItem("heed.radarRotation", "75");
+    const { container } = await openWorkspace(undefined, {
+      ...snapshot,
+      projects: rotationProjects,
+    });
     const svg = container.querySelector(".radar-svg")!;
     const chart = svg.parentElement!;
     const rotation = () =>
       parseFloat(chart.style.getPropertyValue("--radar-rotation"));
-    const point = (pointerId: number, x: number, y: number) => ({
-      pointerType,
-      pointerId,
-      isPrimary: true,
-      button: 0,
-      clientX: CENTER.x + x,
-      clientY: CENTER.y + y,
-    });
-    const down = point(1, 200, 0);
-    const up = point(1, 0, 200);
-    expect(rotation()).toBe(30);
-    fireEvent.pointerDown(svg, down);
-    fireEvent.pointerMove(svg, up);
+    const steps = () => localStorage.getItem("heed.radarRotationSteps");
+    expect(rotation()).toBe(90);
+    expect(steps()).toBe("1");
+    expect(localStorage.getItem("heed.radarRotation")).toBeNull();
+
+    rotationEvent(svg, "pointerDown", pointerType, 0, 0);
+    rotationEvent(svg, "pointerMove", pointerType, 8, 120);
     expect(chart.dataset.rotating).toBe("true");
-    fireEvent.pointerUp(svg, up);
+    rotationEvent(svg, "pointerUp", pointerType, 8, 250);
     expect(chart.dataset.rotating).toBeUndefined();
-    expect(rotation()).toBeCloseTo(120);
-    expect(localStorage.getItem("heed.radarRotation")).toBe("120");
+    expect(rotation()).toBe(180);
+    expect(steps()).toBe("2");
     fireEvent.click(svg, { detail: 1 });
     expect(container.querySelector(".radar-start-bubble")).toBeNull();
 
     if (pointerType === "touch") {
-      fireEvent.pointerDown(svg, down);
-      fireEvent.pointerMove(svg, up);
-      fireEvent.pointerDown(svg, { ...up, pointerId: 2, isPrimary: false });
-      expect(rotation()).toBeCloseTo(120);
+      fireEvent.pointerDown(svg, rotationPointer(pointerType, 0));
+      fireEvent.pointerMove(svg, rotationPointer(pointerType, 90));
+      fireEvent.pointerDown(svg, {
+        ...rotationPointer(pointerType, 90),
+        pointerId: 2,
+        isPrimary: false,
+      });
+      expect(rotation()).toBe(180);
       expect(chart.dataset.rotating).toBeUndefined();
     }
 
-    fireEvent.pointerDown(svg, down);
-    fireEvent.pointerMove(svg, up);
+    fireEvent.pointerDown(svg, rotationPointer(pointerType, 0));
+    fireEvent.pointerMove(svg, rotationPointer(pointerType, 90));
     fireEvent.keyDown(window, { key: "Escape" });
-    fireEvent.pointerUp(svg, up);
-    expect(rotation()).toBeCloseTo(120);
-    expect(localStorage.getItem("heed.radarRotation")).toBe("120");
+    fireEvent.pointerUp(svg, rotationPointer(pointerType, 90));
+    expect(rotation()).toBe(180);
+    expect(steps()).toBe("2");
 
-    const radar = within(
-      screen.getByRole("region", { name: "Attention field" }),
-    );
-    fireEvent.click(radar.getByRole("button", { name: "This week" }));
-    fireEvent.pointerDown(svg, down);
-    fireEvent.pointerMove(svg, up);
-    fireEvent.pointerUp(svg, up);
-    expect(rotation()).toBeCloseTo(210);
+    TestSocket.current.receive({
+      type: "PROJECT_UPSERT",
+      seq: 2,
+      project: { ...rotationProjects[3], hidden: 1 },
+    });
+    expect(rotation()).toBe(240);
+    expect(steps()).toBe("2");
     fireEvent.keyDown(window, { key: "Home" });
     expect(rotation()).toBe(0);
-    expect(localStorage.getItem("heed.radarRotation")).toBe("0");
+    expect(steps()).toBe("0");
   },
 );
+
+it("coasts after a fast touch release and interrupts motion at the current angle", async () => {
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    projects: rotationProjects,
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  const chart = svg.parentElement!;
+  const rotation = () =>
+    parseFloat(chart.style.getPropertyValue("--radar-rotation"));
+  const steps = () => localStorage.getItem("heed.radarRotationSteps");
+  let time = 0;
+  let id = 0;
+  const frames = new Map<number, FrameRequestCallback>();
+  vi.spyOn(performance, "now").mockImplementation(() => time);
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    frames.set(++id, callback);
+    return id;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+    frames.delete(id);
+  });
+  function advance(to: number) {
+    time = to;
+    const pending = [...frames.values()];
+    frames.clear();
+    act(() => pending.forEach((frame) => frame(time)));
+  }
+  function flick() {
+    rotationEvent(svg, "pointerDown", "touch", 0, time);
+    rotationEvent(svg, "pointerMove", "touch", 20, time + 20);
+    rotationEvent(svg, "pointerUp", "touch", 40, time + 40);
+  }
+
+  flick();
+  expect(rotation()).toBeCloseTo(40);
+  advance(70);
+  const midCoast = rotation();
+  expect(midCoast).toBeGreaterThan(40);
+  expect(midCoast).toBeLessThan(180);
+  fireEvent.pointerDown(svg, rotationPointer("touch", 0));
+  advance(1000);
+  expect(rotation()).toBe(midCoast);
+
+  fireEvent.pointerMove(svg, rotationPointer("touch", 20));
+  advance(1020);
+  expect(rotation()).toBeCloseTo(midCoast + 20);
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(rotation()).toBe(midCoast);
+  expect(steps()).toBeNull();
+
+  fireEvent.keyDown(window, { key: "Home" });
+  expect(rotation()).toBe(midCoast);
+  advance(1600);
+  expect(rotation()).toBe(0);
+  flick();
+  advance(2300);
+  expect(rotation()).toBe(270);
+  expect(steps()).toBe("3");
+});
 
 function loadRadarStyles() {
   // jsdom does not hit-test SVG. Load the real stylesheet to check whether
@@ -6551,8 +6643,8 @@ it("lets pointer events through the globe shading", async () => {
   expect(getComputedStyle(shade).pointerEvents).toBe("none");
 });
 
-it("aligns project badges with their names and rotates them together during a drag", async () => {
-  localStorage.setItem("heed.radarRotation", "30");
+it("flips project names and badges during a drag and keeps band labels on the top spoke", async () => {
+  mockViewport(true, true);
   const { container } = await openWorkspace(undefined, {
     ...snapshot,
     projects: [
@@ -6573,9 +6665,17 @@ it("aligns project badges with their names and rotates them together during a dr
     ".radar-project-labels",
   )!;
   expect(projectLabels.parentElement).toBe(svg);
-  expect(projectLabels.style.transform).toContain(
-    "rotate(var(--radar-rotation))",
-  );
+  const bands = [...svg.querySelectorAll(".radar-band-label")];
+  const bandPositions = () =>
+    bands.map((band) => [band.getAttribute("x"), band.getAttribute("y")]);
+  const positions = bandPositions();
+  expect(positions).toHaveLength(4);
+  expect(
+    positions.every(
+      ([x, y]) => Number(x) === CENTER.x && Number(y) <= CENTER.y,
+    ),
+  ).toBe(true);
+  expect(bands.every((band) => !band.closest(".radar-scene"))).toBe(true);
   const names = projectLabels.querySelectorAll(".radar-project-label");
   expect(names).toHaveLength(3);
   for (const name of names) {
@@ -6594,27 +6694,46 @@ it("aligns project badges with their names and rotates them together during a dr
     expect(Math.sin(tangent)).toBeCloseTo(sweep === 1 ? 1 : -1);
   }
 
-  const pointer = {
-    pointerType: "mouse",
-    pointerId: 1,
-    isPrimary: true,
-    button: 0,
+  const delivery = svg.querySelector(
+    '[aria-label="Edit Delivery"]',
+  )!.parentElement!;
+  const sweep = () =>
+    Number(delivery.querySelector("path")!.getAttribute("d")!.split(" ")[8]);
+  const logo = delivery
+    .querySelector("image")!
+    .closest(".radar-project-badge")!;
+  const badgeDirection = () => {
+    const transform = logo.parentElement!.getAttribute("transform")!;
+    const match = transform.match(/rotate\(([^)]+)\)/)!;
+    return Math.cos((Number(match[1]) * Math.PI) / 180);
   };
+  expect(sweep()).toBe(0);
+  expect(badgeDirection()).toBeGreaterThan(0);
+
   const animationFrame = vi
     .spyOn(window, "requestAnimationFrame")
     .mockReturnValue(1);
-  const end = { ...pointer, clientX: CENTER.x, clientY: CENTER.y + 200 };
-  fireEvent.pointerDown(svg, {
-    ...pointer,
-    clientX: CENTER.x + 200,
-    clientY: CENTER.y,
-  });
-  fireEvent.pointerMove(svg, end);
-  expect(chart.dataset.rotating).toBe("true");
-  animationFrame.mock.lastCall![0](0);
-  expect(chart.style.getPropertyValue("--radar-rotation")).toBe("120deg");
-  fireEvent.pointerUp(svg, end);
-  expect(chart.style.getPropertyValue("--radar-rotation")).toBe("120deg");
+  rotationEvent(svg, "pointerDown", "mouse", 0, 0);
+  rotationEvent(svg, "pointerMove", "mouse", 100, 150);
+  rotationEvent(svg, "pointerMove", "mouse", 180, 400);
+  act(() => animationFrame.mock.lastCall![0](400));
+  expect(chart.style.getPropertyValue("--radar-rotation")).toBe("180deg");
+  expect(sweep()).toBe(1);
+  expect(badgeDirection()).toBeGreaterThan(0);
+  expect(bandPositions()).toEqual(positions);
+  rotationEvent(svg, "pointerUp", "mouse", 180, 550);
+  expect(chart.style.getPropertyValue("--radar-rotation")).toBe("240deg");
+  expect(bandPositions()).toEqual(positions);
+
+  fireEvent.click(bands[1]);
+  expect(bands[1].getAttribute("aria-pressed")).toBe("true");
+  expect(
+    svg
+      .querySelector('.radar-band[data-band="this-week"]')
+      ?.getAttribute("data-focused"),
+  ).toBe("true");
+  expect(Number(bands[1].getAttribute("x"))).toBe(CENTER.x);
+  expect(bandPositions()).not.toEqual(positions);
 });
 
 it.each(["mouse", "touch"])(
@@ -6622,7 +6741,7 @@ it.each(["mouse", "touch"])(
   async (pointerType) => {
     loadRadarStyles();
     mockRadarSize(800, 655);
-    localStorage.setItem("heed.radarRotation", "30");
+    localStorage.setItem("heed.radarRotation", "150");
     const delivery = { ...project, id: "delivery", name: "Delivery", sort: 1 };
     const { container } = await openWorkspace(undefined, {
       ...snapshot,
@@ -6696,8 +6815,8 @@ it.each(["mouse", "touch"])(
           screen.queryByRole("textbox", { name: "Item title" }),
         ).toBeNull();
         expect(svg.querySelector(".radar-start-bubble")).toBeNull();
-        expect(chart.style.getPropertyValue("--radar-rotation")).toBe("30deg");
-        expect(localStorage.getItem("heed.radarRotation")).toBe("30");
+        expect(chart.style.getPropertyValue("--radar-rotation")).toBe("180deg");
+        expect(localStorage.getItem("heed.radarRotationSteps")).toBe("1");
       }
     }
     expect(TestSocket.current.send).toHaveBeenCalledTimes(sent);

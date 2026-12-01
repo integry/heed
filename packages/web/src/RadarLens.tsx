@@ -12,6 +12,7 @@ import {
 import {
   useCallback,
   useId,
+  useImperativeHandle,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -21,6 +22,7 @@ import {
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 import {
   bandsFor,
@@ -88,6 +90,15 @@ import {
 import { useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasZoom, useRadarZoom } from "./use-canvas-zoom";
 import { radarLabelFont, useRadarLabelMeasure } from "./radar-labels";
+import {
+  readRotationSteps,
+  recordRotationSample,
+  rotationAnimation,
+  rotationRelease,
+  rotationVelocity,
+  saveRotationSteps,
+  type RotationSample,
+} from "./radar-rotation";
 import { ITEM_DOUBLE_TAP_MS, useItemDoubleTap } from "./SelectedItem";
 import "./radar.css";
 
@@ -113,7 +124,6 @@ function placeholderMark(radius: number) {
   return `M ${-arm} 0 H ${arm} M 0 ${-arm} V ${arm}`;
 }
 
-const ROTATION_KEY = "heed.radarRotation";
 const EMPTY_RADAR_TARGET =
   "text, [data-canvas-drag], [role='button'], .radar-project-badge";
 const RADAR_ITEM = "[data-radar-bubble], [data-label-for]";
@@ -122,29 +132,15 @@ function rotationTransform({ x, y }: Point) {
   return `translate(${x}px, ${y}px) rotate(var(--radar-rotation)) translate(${-x}px, ${-y}px)`;
 }
 
-function storedRotation() {
-  try {
-    const angle = Number(localStorage.getItem(ROTATION_KEY));
-    return Number.isFinite(angle) ? angle % 360 : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function persistRotation(angle: number) {
-  try {
-    localStorage.setItem(ROTATION_KEY, String(angle % 360));
-  } catch {
-    // The radar can still rotate when storage is unavailable.
-  }
-}
-
 type RotationDrag = {
   id: number;
   start: Point;
   initial: number;
+  angle: number;
   lastAngle: number;
+  direction: number;
   moved: boolean;
+  samples: RotationSample[];
 };
 
 type Gesture = {
@@ -572,17 +568,23 @@ function RadarProjectEditor({
 }
 
 function RadarProjectLabels({
+  ref,
+  initialAngle,
   projects,
   viewport,
   editingId,
   openEditor,
 }: {
+  ref: Ref<(angle: number) => void>;
+  initialAngle: number;
   projects: readonly Project[];
   viewport: ReturnType<typeof radarViewport>;
   editingId?: string;
   openEditor?: (anchor: Element, id: string) => void;
 }) {
   const labelId = useId();
+  const [rotation, setRotation] = useState(initialAngle);
+  useImperativeHandle(ref, () => setRotation, []);
   const { scale, x, y } = viewport;
   const font = 15 / scale;
   const labelRadius = RADAR_RADIUS + 16 / scale;
@@ -601,10 +603,7 @@ function RadarProjectLabels({
   const sectors = projects.length;
 
   return (
-    <g
-      className="radar-project-labels"
-      style={{ transform: rotationTransform({ x: cx, y: cy }) }}
-    >
+    <g className="radar-project-labels">
       {projects.map((project, sector) => {
         if (sectors === 1 && project.id === INBOX_PROJECT_ID) return null;
         const { start, span } = cellBounds({
@@ -612,7 +611,9 @@ function RadarProjectLabels({
           sector,
           sectors,
         });
-        const middle = sectors === 1 ? start : start + span / 2;
+        const middle =
+          (sectors === 1 ? start : start + span / 2) +
+          ((rotation % 360) * Math.PI) / 180;
         const halfArc = Math.min(span * 0.45, Math.PI / 3);
         // Reverse the path below the centre so the letters stay upright.
         const reverse = Math.sin(middle) > 0;
@@ -896,17 +897,21 @@ export function RadarLens({
   const shadeId = useId();
   const chart = useRef<HTMLDivElement>(null);
   const scene = useRef<SVGGElement>(null);
+  const ringLabels = useRef<SVGGElement>(null);
   const bandControls = useRef<HTMLDivElement>(null);
+  const rotateProjectLabels = useRef<(angle: number) => void>(null);
   const rotation = useRef(0);
   const rotating = useRef<RotationDrag | null>(null);
-  const rotationFrame = useRef(0);
+  const rotationFrame = useRef<number | null>(null);
+  const rotationSteps = useRef<number | null>(null);
+  const rotationTarget = useRef<number | null>(null);
   const suppressRotationClick = useRef(false);
   const goalTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const doubleTap = useItemDoubleTap();
   useLayoutEffect(() => {
-    paintRotation(storedRotation());
     return () => {
-      cancelAnimationFrame(rotationFrame.current);
+      if (rotationFrame.current !== null)
+        cancelAnimationFrame(rotationFrame.current);
       clearTimeout(goalTimer.current);
     };
   }, []);
@@ -945,6 +950,7 @@ export function RadarLens({
     () => allProjects.filter(({ hidden }) => hidden === 0),
     [allProjects],
   );
+  const sectorAngle = 360 / Math.max(1, projects.length);
   const hiddenProjects = allProjects.filter(({ hidden }) => hidden === 1);
   const editedProject = projects.find(
     ({ id }) => id === projectPopover?.projectId,
@@ -1310,7 +1316,55 @@ export function RadarLens({
 
   function paintRotation(angle: number) {
     rotation.current = angle;
-    chart.current?.style.setProperty("--radar-rotation", `${angle}deg`);
+    chart.current?.style.setProperty("--radar-rotation", `${angle % 360}deg`);
+    rotateProjectLabels.current?.(angle);
+  }
+
+  function stopRotationAnimation() {
+    if (rotationFrame.current !== null)
+      cancelAnimationFrame(rotationFrame.current);
+    rotationFrame.current = null;
+    rotationTarget.current = null;
+  }
+
+  function restRotation(
+    steps: number,
+    coastDistance = 0,
+    speed = 0,
+    to = steps * sectorAngle,
+  ) {
+    stopRotationAnimation();
+    const from = rotation.current;
+    const target = steps * sectorAngle;
+    const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    function finish() {
+      stopRotationAnimation();
+      rotationSteps.current = steps;
+      saveRotationSteps(steps);
+      paintRotation(target);
+    }
+    if (from === to || motion?.matches) {
+      finish();
+      return;
+    }
+    const animation = rotationAnimation(
+      from,
+      to,
+      sectorAngle,
+      coastDistance,
+      speed,
+    );
+    const started = performance.now();
+    rotationTarget.current = steps;
+    function frame(time: number) {
+      const elapsed = Math.max(0, time - started);
+      if (elapsed >= animation.duration || motion?.matches) finish();
+      else {
+        paintRotation(animation.angleAt(elapsed));
+        rotationFrame.current = requestAnimationFrame(frame);
+      }
+    }
+    rotationFrame.current = requestAnimationFrame(frame);
   }
 
   function isOverviewItemDecoration(target: EventTarget) {
@@ -1331,12 +1385,16 @@ export function RadarLens({
       (event.target as Element).closest(EMPTY_RADAR_TARGET)
     )
       return;
+    stopRotationAnimation();
     rotating.current = {
       id: event.pointerId,
       start: { x: event.clientX, y: event.clientY },
       initial: rotation.current,
+      angle: rotation.current,
       lastAngle: pointerAngle(event),
+      direction: 0,
       moved: false,
+      samples: [{ angle: rotation.current, time: event.timeStamp }],
     };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   }
@@ -1348,25 +1406,20 @@ export function RadarLens({
       if (distance(current.start, { x: event.clientX, y: event.clientY }) < 4)
         return;
       current.moved = true;
-      const element = chart.current!;
-      const angle = parseFloat(
-        getComputedStyle(element).getPropertyValue("--radar-rotation"),
-      );
-      current.initial = Number.isFinite(angle) ? angle : rotation.current;
-      rotation.current = current.initial;
-      delete element.dataset.resettingRotation;
-      element.dataset.rotating = "true";
+      chart.current!.dataset.rotating = "true";
     }
     const angle = pointerAngle(event);
     const delta = angle - current.lastAngle;
     // Unwrap across atan2's ±π boundary so the angle follows the pointer.
-    rotation.current +=
-      (Math.atan2(Math.sin(delta), Math.cos(delta)) * 180) / Math.PI;
+    const turn = (Math.atan2(Math.sin(delta), Math.cos(delta)) * 180) / Math.PI;
+    current.angle += turn;
+    if (turn) current.direction = Math.sign(turn);
     current.lastAngle = angle;
-    if (!rotationFrame.current) {
+    recordRotationSample(current.samples, current.angle, event.timeStamp);
+    if (rotationFrame.current === null) {
       rotationFrame.current = requestAnimationFrame(() => {
-        rotationFrame.current = 0;
-        paintRotation(rotation.current);
+        rotationFrame.current = null;
+        paintRotation(current.angle);
       });
     }
   }
@@ -1376,16 +1429,45 @@ export function RadarLens({
     if (!current) return;
     rotating.current = null;
     suppressRotationClick.current ||= current.moved;
-    cancelAnimationFrame(rotationFrame.current);
-    rotationFrame.current = 0;
+    stopRotationAnimation();
     if (chart.current) delete chart.current.dataset.rotating;
     if (svg.current?.hasPointerCapture?.(current.id))
       svg.current.releasePointerCapture(current.id);
-    if (!current.moved) return;
-    const angle = cancel ? current.initial : rotation.current % 360;
-    paintRotation(angle);
-    if (!cancel) persistRotation(angle);
+    if (cancel) {
+      paintRotation(current.initial);
+      return;
+    }
+    if (!current.moved || !current.direction) {
+      const steps = Math.round(current.initial / sectorAngle);
+      if (current.initial !== steps * sectorAngle) restRotation(steps);
+      return;
+    }
+    paintRotation(current.angle);
+    const { steps, coastDistance, speed } = rotationRelease(
+      current.initial,
+      current.angle,
+      sectorAngle,
+      Math.sign(current.angle - current.initial) || current.direction,
+      rotationVelocity(current.samples),
+    );
+    restRotation(steps, coastDistance, speed);
   }
+
+  const alignRotation = useEffectEvent(() => {
+    const target = rotationTarget.current;
+    const steps =
+      target ??
+      rotationSteps.current ??
+      (projects.length ? readRotationSteps(sectorAngle) : null);
+    endRotation(true);
+    stopRotationAnimation();
+    rotationSteps.current = steps;
+    paintRotation((steps ?? 0) * sectorAngle);
+    if (target !== null) saveRotationSteps(target);
+  });
+  useLayoutEffect(() => {
+    alignRotation();
+  }, [projects.length, sectorAngle]);
 
   const cancelRotation = useEffectEvent(() => endRotation(true));
   useEffect(() => {
@@ -1596,13 +1678,15 @@ export function RadarLens({
         )
       : displayed;
 
-    // The label keeps its screen size as the slot geometry compresses.
+    // Retain the zoom fallback when the packed slots crowd a band label.
+    // Use slot geometry before rotation so turning alone cannot hide a label.
     const toolbar = bandControls.current!;
     const slotBubbles = turning ? frameBubbles : bubbles;
-    const labels =
-      element.querySelectorAll<SVGTextElement>(".radar-band-label");
     const labelByBand = new Map(
-      Array.from(labels, (label) => [label.dataset.band, label]),
+      Array.from(ringLabels.current!.querySelectorAll("text"), (label) => [
+        label.dataset.band,
+        label,
+      ]),
     );
     const active = document.activeElement;
     let hasFallback = false;
@@ -1907,9 +1991,8 @@ export function RadarLens({
   function resetView() {
     clearTimeout(goalTimer.current);
     endRotation(true);
-    chart.current!.dataset.resettingRotation = "true";
-    paintRotation(0);
-    persistRotation(0);
+    // Take the shortest path to the zero orientation across full turns.
+    restRotation(0, 0, 0, 360 * Math.round(rotation.current / 360));
     cancelGesture();
     setFocus(0);
     resetZoom();
@@ -2487,44 +2570,6 @@ export function RadarLens({
                   />
                 </g>
               )}
-              {!goal && (
-                <>
-                  {visibleBands.map((band) => {
-                    const { point, text } = ringLabel(band, edges);
-                    const index = RADAR_BANDS.indexOf(band);
-                    const visibility = radarVisibility(index, layoutFocus);
-                    return (
-                      <text
-                        key={band}
-                        x={point.x}
-                        y={point.y}
-                        dy="0.35em"
-                        fontSize={(8 + 2 * visibility) / labelScale}
-                        opacity={visibility}
-                        data-band={band}
-                        className="radar-band-label"
-                        textAnchor="middle"
-                        role="button"
-                        tabIndex={0}
-                        aria-label={RADAR_LABELS[band]}
-                        aria-pressed={RADAR_BANDS[focus] === band}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          focusBand(band);
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            focusBand(band);
-                          }
-                        }}
-                      >
-                        {text}
-                      </text>
-                    );
-                  })}
-                </>
-              )}
               {labelOrder.map((bubble) =>
                 finishing && bubble.item.id === preview?.id ? null : (
                   <RadarBubbleLabel
@@ -2546,9 +2591,49 @@ export function RadarLens({
                 ),
               )}
             </g>
+            {!goal && (
+              <g ref={ringLabels}>
+                {visibleBands.map((band) => {
+                  const { point, text } = ringLabel(band, edges);
+                  const index = RADAR_BANDS.indexOf(band);
+                  const visibility = radarVisibility(index, layoutFocus);
+                  return (
+                    <text
+                      key={band}
+                      x={point.x}
+                      y={point.y}
+                      dy="0.35em"
+                      fontSize={(8 + 2 * visibility) / labelScale}
+                      opacity={visibility}
+                      data-band={band}
+                      className="radar-band-label"
+                      textAnchor="middle"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={RADAR_LABELS[band]}
+                      aria-pressed={RADAR_BANDS[focus] === band}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        focusBand(band);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          focusBand(band);
+                        }
+                      }}
+                    >
+                      {text}
+                    </text>
+                  );
+                })}
+              </g>
+            )}
           </g>
           {!goal && (
             <RadarProjectLabels
+              ref={rotateProjectLabels}
+              initialAngle={rotation.current}
               projects={projects}
               viewport={viewport}
               editingId={editedProject?.id}
