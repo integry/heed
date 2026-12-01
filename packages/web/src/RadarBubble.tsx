@@ -164,6 +164,8 @@ type RadarBadgeProject = {
 };
 
 const PROJECT_BADGE_FONT = RADAR_LABEL_FONT - 2.5;
+/** Widest logo shape kept on upload and shown in badges (width : height). */
+export const PROJECT_LOGO_MAX_ASPECT = 3;
 
 export function radarProjectBadgeWidth(code: string, scale: number) {
   return (code.length * PROJECT_BADGE_FONT * 0.68 + 10) / scale;
@@ -183,33 +185,39 @@ export function RadarProjectBadge({
   const font = PROJECT_BADGE_FONT / scale;
   const height = 14 / scale;
   const width = radarProjectBadgeWidth(project.code, scale);
-  const imageSize = 12 / scale;
+  // A logo stands on its own, taller than the initials pill so it is legible.
+  // The box allows wide wordmarks; the image keeps its own aspect inside it.
+  const imageHeight = 18 / scale;
+  const imageWidth = imageHeight * PROJECT_LOGO_MAX_ASPECT;
   return (
     <g
       className="radar-project-badge"
       data-project={project.color}
+      data-logo={project.logo ? "true" : undefined}
       aria-hidden="true"
       transform={`translate(${x},${y})`}
     >
-      <rect
-        x={-width / 2}
-        y={-height / 2}
-        width={width}
-        height={height}
-        rx={height / 2}
-      />
       {project.logo ? (
         <image
           href={project.logo}
-          x={-imageSize / 2}
-          y={-imageSize / 2}
-          width={imageSize}
-          height={imageSize}
+          x={-imageWidth / 2}
+          y={-imageHeight / 2}
+          width={imageWidth}
+          height={imageHeight}
         />
       ) : (
-        <text textAnchor="middle" dy="0.35em" fontSize={font}>
-          {project.code}
-        </text>
+        <>
+          <rect
+            x={-width / 2}
+            y={-height / 2}
+            width={width}
+            height={height}
+            rx={height / 2}
+          />
+          <text textAnchor="middle" dy="0.35em" fontSize={font}>
+            {project.code}
+          </text>
+        </>
       )}
     </g>
   );
