@@ -623,7 +623,7 @@ it("clears the line, shows thinking, and drains queued commands in order", async
   send("Also check its changelog");
   expect(draft.value).toBe("");
   expect(screen.getByText("queued")).toBeTruthy();
-  expect(thread.dataset.open).toBe("false");
+  expect(thread.dataset.open).toBe("true");
   expect(thread.scrollTop).toBe(640);
   await waitFor(() =>
     expect(submit.mock.calls).toEqual([["Prepare the next release"]]),
@@ -643,21 +643,58 @@ it("clears the line, shows thinking, and drains queued commands in order", async
   second.resolve(commandResult("Checked the changelog."));
   await screen.findByText("Checked the changelog.");
   expect(draft.value).toBe("Work in progress");
-  expect(screen.queryByText("Prepared the release.")).toBeNull();
-
-  const earlier = screen.getByRole("button", { name: /1 earlier/ });
-  fireEvent.click(earlier);
-  expect(earlier.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByText("Prepared the release.")).toBeTruthy();
+
   fireEvent.keyDown(draft, { key: "Escape" });
-  expect(earlier.getAttribute("aria-expanded")).toBe("false");
+  expect(thread.dataset.open).toBe("false");
   expect(screen.queryByText("Prepared the release.")).toBeNull();
 
-  fireEvent.click(earlier);
+  fireEvent.click(screen.getByRole("button", { name: /1 earlier/ }));
+  expect(thread.dataset.open).toBe("true");
   const field = screen.getByRole("region", { name: "Attention field" });
   fireEvent.click(within(field).getByRole("button", { name: goal.title }));
-  fireEvent.click(field.querySelector(".radar-svg")!);
-  expect(earlier.getAttribute("aria-expanded")).toBe("false");
+  expect(thread.dataset.open).toBe("false");
+});
+
+it("opens session history on focus and returns to compact on empty blur", async () => {
+  const { draft, send } = await openCommandBar(
+    commandResult("Release notes ready."),
+    commandResult("Review scheduled."),
+  );
+  act(() => draft.focus());
+  expect(
+    screen.queryByRole("region", { name: "Command conversation" }),
+  ).toBeNull();
+  send("Prepare release notes");
+  await screen.findByText("Release notes ready.");
+  send("Schedule the review");
+  await screen.findByText("Review scheduled.");
+
+  const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
+  expect(thread.dataset.open).toBe("true");
+  act(() => thread.focus());
+  expect(thread.dataset.open).toBe("true");
+
+  act(() => draft.focus());
+  act(() => draft.blur());
+  expect(thread.dataset.open).toBe("false");
+  expect(screen.queryByText("Release notes ready.")).toBeNull();
+
+  vi.spyOn(thread, "scrollHeight", "get").mockReturnValue(640);
+  act(() => draft.focus());
+  expect(thread.dataset.open).toBe("true");
+  expect(thread.scrollTop).toBe(640);
+  expect(
+    Array.from(
+      thread.querySelectorAll(".chat-user"),
+      (message) => message.textContent,
+    ),
+  ).toEqual(["Prepare release notes", "Schedule the review"]);
+
+  fireEvent.change(draft, { target: { value: "Keep this draft" } });
+  act(() => draft.blur());
+  expect(thread.dataset.open).toBe("true");
+  expect(draft.value).toBe("Keep this draft");
 });
 
 it("scrolls a new command into view below an expanded reply", async () => {
@@ -683,7 +720,7 @@ it("scrolls a new command into view below an expanded reply", async () => {
 
   expect(reply.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByRole("status", { name: "Thinking" })).toBeTruthy();
-  expect(thread.dataset.open).toBe("false");
+  expect(thread.dataset.open).toBe("true");
   expect(thread.scrollTop).toBe(800);
 });
 
@@ -5074,6 +5111,9 @@ it("starts a new item in the text line from an empty radar cell", async () => {
   expect(draft.value).toBe("dig.vin backlog: ");
   expect(document.activeElement).toBe(draft);
   expect(draft.selectionStart).toBe("dig.vin backlog: ".length);
+  expect(
+    screen.queryByRole("region", { name: "Command conversation" }),
+  ).toBeNull();
   expect(container.querySelector(".radar-start-bubble")).not.toBeNull();
 
   // Another empty spot replaces the untouched prefix.
@@ -5094,6 +5134,26 @@ it("starts a new item in the text line from an empty radar cell", async () => {
   expect(draft.value).toBe("dig.vin backlog: ");
   fireEvent.click(radar.getByRole("button", { name: notes.title }));
   expect(draft.value).toBe("");
+});
+
+it("opens chat on radar prefill only when there is session history", async () => {
+  const { draft, clickCell } = await openStartRadar();
+  clickCell(1, "backlog");
+  fireEvent.change(draft, {
+    target: { value: "dig.vin backlog: Draft notes" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByText("Added.");
+  const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
+  expect(thread.dataset.open).toBe("false");
+
+  // The radar can prefill even when the input already has focus.
+  expect(document.activeElement).toBe(draft);
+  clickCell(1, "backlog");
+  expect(draft.value).toBe("dig.vin backlog: ");
+  expect(
+    document.querySelector('.chat-thread[data-open="true"]'),
+  ).not.toBeNull();
 });
 
 it("highlights a new prefill and a moved prefill without restarting while typing", async () => {

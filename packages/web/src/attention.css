@@ -451,13 +451,13 @@
 }
 
 .chat-thread[data-open="true"] {
+  max-height: calc(var(--attention-height, 100dvh) * 0.4);
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
 }
 
-.chat-history:not([hidden]),
 .chat-exchange {
   display: grid;
   gap: 8px;
@@ -481,6 +481,15 @@
   border: 1px solid var(--border);
   border-radius: 12px 12px 4px 12px;
   background: var(--surface);
+}
+
+.chat-thread[data-open="true"] .chat-user {
+  background: color-mix(in srgb, var(--project-violet) 12%, var(--surface));
+}
+
+.chat-thread[data-open="true"] .chat-reply {
+  padding-inline: 0;
+  background: transparent;
 }
 
 .chat-user small {
@@ -938,16 +947,11 @@ button.chat-chip:hover {
     margin-block: 6px;
   }
 
-  .command-conversation {
+  .command-conversation:has(.chat-thread[data-open="false"]) {
     padding: 6px;
     border: 1px solid var(--border);
     border-radius: 12px;
     background: var(--page);
-  }
-
-  .chat-thread[data-open="true"] {
-    max-height: 50dvh;
-    padding: 6px;
   }
 
   .selected-summary {
