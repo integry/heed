@@ -11,6 +11,13 @@ export const RADAR_LABEL_WIDTH = 132;
 export const RADAR_LABEL_HEIGHT = 30;
 
 const MIN_LABEL_FONT = 9;
+
+export function radarLabelFont(screenRadius: number) {
+  return Math.max(
+    MIN_LABEL_FONT,
+    Math.min(RADAR_LABEL_FONT, Math.round(screenRadius * 0.78)),
+  );
+}
 const LINE_HEIGHT = 1.15;
 type Measure = (text: string, fontSize: number) => number;
 export type RadarLabelFit = {
@@ -30,6 +37,7 @@ export function fitRadarLabel(
   shape: ItemShape,
   radius: number,
   measure: Measure,
+  maxFontSize = RADAR_LABEL_FONT,
 ): RadarLabelFit | undefined {
   const text = title.trim().replace(/\s+/g, " ");
   // Measure from the middle out to find a balanced wrap first.
@@ -55,11 +63,7 @@ export function fitRadarLabel(
     }
   }
 
-  for (
-    let fontSize = RADAR_LABEL_FONT;
-    fontSize >= MIN_LABEL_FONT;
-    fontSize--
-  ) {
+  for (let fontSize = maxFontSize; fontSize >= MIN_LABEL_FONT; fontSize--) {
     const result = fit([text], fontSize) ?? wrap(breaks, fontSize);
     if (result) return result;
   }

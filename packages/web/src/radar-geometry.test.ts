@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { demoGoal, demoProjects, radarDemoItems } from "./radar-test-data.mjs";
 import { radarBandsFor } from "@heedwork/core";
 import {
+  bandBounds,
   bubbleRadius,
   cellPoint,
   cellPosition,
@@ -14,7 +15,9 @@ import {
   priorityForRadius,
   RADAR_BANDS,
   RADAR_RADIUS,
+  radarBoundaries,
   radarDrop,
+  radarVisibility,
   radarViewport,
   readRadarPosition,
   seedPosition,
@@ -43,6 +46,30 @@ it("round-trips polar cell positions through every ring and sector", () => {
     }
   }
   expect(targetCell(polar(0, 400), 4)).toBeNull();
+});
+
+it("normalises globe widths and keeps all bands hittable throughout a turn", () => {
+  for (const focus of [0, 0.5, 1, 1.5, 2, 2.5, 3]) {
+    const edges = radarBoundaries(focus);
+    expect(edges[0]).toBe(0);
+    expect(edges[4]).toBe(RADAR_RADIUS);
+    const weightedWidths = RADAR_BANDS.map((band, index) => {
+      const radial = bandBounds(band, edges);
+      const width = radial.outer - radial.inner;
+      expect(width).toBeGreaterThan(0);
+      const position = { angle: 0.3, radius: 0.7 };
+      const cell = { band, radial, sector: 2, sectors: 4 };
+      const point = cellPoint(cell, position);
+      expect(targetCell(point, 4, edges)).toEqual(cell);
+      expect(cellPosition(cell, point).radius).toBeCloseTo(position.radius);
+      return width * (1 + 0.96 * Math.abs(index - focus) ** 1.15);
+    });
+    for (const width of weightedWidths)
+      expect(width).toBeCloseTo(weightedWidths[0]);
+  }
+  expect(radarVisibility(0, 0)).toBe(1);
+  expect(radarVisibility(0, 0.5)).toBeCloseTo(0.89);
+  expect(radarVisibility(3, 0)).toBeCloseTo(0.67);
 });
 
 it("maps drops to the first day of a ring in the workspace timezone and moves top-level projects", () => {

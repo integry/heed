@@ -22,18 +22,30 @@ import { App } from "./App";
 import { mountApp, type MountedApp, type MountAppOptions } from "./index";
 import { lensRegistry, type Lens } from "./lenses";
 import {
-  bubbleRadius,
   CENTER,
   GOAL_CHIP_Y,
-  cellPoint,
+  bandBounds,
+  cellPoint as pointInCell,
+  radarBoundaries,
+  radarVisibility,
+  snapStart,
+  targetCell,
   RADAR_BANDS,
   RADAR_LABELS,
   RADAR_RADIUS,
   radarViewport,
   type Cell,
+  type Position,
 } from "./radar-geometry";
 import { ITEM_DOUBLE_TAP_MS } from "./SelectedItem";
 import { child, goal, project, snapshot, tomorrow } from "./workspace-fixtures";
+
+function cellPoint(cell: Cell, position: Position, focus = 0) {
+  return pointInCell(
+    { ...cell, radial: bandBounds(cell.band, radarBoundaries(focus)) },
+    position,
+  );
+}
 
 class TestSocket extends EventTarget {
   static OPEN = 1;
@@ -488,7 +500,7 @@ it("hands free text to the configured widget and exposes four view-only page act
   ).toBeTruthy();
   apply("zoom_band", { band: "today" });
   expect(
-    screen.getByRole("button", { name: "Today", expanded: true }),
+    screen.getByRole("button", { name: "Today", pressed: true }),
   ).toBeTruthy();
   apply("open_guidance_editor");
   expect(screen.getByRole("dialog", { name: "Guidance" })).toBeTruthy();
@@ -1208,7 +1220,7 @@ it("runs a standalone built-in after New command cancels a clarification", async
   await screen.findByText(question);
   fireEvent.click(screen.getByRole("button", { name: "New command" }));
   send("zoom into today");
-  await screen.findByText(/^Today split/);
+  await screen.findByText("Today in focus.");
   expect(submit).toHaveBeenCalledTimes(1);
 });
 
@@ -1809,7 +1821,7 @@ it.each([
     expect(Number(outer.getAttribute("r")) * 2 * viewport.scale).toBeCloseTo(
       Math.min(chartWidth, chartHeight) - 50,
     );
-    function expectLabels(zoom: number) {
+    function expectLabels() {
       const projectLabels = svg.querySelectorAll(".radar-project-label");
       expect(projectLabels).toHaveLength(2);
       if (width === 320)
@@ -1824,12 +1836,12 @@ it.each([
       }
       const label = svg.querySelector<HTMLElement>(".radar-label-box")!;
       expect(label.textContent).toBe("Review payment reconciliation");
-      expect(parseFloat(label.style.fontSize)).toBeCloseTo(11);
+      expect(parseFloat(label.style.fontSize)).toBeGreaterThanOrEqual(9);
       const labelBox = label.closest("foreignObject")!;
       const counterScale = Number(
         labelBox.getAttribute("transform")!.slice(6, -1),
       );
-      expect(counterScale * viewport.scale * zoom).toBeCloseTo(1);
+      expect(counterScale * viewport.scale).toBeCloseTo(1);
       expect(Number(labelBox.getAttribute("width"))).toBeCloseTo(132);
       expect(Number(labelBox.getAttribute("x"))).toBe(
         -Number(labelBox.getAttribute("width")) / 2,
@@ -1839,15 +1851,17 @@ it.each([
       );
     }
 
-    expectLabels(1);
+    expectLabels();
+    const names = svg.querySelector(".radar-project-labels")!.innerHTML;
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-    expectLabels(1.35);
+    expectLabels();
+    expect(svg.querySelector(".radar-project-labels")!.innerHTML).toBe(names);
     fireEvent.click(screen.getByRole("button", { name: "Reset view" }));
     expect(svg.getAttribute("viewBox")).toBe(viewBox);
-    expect(svg.querySelector(":scope > g")?.getAttribute("transform")).toBe(
-      "translate(0,0) scale(1)",
+    expect(svg.querySelector(":scope > g")?.hasAttribute("transform")).toBe(
+      false,
     );
-    expectLabels(1);
+    expectLabels();
   },
 );
 
@@ -2025,254 +2039,32 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
 });
 
 it.each(RADAR_BANDS)(
-  "opens and closes the %s split with mouse and keyboard",
+  "focuses %s through its label with mouse and keyboard",
   async (band) => {
-    const { container } = await openWorkspace();
+    await openWorkspace();
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
     );
-    const label = radar.getByRole("button", { name: RADAR_LABELS[band] });
-    const expanded = () => label.getAttribute("aria-expanded");
-    expect(expanded()).toBe("false");
-    fireEvent.click(label);
-    expect(expanded()).toBe("true");
-    expect(
-      radar
-        .getByText(new RegExp(`^${RADAR_LABELS[band]} split`))
-        .getAttribute("aria-live"),
-    ).toBe("polite");
-    expect(container.querySelector(".radar-subring-label")).toBeTruthy();
-    fireEvent.click(label);
-    expect(expanded()).toBe("false");
-
-    label.focus();
-    fireEvent.keyDown(label, { key: "Enter" });
-    expect(expanded()).toBe("true");
-    fireEvent.keyDown(label, { key: " " });
-    expect(expanded()).toBe("false");
-    fireEvent.keyDown(label, { key: "Enter" });
     const nextBand = band === "today" ? "later" : "today";
+    const label = radar.getByRole("button", { name: RADAR_LABELS[band] });
     const next = radar.getByRole("button", { name: RADAR_LABELS[nextBand] });
     fireEvent.click(next);
-    expect(expanded()).toBe("false");
-    expect(next.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(label, { key: "Enter" });
+    expect(label.getAttribute("aria-pressed")).toBe("true");
+    expect(next.getAttribute("aria-pressed")).toBe("false");
+    expect(
+      radar
+        .getByText(`${RADAR_LABELS[band]} in focus.`)
+        .getAttribute("aria-live"),
+    ).toBe("polite");
+    fireEvent.click(next);
+    expect(next.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.keyDown(label, { key: " " });
+    expect(label.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(radar.getByRole("button", { name: "Reset view" }));
-    expect(next.getAttribute("aria-expanded")).toBe("false");
-    expect(radar.getByText("Whole radar.")).toBeTruthy();
+    expect(radar.getByText("Today in focus.")).toBeTruthy();
   },
 );
-
-it("keeps bubble angles through a split and marks only today's local hard times", async () => {
-  const tasks = [
-    { ...goal, time_type: "fixed", time_at: "2024-04-03T07:00:00Z" },
-    {
-      ...tomorrow,
-      time_type: "deadline",
-      time_at: "2024-04-04T06:30:00Z",
-      scheduled_on: null,
-      parent_id: null,
-    },
-    {
-      ...goal,
-      id: "overdue",
-      time_type: "deadline",
-      time_at: "2024-04-03T06:59:00Z",
-    },
-    {
-      ...goal,
-      id: "future",
-      time_type: "fixed",
-      time_at: "2024-04-04T07:00:00Z",
-    },
-  ] as const;
-  const { container } = await openWorkspace(undefined, {
-    ...snapshot,
-    items: [...tasks],
-    settings: { ...snapshot.settings, timezone: "America/Los_Angeles" },
-  });
-  const radar = within(screen.getByRole("region", { name: "Attention field" }));
-  const coordinates = () =>
-    [...container.querySelectorAll(".radar-node")].map((node) =>
-      node
-        .getAttribute("transform")!
-        .slice("translate(".length, -1)
-        .split(",")
-        .map(Number),
-    );
-  const before = coordinates();
-  fireEvent.click(radar.getByRole("button", { name: "Today" }));
-  expect(
-    [...container.querySelectorAll(".radar-rim-marker text")]
-      .map((node) => node.textContent)
-      .sort(),
-  ).toEqual(["00:00", "23:30"]);
-  const midnight = radar
-    .getByRole("img", { name: `00:00, ${goal.title}` })
-    .querySelector("line")!;
-  expect(Number(midnight.getAttribute("x1"))).toBeCloseTo(CENTER.x);
-  expect(Number(midnight.getAttribute("y1"))).toBeLessThan(CENTER.y);
-  const after = coordinates();
-  for (const [[x, y], [nextX, nextY]] of before.map((point, index) => [
-    point,
-    after[index],
-  ])) {
-    expect(Math.atan2(nextY - CENTER.y, nextX - CENTER.x)).toBeCloseTo(
-      Math.atan2(y - CENTER.y, x - CENTER.x),
-    );
-  }
-  fireEvent.keyDown(radar.getByRole("button", { name: "Today" }), {
-    key: "Escape",
-  });
-  expect(coordinates()).toEqual(before);
-});
-
-it("keeps two saved center positions separated in the Needs me split", async () => {
-  mockRadarSize(800, 655);
-  const titles = ["Review retry policy", "Approve failover plan"];
-  const { container } = await openWorkspace(undefined, {
-    ...snapshot,
-    items: titles.map((title, index) => ({
-      ...goal,
-      id: `handoff-${index}`,
-      title,
-      progress: { done: 0, total: 0 },
-      handoff: 1,
-      layout_pos: '{"radar":{"angle":0.25,"radius":0}}',
-    })),
-  });
-  const radar = within(screen.getByRole("region", { name: "Attention field" }));
-
-  fireEvent.click(radar.getByRole("button", { name: "Today" }));
-  const innerRingEdge = Number(
-    container.querySelector(".radar-subring")!.getAttribute("r"),
-  );
-  const [a, b] = titles.map((name) => {
-    const bubble = radarBubbleGeometry(radar.getByRole("button", { name }));
-    expect(bubble.radius).toBeGreaterThan(0);
-    expect(Math.hypot(bubble.x - CENTER.x, bubble.y - CENTER.y)).toBeLessThan(
-      innerRingEdge,
-    );
-    return bubble;
-  });
-  expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(
-    a.radius + b.radius,
-  );
-});
-
-it("uses manual order and priority in Next when saved radii run in reverse", async () => {
-  mockRadarSize(800, 655);
-  const tasks = [
-    {
-      id: "review-checklist",
-      title: "Review rollout checklist",
-      sort_key: 1,
-      priority: 4,
-      radius: 0.8,
-    },
-    {
-      id: "verify-failover",
-      title: "Plan failover drill",
-      sort_key: 2,
-      priority: 8,
-      radius: 0.5,
-    },
-    {
-      id: "update-runbook",
-      title: "Update runbook",
-      sort_key: 2,
-      priority: 5,
-      radius: 0.2,
-    },
-  ];
-  const { container } = await openWorkspace(undefined, {
-    ...snapshot,
-    items: tasks.map(({ radius, ...task }) => ({
-      ...goal,
-      ...task,
-      progress: { done: 0, total: 0 },
-      layout_pos: JSON.stringify({ radar: { angle: 0.35, radius } }),
-    })),
-  });
-  const radar = within(screen.getByRole("region", { name: "Attention field" }));
-  const distances = () =>
-    tasks.map(({ title }) => {
-      const { x, y } = radarBubbleGeometry(
-        radar.getByRole("button", { name: title }),
-      );
-      return Math.hypot(x - CENTER.x, y - CENTER.y);
-    });
-  const [beforeFirst, beforeSecond, beforeThird] = distances();
-  expect(beforeFirst).toBeGreaterThan(beforeSecond);
-  expect(beforeSecond).toBeGreaterThan(beforeThird);
-
-  fireEvent.click(radar.getByRole("button", { name: "Today" }));
-  const [, inner, outer] = [
-    ...container.querySelectorAll(".radar-subring"),
-  ].map((ring) => Number(ring.getAttribute("r")));
-  const [first, second, third] = distances();
-  expect(first).toBeGreaterThan(inner);
-  expect(first).toBeLessThan(second);
-  expect(second).toBeLessThan(third);
-  expect(third).toBeLessThan(outer);
-});
-
-it("keeps manually ordered Next bubbles separated at their saved angles", async () => {
-  mockRadarSize(1350, 1350);
-  const positions = [
-    { angle: 0.5, radius: 0.31 },
-    { angle: 0.5, radius: 0.75 },
-    { angle: 0, radius: 0.75 },
-  ];
-  const titles = [
-    "Review rollout checklist",
-    "Plan failover drill",
-    "Update runbook",
-  ];
-  await openWorkspace(undefined, {
-    ...snapshot,
-    items: titles.map((title, index) => ({
-      ...goal,
-      id: `next-${index}`,
-      title,
-      sort_key: index + 1,
-      priority: 4,
-      progress: { done: 0, total: 0 },
-      layout_pos: JSON.stringify({ radar: positions[index] }),
-    })),
-  });
-  const radar = within(screen.getByRole("region", { name: "Attention field" }));
-  const geometry = () =>
-    titles.map((name) =>
-      radarBubbleGeometry(radar.getByRole("button", { name })),
-    );
-  const [beforeFirst, beforeSecond] = geometry();
-  expect(beforeFirst.radius).toBe(20);
-  expect(beforeSecond.radius).toBe(20);
-  expect(beforeFirst.x).toBeCloseTo(beforeSecond.x);
-  expect(beforeSecond.y - beforeFirst.y).toBeCloseTo(45.32);
-
-  fireEvent.click(radar.getByRole("button", { name: "Today" }));
-  const after = geometry();
-  const distances = after.map(({ x, y }) =>
-    Math.hypot(x - CENTER.x, y - CENTER.y),
-  );
-  expect(distances[0]).toBeLessThan(distances[1]);
-  expect(distances[1]).toBeLessThan(distances[2]);
-  expect(after[0].x).toBeCloseTo(CENTER.x);
-  expect(after[1].x).toBeCloseTo(CENTER.x);
-  expect(after[2].x).toBeCloseTo(CENTER.x);
-  expect(after[0].y).toBeGreaterThan(CENTER.y);
-  expect(after[1].y).toBeGreaterThan(CENTER.y);
-  expect(after[2].y).toBeLessThan(CENTER.y);
-  for (const [index, bubble] of after.entries()) {
-    expect(bubble.radius).toBeGreaterThan(0);
-    for (const other of after.slice(index + 1)) {
-      expect(
-        Math.hypot(bubble.x - other.x, bubble.y - other.y),
-      ).toBeGreaterThanOrEqual(bubble.radius + other.radius);
-    }
-  }
-});
 
 it.each([
   {
@@ -2306,7 +2098,7 @@ it.each([
     priority: 1,
   },
 ] as const)(
-  "keeps previous-day ghosts separated from scheduled items in the $band split",
+  "keeps previous-day ghosts separated from scheduled items in the $band band",
   async ({
     band,
     now,
@@ -2372,7 +2164,7 @@ it.each([
   },
 );
 
-it("keeps bubbles separated when a split shifts another band inward", async () => {
+it("keeps packed bubbles separated in their original slots as another band takes focus", async () => {
   mockRadarSize(1350, 1350);
   const titles = ["Audit retries", "Check alerts"];
   await openWorkspace(undefined, {
@@ -2395,12 +2187,21 @@ it("keeps bubbles separated when a split shifts another band inward", async () =
       radarBubbleGeometry(radar.getByRole("button", { name })),
     );
   const [before] = geometry();
-  expect(before.radius).toBe(20);
-  expect(Math.hypot(before.x - CENTER.x, before.y - CENTER.y)).toBeCloseTo(140);
+  expect(before.radius).toBeGreaterThan(0);
+  const oldRadius = Math.hypot(before.x - CENTER.x, before.y - CENTER.y);
+  const oldBand = bandBounds("this-week", radarBoundaries(0));
+  const fraction =
+    (oldRadius - oldBand.inner) / (oldBand.outer - oldBand.inner);
 
   fireEvent.click(radar.getByRole("button", { name: "Backlog" }));
   const [a, b] = geometry();
-  expect(Math.hypot(a.x - CENTER.x, a.y - CENTER.y)).toBeCloseTo(85);
+  const newBand = bandBounds("this-week", radarBoundaries(3));
+  expect(Math.hypot(a.x - CENTER.x, a.y - CENTER.y)).toBeCloseTo(
+    newBand.inner + fraction * (newBand.outer - newBand.inner),
+  );
+  expect(Math.atan2(a.y - CENTER.y, a.x - CENTER.x)).toBeCloseTo(
+    Math.atan2(before.y - CENTER.y, before.x - CENTER.x),
+  );
   expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(
     a.radius + b.radius,
   );
@@ -2508,15 +2309,13 @@ function startRadarRingDrop(
 }
 
 it.each([
-  ["2024-03-10T07:30:00Z", "2024-03-10", "Sun", null],
-  ["2024-03-10T08:30:00Z", "2024-03-11", "Mon", null],
-  ["2024-03-12T08:30:00Z", "2024-03-16", "Sat", "2024-03-14"],
-])(
-  "reschedules a radar day drop from %s to workspace date %s",
-  async (instant, day, weekday, scheduled_on) => {
-    vi.mocked(Date.now).mockReturnValue(Date.parse(instant));
-    const task = { ...goal, scheduled_on };
-    const { container } = await openWorkspace(undefined, {
+  ["This week", 1],
+  ["Later", 2],
+] as const)(
+  "reschedules a drop into This week while %s is focused",
+  async (label, focus) => {
+    const task = { ...goal, scheduled_on: null };
+    await openWorkspace(undefined, {
       ...snapshot,
       items: [task],
       settings: { ...snapshot.settings, timezone: "America/Los_Angeles" },
@@ -2524,22 +2323,23 @@ it.each([
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
     );
-    fireEvent.click(radar.getByRole("button", { name: "This week" }));
-    const subring = container.querySelector(`[data-day="${day}"]`)!;
-    expect(subring.textContent).toBe(weekday);
-    const radius = CENTER.y - Number(subring.getAttribute("y"));
-    const release = startRadarRingDrop(
+    fireEvent.click(radar.getByRole("button", { name: label }));
+    const point = cellPoint(
+      { band: "this-week", sector: 0, sectors: 1 },
+      { angle: 0.5, radius: 0.5 },
+      focus,
+    );
+    startRadarRingDrop(
       radar.getByRole("button", { name: task.title }),
       true,
       "this-week",
-      { x: CENTER.x, y: CENTER.y + radius },
-    );
-    release();
+      point,
+    )();
     expect(TestSocket.current.latestRequest()).toMatchObject({
       type: "UPDATE_ITEM",
       input: {
         item_id: task.id,
-        scheduled_on: day,
+        scheduled_on: "2024-04-04",
         layout_pos: {
           radar: { angle: expect.closeTo(0.5), radius: expect.closeTo(0.5) },
         },
@@ -3132,28 +2932,6 @@ it("cancels nesting with Escape", async () => {
   expect(TestSocket.current.send).not.toHaveBeenCalled();
 });
 
-it("keeps the split band's Escape for when no drag is in progress", async () => {
-  await openWorkspace();
-  const radar = within(screen.getByRole("region", { name: "Attention field" }));
-  const band = radar.getByRole("button", { name: "This week" });
-  fireEvent.click(band);
-  expect(band.getAttribute("aria-expanded")).toBe("true");
-  const bubble = radar.getByRole("button", { name: goal.title });
-  const drag = startRadarFinishDrag(bubble);
-  const point = cellPoint(
-    { band: "backlog", sector: 0, sectors: 1 },
-    { angle: 0.5, radius: 0.5 },
-  );
-  drag.move(point);
-  fireEvent.keyDown(bubble, { key: "Escape" });
-  // Only the drag is cancelled.
-  expect(band.getAttribute("aria-expanded")).toBe("true");
-  drag.release(point);
-  expect(TestSocket.current.send).not.toHaveBeenCalled();
-  fireEvent.keyDown(bubble, { key: "Escape" });
-  expect(band.getAttribute("aria-expanded")).toBe("false");
-});
-
 it("writes nothing when a moved bubble is dropped back on its origin", async () => {
   await openWorkspace();
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
@@ -3590,144 +3368,115 @@ function radarZoomGesture(
     end() {
       if (input === "pinch")
         fireEvent.touchEnd(svg, { touches: [], changedTouches: fingers });
-      act(() => vi.advanceTimersByTime(160));
+      vi.mocked(performance.now).mockReturnValue(performance.now() + 351);
     },
   };
 }
 
 it.each(["wheel", "pinch"] as const)(
-  "steps back one radar level per %s gesture and keeps the overview fitted",
+  "steps one band per %s gesture, clamps at the endpoints, and returns from a goal",
   async (input) => {
     await openWorkspace();
-    vi.useFakeTimers();
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
+    vi.spyOn(performance, "now").mockReturnValue(0);
     const region = screen.getByRole("region", { name: "Attention field" });
     const radar = within(region);
     const svg = region.querySelector("svg.radar-svg")!;
     const scene = svg.querySelector(":scope > g")!;
-    const week = () => radar.getByRole("button", { name: "This week" });
-    const bandPoint = cellPoint(
-      { band: "this-week", sector: 0, sectors: 1 },
-      { angle: 0.5, radius: 0.5 },
-    );
-    const zoomIn = radarZoomGesture(svg, input, bandPoint);
-    zoomIn.scale(1.25);
-    zoomIn.end();
-    expect(week().getAttribute("aria-expanded")).toBe("true");
+    const focus = (band: string) => {
+      expect(radar.getByText(`${band} in focus.`)).toBeTruthy();
+      expect(scene.hasAttribute("transform")).toBe(false);
+    };
+    const gesture = () => radarZoomGesture(svg, input, CENTER);
+
+    const outwardAtToday = gesture();
+    outwardAtToday.scale(0.85);
+    outwardAtToday.end();
+    focus("Today");
+
+    const inward = gesture();
+    inward.scale(1.25);
+    inward.scale(1.5);
+    inward.end();
+    focus("This week");
 
     fireEvent.click(radar.getByRole("button", { name: goal.title }));
-    const breadcrumb = () =>
-      radar.queryByRole("navigation", { name: "Goal breadcrumb" });
-    const fromGoal = radarZoomGesture(svg, input, CENTER);
-    fromGoal.scale(1.2);
-    fromGoal.scale(0.94);
-    expect(breadcrumb()).toBeTruthy();
-    fromGoal.scale(0.87);
-    expect(breadcrumb()).toBeNull();
-    expect(week().getAttribute("aria-expanded")).toBe("true");
+    expect(radar.getByLabelText(`Items in ${goal.title}`)).toBeTruthy();
+    const fromGoal = gesture();
+    fromGoal.scale(0.85);
     fromGoal.scale(0.65);
     fromGoal.end();
-    expect(week().getAttribute("aria-expanded")).toBe("true");
-    expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
+    focus("This week");
 
-    const fromBand = radarZoomGesture(svg, input, CENTER);
-    fromBand.scale(0.85);
-    fromBand.scale(0.65);
-    fromBand.end();
-    expect(week().getAttribute("aria-expanded")).toBe("false");
-    const bubble = radar.getByRole("button", { name: goal.title });
-    expect(bubble.getAttribute("aria-pressed")).toBe("true");
-
-    const fromOverview = radarZoomGesture(svg, input, CENTER);
-    for (const [factor, shift] of [
-      [0.98, 3],
-      [0.85, 6],
-      [0.65, 12],
-    ]) {
-      fromOverview.scale(factor, shift);
-      expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
+    for (const band of ["Later", "Backlog", "Backlog"]) {
+      const turn = gesture();
+      turn.scale(1.25);
+      turn.end();
+      focus(band);
     }
-    fromOverview.end();
-    expect(bubble.getAttribute("aria-pressed")).toBe("true");
+    const outward = gesture();
+    outward.scale(0.85);
+    outward.scale(0.65);
+    outward.end();
+    focus("Later");
+
     fireEvent.click(radar.getByRole("button", { name: "Reset view" }));
-    expect(bubble.getAttribute("aria-pressed")).toBe("false");
-    expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
+    focus("Today");
+    expect(
+      radar
+        .getByRole("button", { name: goal.title })
+        .getAttribute("aria-pressed"),
+    ).toBe("false");
   },
 );
 
-it.each(["wheel", "pinch"] as const)(
-  "steps back from a split band when a %s gesture zooms out at minimum scale",
-  async (input) => {
-    await openWorkspace();
-    vi.useFakeTimers();
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    const region = screen.getByRole("region", { name: "Attention field" });
-    const radar = within(region);
-    const svg = region.querySelector("svg.radar-svg")!;
-    const scene = svg.querySelector(":scope > g")!;
-    const band = () => radar.getByRole("button", { name: "This week" });
-    const zoomOut = radar.getByRole("button", { name: "Zoom out" });
-    fireEvent.click(zoomOut);
-    expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
-    fireEvent.click(band());
-    fireEvent.click(zoomOut);
-    fireEvent.click(zoomOut);
-    expect(scene.getAttribute("transform")).toContain("scale(0.65)");
-
-    const gesture = radarZoomGesture(svg, input, CENTER);
-    gesture.scale(1);
-    expect(scene.getAttribute("transform")).toContain("scale(0.65)");
-    gesture.scale(0.98);
-    gesture.scale(0.95);
-    gesture.end();
-    expect(band().getAttribute("aria-expanded")).toBe("false");
-    expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
-  },
-);
-
-it("opens the goal's band on zoom-out when no band was previously split", async () => {
-  await openWorkspace(undefined, {
-    ...snapshot,
-    items: [{ ...goal, scheduled_on: tomorrow.scheduled_on }, child, tomorrow],
+it("uses the keyboard and buttons to turn the globe and leave a goal", async () => {
+  await openWorkspace();
+  const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  const out = radar.getByRole<HTMLButtonElement>("button", {
+    name: "Zoom out",
   });
-  const region = screen.getByRole("region", { name: "Attention field" });
-  const radar = within(region);
+  expect(out.disabled).toBe(true);
+  fireEvent.keyDown(window, { key: "+" });
+  expect(radar.getByText("This week in focus.")).toBeTruthy();
+  fireEvent.click(radar.getByRole("button", { name: "Zoom in" }));
+  expect(radar.getByText("Later in focus.")).toBeTruthy();
   fireEvent.click(radar.getByRole("button", { name: goal.title }));
-  radarZoomGesture(
-    region.querySelector("svg.radar-svg")!,
-    "wheel",
-    CENTER,
-  ).scale(0.85);
-  expect(
-    radar
-      .getByRole("button", { name: "This week" })
-      .getAttribute("aria-expanded"),
-  ).toBe("true");
+  fireEvent.click(out);
+  expect(radar.getByText("Later in focus.")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "-" });
+  expect(radar.getByText("This week in focus.")).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Home" });
+  expect(out.disabled).toBe(true);
 });
 
-it("fits the overview when a split band closes below the overview zoom floor", async () => {
-  await openWorkspace();
-  vi.useFakeTimers();
-  onTestFinished(() => {
-    vi.useRealTimers();
-  });
-  const region = screen.getByRole("region", { name: "Attention field" });
-  const radar = within(region);
-  const band = () => radar.getByRole("button", { name: "This week" });
-  const svg = region.querySelector("svg.radar-svg")!;
-  const scene = region.querySelector("svg.radar-svg > g")!;
-  fireEvent.click(band());
-  fireEvent.click(radar.getByRole("button", { name: "Zoom out" }));
-  const wheel = radarZoomGesture(svg, "wheel", CENTER);
-  wheel.scale(1.05);
-  fireEvent.click(band());
-  expect(band().getAttribute("aria-expanded")).toBe("false");
-  expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
-  wheel.end();
+it("projects the rings and mounted bubbles at fractional focus during an animated turn", async () => {
+  mockViewport(true);
+  const { container } = await openWorkspace();
+  vi.spyOn(performance, "now").mockReturnValue(100);
+  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+  const field = screen.getByRole("region", { name: "Attention field" });
+  const today = container.querySelector<SVGCircleElement>(
+    '.radar-band[data-band="today"]',
+  )!;
+  const bubble = within(field).getByRole("button", { name: goal.title });
+  const initial = bubble.parentElement!.getAttribute("transform");
+  fireEvent.click(within(field).getByRole("button", { name: "Zoom in" }));
+
+  act(() => frame.mock.lastCall![0](260));
+  const halfway = 1 - 0.5 ** 3;
+  expect(parseFloat(today.style.getPropertyValue("r"))).toBeCloseTo(
+    radarBoundaries(halfway)[1],
+  );
+  expect(Number(bubble.parentElement!.style.opacity)).toBeCloseTo(
+    radarVisibility(0, halfway),
+  );
+  expect(bubble.parentElement!.getAttribute("transform")).toBe(initial);
+
+  act(() => frame.mock.lastCall![0](420));
+  expect(today.style.getPropertyValue("r")).toBe("");
+  expect(Number(today.getAttribute("r"))).toBeCloseTo(radarBoundaries(1)[1]);
+  expect(bubble.parentElement!.getAttribute("transform")).not.toBe(initial);
+  expect(within(field).getByRole("button", { name: goal.title })).toBe(bubble);
 });
 
 it("offers a registered Dependencies lens for the focused goal", async () => {
@@ -5595,11 +5344,11 @@ it("applies built-in commands before handing unknown input to the host", async (
   await screen.findByRole("banner");
   const socket = TestSocket.current;
   socket.receive(snapshot);
-  await sendCommand("zoom into today");
-  expect(screen.getByText(/^Today split/)).toBeTruthy();
+  await sendCommand("zoom into backlog");
+  expect(screen.getByText("Backlog in focus.")).toBeTruthy();
   expect(freeText).not.toHaveBeenCalled();
   await sendCommand("fit");
-  expect(screen.getAllByText("Whole radar.")).toHaveLength(2);
+  expect(screen.getByText("Today in focus.")).toBeTruthy();
   await sendCommand("add Check billing logs");
   expect(socket.latestRequest()).toMatchObject({
     type: "ADD_ITEM",
@@ -6036,17 +5785,16 @@ it("keeps a prefix the person typed on after they delete back to it", async () =
   expect(draft.value).toBe("");
 });
 
-it("prefills a split ring's day and an item's band, sending the item as context", async () => {
+it("prefills a band on the turned globe and sends a goal as context inside it", async () => {
   const { draft, radar, svg, bodies } = await openStartRadar();
-  fireEvent.click(radar.getByRole("button", { name: "This week" }));
-  const thursday = svg.querySelector('[data-day="2024-04-04"]')!;
-  const radius = CENTER.y - Number(thursday.getAttribute("y"));
-  const angle = -Math.PI / 2 + 0.3;
-  fireEvent.click(svg, {
-    clientX: CENTER.x + radius * Math.cos(angle),
-    clientY: CENTER.y + radius * Math.sin(angle),
-  });
-  expect(draft.value).toBe("Inbox Thursday: ");
+  fireEvent.click(radar.getByRole("button", { name: "Later" }));
+  const point = cellPoint(
+    { band: "this-week", sector: 0, sectors: 3 },
+    { angle: 0.5, radius: 0.5 },
+    2,
+  );
+  fireEvent.click(svg, { clientX: point.x, clientY: point.y });
+  expect(draft.value).toBe("Inbox this week: ");
   fireEvent.keyDown(document.body, { key: "Escape" });
 
   // Inside an item: the first click deselects the opened item.
@@ -6115,7 +5863,8 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
     const { x, y, r } = centre();
     expect(x).toBeCloseTo(point.x);
     expect(y).toBeCloseTo(point.y);
-    expect(r).toBeCloseTo(bubbleRadius(5));
+    const cell = targetCell(point, 3, radarBoundaries(0))!;
+    expect(r).toBeCloseTo(snapStart(point, cell).radius);
   };
   const bubbleCount = () => container.querySelectorAll(".radar-node").length;
   const layout = () =>
@@ -6127,7 +5876,7 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
   // A dashed, decorative bubble in the project's colour at the clicked spot.
   clickCell(1, "backlog");
   expect(placeholder()?.getAttribute("aria-hidden")).toBe("true");
-  const arm = bubbleRadius(5) * 0.4;
+  const arm = centre().r * 0.4;
   expect(placeholder()?.querySelector("path")?.getAttribute("d")).toBe(
     `M ${-arm} 0 H ${arm} M 0 ${-arm} V ${arm}`,
   );
@@ -6152,7 +5901,7 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
   expect(draft.value).toBe("dig.vin backlog: ");
   const snapped = centre();
   expect(Math.hypot(snapped.x - CENTER.x, snapped.y - CENTER.y)).toBeCloseTo(
-    RADAR_RADIUS - bubbleRadius(5),
+    RADAR_RADIUS - snapped.r,
   );
   // Inbox has no project colour.
   clickCell(0, "later");
@@ -6598,8 +6347,8 @@ it.each(["bubble", "label", "attention row"] as const)(
     expect(
       radar.queryByRole("navigation", { name: "Goal breadcrumb" }),
     ).toBeNull();
-    expect(field.querySelector("svg > g")?.getAttribute("transform")).toBe(
-      "translate(0,0) scale(1)",
+    expect(field.querySelector("svg > g")?.hasAttribute("transform")).toBe(
+      false,
     );
     expect(field.querySelector(".radar-origin")).toBeNull();
     fireEvent.change(input, { target: { value: "Cancelled edit" } });
@@ -6697,7 +6446,7 @@ it.each(["mouse", "touch"])(
     fireEvent.pointerDown(svg, down);
     fireEvent.pointerMove(svg, up);
     fireEvent.pointerUp(svg, up);
-    expect(rotation()).toBeCloseTo(120);
+    expect(rotation()).toBeCloseTo(210);
     fireEvent.keyDown(window, { key: "Home" });
     expect(rotation()).toBe(0);
     expect(localStorage.getItem("heed.radarRotation")).toBe("0");
@@ -6713,25 +6462,11 @@ function loadRadarStyles() {
   onTestFinished(() => style.remove());
 }
 
-it("keeps date and rim text pass-through in both radar views", () => {
+it("lets pointer events through the globe shading", async () => {
   loadRadarStyles();
-  const { getByText } = render(
-    <div className="radar-chart" data-overview="true">
-      <svg className="radar-svg">
-        <text className="radar-subring-label">Thursday</text>
-        <g className="radar-rim-marker">
-          <text>14:00</text>
-        </g>
-      </svg>
-    </div>,
-  );
-  const labels = [getByText("Thursday"), getByText("14:00")];
-  for (const label of labels)
-    expect(getComputedStyle(label).pointerEvents).toBe("none");
-
-  labels[0].closest(".radar-chart")!.removeAttribute("data-overview");
-  for (const label of labels)
-    expect(getComputedStyle(label).pointerEvents).toBe("none");
+  const { container } = await openWorkspace();
+  const shade = container.querySelector(".radar-sphere-shade")!;
+  expect(getComputedStyle(shade).pointerEvents).toBe("none");
 });
 
 it("aligns project badges with their names and rotates them together during a drag", async () => {

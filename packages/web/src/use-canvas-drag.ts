@@ -95,7 +95,7 @@ export function useCanvasDrag<Data>(
       captured.current = null;
       stopListening();
       // Capture phase on window, so the canvas's and the page's own Escape
-      // handling (closing a split band, the inspector, panels) never sees it.
+      // handling (the inspector, panels) never sees it.
       const listener = (key: KeyboardEvent) => {
         if (key.key !== "Escape" || pointer.current !== current) return;
         if (!current.armed && !current.moved) return;

@@ -25,6 +25,8 @@
   --surface: #141d30;
   --ring: #26324c;
   --ring-soft: #1a2439;
+  --radar-shade: rgb(0 0 0 / 26%);
+  --radar-gloss: rgb(255 255 255 / 3.5%);
   --text: #f1ece1;
   --muted: #8e9ab3;
   --faint: #79869f;
@@ -59,6 +61,8 @@
     --surface: #e9e3d6;
     --ring: #cfc7b6;
     --ring-soft: #ddd6c7;
+    --radar-shade: rgb(60 45 20 / 13%);
+    --radar-gloss: rgb(255 255 255 / 30%);
     --text: #151b2b;
     --muted: #5d6679;
     --faint: #636b7a;

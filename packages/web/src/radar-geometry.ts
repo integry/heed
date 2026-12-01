@@ -15,8 +15,10 @@ export const RADAR_LABELS: Record<RadarBand, string> = {
 
 const TAU = 2 * Math.PI;
 const START = -Math.PI / 2;
-const boundaries = [0, 103, 177, 251, 325];
-export const RADAR_RADIUS = boundaries[4];
+export const RADAR_RADIUS = 325;
+// Pack slots once in the reference geometry, then project their fractions onto
+// the globe so changing focus never reassigns a saved or automatically packed slot.
+const boundaries = [0, 103, 177, 251, RADAR_RADIUS];
 export const GOAL_RADIUS = 266;
 /** Scene y of the time chips inside an item: below its circle, above the finish targets. */
 export const GOAL_CHIP_Y = 668;
@@ -54,20 +56,52 @@ export function polar(angle: number, radius: number): Point {
   };
 }
 
-export function radarBoundaries(split: RadarBand | null, groups: number) {
-  if (!split || groups === 0) return boundaries;
-  const expanded = Math.min(235, Math.max(155, 38 * groups));
-  const compressed = (RADAR_RADIUS - expanded) / 3;
-  return RADAR_BANDS.reduce(
-    (edges, band) => [
-      ...edges,
-      edges[edges.length - 1] + (band === split ? expanded : compressed),
-    ],
-    [0],
+export const RADAR_DEPTH = 0.6;
+
+export function radarBoundaries(focus: number) {
+  const weights = RADAR_BANDS.map(
+    (_, index) => 1 / (1 + 1.6 * RADAR_DEPTH * Math.abs(index - focus) ** 1.15),
+  );
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const edges = [0];
+  let cumulative = 0;
+  for (const weight of weights.slice(0, -1)) {
+    cumulative += weight;
+    edges.push((RADAR_RADIUS * cumulative) / total);
+  }
+  return [...edges, RADAR_RADIUS];
+}
+
+export function radarVisibility(index: number, focus: number) {
+  return Math.max(
+    0.4,
+    1 - 0.55 * RADAR_DEPTH * Math.min(1, Math.abs(index - focus) / 1.5),
   );
 }
 
-export function bandBounds(band: RadarBand, edges = boundaries): RadialBounds {
+export function radarBandScale(
+  band: RadarBand,
+  radial: RadialBounds,
+  visibility: number,
+) {
+  const base = bandBounds(band);
+  const width = radial.outer - radial.inner;
+  const depthSize = Math.min(
+    15,
+    6 + 9 * visibility * (width / RADAR_RADIUS) * 4.2,
+  );
+  // Keep the packing clearance when a band narrows or moves toward the centre.
+  return Math.min(
+    depthSize / 15,
+    width / (base.outer - base.inner),
+    base.inner > 0 ? radial.inner / base.inner : 1,
+  );
+}
+
+export function bandBounds(
+  band: RadarBand,
+  edges: readonly number[] = boundaries,
+): RadialBounds {
   const index = RADAR_BANDS.indexOf(band);
   return { inner: edges[index], outer: edges[index + 1] };
 }
@@ -143,7 +177,6 @@ export function radarDrop(
   now: number,
   timezone: string,
   cell = targetCell(point, projects.length),
-  day?: string,
 ): (RadarPlacement & { band: RadarBand }) | null {
   if (!cell) return null;
   const project = projects[cell.sector];
@@ -152,10 +185,9 @@ export function radarDrop(
     band: cell.band,
     position: cellPosition(cell, point),
     scheduled_on:
-      day ??
-      (cell.band === source.band
+      cell.band === source.band
         ? undefined
-        : scheduleForRing(cell.band, now, timezone)),
+        : scheduleForRing(cell.band, now, timezone),
     project: project === source.project ? undefined : project,
   };
 }
@@ -241,20 +273,11 @@ const ringLabels = RADAR_BANDS.map((band) => {
   };
 });
 
-export function ringLabel(band: RadarBand, edges = boundaries, split = false) {
+export function ringLabel(band: RadarBand, edges = boundaries) {
   const label = ringLabels[RADAR_BANDS.indexOf(band)];
-  if (edges === boundaries) return label;
+  if (band === "today" || edges === boundaries) return label;
   const { inner, outer } = bandBounds(band, edges);
-  // Split into attention groups, the centre holds the "Needs me" group and its bubbles,
-  // so the band's own label moves to the bottom edge of the band.
-  if (band === "today")
-    return split
-      ? { ...label, point: polar(Math.PI / 2, outer - label.halfHeight - 2) }
-      : label;
-  return {
-    ...label,
-    point: polar(split ? Math.PI / 2 : START, (inner + outer) / 2),
-  };
+  return { ...label, point: polar(START, (inner + outer) / 2) };
 }
 
 function ringLabelClearance(point: Point, scale: number, band: RadarBand) {
