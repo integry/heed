@@ -4,6 +4,7 @@ import {
   type Event,
   type Item,
 } from "@heedwork/core";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Resource } from "./api";
 import type { DependencyLink } from "./workspace-view";
 import type { DependencyPick } from "./DependencyPicker";
@@ -33,6 +34,69 @@ export function verdictMatches(
   return (
     verdict.criteria.length === criteria.length &&
     criteria.every((criterion, index) => verdict.criteria[index] === criterion)
+  );
+}
+
+function EditableTitle({
+  title,
+  rename,
+}: {
+  title: string;
+  rename?: (title: string) => void;
+}) {
+  const [original, setOriginal] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+
+  useLayoutEffect(() => {
+    if (original !== null) {
+      input.current?.focus();
+      input.current?.select();
+    } else if (returnFocus.current) {
+      returnFocus.current = false;
+      button.current?.focus();
+    }
+  }, [original]);
+
+  return (
+    <h2 aria-label={title}>
+      {original !== null ? (
+        <input
+          ref={input}
+          className="selected-title-input"
+          aria-label="Item title"
+          defaultValue={original}
+          onBlur={(event) => {
+            const value = event.currentTarget.value;
+            const next = value.trim();
+            setOriginal(null);
+            if (next && value !== original && next !== title) rename?.(next);
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key !== "Enter" && event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            returnFocus.current = true;
+            if (event.key === "Escape") event.currentTarget.value = original;
+            event.currentTarget.blur();
+          }}
+        />
+      ) : rename ? (
+        <button
+          ref={button}
+          className="selected-title"
+          type="button"
+          aria-label={`Rename ${title}`}
+          onClick={() => setOriginal(title)}
+        >
+          {title}
+        </button>
+      ) : (
+        title
+      )}
+    </h2>
   );
 }
 
@@ -99,6 +163,8 @@ export function SelectedItem({
   item,
   hidden,
   activity,
+  history,
+  rename,
   openGraph,
   close,
   links,
@@ -110,6 +176,8 @@ export function SelectedItem({
   hidden?: boolean;
   item: Item;
   activity: Resource<Event[]>;
+  history?: ReactNode;
+  rename?: (title: string) => void;
   openGraph?: () => void;
   close: () => void;
   /** Read first: what this item needs first and what it then unblocks. */
@@ -163,7 +231,7 @@ export function SelectedItem({
       hidden={hidden}
     >
       <div className="selected-heading">
-        <h2>{item.title}</h2>
+        <EditableTitle title={item.title} rename={rename} />
         <button
           className="text-control"
           type="button"
@@ -244,6 +312,12 @@ export function SelectedItem({
           </button>
         )}
       </div>
+      {history && (
+        <details className="selected-history">
+          <summary>History</summary>
+          {history}
+        </details>
+      )}
     </section>
   );
 }
