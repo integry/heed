@@ -186,6 +186,7 @@
 }
 
 .attention-row {
+  touch-action: manipulation;
   width: 100%;
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr);

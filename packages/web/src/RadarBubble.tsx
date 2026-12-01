@@ -1,4 +1,10 @@
-import { memo, useMemo, type PointerEvent, type SVGProps } from "react";
+import {
+  memo,
+  useMemo,
+  type MouseEvent,
+  type PointerEvent,
+  type SVGProps,
+} from "react";
 import type { ItemShape, ProjectColor } from "@heedwork/core";
 import { shapePath, shapeTop } from "./radar-shapes";
 import { workspaceInstant, type Ring } from "@heedwork/core";
@@ -91,12 +97,14 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
   shape,
   measure,
   disabled,
+  onPointerDown,
 }: {
   bubble: Bubble;
   scale: number;
   shape: ItemShape;
   measure: ReturnType<typeof useRadarLabelMeasure>;
   disabled?: boolean;
+  onPointerDown?: (event: PointerEvent<SVGGElement>) => void;
 }) {
   const text = bubble.item.short_title ?? bubble.item.title;
   const { x, y } = bubble.point;
@@ -110,6 +118,8 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
     <g
       className="radar-bubble-label"
       data-label-for={bubble.item.id}
+      data-canvas-drag
+      onPointerDown={onPointerDown}
       data-backed={(measure && !fit) || undefined}
       data-disabled={disabled || undefined}
       data-waiting={
@@ -118,25 +128,27 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
       aria-hidden="true"
       style={{ transform: `translate(${x}px,${y}px)` }}
     >
-      <foreignObject
-        transform={`scale(${1 / scale})`}
-        x={-width / 2}
-        y={-RADAR_LABEL_HEIGHT / 2}
-        width={width}
-        height={RADAR_LABEL_HEIGHT}
-      >
-        <div
-          className="radar-label-box"
-          style={{ fontSize: fit?.fontSize ?? RADAR_LABEL_FONT }}
+      <g className="radar-label-upright">
+        <foreignObject
+          transform={`scale(${1 / scale})`}
+          x={-width / 2}
+          y={-RADAR_LABEL_HEIGHT / 2}
+          width={width}
+          height={RADAR_LABEL_HEIGHT}
         >
-          <span
-            className="radar-bubble-title"
-            data-fitted={Boolean(fit) || undefined}
+          <div
+            className="radar-label-box"
+            style={{ fontSize: fit?.fontSize ?? RADAR_LABEL_FONT }}
           >
-            {fit ? fit.lines.join("\n") : text}
-          </span>
-        </div>
-      </foreignObject>
+            <span
+              className="radar-bubble-title"
+              data-fitted={Boolean(fit) || undefined}
+            >
+              {fit ? fit.lines.join("\n") : text}
+            </span>
+          </div>
+        </foreignObject>
+      </g>
     </g>
   );
 });
@@ -164,34 +176,48 @@ type RadarBadgeProject = {
 };
 
 const PROJECT_BADGE_FONT = RADAR_LABEL_FONT - 2.5;
+const PROJECT_LOGO_BADGE_HEIGHT = 18;
 /** Widest logo shape kept on upload and shown in badges (width : height). */
 export const PROJECT_LOGO_MAX_ASPECT = 3;
 
-export function radarProjectBadgeWidth(code: string, scale: number) {
-  return (code.length * PROJECT_BADGE_FONT * 0.68 + 10) / scale;
+export function radarProjectBadgeWidth(
+  project: RadarBadgeProject,
+  scale: number,
+) {
+  const width = project.logo
+    ? PROJECT_LOGO_BADGE_HEIGHT * PROJECT_LOGO_MAX_ASPECT
+    : project.code.length * PROJECT_BADGE_FONT * 0.68 + 10;
+  return width / scale;
 }
 
 export function RadarProjectBadge({
   project,
   scale,
   x = 0,
-  y,
+  y = 0,
+  alignLogoEnd,
+  upright,
 }: {
   project: RadarBadgeProject;
   scale: number;
   x?: number;
-  y: number;
+  y?: number;
+  alignLogoEnd?: boolean;
+  upright?: boolean;
 }) {
   const font = PROJECT_BADGE_FONT / scale;
   const height = 14 / scale;
-  const width = radarProjectBadgeWidth(project.code, scale);
+  const width = radarProjectBadgeWidth(project, scale);
   // A logo stands on its own, taller than the initials pill so it is legible.
   // The box allows wide wordmarks; the image keeps its own aspect inside it.
-  const imageHeight = 18 / scale;
-  const imageWidth = imageHeight * PROJECT_LOGO_MAX_ASPECT;
+  const imageHeight = PROJECT_LOGO_BADGE_HEIGHT / scale;
   return (
     <g
-      className="radar-project-badge"
+      className={
+        upright
+          ? "radar-project-badge radar-label-upright"
+          : "radar-project-badge"
+      }
       data-project={project.color}
       data-logo={project.logo ? "true" : undefined}
       aria-hidden="true"
@@ -200,10 +226,11 @@ export function RadarProjectBadge({
       {project.logo ? (
         <image
           href={project.logo}
-          x={-imageWidth / 2}
+          x={-width / 2}
           y={-imageHeight / 2}
-          width={imageWidth}
+          width={width}
           height={imageHeight}
+          preserveAspectRatio={alignLogoEnd ? "xMaxYMid meet" : undefined}
         />
       ) : (
         <>
@@ -250,7 +277,7 @@ export const RadarBubble = memo(function RadarBubble({
   project?: RadarBadgeProject;
   shape?: ItemShape;
   timeFormatter: Intl.DateTimeFormat;
-  onActivate: (bubble: Bubble) => void;
+  onActivate: (bubble: Bubble, event?: MouseEvent<SVGElement>) => void;
   onGesture: (
     event: PointerEvent<SVGElement>,
     bubble: Bubble,
@@ -317,7 +344,7 @@ export const RadarBubble = memo(function RadarBubble({
         aria-disabled={disabled || undefined}
         onClick={(event) => {
           event.stopPropagation();
-          if (!disabled) onActivate(bubble);
+          if (!disabled) onActivate(bubble, event);
         }}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -401,11 +428,9 @@ export const RadarBubble = memo(function RadarBubble({
         )}
         {/* Too small a bubble keeps only the tint; a badge would cover it. */}
         {project && roomy && !finishing && (
-          <RadarProjectBadge
-            project={project}
-            scale={labelScale}
-            y={-badgeTop}
-          />
+          <g transform={`translate(0,${-badgeTop})`}>
+            <RadarProjectBadge project={project} scale={labelScale} upright />
+          </g>
         )}
         {timeText && (
           <g

@@ -209,6 +209,7 @@
 }
 
 .radar-project-label {
+  pointer-events: auto;
   fill: var(--text);
   font-weight: 550;
   text-rendering: geometricPrecision;
@@ -219,7 +220,7 @@
 }
 
 .radar-project-label[role="button"] {
-  pointer-events: auto;
+  outline: none;
   cursor: pointer;
 }
 
@@ -362,6 +363,9 @@
 }
 
 .radar-bubble-title {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -642,6 +646,10 @@
 
 .radar-project-badge {
   pointer-events: none;
+}
+
+.radar-project-labels .radar-project-badge rect {
+  pointer-events: auto;
 }
 
 .radar-project-badge rect {
@@ -982,4 +990,42 @@
 
 .radar-arrow[data-conflict] path {
   fill: var(--attention);
+}
+
+@property --radar-rotation {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0deg;
+}
+
+.radar-chart[data-overview] .radar-svg {
+  touch-action: none;
+}
+
+/* Let the overview's rotation guard see labels and their badge backgrounds. */
+.radar-chart[data-overview]
+  > .radar-svg
+  .radar-bubble
+  :is(
+    text,
+    .radar-project-badge,
+    .radar-child-count,
+    .radar-time-badge,
+    .radar-waiting-mark
+  ) {
+  pointer-events: auto;
+}
+
+.radar-chart[data-rotating] .radar-svg {
+  cursor: grabbing;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .radar-chart[data-resetting-rotation] {
+    transition: --radar-rotation 180ms ease-out;
+  }
+}
+
+.radar-scene:not([data-goal]) .radar-label-upright {
+  transform: rotate(calc(-1 * var(--radar-rotation)));
 }

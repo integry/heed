@@ -204,14 +204,21 @@ function Workspace({
   const [lensId, setLensId] = useState<string | null>(null);
   const [dependencyPick, setDependencyPick] = useState<DependencyPick>();
   const [finishTargetsShown, setFinishTargetsShown] = useState(false);
-  const [selectedItem, setSelectedItem] = useState<{
+  const [selectedItem, updateSelectedItem] = useState<{
     id: string;
     fromNotification?: boolean;
+    titleEditRequest?: number;
   } | null>(() => {
     const id = new URLSearchParams(window.location.search).get("item");
     return id ? { id, fromNotification: true } : null;
   });
+  const selectionRevision = useRef(0);
+  function setSelectedItem(item: typeof selectedItem) {
+    selectionRevision.current++;
+    updateSelectedItem(item);
+  }
   const selectedId = selectedItem?.id ?? null;
+  const titleEditRequest = useRef(0);
   const [connection] = useState(() => createWorkspaceConnection(selectedId));
   const state = useSyncExternalStore(
     connection.subscribe,
@@ -532,10 +539,13 @@ function Workspace({
     return root && filtered.has(root.id) ? root.id : null;
   }
 
-  function selectStreamItem(id: string, fromCommand = false) {
+  function selectStreamItem(id: string, fromCommand = false, edit = false) {
     setCommandProject(undefined);
     setReplyId(undefined);
-    setSelectedItem({ id });
+    setSelectedItem({
+      id,
+      titleEditRequest: edit ? ++titleEditRequest.current : undefined,
+    });
     setRadarSelection(fromCommand ? id : null);
     if (!fromCommand && lens.id === "dependencies") {
       const linked = dependencies.some(
@@ -1221,7 +1231,22 @@ function Workspace({
                   setSelectedItem(id ? { id } : null);
                   setRadarSelection(id);
                 }
+                const revision = selectionRevision.current;
+                return () => selectionRevision.current === revision;
               }}
+              editTitle={
+                canEdit
+                  ? (id) => {
+                      setCommandProject(undefined);
+                      setReplyId(undefined);
+                      setSelectedItem({
+                        id,
+                        titleEditRequest: ++titleEditRequest.current,
+                      });
+                      setRadarSelection(id);
+                    }
+                  : undefined
+              }
               radarZoom={radarZoom}
               save={connection.save}
               move={connection.mutate}
@@ -1290,6 +1315,7 @@ function Workspace({
               item={view.items.get(inspected.id) ?? inspected}
               hidden={finishTargetsShown}
               activity={activity}
+              titleEditRequest={selectedItem?.titleEditRequest}
               rename={
                 canEdit
                   ? (title) => updateItem(inspected.id, { title })
@@ -1344,6 +1370,9 @@ function Workspace({
           selectedId={selectedId}
           radarSelection={radarSelection}
           select={selectStreamItem}
+          editTitle={
+            canEdit ? (id) => selectStreamItem(id, false, true) : undefined
+          }
           reorder={canEdit ? connection.mutate : undefined}
         />
       </main>

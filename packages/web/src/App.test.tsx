@@ -1,3 +1,6 @@
+/// <reference types="node" />
+
+import { readFileSync } from "node:fs";
 import {
   act,
   cleanup,
@@ -29,6 +32,7 @@ import {
   radarViewport,
   type Cell,
 } from "./radar-geometry";
+import { ITEM_DOUBLE_TAP_MS } from "./SelectedItem";
 import { child, goal, project, snapshot, tomorrow } from "./workspace-fixtures";
 
 class TestSocket extends EventTarget {
@@ -1840,7 +1844,7 @@ it.each([
     expectLabels(1.35);
     fireEvent.click(screen.getByRole("button", { name: "Reset view" }));
     expect(svg.getAttribute("viewBox")).toBe(viewBox);
-    expect(outer.parentElement?.parentElement?.getAttribute("transform")).toBe(
+    expect(svg.querySelector(":scope > g")?.getAttribute("transform")).toBe(
       "translate(0,0) scale(1)",
     );
     expectLabels(1);
@@ -6495,3 +6499,390 @@ it("shows only connection instructions when the host hides tokens", async () => 
   expect(panel.queryByText(/appears in the list above/)).toBeNull();
   expect(fetchSession.mock.calls.map(([path]) => path)).toEqual(["/api/me"]);
 });
+
+it.each([
+  { source: "bubble", next: tomorrow, action: "a different row selection" },
+  { source: "label", next: goal, action: "a repeat row selection" },
+  { source: "bubble", next: null, action: "no further selection" },
+  { source: "touch", next: null, action: "no further selection" },
+])(
+  "opens a goal from its $source only if its selection is still current ($action)",
+  async ({ source, next }) => {
+    const standalone = { ...tomorrow, parent_id: null, depth: 1 };
+    const { container } = await openWorkspace(undefined, {
+      ...snapshot,
+      items: [goal, child, standalone],
+    });
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    const target =
+      source === "label"
+        ? container.querySelector(
+            `[data-label-for="${goal.id}"] .radar-bubble-title`,
+          )!
+        : radar.getByRole("button", { name: goal.title });
+    const breadcrumb = () =>
+      radar.queryByRole("navigation", { name: "Goal breadcrumb" });
+    fireEvent(
+      target,
+      new PointerEvent("click", {
+        bubbles: true,
+        detail: 1,
+        pointerType: source === "touch" ? "touch" : "mouse",
+      }),
+    );
+    expect(breadcrumb()).toBeNull();
+    if (next) selectItem(next.title);
+
+    act(() => vi.advanceTimersByTime(ITEM_DOUBLE_TAP_MS));
+    if (source !== "touch") {
+      expect(breadcrumb()).toBeNull();
+      act(() => vi.advanceTimersByTime(1000 - ITEM_DOUBLE_TAP_MS));
+    }
+
+    if (next) expect(breadcrumb()).toBeNull();
+    else expect(breadcrumb()).toBeTruthy();
+    const selected = within(screen.getByRole("region", selectedRegion));
+    expect(
+      selected.getByRole("button", { name: `Rename ${(next ?? goal).title}` }),
+    ).toBeTruthy();
+  },
+);
+
+it.each(["bubble", "label", "attention row"] as const)(
+  "double-clicks an item through its %s with 750 ms between presses to edit its title",
+  async (source) => {
+    const { container } = await openWorkspace();
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const field = screen.getByRole("region", { name: "Attention field" });
+    const radar = within(field);
+    const target =
+      source === "bubble"
+        ? radar.getByRole("button", { name: goal.title })
+        : source === "label"
+          ? container.querySelector(
+              `[data-label-for="${goal.id}"] .radar-bubble-title`,
+            )!
+          : within(
+              screen.getByRole("complementary", { name: "Day stream" }),
+            ).getByRole("button", { name: goal.title });
+    const press = (detail: number) => {
+      const pointer = { pointerType: "mouse", pointerId: 1, isPrimary: true };
+      fireEvent.pointerDown(target, pointer);
+      fireEvent.pointerUp(target, pointer);
+      fireEvent.click(target, { detail });
+    };
+    press(1);
+    const card = within(screen.getByRole("region", { name: "Selected item" }));
+    expect(card.queryByRole("textbox", { name: "Item title" })).toBeNull();
+    act(() => vi.advanceTimersByTime(750));
+    expect(target.isConnected).toBe(true);
+    press(2);
+    fireEvent.doubleClick(target, { detail: 2 });
+    act(() => vi.advanceTimersByTime(1000));
+
+    const input = card.getByRole<HTMLInputElement>("textbox", {
+      name: "Item title",
+    });
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(goal.title.length);
+    expect(
+      radar.queryByRole("navigation", { name: "Goal breadcrumb" }),
+    ).toBeNull();
+    expect(field.querySelector("svg > g")?.getAttribute("transform")).toBe(
+      "translate(0,0) scale(1)",
+    );
+    expect(field.querySelector(".radar-origin")).toBeNull();
+    fireEvent.change(input, { target: { value: "Cancelled edit" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(
+      card.getByRole("button", { name: `Rename ${goal.title}` }),
+    ).toBeTruthy();
+    fireEvent.doubleClick(target);
+    const next = card.getByRole("textbox", { name: "Item title" });
+    fireEvent.change(next, { target: { value: "New goal title" } });
+    fireEvent.keyDown(next, { key: "Enter" });
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: goal.id, title: "New goal title" },
+    });
+  },
+);
+
+it.each(["radar", "attention row"] as const)(
+  "double-taps an item in the %s to edit its title",
+  async (source) => {
+    await openWorkspace();
+    const area =
+      source === "radar"
+        ? screen.getByRole("region", { name: "Attention field" })
+        : screen.getByRole("complementary", { name: "Day stream" });
+    const item = within(area).getByRole("button", { name: goal.title });
+    const tap = () =>
+      fireEvent(
+        item,
+        new PointerEvent("click", {
+          bubbles: true,
+          detail: 1,
+          pointerType: "touch",
+        }),
+      );
+    tap();
+    expect(screen.queryByRole("textbox", { name: "Item title" })).toBeNull();
+    tap();
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Item title" }),
+    );
+  },
+);
+
+it.each(["mouse", "touch"])(
+  "rotates only the radar overview on a %s drag, persists it, and cancels or resets",
+  async (pointerType) => {
+    localStorage.setItem("heed.radarRotation", "30");
+    const { container } = await openWorkspace();
+    const svg = container.querySelector(".radar-svg")!;
+    const chart = svg.parentElement!;
+    const rotation = () =>
+      parseFloat(chart.style.getPropertyValue("--radar-rotation"));
+    const point = (pointerId: number, x: number, y: number) => ({
+      pointerType,
+      pointerId,
+      isPrimary: true,
+      button: 0,
+      clientX: CENTER.x + x,
+      clientY: CENTER.y + y,
+    });
+    const down = point(1, 200, 0);
+    const up = point(1, 0, 200);
+    expect(rotation()).toBe(30);
+    fireEvent.pointerDown(svg, down);
+    fireEvent.pointerMove(svg, up);
+    expect(chart.dataset.rotating).toBe("true");
+    fireEvent.pointerUp(svg, up);
+    expect(chart.dataset.rotating).toBeUndefined();
+    expect(rotation()).toBeCloseTo(120);
+    expect(localStorage.getItem("heed.radarRotation")).toBe("120");
+    fireEvent.click(svg, { detail: 1 });
+    expect(container.querySelector(".radar-start-bubble")).toBeNull();
+
+    if (pointerType === "touch") {
+      fireEvent.pointerDown(svg, down);
+      fireEvent.pointerMove(svg, up);
+      fireEvent.pointerDown(svg, { ...up, pointerId: 2, isPrimary: false });
+      expect(rotation()).toBeCloseTo(120);
+      expect(chart.dataset.rotating).toBeUndefined();
+    }
+
+    fireEvent.pointerDown(svg, down);
+    fireEvent.pointerMove(svg, up);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(svg, up);
+    expect(rotation()).toBeCloseTo(120);
+    expect(localStorage.getItem("heed.radarRotation")).toBe("120");
+
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    fireEvent.click(radar.getByRole("button", { name: "This week" }));
+    fireEvent.pointerDown(svg, down);
+    fireEvent.pointerMove(svg, up);
+    fireEvent.pointerUp(svg, up);
+    expect(rotation()).toBeCloseTo(120);
+    fireEvent.keyDown(window, { key: "Home" });
+    expect(rotation()).toBe(0);
+    expect(localStorage.getItem("heed.radarRotation")).toBe("0");
+  },
+);
+
+function loadRadarStyles() {
+  // jsdom does not hit-test SVG. Load the real stylesheet to check whether
+  // the browser can target each label before dispatching pointer events.
+  const style = document.createElement("style");
+  style.textContent = readFileSync(`${import.meta.dirname}/radar.css`, "utf8");
+  document.head.append(style);
+  onTestFinished(() => style.remove());
+}
+
+it("keeps date and rim text pass-through in both radar views", () => {
+  loadRadarStyles();
+  const { getByText } = render(
+    <div className="radar-chart" data-overview="true">
+      <svg className="radar-svg">
+        <text className="radar-subring-label">Thursday</text>
+        <g className="radar-rim-marker">
+          <text>14:00</text>
+        </g>
+      </svg>
+    </div>,
+  );
+  const labels = [getByText("Thursday"), getByText("14:00")];
+  for (const label of labels)
+    expect(getComputedStyle(label).pointerEvents).toBe("none");
+
+  labels[0].closest(".radar-chart")!.removeAttribute("data-overview");
+  for (const label of labels)
+    expect(getComputedStyle(label).pointerEvents).toBe("none");
+});
+
+it("aligns project badges with their names and rotates them together during a drag", async () => {
+  localStorage.setItem("heed.radarRotation", "30");
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    projects: [
+      project,
+      {
+        ...project,
+        id: "delivery",
+        name: "Delivery",
+        sort: 1,
+        logo: "data:image/png;base64,AA==",
+      },
+      { ...project, id: "design", name: "Design", sort: 2 },
+    ],
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  const chart = svg.parentElement!;
+  const projectLabels = svg.querySelector<SVGGElement>(
+    ".radar-project-labels",
+  )!;
+  expect(projectLabels.parentElement).toBe(svg);
+  expect(projectLabels.style.transform).toContain(
+    "rotate(var(--radar-rotation))",
+  );
+  const names = projectLabels.querySelectorAll(".radar-project-label");
+  expect(names).toHaveLength(3);
+  for (const name of names) {
+    if (name.querySelector("textPath")?.textContent === project.name) continue;
+    const group = name.parentElement!;
+    const badge = group.querySelector(".radar-project-badge")!;
+    expect(badge.closest(".radar-project-labels")).toBe(projectLabels);
+    const [, x, y, angle] = badge
+      .parentElement!.getAttribute("transform")!
+      .match(/^translate\(([^,]+),([^)]+)\) rotate\(([^)]+)\)$/)!;
+    const radialAngle = Math.atan2(Number(y) - CENTER.y, Number(x) - CENTER.x);
+    const tangent = (Number(angle) * Math.PI) / 180 - radialAngle;
+    const sweep = Number(
+      group.querySelector("path")!.getAttribute("d")!.split(" ")[8],
+    );
+    expect(Math.sin(tangent)).toBeCloseTo(sweep === 1 ? 1 : -1);
+  }
+
+  const pointer = {
+    pointerType: "mouse",
+    pointerId: 1,
+    isPrimary: true,
+    button: 0,
+  };
+  const animationFrame = vi
+    .spyOn(window, "requestAnimationFrame")
+    .mockReturnValue(1);
+  const end = { ...pointer, clientX: CENTER.x, clientY: CENTER.y + 200 };
+  fireEvent.pointerDown(svg, {
+    ...pointer,
+    clientX: CENTER.x + 200,
+    clientY: CENTER.y,
+  });
+  fireEvent.pointerMove(svg, end);
+  expect(chart.dataset.rotating).toBe("true");
+  animationFrame.mock.lastCall![0](0);
+  expect(chart.style.getPropertyValue("--radar-rotation")).toBe("120deg");
+  fireEvent.pointerUp(svg, end);
+  expect(chart.style.getPropertyValue("--radar-rotation")).toBe("120deg");
+});
+
+it.each(["mouse", "touch"])(
+  "does not rotate or save the overview on a %s drag from an item label or its badge",
+  async (pointerType) => {
+    loadRadarStyles();
+    mockRadarSize(800, 655);
+    localStorage.setItem("heed.radarRotation", "30");
+    const delivery = { ...project, id: "delivery", name: "Delivery", sort: 1 };
+    const { container } = await openWorkspace(undefined, {
+      ...snapshot,
+      projects: [project, delivery],
+      items: [
+        {
+          ...goal,
+          project_id: delivery.id,
+          priority: 10,
+          time_type: "fixed",
+          time_at: "2024-04-03T14:00:00Z",
+        },
+        { ...child, project_id: delivery.id },
+        {
+          ...goal,
+          id: "waiting",
+          priority: 10,
+          title: "Review vendor notes",
+          scheduled_on: "2024-04-18",
+          progress: { done: 0, total: 0 },
+        },
+        {
+          ...goal,
+          id: "prerequisite",
+          status: "cancelled",
+          updated_at: "2024-04-03T10:00:00Z",
+        },
+      ],
+      dependencies: [
+        { item_id: goal.id, blocked_by_id: "prerequisite" },
+        { item_id: "waiting", blocked_by_id: goal.id },
+      ],
+    });
+    const svg = container.querySelector(".radar-svg")!;
+    const chart = svg.parentElement!;
+    const sent = TestSocket.current.send.mock.calls.length;
+    const down = {
+      pointerType,
+      pointerId: 1,
+      isPrimary: true,
+      button: 0,
+      clientX: CENTER.x + 200,
+      clientY: CENTER.y,
+    };
+    const up = { ...down, clientX: CENTER.x, clientY: CENTER.y + 200 };
+    for (const selector of [
+      ".radar-project-badge",
+      ".radar-child-count",
+      ".radar-time-badge",
+      ".radar-ready-chip",
+      ".radar-waiting-mark",
+    ]) {
+      const label = svg.querySelector(`.radar-bubble ${selector}`)!;
+      expect(label, selector).toBeTruthy();
+      const bubble = label.closest(".radar-bubble")!;
+      const targets = label.matches("text") ? [label] : label.children;
+      for (const target of targets) {
+        expect(getComputedStyle(target).pointerEvents, selector).toBe("auto");
+        const capture = vi.fn();
+        Object.defineProperty(target, "setPointerCapture", { value: capture });
+        fireEvent.pointerDown(target, down);
+        expect(capture).toHaveBeenCalledWith(down.pointerId);
+        fireEvent.pointerMove(svg, up);
+        expect(chart.dataset.rotating).toBeUndefined();
+        expect(svg.querySelector(".radar-origin")).toBeNull();
+        fireEvent.pointerUp(svg, up);
+        fireEvent.click(target, { detail: 1 });
+        fireEvent.doubleClick(target, { detail: 2 });
+        expect(bubble.getAttribute("aria-pressed")).toBe("false");
+        expect(
+          screen.queryByRole("textbox", { name: "Item title" }),
+        ).toBeNull();
+        expect(svg.querySelector(".radar-start-bubble")).toBeNull();
+        expect(chart.style.getPropertyValue("--radar-rotation")).toBe("30deg");
+        expect(localStorage.getItem("heed.radarRotation")).toBe("30");
+      }
+    }
+    expect(TestSocket.current.send).toHaveBeenCalledTimes(sent);
+  },
+);

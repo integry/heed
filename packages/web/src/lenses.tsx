@@ -35,6 +35,7 @@ export interface LensProps {
   focusGoal: (id: string | null) => void;
   openDependencies?: () => void;
   select: (id: string | null) => void;
+  editTitle?: (id: string) => void;
   move: (mutation: StreamMove) => boolean;
   reschedule: (id: string, date: string | null) => void;
   moveProject: (id: string, projectId: string) => void;
