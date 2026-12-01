@@ -368,10 +368,12 @@ it("ignores an expiry lookup that finishes after a workspace switch", async () =
   await sendHostCommand("list tokens");
   await waitFor(() => expect(readConfig).toHaveBeenCalledOnce());
   const lookupSignal = fetchSession.mock.calls[2][1].signal as AbortSignal;
+  const previousSocket = TestSocket.current;
 
   act(() => app.onWorkspaceChange());
   await screen.findByText("research");
   expect(lookupSignal.aborted).toBe(true);
+  await waitFor(() => expect(TestSocket.current).not.toBe(previousSocket));
   const socket = TestSocket.current;
   await act(async () => finishConfig());
   expect(screen.getByText("research")).toBeTruthy();
