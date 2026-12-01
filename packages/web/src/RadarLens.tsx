@@ -1443,12 +1443,13 @@ export function RadarLens({
       return;
     }
     paintRotation(current.angle);
+    const velocity = rotationVelocity(current.samples);
     const { steps, coastDistance, speed } = rotationRelease(
       current.initial,
       current.angle,
       sectorAngle,
-      Math.sign(current.angle - current.initial) || current.direction,
-      rotationVelocity(current.samples),
+      Math.sign(velocity) || current.direction,
+      velocity,
     );
     restRotation(steps, coastDistance, speed);
   }

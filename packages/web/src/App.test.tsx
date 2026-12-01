@@ -6569,6 +6569,33 @@ it.each(["mouse", "touch"])(
   },
 );
 
+it.each([
+  ["mouse", 41, 300, -2],
+  ["touch", 40, 380, -1],
+] as const)(
+  "settles a reversed %s drag in its turning direction",
+  async (pointerType, releaseAngle, releaseTime, expectedSteps) => {
+    mockViewport(true, true);
+    const { container } = await openWorkspace(undefined, {
+      ...snapshot,
+      projects: rotationProjects,
+    });
+    const svg = container.querySelector(".radar-svg")!;
+
+    rotationEvent(svg, "pointerDown", pointerType, 0, 0);
+    rotationEvent(svg, "pointerMove", pointerType, 110, 200);
+    rotationEvent(svg, "pointerMove", pointerType, 40, 260);
+    rotationEvent(svg, "pointerUp", pointerType, releaseAngle, releaseTime);
+
+    expect(svg.parentElement!.style.getPropertyValue("--radar-rotation")).toBe(
+      `${expectedSteps * 90}deg`,
+    );
+    expect(localStorage.getItem("heed.radarRotationSteps")).toBe(
+      String(expectedSteps),
+    );
+  },
+);
+
 it("coasts after a fast touch release and interrupts motion at the current angle", async () => {
   const { container } = await openWorkspace(undefined, {
     ...snapshot,
