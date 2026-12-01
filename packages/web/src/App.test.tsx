@@ -3440,6 +3440,144 @@ it("resets the radar to its starting view from the button or the 0 key", async (
   expect(breadcrumb()).toBeNull();
 });
 
+function radarZoomGesture(
+  svg: Element,
+  input: "wheel" | "pinch",
+  { x, y }: { x: number; y: number },
+) {
+  const touches = (spread: number) =>
+    [-1, 1].map((side, identifier) => ({
+      identifier,
+      clientX: x + (side * spread) / 2,
+      clientY: y,
+    }));
+  let fingers = touches(100);
+  let lastFactor = 1;
+  if (input === "pinch")
+    fireEvent.touchStart(svg, { touches: fingers, changedTouches: fingers });
+  return {
+    scale(factor: number) {
+      if (input === "wheel") {
+        fireEvent.wheel(svg, {
+          clientX: x,
+          clientY: y,
+          deltaY: -Math.log2(factor / lastFactor) / 0.002,
+        });
+        lastFactor = factor;
+      } else {
+        fingers = touches(100 * factor);
+        fireEvent.touchMove(svg, { touches: fingers, changedTouches: fingers });
+      }
+    },
+    end() {
+      if (input === "pinch")
+        fireEvent.touchEnd(svg, { touches: [], changedTouches: fingers });
+      act(() => vi.advanceTimersByTime(160));
+    },
+  };
+}
+
+it.each(["wheel", "pinch"] as const)(
+  "steps back one radar level per %s gesture and resets the whole radar",
+  async (input) => {
+    await openWorkspace();
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const region = screen.getByRole("region", { name: "Attention field" });
+    const radar = within(region);
+    const svg = region.querySelector("svg.radar-svg")!;
+    const scene = svg.querySelector(":scope > g")!;
+    const week = () => radar.getByRole("button", { name: "This week" });
+    const bandPoint = cellPoint(
+      { band: "this-week", sector: 0, sectors: 1 },
+      { angle: 0.5, radius: 0.5 },
+    );
+    const zoomIn = radarZoomGesture(svg, input, bandPoint);
+    zoomIn.scale(1.25);
+    zoomIn.end();
+    expect(week().getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(radar.getByRole("button", { name: goal.title }));
+    const breadcrumb = () =>
+      radar.queryByRole("navigation", { name: "Goal breadcrumb" });
+    const fromGoal = radarZoomGesture(svg, input, CENTER);
+    fromGoal.scale(1.2);
+    fromGoal.scale(0.94);
+    expect(breadcrumb()).toBeTruthy();
+    fromGoal.scale(0.87);
+    expect(breadcrumb()).toBeNull();
+    expect(week().getAttribute("aria-expanded")).toBe("true");
+    fromGoal.scale(0.65);
+    fromGoal.end();
+    expect(week().getAttribute("aria-expanded")).toBe("true");
+    expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
+
+    const fromBand = radarZoomGesture(svg, input, CENTER);
+    fromBand.scale(0.85);
+    fromBand.scale(0.65);
+    fromBand.end();
+    expect(week().getAttribute("aria-expanded")).toBe("false");
+    const bubble = radar.getByRole("button", { name: goal.title });
+    expect(bubble.getAttribute("aria-pressed")).toBe("true");
+
+    const fromOverview = radarZoomGesture(svg, input, CENTER);
+    fromOverview.scale(0.85);
+    fromOverview.scale(0.65);
+    fromOverview.end();
+    expect(bubble.getAttribute("aria-pressed")).toBe("false");
+    expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
+  },
+);
+
+it.each(["wheel", "pinch"] as const)(
+  "resets the radar when a %s gesture zooms out at minimum scale",
+  async (input) => {
+    await openWorkspace();
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const region = screen.getByRole("region", { name: "Attention field" });
+    const radar = within(region);
+    const svg = region.querySelector("svg.radar-svg")!;
+    const scene = svg.querySelector(":scope > g")!;
+    const zoomOut = radar.getByRole("button", { name: "Zoom out" });
+    fireEvent.click(zoomOut);
+    fireEvent.click(zoomOut);
+    expect(scene.getAttribute("transform")).toContain("scale(0.65)");
+
+    const gesture = radarZoomGesture(svg, input, CENTER);
+    gesture.scale(1);
+    expect(scene.getAttribute("transform")).toContain("scale(0.65)");
+    gesture.scale(0.98);
+    gesture.scale(0.95);
+    gesture.end();
+    expect(scene.getAttribute("transform")).toBe("translate(0,0) scale(1)");
+  },
+);
+
+it("opens the goal's band on zoom-out when no band was previously split", async () => {
+  await openWorkspace(undefined, {
+    ...snapshot,
+    items: [{ ...goal, scheduled_on: tomorrow.scheduled_on }, child, tomorrow],
+  });
+  const region = screen.getByRole("region", { name: "Attention field" });
+  const radar = within(region);
+  fireEvent.click(radar.getByRole("button", { name: goal.title }));
+  radarZoomGesture(
+    region.querySelector("svg.radar-svg")!,
+    "wheel",
+    CENTER,
+  ).scale(0.85);
+  expect(
+    radar
+      .getByRole("button", { name: "This week" })
+      .getAttribute("aria-expanded"),
+  ).toBe("true");
+});
+
 it("offers a registered Dependencies lens for the focused goal", async () => {
   const dependencies: Lens = {
     id: "dependencies",

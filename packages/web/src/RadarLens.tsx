@@ -925,6 +925,17 @@ export function RadarLens({
         const cell = targetCell(point, Math.max(1, projects.length), edges);
         if (cell) setSplitBand(cell.band);
       },
+      onZoomOut: () => {
+        if (goal) {
+          setSplitBand(splitBand ?? bandById.get(goal.item.id) ?? null);
+          goBack(null);
+        } else if (split) {
+          toggleBand(split);
+          resetZoom();
+        } else {
+          resetView();
+        }
+      },
     },
   );
 
