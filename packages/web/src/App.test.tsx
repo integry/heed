@@ -1,6 +1,7 @@
 /// <reference types="node" />
 
 import { readFileSync } from "node:fs";
+import { zoomTransform } from "d3-zoom";
 import {
   act,
   cleanup,
@@ -3377,79 +3378,157 @@ function radarZoomGesture(
 }
 
 it.each(["wheel", "pinch"] as const)(
-  "steps one band per %s gesture, clamps at the endpoints, and returns from a goal",
+  "anchors magnification and jumps directly to the band under a %s gesture",
   async (input) => {
     await openWorkspace();
     vi.spyOn(performance, "now").mockReturnValue(0);
     const region = screen.getByRole("region", { name: "Attention field" });
     const radar = within(region);
-    const svg = region.querySelector("svg.radar-svg")!;
-    const scene = svg.querySelector(":scope > g")!;
-    const focus = (band: string) => {
+    const svg = region.querySelector<SVGSVGElement>("svg.radar-svg")!;
+    const scale = () => zoomTransform(svg).k;
+    const todayCircle = svg.querySelector('[data-band="today"].radar-band')!;
+    const todayRadius = () => Number(todayCircle.getAttribute("r")) * scale();
+    const focus = (band: string) =>
       expect(radar.getByText(`${band} in focus.`)).toBeTruthy();
-      expect(scene.hasAttribute("transform")).toBe(false);
-    };
-    const gesture = () => radarZoomGesture(svg, input, CENTER);
+    const today = { x: CENTER.x + 50, y: CENTER.y - 20 };
+    const backlog = { x: CENTER.x, y: CENTER.y - RADAR_RADIUS + 5 };
+    function gesture(factor: number, anchor = today) {
+      const current = radarZoomGesture(svg, input, anchor);
+      current.scale(factor);
+      current.scale(factor > 1 ? 1.65 : 0.65);
+      current.end();
+    }
 
-    const outwardAtToday = gesture();
-    outwardAtToday.scale(0.85);
-    outwardAtToday.end();
+    const initial = zoomTransform(svg);
+    const fittedRadius = todayRadius();
+    gesture(0.85);
     focus("Today");
+    expect(zoomTransform(svg)).toBe(initial);
 
-    const inward = gesture();
-    inward.scale(1.25);
-    inward.scale(1.5);
-    inward.end();
-    focus("This week");
+    gesture(1.25);
+    focus("Today");
+    expect(scale()).toBeCloseTo(1.5);
+    expect(todayRadius()).toBeGreaterThan(fittedRadius);
+    expect(zoomTransform(svg).apply([today.x, today.y])).toEqual([
+      today.x,
+      today.y,
+    ]);
+    gesture(0.85);
+    focus("Today");
+    expect(scale()).toBe(1);
+
+    // Touch focus uses the midpoint at the threshold, even if the fingers
+    // have traveled since touchstart.
+    const overBacklog = radarZoomGesture(
+      svg,
+      input,
+      input === "pinch" ? { ...backlog, x: backlog.x + 100 } : backlog,
+    );
+    overBacklog.scale(1.25, input === "pinch" ? -100 : 0);
+    overBacklog.scale(1.65);
+    overBacklog.end();
+    focus("Backlog");
+    expect(scale()).toBe(1);
+
+    gesture(1.25, backlog);
+    focus("Backlog");
+    expect(scale()).toBeCloseTo(1.5);
+    gesture(0.85, backlog);
+    focus("Backlog");
+    expect(scale()).toBe(1);
+    gesture(0.85, backlog);
+    focus("Later");
 
     fireEvent.click(radar.getByRole("button", { name: goal.title }));
     expect(radar.getByLabelText(`Items in ${goal.title}`)).toBeTruthy();
-    const fromGoal = gesture();
-    fromGoal.scale(0.85);
-    fromGoal.scale(0.65);
-    fromGoal.end();
-    focus("This week");
-
-    for (const band of ["Later", "Backlog", "Backlog"]) {
-      const turn = gesture();
-      turn.scale(1.25);
-      turn.end();
-      focus(band);
-    }
-    const outward = gesture();
-    outward.scale(0.85);
-    outward.scale(0.65);
-    outward.end();
+    gesture(0.85);
     focus("Later");
-
-    fireEvent.click(radar.getByRole("button", { name: "Reset view" }));
-    focus("Today");
-    expect(
-      radar
-        .getByRole("button", { name: goal.title })
-        .getAttribute("aria-pressed"),
-    ).toBe("false");
+    expect(scale()).toBe(1);
   },
 );
 
-it("uses the keyboard and buttons to turn the globe and leave a goal", async () => {
+it("uses the keyboard and buttons to magnify the focused band and leave a goal", async () => {
   await openWorkspace();
-  const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  const region = screen.getByRole("region", { name: "Attention field" });
+  const radar = within(region);
+  const svg = region.querySelector("svg.radar-svg")!;
   const out = radar.getByRole<HTMLButtonElement>("button", {
     name: "Zoom out",
   });
+  const plus = radar.getByRole<HTMLButtonElement>("button", {
+    name: "Zoom in",
+  });
   expect(out.disabled).toBe(true);
   fireEvent.keyDown(window, { key: "+" });
-  expect(radar.getByText("This week in focus.")).toBeTruthy();
-  fireEvent.click(radar.getByRole("button", { name: "Zoom in" }));
-  expect(radar.getByText("Later in focus.")).toBeTruthy();
+  expect(radar.getByText("Today in focus.")).toBeTruthy();
+  expect(zoomTransform(svg).apply([CENTER.x, CENTER.y])).toEqual([
+    CENTER.x,
+    CENTER.y,
+  ]);
+  expect(zoomTransform(svg).k).toBeCloseTo(1.5);
+  fireEvent.click(plus);
+  fireEvent.click(plus);
+  expect(zoomTransform(svg).k).toBe(3);
+  expect(plus.disabled).toBe(true);
+  fireEvent.click(out);
+  expect(zoomTransform(svg).k).toBe(1);
+
+  const later = radar.getByRole("button", { name: "Later" });
+  fireEvent.click(later);
+  expect(later.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(plus);
+  expect(zoomTransform(svg).k).toBeCloseTo(1.5);
   fireEvent.click(radar.getByRole("button", { name: goal.title }));
   fireEvent.click(out);
   expect(radar.getByText("Later in focus.")).toBeTruthy();
+  expect(zoomTransform(svg).k).toBe(1);
   fireEvent.keyDown(window, { key: "-" });
   expect(radar.getByText("This week in focus.")).toBeTruthy();
   fireEvent.keyDown(window, { key: "Home" });
   expect(out.disabled).toBe(true);
+});
+
+it("pans at magnification and restores rotation drag at 1×", async () => {
+  mockViewport(true, true);
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    projects: rotationProjects,
+  });
+  const svg = container.querySelector("svg.radar-svg")!;
+  const chart = svg.parentElement!;
+  const angle = () => chart.style.getPropertyValue("--radar-rotation");
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  const initial = zoomTransform(svg);
+  expect(initial.k).toBeGreaterThan(1);
+
+  const from = rotationPointer("mouse", 0);
+  const to = rotationPointer("mouse", 30);
+  function mouse(
+    type: "mouseDown" | "mouseMove" | "mouseUp",
+    target: Element | Window,
+    point: typeof from,
+  ) {
+    const event = createEvent[type](target, point);
+    // d3 listens for movement and release on the event's window.
+    Object.defineProperty(event, "view", { value: window });
+    fireEvent(target, event);
+  }
+  fireEvent.pointerDown(svg, from);
+  mouse("mouseDown", svg, from);
+  fireEvent.pointerMove(svg, to);
+  mouse("mouseMove", window, to);
+  fireEvent.pointerUp(svg, to);
+  mouse("mouseUp", window, to);
+  expect(zoomTransform(svg).k).toBe(initial.k);
+  expect(zoomTransform(svg).y).toBeGreaterThan(initial.y);
+  expect(angle()).toBe("0deg");
+
+  fireEvent.keyDown(window, { key: "-" });
+  expect(zoomTransform(svg).k).toBe(1);
+  rotationEvent(svg, "pointerDown", "mouse", 0, 0);
+  rotationEvent(svg, "pointerMove", "mouse", 30, 200);
+  rotationEvent(svg, "pointerUp", "mouse", 30, 350);
+  expect(angle()).toBe("90deg");
 });
 
 it("projects the rings and mounted bubbles at fractional focus during an animated turn", async () => {
@@ -3463,7 +3542,7 @@ it("projects the rings and mounted bubbles at fractional focus during an animate
   )!;
   const bubble = within(field).getByRole("button", { name: goal.title });
   const initial = bubble.parentElement!.getAttribute("transform");
-  fireEvent.click(within(field).getByRole("button", { name: "Zoom in" }));
+  fireEvent.click(within(field).getByRole("button", { name: "This week" }));
 
   act(() => frame.mock.lastCall![0](260));
   const halfway = 1 - 0.5 ** 3;
@@ -5429,8 +5508,14 @@ it("applies built-in commands before handing unknown input to the host", async (
   await screen.findByRole("banner");
   const socket = TestSocket.current;
   socket.receive(snapshot);
+  const svg = screen
+    .getByRole("region", { name: "Attention field" })
+    .querySelector("svg.radar-svg")!;
+  fireEvent.keyDown(window, { key: "+" });
+  expect(zoomTransform(svg).k).toBeGreaterThan(1);
   await sendCommand("zoom into backlog");
   expect(screen.getByText("Backlog in focus.")).toBeTruthy();
+  expect(zoomTransform(svg).k).toBe(1);
   expect(freeText).not.toHaveBeenCalled();
   await sendCommand("fit");
   expect(screen.getByText("Today in focus.")).toBeTruthy();

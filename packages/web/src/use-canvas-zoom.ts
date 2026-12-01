@@ -2,6 +2,7 @@ import { select as d3Select } from "d3-selection";
 import {
   zoom,
   zoomIdentity,
+  zoomTransform,
   type ZoomBehavior,
   type ZoomTransform,
 } from "d3-zoom";
@@ -12,11 +13,14 @@ import {
   useRef,
   type RefObject,
 } from "react";
+import type { Point } from "./radar-geometry";
 
 const MIN_SCALE = 0.65;
 const MAX_SCALE = 6;
 const WHEEL_IDLE_MS = 350;
 const PINCH_FACTOR = 1.12;
+export const RADAR_MAX_SCALE = 3;
+const RADAR_ZOOM_MS = 250;
 
 function touchDistance(touches: TouchList) {
   return Math.hypot(
@@ -30,7 +34,7 @@ export function useRadarZoom(
   svg: RefObject<SVGSVGElement | null>,
   inGoal: boolean,
   dragging: () => boolean,
-  step: (direction: -1 | 1) => void,
+  step: (direction: -1 | 1, anchor: Point) => void,
 ) {
   const overview = useEffectEvent(() => !inGoal);
   const stepZoom = useEffectEvent(step);
@@ -50,7 +54,11 @@ export function useRadarZoom(
       if (!wheelHandled) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (fresh && !dragging()) stepZoom(event.deltaY < 0 ? 1 : -1);
+      if (fresh && !dragging())
+        stepZoom(event.deltaY < 0 ? 1 : -1, {
+          x: event.clientX,
+          y: event.clientY,
+        });
     }
 
     function touchStart(event: TouchEvent) {
@@ -72,7 +80,11 @@ export function useRadarZoom(
       }
       if (!pinchHandled && direction && canStep && !dragging()) {
         pinchHandled = true;
-        stepZoom(direction);
+        const [first, second] = [event.touches[0], event.touches[1]];
+        stepZoom(direction, {
+          x: (first.clientX + second.clientX) / 2,
+          y: (first.clientY + second.clientY) / 2,
+        });
       }
     }
 
@@ -109,12 +121,14 @@ export function useCanvasZoom<
   {
     doubleTapZoom = true,
     enabled = true,
+    panOnly = false,
     x = 0,
     y = 0,
     onZoom,
   }: {
     doubleTapZoom?: boolean;
     enabled?: boolean;
+    panOnly?: boolean;
     x?: number;
     y?: number;
     onZoom?: (transform: ZoomTransform) => void;
@@ -123,7 +137,13 @@ export function useCanvasZoom<
   const svg = useRef<Canvas>(null);
   const layer = useRef<Layer>(null);
   const behavior = useRef<ZoomBehavior<Canvas, unknown>>(null);
+  const animation = useRef<{ frame: number; scale: number } | null>(null);
   const canZoom = useEffectEvent(() => enabled);
+
+  function stopZoomAnimation() {
+    if (animation.current) cancelAnimationFrame(animation.current.frame);
+    animation.current = null;
+  }
 
   useLayoutEffect(() => {
     const element = svg.current!;
@@ -134,15 +154,35 @@ export function useCanvasZoom<
         [x, y],
         [x + width, y + height],
       ])
-      .translateExtent([
-        [x - width / 2, y - height / 2],
-        [x + width * 1.5, y + height * 1.5],
-      ])
+      .translateExtent(
+        panOnly
+          ? [
+              [x, y],
+              [x + width, y + height],
+            ]
+          : [
+              [x - width / 2, y - height / 2],
+              [x + width * 1.5, y + height * 1.5],
+            ],
+      )
       .scaleExtent([MIN_SCALE, MAX_SCALE])
       .filter((event: MouseEvent | TouchEvent) => {
         if (!canZoom()) return false;
-        if (event.type === "wheel") return !dragging();
         const target = event.target as Element;
+        if (panOnly)
+          return (
+            zoomTransform(element).k > 1 &&
+            !dragging() &&
+            !target.closest(
+              "text, [role='button'], [data-canvas-drag], [data-canvas-zoom-ignore], .radar-project-badge",
+            ) &&
+            (event.type === "touchstart"
+              ? (event as TouchEvent).touches.length === 1
+              : event.type === "mousedown" &&
+                !event.ctrlKey &&
+                !(event as MouseEvent).button)
+          );
+        if (event.type === "wheel") return !dragging();
         if (target.closest("[data-canvas-zoom-ignore]")) return false;
         if (event.type === "touchstart") return true;
         return (
@@ -153,9 +193,13 @@ export function useCanvasZoom<
             !target.closest("[data-canvas-no-double-zoom]"))
         );
       })
+      .on("start", ({ sourceEvent }) => {
+        if (sourceEvent) stopZoomAnimation();
+      })
       .on("zoom", ({ transform }) => {
         if (scene instanceof SVGElement) {
-          if (canZoom()) scene.setAttribute("transform", String(transform));
+          if (canZoom() && (!panOnly || transform.k !== 1))
+            scene.setAttribute("transform", String(transform));
           else scene.removeAttribute("transform");
         } else
           scene.style.transform = `translate(${transform.x}px, ${transform.y}px) scale(${transform.k})`;
@@ -180,14 +224,16 @@ export function useCanvasZoom<
       passive: false,
     });
     return () => {
+      stopZoomAnimation();
       motion?.removeEventListener("change", updateMotion);
       element.removeEventListener("touchmove", filterTouchMove, true);
       canvas.on(".zoom", null);
       behavior.current = null;
     };
-  }, [width, height, dragging, doubleTapZoom, x, y, onZoom]);
+  }, [width, height, dragging, doubleTapZoom, panOnly, x, y, onZoom]);
 
   function resetZoom() {
+    stopZoomAnimation();
     if (behavior.current)
       d3Select(svg.current!).call(behavior.current.transform, zoomIdentity);
   }
@@ -199,5 +245,63 @@ export function useCanvasZoom<
       d3Select(svg.current!).call(behavior.current.scaleBy, factor);
   }
 
-  return { svg, layer, resetZoom, zoomBy };
+  function isMagnified() {
+    return (
+      (animation.current?.scale ?? 1) > 1 || zoomTransform(svg.current!).k > 1
+    );
+  }
+
+  function magnify(anchor: Point, factor?: number) {
+    const control = behavior.current;
+    if (!control) return;
+    const canvas = d3Select(svg.current!);
+    const from = zoomTransform(svg.current!);
+    const target = factor
+      ? Math.min(RADAR_MAX_SCALE, (animation.current?.scale ?? from.k) * factor)
+      : 1;
+    if (target === (animation.current?.scale ?? from.k)) return;
+    stopZoomAnimation();
+    const [worldX, worldY] = from.invert([anchor.x, anchor.y]);
+    const extent: [[number, number], [number, number]] = [
+      [x, y],
+      [x + width, y + height],
+    ];
+    const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    function paint(scale: number) {
+      const anchored = zoomIdentity
+        .translate(anchor.x - worldX * scale, anchor.y - worldY * scale)
+        .scale(scale);
+      // Keep the fitted globe in view as magnification returns to 1×.
+      canvas.call(
+        control!.transform,
+        scale === 1
+          ? zoomIdentity
+          : control!.constrain()(anchored, extent, extent),
+      );
+    }
+    if (!motion || motion.matches) {
+      paint(target);
+      return;
+    }
+    const started = performance.now();
+    function frame(now: number) {
+      const progress = Math.max(
+        0,
+        Math.min(1, (now - started) / RADAR_ZOOM_MS),
+      );
+      if (progress === 1 || motion?.matches) {
+        animation.current = null;
+        paint(target);
+      } else {
+        paint(target + (from.k - target) * (1 - progress) ** 3);
+        animation.current = {
+          frame: requestAnimationFrame(frame),
+          scale: target,
+        };
+      }
+    }
+    animation.current = { frame: requestAnimationFrame(frame), scale: target };
+  }
+
+  return { svg, layer, resetZoom, zoomBy, isMagnified, magnify };
 }

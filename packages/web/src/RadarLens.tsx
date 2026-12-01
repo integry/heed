@@ -1,4 +1,4 @@
-import { zoomIdentity } from "d3-zoom";
+import { zoomIdentity, type ZoomTransform } from "d3-zoom";
 import { nestProblem, nestTarget } from "./radar-nesting";
 import { shapeContains, shapeReach } from "./radar-shapes";
 import {
@@ -88,7 +88,11 @@ import {
   type Position,
 } from "./radar-geometry";
 import { useCanvasDrag } from "./use-canvas-drag";
-import { useCanvasZoom, useRadarZoom } from "./use-canvas-zoom";
+import {
+  RADAR_MAX_SCALE,
+  useCanvasZoom,
+  useRadarZoom,
+} from "./use-canvas-zoom";
 import {
   radarLabelFont,
   radarNodeTransform,
@@ -577,6 +581,7 @@ function RadarProjectLabels({
   initialAngle,
   projects,
   viewport,
+  zoom,
   editingId,
   openEditor,
 }: {
@@ -584,13 +589,15 @@ function RadarProjectLabels({
   initialAngle: number;
   projects: readonly Project[];
   viewport: ReturnType<typeof radarViewport>;
+  zoom: ZoomTransform;
   editingId?: string;
   openEditor?: (anchor: Element, id: string) => void;
 }) {
   const labelId = useId();
   const [rotation, setRotation] = useState(initialAngle);
   useImperativeHandle(ref, () => setRotation, []);
-  const { scale, x, y } = viewport;
+  const scale = viewport.scale * zoom.k;
+  const [x, y] = zoom.invert([viewport.x, viewport.y]);
   const font = 15 / scale;
   const labelRadius = RADAR_RADIUS + 16 / scale;
   const { x: cx, y: cy } = CENTER;
@@ -608,7 +615,10 @@ function RadarProjectLabels({
   const sectors = projects.length;
 
   return (
-    <g className="radar-project-labels">
+    <g
+      className="radar-project-labels"
+      transform={zoom.k > 1 ? String(zoom) : undefined}
+    >
       {projects.map((project, sector) => {
         if (sectors === 1 && project.id === INBOX_PROJECT_ID) return null;
         const { start, span } = cellBounds({
@@ -986,7 +996,7 @@ export function RadarLens({
   const viewport = hasRimLabels
     ? radarRimViewport(width, height)
     : radarViewport(width, height, Boolean(goal));
-  const labelScale = viewport.scale * (goal ? zoom.k : 1);
+  const labelScale = viewport.scale * zoom.k;
   const layoutKey = goal ? `radar-goal:${goal.item.id}` : "radar";
   const bandById = useMemo(
     () =>
@@ -1292,7 +1302,7 @@ export function RadarLens({
     current = parent ? rows.get(parent) : undefined;
   }
 
-  const { svg, layer, zoomBy, resetZoom } = useCanvasZoom(
+  const { svg, layer, zoomBy, resetZoom, isMagnified, magnify } = useCanvasZoom(
     viewport.width,
     viewport.height,
     goal?.item.id ?? null,
@@ -1300,26 +1310,66 @@ export function RadarLens({
     {
       x: viewport.x,
       y: viewport.y,
-      enabled: Boolean(goal),
+      panOnly: !goal,
       doubleTapZoom: false,
       onZoom: setZoom,
     },
   );
 
-  function stepZoom(direction: -1 | 1) {
+  function focusedBandAnchor(frameEdges: number[]): Point {
+    const [x, y] = zoom.invert([CENTER.x, CENTER.y]);
+    const { inner, outer } = bandBounds(RADAR_BANDS[focus], frameEdges);
+    const radius = Math.hypot(x - CENTER.x, y - CENTER.y);
+    if (radius >= inner && radius <= outer) return CENTER;
+    // Aim for the side of the band closest to the middle of the viewport.
+    const angle = radius
+      ? Math.atan2(y - CENTER.y, x - CENTER.x)
+      : -Math.PI / 2;
+    const point = polar(angle, (inner + outer) / 2);
+    return {
+      x: Math.max(
+        viewport.x,
+        Math.min(viewport.x + viewport.width, zoom.applyX(point.x)),
+      ),
+      y: Math.max(
+        viewport.y,
+        Math.min(viewport.y + viewport.height, zoom.applyY(point.y)),
+      ),
+    };
+  }
+
+  function stepZoom(direction: -1 | 1, client?: Point) {
     if (drag.dragging()) return;
     if (goal) {
       if (direction < 0) goBack(null);
       else zoomBy(1.35);
       return;
     }
-    setFocus((current) =>
-      Math.max(0, Math.min(RADAR_BANDS.length - 1, current + direction)),
-    );
+    const frameEdges = radarBoundaries(shownFocus.current);
+    const anchor = client
+      ? pointIn(svg.current, { clientX: client.x, clientY: client.y })
+      : focusedBandAnchor(frameEdges);
+    if (direction < 0) {
+      if (isMagnified()) magnify(anchor);
+      else if (focus > 0) setFocus(focus - 1);
+      return;
+    }
+    if (client) {
+      const [x, y] = zoom.invert([anchor.x, anchor.y]);
+      const cell = targetCell({ x, y }, 1, frameEdges);
+      if (!cell) return;
+      if (RADAR_BANDS[focus] !== cell.band) {
+        focusBand(cell.band);
+        return;
+      }
+    }
+    endRotation(true);
+    magnify(anchor, 1.5);
   }
   useRadarZoom(svg, Boolean(goal), drag.dragging, stepZoom);
 
   const applyZoom = useEffectEvent((band: RadarBand | null) => {
+    resetZoom();
     setFocus(band === null ? 0 : RADAR_BANDS.indexOf(band));
   });
   useEffect(() => {
@@ -1347,7 +1397,7 @@ export function RadarLens({
 
   function pointIn(
     element: SVGGraphicsElement | null,
-    event: MouseEvent,
+    event: Pick<MouseEvent, "clientX" | "clientY">,
   ): Point {
     const matrix = element?.getScreenCTM?.();
     return matrix
@@ -1432,6 +1482,7 @@ export function RadarLens({
   function startRotation(event: PointerEvent<SVGSVGElement>) {
     if (
       goal ||
+      isMagnified() ||
       picking ||
       !event.isPrimary ||
       event.button !== 0 ||
@@ -1758,7 +1809,7 @@ export function RadarLens({
         label !== undefined &&
         slotBubbles.every(
           ({ point, radius }) =>
-            ringLabelClearance(point, labelScale, bounds) >= radius,
+            ringLabelClearance(point, viewport.scale, bounds) >= radius,
         );
       hasFallback ||= !clear;
       button.hidden = clear;
@@ -2274,7 +2325,7 @@ export function RadarLens({
             type="button"
             aria-label="Zoom out"
             aria-keyshortcuts="- −"
-            disabled={!goal && focus === 0}
+            disabled={!goal && focus === 0 && zoom.k === 1}
             onClick={() => stepZoom(-1)}
           >
             −
@@ -2294,7 +2345,7 @@ export function RadarLens({
             type="button"
             aria-label="Zoom in"
             aria-keyshortcuts="+ ="
-            disabled={!goal && focus === RADAR_BANDS.length - 1}
+            disabled={!goal && zoom.k >= RADAR_MAX_SCALE}
             onClick={() => stepZoom(1)}
           >
             +
@@ -2323,6 +2374,7 @@ export function RadarLens({
         ref={chart}
         className="radar-chart"
         data-overview={!goal || undefined}
+        data-magnified={(!goal && zoom.k > 1) || undefined}
         data-dragging={Boolean(preview)}
         // Overlays over the chart's foot (inspector, question cards) sit above
         // the finish targets and the drop message while either is shown.
@@ -2683,6 +2735,7 @@ export function RadarLens({
               initialAngle={rotation.current}
               projects={projects}
               viewport={viewport}
+              zoom={zoom}
               editingId={editedProject?.id}
               openEditor={
                 live

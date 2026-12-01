@@ -996,7 +996,8 @@
   pointer-events: auto;
 }
 
-.radar-chart[data-rotating] .radar-svg {
+.radar-chart[data-rotating] .radar-svg,
+.radar-chart[data-magnified] > .radar-svg:active {
   cursor: grabbing;
 }
 
