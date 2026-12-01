@@ -1130,6 +1130,7 @@ export function RadarLens({
 
   function finishItem(item: CanvasItem, status: FinishStatus) {
     finish!(item.id, status);
+    if (selectedId === item.id) select(null);
     const open = item.progress.total - item.progress.done;
     const children =
       open > 0
