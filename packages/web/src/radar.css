@@ -1006,12 +1006,6 @@
   cursor: grabbing;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .radar-chart[data-resetting-rotation] {
-    transition: --radar-rotation 180ms ease-out;
-  }
-}
-
 .radar-scene:not([data-goal]) .radar-label-upright {
   transform: rotate(calc(-1 * var(--radar-rotation)));
 }
