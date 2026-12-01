@@ -5021,6 +5021,7 @@ async function openStartRadar(
     tomorrow,
     notes,
   ],
+  projects = [project, digvin, zupaflow],
 ) {
   const bodies: { text: string; selected_item_id?: string }[] = [];
   fetchSession.mockImplementation(
@@ -5045,7 +5046,7 @@ async function openStartRadar(
   await waitFor(() => expect(TestSocket.current).not.toBe(previousSocket));
   TestSocket.current.receive({
     ...snapshot,
-    projects: [project, digvin, zupaflow],
+    projects,
     items,
   });
   const svg = container.querySelector<SVGSVGElement>(".radar-svg")!;
@@ -5057,10 +5058,10 @@ async function openStartRadar(
     name: "Workspace command",
   });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
-  /** Clicks empty space in a cell (sectors: Inbox, dig.vin, Zupaflow). */
+  /** Clicks empty space in a cell. */
   const clickCell = (sector: number, band: Cell["band"], angle = 0.5) => {
     const { x, y } = cellPoint(
-      { band, sector, sectors: 3 },
+      { band, sector, sectors: projects.length },
       { angle, radius: 0.5 },
     );
     fireEvent.click(svg, { clientX: x, clientY: y });
@@ -5094,6 +5095,33 @@ it("starts a new item in the text line from an empty radar cell", async () => {
   expect(draft.value).toBe("dig.vin backlog: ");
   fireEvent.click(radar.getByRole("button", { name: notes.title }));
   expect(draft.value).toBe("");
+});
+
+it("adds to a clicked backlog when the project name contains a band delimiter", async () => {
+  const support = { ...digvin, name: "Ops today: Support" };
+  const { draft, clickCell, bodies } = await openStartRadar([], undefined, [
+    project,
+    support,
+    zupaflow,
+  ]);
+  clickCell(1, "backlog");
+  expect(draft.value).toBe("Ops today: Support backlog: ");
+  fireEvent.change(draft, { target: { value: draft.value + "Review" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+  const socket = TestSocket.current;
+  expect(socket.latestRequest()).toMatchObject({
+    type: "ADD_ITEM",
+    input: { title: "Review", project: support.id, scheduled_on: null },
+  });
+  await act(async () =>
+    socket.receive({
+      type: "ACK",
+      seq: 2,
+      requestId: socket.latestRequest().requestId,
+    }),
+  );
+  expect(bodies).toEqual([]);
 });
 
 it("highlights a new prefill and a moved prefill without restarting while typing", async () => {

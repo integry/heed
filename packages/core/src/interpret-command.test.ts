@@ -359,6 +359,97 @@ describe("add destinations", () => {
   });
 
   it.each([
+    [
+      "note today: Call Anna",
+      "Notes",
+      {
+        type: "SET_NOTE",
+        input: { item_id: sdk.id, note: "today: Call Anna" },
+      },
+    ],
+    [
+      "add today: Call Anna",
+      "Add Ideas",
+      {
+        type: "ADD_ITEM",
+        input: {
+          title: "today: Call Anna",
+          project: "inbox",
+          scheduled_on: "2026-11-22",
+        },
+      },
+    ],
+    [
+      "rename project Ops to today: Support",
+      "Rename Project Ops to",
+      {
+        type: "UPDATE_PROJECT",
+        project_id: "ops",
+        input: { name: "today: Support" },
+      },
+    ],
+  ])("preserves the explicit command %s", (command, name, mutation) => {
+    expect(
+      interpretCommand(command, {
+        ...context,
+        selected: sdk,
+        projects: [
+          { id: "collision", name },
+          { id: "ops", name: "Ops" },
+        ],
+      }),
+    ).toMatchObject({ type: "mutate", mutation });
+  });
+
+  it.each([
+    [
+      "Ops today: Support backlog: Review",
+      [{ id: "support", name: "Ops today: Support" }],
+      "Review",
+    ],
+    [
+      "OPS today: SUPPORT backlog: Review today: call back",
+      [
+        { id: "support", name: "Ops today: Support" },
+        { id: "billing", name: "Ops Billing" },
+      ],
+      "Review today: call back",
+    ],
+    [
+      "Ops today: backlog: Review",
+      [{ id: "support", name: "Ops today:" }],
+      "Review",
+    ],
+  ])("resolves the full project prefix in %s", (command, projects, title) => {
+    expect(interpretCommand(command, { ...context, projects })).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: { title, project: "support", scheduled_on: null },
+      },
+    });
+  });
+
+  it("still accepts an unambiguous partial project in a prefill", () => {
+    expect(
+      interpretCommand(
+        "Release backlog: Review today: call back",
+        withProjects,
+      ),
+    ).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: {
+          title: "Review today: call back",
+          project: "release",
+          scheduled_on: null,
+        },
+      },
+    });
+  });
+
+  it.each([
     ["add Review in this week", "inbox", "Inbox"],
     ["add Review to Propr this week", "propr", "Propr"],
     ["Propr this week: Review", "propr", "Propr"],

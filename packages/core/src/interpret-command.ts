@@ -105,9 +105,9 @@ const projectSchedulePattern = new RegExp(
   `^(.+?) (${addSchedulePattern})$`,
   "i",
 );
-const radarPrefillPattern = new RegExp(
-  `^(.+?) (${addSchedulePattern}):\\s+(.+)$`,
-  "i",
+const radarPrefillDelimiter = new RegExp(
+  ` (${addSchedulePattern}):(?=\\s+.+$)`,
+  "gi",
 );
 const priorities = new Map([
   ["urgent", 10],
@@ -183,11 +183,7 @@ function mutate(
   };
 }
 
-function addItemIntent(text: string, context: CommandContext) {
-  const add = /^add (.+)$/i.exec(text);
-  const prefill = radarPrefillPattern.exec(text);
-  if (!add && !prefill) return;
-
+function itemAddition(context: CommandContext) {
   const dates = workspaceCalendar(context.today, context.timezone);
   const projects = (context.projects ?? []).map(({ id, name }) => ({
     id,
@@ -241,27 +237,22 @@ function addItemIntent(text: string, context: CommandContext) {
       return withName(name, matches, (target) => create(title, target, when));
   };
 
-  if (prefill) {
-    const [, name, word, title] = prefill;
-    const when = schedule(word);
-    if (when) {
-      const intent = inProject(title, name, when);
-      if (intent) return intent;
-    }
-  }
-  if (!add) return;
+  return { projects, schedule, create, inProject };
+}
 
-  const [, title] = add;
+function addItemIntent(title: string, context: CommandContext) {
+  const { projects, schedule, create, inProject } = itemAddition(context);
   for (const separator of title.matchAll(/(?<=\s)(to|in|into|for)\s+/gi)) {
     const name = title.slice(separator.index + separator[0].length).trim();
     const itemTitle = title.slice(0, separator.index).trimEnd();
     if (!itemTitle) continue;
 
     // Let a full project name include words like "backlog" or "later".
-    if (
-      projects.some(({ title }) => title.toLowerCase() === name.toLowerCase())
-    )
-      return inProject(itemTitle, name);
+    const exact =
+      projects.some(
+        ({ title }) => title.toLowerCase() === name.toLowerCase(),
+      ) && inProject(itemTitle, name);
+    if (exact) return exact;
 
     const placed = projectSchedulePattern.exec(name);
     if (placed) {
@@ -280,6 +271,27 @@ function addItemIntent(text: string, context: CommandContext) {
     if (intent) return intent;
   }
   return create(title);
+}
+
+function radarPrefillIntent(text: string, context: CommandContext) {
+  const delimiters = [...text.matchAll(radarPrefillDelimiter)];
+  if (!delimiters.length) return;
+
+  const { projects, schedule, inProject } = itemAddition(context);
+  let partial: CommandIntent | undefined;
+  for (const delimiter of delimiters) {
+    const name = text.slice(0, delimiter.index).trim();
+    const when = schedule(delimiter[1]);
+    if (!name || !when) continue;
+
+    const title = text.slice(delimiter.index + delimiter[0].length).trimStart();
+    // A band delimiter can also appear inside a project name or item title.
+    const query = name.replace(/^"(.+)"$/, "$1").toLowerCase();
+    if (projects.some(({ title }) => title.toLowerCase() === query))
+      return inProject(title, name, when);
+    partial ??= inProject(title, name, when);
+  }
+  return partial;
 }
 
 function answer(item: CommandItem, text: string) {
@@ -495,8 +507,8 @@ export function interpretCommand(
       ),
     );
   }
-  const addition = addItemIntent(text, context);
-  if (addition) return addition;
+  if ((match = /^add (.+)$/i.exec(text)))
+    return addItemIntent(match[1], context);
   if ((match = /^(?:select|find) (.+)$/i.exec(text)))
     return item(match[1], ({ id }) => ({ type: "select", id }));
   if ((match = /^item details(?: (.+))?$/i.exec(text)))
@@ -770,6 +782,8 @@ export function interpretCommand(
       name: match[2],
     };
 
+  const prefill = radarPrefillIntent(text, context);
+  if (prefill) return prefill;
   if (selectedHandoff) return answer(selectedHandoff, text);
   return { type: "unknown" };
 }
