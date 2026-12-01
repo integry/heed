@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { band } from "./derived-state.js";
 import { interpretCommand, type CommandContext } from "./interpret-command.js";
 
 const sdk = { id: "sdk", title: "SDK upgrade" };
@@ -310,13 +311,6 @@ describe("add destinations", () => {
       "Inbox for friday",
     ],
     [
-      "add Review in this week",
-      "Review",
-      "inbox",
-      "2026-11-23",
-      "Inbox for this week",
-    ],
-    [
       "add Review to next week",
       "Review",
       "inbox",
@@ -362,6 +356,58 @@ describe("add destinations", () => {
       },
       text: `Added “${title}” to ${destination}.`,
     });
+  });
+
+  it.each([
+    ["add Review in this week", "inbox", "Inbox"],
+    ["add Review to Propr this week", "propr", "Propr"],
+    ["Propr this week: Review", "propr", "Propr"],
+  ])("places %s in the This week band", (command, project, name) => {
+    const today = Date.parse("2026-11-26T02:30:00Z");
+    const intent = interpretCommand(command, { ...withProjects, today });
+    expect(intent).toEqual({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: { title: "Review", project, scheduled_on: "2026-11-27" },
+      },
+      text: `Added “Review” to ${name} for this week.`,
+    });
+    if (intent.type !== "mutate" || intent.mutation.type !== "ADD_ITEM")
+      throw new Error("Expected an add mutation");
+    expect(
+      band(
+        {
+          id: "review",
+          parent_id: null,
+          scheduled_on: intent.mutation.input.scheduled_on ?? null,
+          status: "queued",
+          time_at: null,
+          completed_at: null,
+        },
+        new Map(),
+        today,
+        withProjects.timezone,
+      ),
+    ).toBe("this-week");
+  });
+
+  it.each([
+    "add Review in this week",
+    "add Review to Propr this week",
+    "Propr this week: Review",
+  ])("reports when %s has no date in This week", (command) => {
+    for (const instant of ["2026-11-22T02:30:00Z", "2026-11-23T02:30:00Z"]) {
+      expect(
+        interpretCommand(command, {
+          ...withProjects,
+          today: Date.parse(instant),
+        }),
+      ).toEqual({
+        type: "message",
+        text: "No dates are available in This week. Choose another date.",
+      });
+    }
   });
 
   it.each([

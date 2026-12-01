@@ -5371,15 +5371,16 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
   fireEvent.click(radar.getByRole("button", { name: notes.title }));
 
   // Submitting removes it.
-  clickCell(2, "today");
-  clickCell(2, "today");
+  clickCell(2, "this-week");
+  clickCell(2, "this-week");
   expect(placeholder()).not.toBeNull();
-  fireEvent.change(draft, { target: { value: "Zupaflow today: Plan" } });
+  expect(draft.value).toBe("Zupaflow this week: ");
+  fireEvent.change(draft, { target: { value: draft.value + "Plan" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   const socket = TestSocket.current;
   expect(socket.latestRequest()).toMatchObject({
     type: "ADD_ITEM",
-    input: { title: "Plan", project: zupaflow.id, scheduled_on: "2024-04-03" },
+    input: { title: "Plan", project: zupaflow.id, scheduled_on: "2024-04-05" },
   });
   await act(async () =>
     socket.receive({
@@ -5388,6 +5389,9 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
       requestId: socket.latestRequest().requestId,
     }),
   );
+  expect(
+    await screen.findByText("Added “Plan” to Zupaflow for this week."),
+  ).toBeTruthy();
   await waitFor(() => expect(draft.value).toBe(""));
   expect(placeholder()).toBeNull();
 });

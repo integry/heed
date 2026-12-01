@@ -1,4 +1,4 @@
-import { workspaceCalendar } from "./derived-state.js";
+import { firstDayOfBand, workspaceCalendar } from "./derived-state.js";
 import { LockableFieldSchema } from "./item-operations.js";
 import { INBOX_PROJECT_ID, RadarBandSchema, ScopeSchema } from "./workspace.js";
 import type { RadarBand, Scope, Status } from "./workspace.js";
@@ -196,7 +196,11 @@ function addItemIntent(text: string, context: CommandContext) {
   const schedule = (word: string) => {
     const label = word.toLowerCase().replace(/^this-week$/, "this week");
     if (label === "backlog") return { label, date: null };
-    if (label === "this week") return { label, date: dates.tomorrow };
+    if (label === "this week")
+      return {
+        label,
+        date: firstDayOfBand("this-week", context.today, context.timezone),
+      };
     if (label === "later") return { label, date: dates.laterStart };
     const date = commandDate(label, dates);
     if (date !== undefined) return { label, date };
@@ -207,6 +211,11 @@ function addItemIntent(text: string, context: CommandContext) {
     when?: ReturnType<typeof schedule>,
   ) => {
     const { label, date } = when ?? { label: "today", date: dates.today };
+    if (label === "this week" && date === null)
+      return {
+        type: "message" as const,
+        text: "No dates are available in This week. Choose another date.",
+      };
     const project = target?.title ?? "Inbox";
     const destination =
       label === "backlog" ? `${project} backlog` : `${project} for ${label}`;
