@@ -6501,6 +6501,7 @@ it.each([
   { source: "bubble", next: tomorrow, action: "a different row selection" },
   { source: "label", next: goal, action: "a repeat row selection" },
   { source: "bubble", next: null, action: "no further selection" },
+  { source: "touch", next: null, action: "no further selection" },
 ])(
   "opens a goal from its $source only if its selection is still current ($action)",
   async ({ source, next }) => {
@@ -6517,18 +6518,29 @@ it.each([
       screen.getByRole("region", { name: "Attention field" }),
     );
     const target =
-      source === "bubble"
-        ? radar.getByRole("button", { name: goal.title })
-        : container.querySelector(
+      source === "label"
+        ? container.querySelector(
             `[data-label-for="${goal.id}"] .radar-bubble-title`,
-          )!;
+          )!
+        : radar.getByRole("button", { name: goal.title });
     const breadcrumb = () =>
       radar.queryByRole("navigation", { name: "Goal breadcrumb" });
-    fireEvent.click(target, { detail: 1 });
+    fireEvent(
+      target,
+      new PointerEvent("click", {
+        bubbles: true,
+        detail: 1,
+        pointerType: source === "touch" ? "touch" : "mouse",
+      }),
+    );
     expect(breadcrumb()).toBeNull();
     if (next) selectItem(next.title);
 
     act(() => vi.advanceTimersByTime(ITEM_DOUBLE_TAP_MS));
+    if (source !== "touch") {
+      expect(breadcrumb()).toBeNull();
+      act(() => vi.advanceTimersByTime(1000 - ITEM_DOUBLE_TAP_MS));
+    }
 
     if (next) expect(breadcrumb()).toBeNull();
     else expect(breadcrumb()).toBeTruthy();
@@ -6540,9 +6552,13 @@ it.each([
 );
 
 it.each(["bubble", "label", "attention row"] as const)(
-  "double-clicks an item through its %s to edit its title",
+  "double-clicks an item through its %s with 750 ms between presses to edit its title",
   async (source) => {
     const { container } = await openWorkspace();
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const field = screen.getByRole("region", { name: "Attention field" });
     const radar = within(field);
     const target =
@@ -6555,11 +6571,20 @@ it.each(["bubble", "label", "attention row"] as const)(
           : within(
               screen.getByRole("complementary", { name: "Day stream" }),
             ).getByRole("button", { name: goal.title });
-    fireEvent.click(target, { detail: 1 });
+    const press = (detail: number) => {
+      const pointer = { pointerType: "mouse", pointerId: 1, isPrimary: true };
+      fireEvent.pointerDown(target, pointer);
+      fireEvent.pointerUp(target, pointer);
+      fireEvent.click(target, { detail });
+    };
+    press(1);
     const card = within(screen.getByRole("region", { name: "Selected item" }));
     expect(card.queryByRole("textbox", { name: "Item title" })).toBeNull();
-    fireEvent.click(target, { detail: 2 });
+    act(() => vi.advanceTimersByTime(750));
+    expect(target.isConnected).toBe(true);
+    press(2);
     fireEvent.doubleClick(target, { detail: 2 });
+    act(() => vi.advanceTimersByTime(1000));
 
     const input = card.getByRole<HTMLInputElement>("textbox", {
       name: "Item title",

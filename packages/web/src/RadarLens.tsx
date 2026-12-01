@@ -161,6 +161,9 @@ const FINISH_TARGETS = [
 ] as const;
 const FINISH_MESSAGE_MS = 8000;
 const BRIEF_MESSAGE_MS = 2500;
+// The browser recognizes mouse double-clicks using a platform interval that it
+// does not expose. Allow up to one second before a single click changes the view.
+const RADAR_MOUSE_DOUBLE_CLICK_MS = 1000;
 const GOAL_CHIP_HALF_HEIGHT = 18;
 
 const ignore = () => {};
@@ -1794,11 +1797,17 @@ export function RadarLens({
     const isCurrentSelection = select(bubble.item.id);
     if (!bubble.opensGoal) return;
     if (editTitle && event && event.detail > 0) {
+      const touch =
+        "pointerType" in event.nativeEvent &&
+        event.nativeEvent.pointerType === "touch";
       // Keep the bubble in place long enough to receive the second click.
-      goalTimer.current = setTimeout(() => {
-        if (!isCurrentSelection || isCurrentSelection())
-          navigate(bubble.item.id);
-      }, ITEM_DOUBLE_TAP_MS);
+      goalTimer.current = setTimeout(
+        () => {
+          if (!isCurrentSelection || isCurrentSelection())
+            navigate(bubble.item.id);
+        },
+        touch ? ITEM_DOUBLE_TAP_MS : RADAR_MOUSE_DOUBLE_CLICK_MS,
+      );
     } else navigate(bubble.item.id);
   }
 
