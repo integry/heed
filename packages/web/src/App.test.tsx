@@ -1840,7 +1840,7 @@ it.each([
     expectLabels(1.35);
     fireEvent.click(screen.getByRole("button", { name: "Reset view" }));
     expect(svg.getAttribute("viewBox")).toBe(viewBox);
-    expect(outer.parentElement?.parentElement?.getAttribute("transform")).toBe(
+    expect(svg.querySelector(":scope > g")?.getAttribute("transform")).toBe(
       "translate(0,0) scale(1)",
     );
     expectLabels(1);
@@ -6495,3 +6495,140 @@ it("shows only connection instructions when the host hides tokens", async () => 
   expect(panel.queryByText(/appears in the list above/)).toBeNull();
   expect(fetchSession.mock.calls.map(([path]) => path)).toEqual(["/api/me"]);
 });
+
+it.each(["bubble", "label", "attention row"] as const)(
+  "double-clicks an item through its %s to edit its title",
+  async (source) => {
+    const { container } = await openWorkspace();
+    const field = screen.getByRole("region", { name: "Attention field" });
+    const radar = within(field);
+    const target =
+      source === "bubble"
+        ? radar.getByRole("button", { name: goal.title })
+        : source === "label"
+          ? container.querySelector(
+              `[data-label-for="${goal.id}"] .radar-bubble-title`,
+            )!
+          : within(
+              screen.getByRole("complementary", { name: "Day stream" }),
+            ).getByRole("button", { name: goal.title });
+    fireEvent.click(target, { detail: 1 });
+    const card = within(screen.getByRole("region", { name: "Selected item" }));
+    expect(card.queryByRole("textbox", { name: "Item title" })).toBeNull();
+    fireEvent.click(target, { detail: 2 });
+    fireEvent.doubleClick(target, { detail: 2 });
+
+    const input = card.getByRole<HTMLInputElement>("textbox", {
+      name: "Item title",
+    });
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(goal.title.length);
+    expect(
+      radar.queryByRole("navigation", { name: "Goal breadcrumb" }),
+    ).toBeNull();
+    expect(field.querySelector("svg > g")?.getAttribute("transform")).toBe(
+      "translate(0,0) scale(1)",
+    );
+    expect(field.querySelector(".radar-origin")).toBeNull();
+    fireEvent.change(input, { target: { value: "Cancelled edit" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(
+      card.getByRole("button", { name: `Rename ${goal.title}` }),
+    ).toBeTruthy();
+    fireEvent.doubleClick(target);
+    const next = card.getByRole("textbox", { name: "Item title" });
+    fireEvent.change(next, { target: { value: "New goal title" } });
+    fireEvent.keyDown(next, { key: "Enter" });
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: goal.id, title: "New goal title" },
+    });
+  },
+);
+
+it.each(["radar", "attention row"] as const)(
+  "double-taps an item in the %s to edit its title",
+  async (source) => {
+    await openWorkspace();
+    const area =
+      source === "radar"
+        ? screen.getByRole("region", { name: "Attention field" })
+        : screen.getByRole("complementary", { name: "Day stream" });
+    const item = within(area).getByRole("button", { name: goal.title });
+    const tap = () =>
+      fireEvent(
+        item,
+        new PointerEvent("click", {
+          bubbles: true,
+          detail: 1,
+          pointerType: "touch",
+        }),
+      );
+    tap();
+    expect(screen.queryByRole("textbox", { name: "Item title" })).toBeNull();
+    tap();
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Item title" }),
+    );
+  },
+);
+
+it.each(["mouse", "touch"])(
+  "rotates only the radar overview on a %s drag, persists it, and cancels or resets",
+  async (pointerType) => {
+    localStorage.setItem("heed.radarRotation", "30");
+    const { container } = await openWorkspace();
+    const svg = container.querySelector(".radar-svg")!;
+    const chart = svg.parentElement!;
+    const rotation = () =>
+      parseFloat(chart.style.getPropertyValue("--radar-rotation"));
+    const point = (pointerId: number, x: number, y: number) => ({
+      pointerType,
+      pointerId,
+      isPrimary: true,
+      button: 0,
+      clientX: CENTER.x + x,
+      clientY: CENTER.y + y,
+    });
+    const down = point(1, 200, 0);
+    const up = point(1, 0, 200);
+    expect(rotation()).toBe(30);
+    fireEvent.pointerDown(svg, down);
+    fireEvent.pointerMove(svg, up);
+    expect(chart.dataset.rotating).toBe("true");
+    fireEvent.pointerUp(svg, up);
+    expect(chart.dataset.rotating).toBeUndefined();
+    expect(rotation()).toBeCloseTo(120);
+    expect(localStorage.getItem("heed.radarRotation")).toBe("120");
+    fireEvent.click(svg, { detail: 1 });
+    expect(container.querySelector(".radar-start-bubble")).toBeNull();
+
+    if (pointerType === "touch") {
+      fireEvent.pointerDown(svg, down);
+      fireEvent.pointerMove(svg, up);
+      fireEvent.pointerDown(svg, { ...up, pointerId: 2, isPrimary: false });
+      expect(rotation()).toBeCloseTo(120);
+      expect(chart.dataset.rotating).toBeUndefined();
+    }
+
+    fireEvent.pointerDown(svg, down);
+    fireEvent.pointerMove(svg, up);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(svg, up);
+    expect(rotation()).toBeCloseTo(120);
+    expect(localStorage.getItem("heed.radarRotation")).toBe("120");
+
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    fireEvent.click(radar.getByRole("button", { name: "This week" }));
+    fireEvent.pointerDown(svg, down);
+    fireEvent.pointerMove(svg, up);
+    fireEvent.pointerUp(svg, up);
+    expect(rotation()).toBeCloseTo(120);
+    fireEvent.keyDown(window, { key: "Home" });
+    expect(rotation()).toBe(0);
+    expect(localStorage.getItem("heed.radarRotation")).toBe("0");
+  },
+);

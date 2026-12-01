@@ -6,7 +6,13 @@ import {
   type ZoomBehavior,
   type ZoomTransform,
 } from "d3-zoom";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  type RefObject,
+} from "react";
 
 const MIN_SCALE = 0.65;
 const MAX_SCALE = 6;
@@ -42,6 +48,8 @@ export function useCanvasZoom<
   {
     doubleTapZoom = true,
     minScale = MIN_SCALE,
+    pan = true,
+    pointLayer,
     x = 0,
     y = 0,
     onZoom,
@@ -50,6 +58,8 @@ export function useCanvasZoom<
   }: {
     doubleTapZoom?: boolean;
     minScale?: number;
+    pan?: boolean;
+    pointLayer?: RefObject<SVGElement | null>;
     x?: number;
     y?: number;
     onZoom?: (transform: ZoomTransform) => void;
@@ -61,6 +71,7 @@ export function useCanvasZoom<
   const layer = useRef<Layer>(null);
   const behavior = useRef<ZoomBehavior<Canvas, unknown>>(null);
   const reportsFocus = Boolean(onZoomIn);
+  const canPan = useEffectEvent(() => pan);
   const minimum = useEffectEvent(() => minScale);
   const reportsZoomOut = useEffectEvent(() => Boolean(onZoomOut));
   const wheel = useRef<
@@ -115,8 +126,8 @@ export function useCanvasZoom<
           }
           return true;
         }
-        if ((event.target as Element).closest("[data-canvas-zoom-ignore]"))
-          return false;
+        const target = event.target as Element;
+        if (target.closest("[data-canvas-zoom-ignore]")) return false;
         if (event.type === "touchstart") {
           const { touches, changedTouches } = event as TouchEvent;
           if (touches.length === changedTouches.length)
@@ -125,7 +136,16 @@ export function useCanvasZoom<
             previousPinchDistance = touchDistance(touches);
           return true;
         }
+        if (event.type === "dblclick" || event.type === "touchend")
+          return (
+            !target.closest(
+              "[data-canvas-drag], [data-canvas-no-double-zoom]",
+            ) &&
+            !(event as MouseEvent).button &&
+            !event.ctrlKey
+          );
         return (
+          canPan() &&
           !(event as MouseEvent).button &&
           !event.ctrlKey &&
           !(event.target as Element).closest("[data-canvas-drag]")
@@ -179,10 +199,14 @@ export function useCanvasZoom<
           ((!fromWheel && !pinch) || freshInput) &&
           !dragging()
         ) {
+          const coordinates = pointLayer?.current ?? scene;
           const points =
             touches?.length === 2
-              ? [pointer(touches[0], scene), pointer(touches[1], scene)]
-              : [pointer(sourceEvent, scene)];
+              ? [
+                  pointer(touches[0], coordinates),
+                  pointer(touches[1], coordinates),
+                ]
+              : [pointer(sourceEvent, coordinates)];
           const [a, b = a] = points;
           if (a.every(Number.isFinite) && b.every(Number.isFinite)) {
             current.zoomedIn = true;
@@ -232,13 +256,12 @@ export function useCanvasZoom<
     }
 
     function filterTouchMove(event: Event) {
-      // d3 still handles pinch gestures and pans that begin before a long press.
-      if (
-        !pinchZoomedOut.current &&
-        (!dragging() || (event as TouchEvent).touches.length !== 1)
-      )
+      const activeDrag = dragging();
+      const oneFinger = (event as TouchEvent).touches.length === 1;
+      if (!pinchZoomedOut.current && !(oneFinger && (activeDrag || !canPan())))
         return;
-      event.preventDefault();
+      // Preserve the click for a small touch movement in the whole-radar view.
+      if (pinchZoomedOut.current || activeDrag) event.preventDefault();
       event.stopImmediatePropagation();
     }
     element.addEventListener("wheel", wheelAtLimit, { passive: false });
@@ -253,7 +276,17 @@ export function useCanvasZoom<
       canvas.on(".zoom", null);
       behavior.current = null;
     };
-  }, [width, height, dragging, doubleTapZoom, x, y, onZoom, reportsFocus]);
+  }, [
+    width,
+    height,
+    dragging,
+    doubleTapZoom,
+    x,
+    y,
+    onZoom,
+    reportsFocus,
+    pointLayer,
+  ]);
 
   useLayoutEffect(() => {
     const control = behavior.current;

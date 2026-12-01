@@ -1,4 +1,10 @@
-import { memo, useMemo, type PointerEvent, type SVGProps } from "react";
+import {
+  memo,
+  useMemo,
+  type MouseEvent,
+  type PointerEvent,
+  type SVGProps,
+} from "react";
 import type { ItemShape, ProjectColor } from "@heedwork/core";
 import { shapePath, shapeTop } from "./radar-shapes";
 import { workspaceInstant, type Ring } from "@heedwork/core";
@@ -91,12 +97,14 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
   shape,
   measure,
   disabled,
+  onPointerDown,
 }: {
   bubble: Bubble;
   scale: number;
   shape: ItemShape;
   measure: ReturnType<typeof useRadarLabelMeasure>;
   disabled?: boolean;
+  onPointerDown?: (event: PointerEvent<SVGGElement>) => void;
 }) {
   const text = bubble.item.short_title ?? bubble.item.title;
   const { x, y } = bubble.point;
@@ -110,6 +118,8 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
     <g
       className="radar-bubble-label"
       data-label-for={bubble.item.id}
+      data-canvas-drag
+      onPointerDown={onPointerDown}
       data-backed={(measure && !fit) || undefined}
       data-disabled={disabled || undefined}
       data-waiting={
@@ -118,25 +128,27 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
       aria-hidden="true"
       style={{ transform: `translate(${x}px,${y}px)` }}
     >
-      <foreignObject
-        transform={`scale(${1 / scale})`}
-        x={-width / 2}
-        y={-RADAR_LABEL_HEIGHT / 2}
-        width={width}
-        height={RADAR_LABEL_HEIGHT}
-      >
-        <div
-          className="radar-label-box"
-          style={{ fontSize: fit?.fontSize ?? RADAR_LABEL_FONT }}
+      <g className="radar-label-upright">
+        <foreignObject
+          transform={`scale(${1 / scale})`}
+          x={-width / 2}
+          y={-RADAR_LABEL_HEIGHT / 2}
+          width={width}
+          height={RADAR_LABEL_HEIGHT}
         >
-          <span
-            className="radar-bubble-title"
-            data-fitted={Boolean(fit) || undefined}
+          <div
+            className="radar-label-box"
+            style={{ fontSize: fit?.fontSize ?? RADAR_LABEL_FONT }}
           >
-            {fit ? fit.lines.join("\n") : text}
-          </span>
-        </div>
-      </foreignObject>
+            <span
+              className="radar-bubble-title"
+              data-fitted={Boolean(fit) || undefined}
+            >
+              {fit ? fit.lines.join("\n") : text}
+            </span>
+          </div>
+        </foreignObject>
+      </g>
     </g>
   );
 });
@@ -242,7 +254,7 @@ export const RadarBubble = memo(function RadarBubble({
   project?: RadarBadgeProject;
   shape?: ItemShape;
   timeFormatter: Intl.DateTimeFormat;
-  onActivate: (bubble: Bubble) => void;
+  onActivate: (bubble: Bubble, event?: MouseEvent<SVGElement>) => void;
   onGesture: (
     event: PointerEvent<SVGElement>,
     bubble: Bubble,
@@ -309,7 +321,7 @@ export const RadarBubble = memo(function RadarBubble({
         aria-disabled={disabled || undefined}
         onClick={(event) => {
           event.stopPropagation();
-          if (!disabled) onActivate(bubble);
+          if (!disabled) onActivate(bubble, event);
         }}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {

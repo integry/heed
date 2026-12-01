@@ -19,6 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useItemDoubleTap } from "./SelectedItem";
 import { lastSeen } from "./RadarBubble";
 import { hasFixedOrder, reorderMove, type StreamMove } from "./stream-move";
 import { useItemDrag, type DropSlot } from "./use-item-drag";
@@ -52,6 +53,7 @@ type RowProps = {
   now: number;
   selectedId: string | null;
   select: (id: string) => void;
+  editTitle?: (id: string) => void;
   ordering?: AttentionDrag;
   move: (
     id: string,
@@ -194,6 +196,7 @@ function Rows({
     now,
     selectedId,
     select,
+    editTitle,
     collapsed,
     toggle,
     notes,
@@ -202,6 +205,7 @@ function Rows({
     move,
   } = props;
   const prefix = useId();
+  const doubleTap = useItemDoubleTap();
   const movable = ordering
     ? rows.map(({ item }) => item).filter((item) => !hasFixedOrder(item))
     : [];
@@ -252,7 +256,21 @@ function Rows({
               aria-keyshortcuts={
                 reorderable ? "Alt+ArrowUp Alt+ArrowDown" : undefined
               }
-              onClick={() => select(item.id)}
+              onClick={(event) => {
+                if (editTitle && doubleTap(event, item.id)) editTitle(item.id);
+                else select(item.id);
+              }}
+              onDoubleClick={
+                editTitle
+                  ? (event) => {
+                      if (
+                        !("pointerType" in event.nativeEvent) ||
+                        event.nativeEvent.pointerType !== "touch"
+                      )
+                        editTitle(item.id);
+                    }
+                  : undefined
+              }
               onKeyDown={
                 reorderable
                   ? (event) => {
@@ -362,11 +380,12 @@ export function AttentionStream({
   now,
   selectedId,
   select,
+  editTitle,
   radarSelection,
   reorder,
 }: Pick<
   RowProps,
-  "items" | "projects" | "notes" | "now" | "selectedId" | "select"
+  "items" | "projects" | "notes" | "now" | "selectedId" | "select" | "editTitle"
 > & {
   groups: AttentionGroups;
   timezone: string;
@@ -522,6 +541,7 @@ export function AttentionStream({
                 now={now}
                 selectedId={selectedId}
                 select={select}
+                editTitle={editTitle}
                 ordering={
                   reorder && (group === "today" || group === "week")
                     ? ordering

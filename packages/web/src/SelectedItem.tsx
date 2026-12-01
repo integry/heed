@@ -4,7 +4,13 @@ import {
   type Event,
   type Item,
 } from "@heedwork/core";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import type { Resource } from "./api";
 import type { DependencyLink } from "./workspace-view";
 import type { DependencyPick } from "./DependencyPicker";
@@ -37,14 +43,39 @@ export function verdictMatches(
   );
 }
 
+export const ITEM_DOUBLE_TAP_MS = 350;
+
+export function useItemDoubleTap() {
+  const lastTap = useRef<{ id: string; time: number } | null>(null);
+  return (event: MouseEvent, id: string) => {
+    const touch =
+      "pointerType" in event.nativeEvent &&
+      event.nativeEvent.pointerType === "touch";
+    const previous = lastTap.current;
+    lastTap.current = touch ? { id, time: event.timeStamp } : null;
+    if (
+      !touch ||
+      previous?.id !== id ||
+      event.timeStamp - previous.time > ITEM_DOUBLE_TAP_MS
+    )
+      return false;
+    lastTap.current = null;
+    return true;
+  };
+}
+
 function EditableTitle({
   title,
   rename,
+  editOnMount,
 }: {
+  editOnMount?: boolean;
   title: string;
   rename?: (title: string) => void;
 }) {
-  const [original, setOriginal] = useState<string | null>(null);
+  const [original, setOriginal] = useState<string | null>(
+    editOnMount && rename ? title : null,
+  );
   const input = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
@@ -165,6 +196,7 @@ export function SelectedItem({
   activity,
   history,
   rename,
+  titleEditRequest,
   openGraph,
   close,
   links,
@@ -177,6 +209,7 @@ export function SelectedItem({
   item: Item;
   activity: Resource<Event[]>;
   history?: ReactNode;
+  titleEditRequest?: number;
   rename?: (title: string) => void;
   openGraph?: () => void;
   close: () => void;
@@ -231,7 +264,12 @@ export function SelectedItem({
       hidden={hidden}
     >
       <div className="selected-heading">
-        <EditableTitle title={item.title} rename={rename} />
+        <EditableTitle
+          key={titleEditRequest ?? 0}
+          title={item.title}
+          rename={rename}
+          editOnMount={titleEditRequest !== undefined}
+        />
         <button
           className="text-control"
           type="button"
