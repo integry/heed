@@ -225,6 +225,8 @@ export function useCommandBar(
     const input = line.current;
     if (!prefilled || prefilled.edited || input?.value !== prefilled.text)
       return;
+    // Apply the prefill's history state after the radar click has finished.
+    setHistoryOpen(currentChat.current.exchanges.length > 0);
     input.setSelectionRange(prefilled.text.length, prefilled.text.length);
     if (window.matchMedia?.("(max-width: 760px)").matches)
       input.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -889,7 +891,7 @@ function Conversation({
   const completed = exchanges.filter((entry) => entry.status === "done");
   const last = completed.at(-1);
   const latest = last?.id === closedClarificationId ? undefined : last;
-  const earlier = latest ? completed.slice(0, -1) : completed;
+  const earlierCount = completed.length - (latest ? 1 : 0);
   const pending = exchanges.filter((entry) => entry.status !== "done");
   const scroll = useRef<HTMLDivElement>(null);
   const historyId = useId();
@@ -897,27 +899,28 @@ function Conversation({
   useLayoutEffect(() => {
     const panel = scroll.current;
     if (!panel) return;
-    const question = panel.querySelector("[data-clarification]");
+    const question =
+      !historyOpen && panel.querySelector("[data-clarification]");
     if (question) {
       panel.scrollTop +=
         question.getBoundingClientRect().top -
         panel.getBoundingClientRect().top;
-    } else {
-      panel.scrollTop = panel.scrollHeight;
+      return;
+    }
+    function scrollToEnd() {
+      if (panel) panel.scrollTop = panel.scrollHeight;
+    }
+    scrollToEnd();
+    if (historyOpen && typeof ResizeObserver !== "undefined") {
+      // The visible viewport can shrink after focus opens the phone keyboard.
+      const observer = new ResizeObserver(scrollToEnd);
+      observer.observe(panel);
+      return () => observer.disconnect();
     }
   }, [historyOpen, exchanges, clarificationId]);
 
-  useEffect(() => {
-    if (!historyOpen) return;
-    function escape(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.isComposing) setHistoryOpen(false);
-    }
-    document.addEventListener("keydown", escape);
-    return () => document.removeEventListener("keydown", escape);
-  }, [historyOpen, setHistoryOpen]);
-
   if (!exchanges.length) return null;
-  if (collapsed && latest && !head) {
+  if (!historyOpen && collapsed && latest && !head) {
     return (
       <div className="chat-idle">
         <button type="button" className="chat-idle-outcome" onClick={reopen}>
@@ -937,40 +940,36 @@ function Conversation({
     );
   }
 
+  const visible = historyOpen
+    ? exchanges
+    : [...(latest ? [latest] : []), ...pending];
   return (
     <section className="command-conversation" aria-label="Command conversation">
-      {earlier.length > 0 && (
+      {!historyOpen && earlierCount > 0 && (
         <button
           type="button"
           className="text-control chat-earlier"
-          onClick={() => setHistoryOpen(!historyOpen)}
-          aria-expanded={historyOpen}
+          onClick={() => {
+            setHistoryOpen(true);
+            scroll.current?.focus({ preventScroll: true });
+          }}
+          aria-expanded={false}
           aria-controls={historyId}
         >
-          {earlier.length} earlier {historyOpen ? "⌄" : "›"}
+          {earlierCount} earlier ›
         </button>
       )}
-      <div className="chat-thread" ref={scroll} data-open={historyOpen}>
-        <div id={historyId} className="chat-history" hidden={!historyOpen}>
-          {historyOpen &&
-            earlier.map((exchange) => (
-              <ChatExchange
-                key={exchange.id}
-                {...{ exchange, command, live, changeTarget }}
-              />
-            ))}
-        </div>
-        {latest && (
-          <ChatExchange
-            key={latest.id}
-            exchange={latest}
-            faded={Boolean(head)}
-            {...{ command, live, changeTarget }}
-          />
-        )}
-        {pending.map((exchange) => (
+      <div
+        id={historyId}
+        className="chat-thread"
+        ref={scroll}
+        data-open={historyOpen}
+        tabIndex={historyOpen ? 0 : -1}
+      >
+        {visible.map((exchange) => (
           <ChatExchange
             key={exchange.id}
+            faded={!historyOpen && exchange === latest && Boolean(head)}
             {...{ exchange, command, live, changeTarget }}
           />
         ))}
@@ -993,6 +992,7 @@ export function CommandBar({
   changeTarget: (change: CommandChange) => ChangeTarget;
 }) {
   const input = command.line;
+  const dock = useRef<HTMLDivElement>(null);
   const hintId = useId();
   const [focused, setFocused] = useState(false);
   const [lastActivity, setLastActivity] = useState(Date.now);
@@ -1011,8 +1011,38 @@ export function CommandBar({
       input.current?.focus({ preventScroll: true });
   }, [input]);
 
-  const { voice, exchanges, head, clarification, setHistoryOpen, error } =
-    command;
+  const {
+    voice,
+    exchanges,
+    head,
+    clarification,
+    historyOpen,
+    setHistoryOpen,
+    error,
+  } = command;
+
+  function openHistory() {
+    reopen();
+    setHistoryOpen(true);
+  }
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    function onClick(event: MouseEvent) {
+      if (event.target instanceof Node && !dock.current?.contains(event.target))
+        setHistoryOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.isComposing) setHistoryOpen(false);
+    }
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [historyOpen, setHistoryOpen]);
+
   const latest = exchanges.at(-1);
   const collapsed = latest !== undefined && latest.id === collapsedId;
   useEffect(() => {
@@ -1058,10 +1088,21 @@ export function CommandBar({
         : command.notice;
   return (
     <div className="command-bar">
-      <div className="command-dock">
+      <div
+        className="command-dock"
+        ref={dock}
+        onBlur={(event) => {
+          if (
+            !command.draft.trim() &&
+            !event.currentTarget.contains(event.relatedTarget)
+          )
+            setHistoryOpen(false);
+        }}
+      >
         <div className="command-overlay" onClick={reopen}>
           <Conversation
-            {...{ command, live, changeTarget, collapsed, reopen }}
+            {...{ command, live, changeTarget, collapsed }}
+            reopen={openHistory}
           />
           {command.retainedTranscript && (
             <div
@@ -1177,9 +1218,10 @@ export function CommandBar({
               maxLength={COMMAND_TEXT_LIMIT}
               autoComplete="off"
               onFocus={() => {
-                reopen();
+                openHistory();
                 setFocused(true);
               }}
+              onClick={openHistory}
               onBlur={() => {
                 setLastActivity(Date.now());
                 setFocused(false);
@@ -1190,7 +1232,7 @@ export function CommandBar({
               }}
               onKeyDown={(event) => {
                 if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                  if (command.historyOpen) return;
+                  if (historyOpen && exchanges.length) return;
                   if (replyName) exitReply();
                   else event.currentTarget.blur();
                 }

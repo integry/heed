@@ -629,7 +629,7 @@ it("clears the line, shows thinking, and drains queued commands in order", async
   send("Also check its changelog");
   expect(draft.value).toBe("");
   expect(screen.getByText("queued")).toBeTruthy();
-  expect(thread.dataset.open).toBe("false");
+  expect(thread.dataset.open).toBe("true");
   expect(thread.scrollTop).toBe(640);
   await waitFor(() =>
     expect(submit.mock.calls).toEqual([["Prepare the next release"]]),
@@ -649,21 +649,58 @@ it("clears the line, shows thinking, and drains queued commands in order", async
   second.resolve(commandResult("Checked the changelog."));
   await screen.findByText("Checked the changelog.");
   expect(draft.value).toBe("Work in progress");
-  expect(screen.queryByText("Prepared the release.")).toBeNull();
-
-  const earlier = screen.getByRole("button", { name: /1 earlier/ });
-  fireEvent.click(earlier);
-  expect(earlier.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByText("Prepared the release.")).toBeTruthy();
+
   fireEvent.keyDown(draft, { key: "Escape" });
-  expect(earlier.getAttribute("aria-expanded")).toBe("false");
+  expect(thread.dataset.open).toBe("false");
   expect(screen.queryByText("Prepared the release.")).toBeNull();
 
-  fireEvent.click(earlier);
+  fireEvent.click(screen.getByRole("button", { name: /1 earlier/ }));
+  expect(thread.dataset.open).toBe("true");
   const field = screen.getByRole("region", { name: "Attention field" });
   fireEvent.click(within(field).getByRole("button", { name: goal.title }));
-  fireEvent.click(field.querySelector(".radar-svg")!);
-  expect(earlier.getAttribute("aria-expanded")).toBe("false");
+  expect(thread.dataset.open).toBe("false");
+});
+
+it("opens session history on focus and returns to compact on empty blur", async () => {
+  const { draft, send } = await openCommandBar(
+    commandResult("Release notes ready."),
+    commandResult("Review scheduled."),
+  );
+  act(() => draft.focus());
+  expect(
+    screen.queryByRole("region", { name: "Command conversation" }),
+  ).toBeNull();
+  send("Prepare release notes");
+  await screen.findByText("Release notes ready.");
+  send("Schedule the review");
+  await screen.findByText("Review scheduled.");
+
+  const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
+  expect(thread.dataset.open).toBe("true");
+  act(() => thread.focus());
+  expect(thread.dataset.open).toBe("true");
+
+  act(() => draft.focus());
+  act(() => draft.blur());
+  expect(thread.dataset.open).toBe("false");
+  expect(screen.queryByText("Release notes ready.")).toBeNull();
+
+  vi.spyOn(thread, "scrollHeight", "get").mockReturnValue(640);
+  act(() => draft.focus());
+  expect(thread.dataset.open).toBe("true");
+  expect(thread.scrollTop).toBe(640);
+  expect(
+    Array.from(
+      thread.querySelectorAll(".chat-user"),
+      (message) => message.textContent,
+    ),
+  ).toEqual(["Prepare release notes", "Schedule the review"]);
+
+  fireEvent.change(draft, { target: { value: "Keep this draft" } });
+  act(() => draft.blur());
+  expect(thread.dataset.open).toBe("true");
+  expect(draft.value).toBe("Keep this draft");
 });
 
 it("scrolls a new command into view below an expanded reply", async () => {
@@ -689,7 +726,7 @@ it("scrolls a new command into view below an expanded reply", async () => {
 
   expect(reply.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByRole("status", { name: "Thinking" })).toBeTruthy();
-  expect(thread.dataset.open).toBe("false");
+  expect(thread.dataset.open).toBe("true");
   expect(thread.scrollTop).toBe(800);
 });
 
@@ -5321,6 +5358,7 @@ async function openStartRadar(
     tomorrow,
     notes,
   ],
+  projects = [project, digvin, zupaflow],
 ) {
   const bodies: { text: string; selected_item_id?: string }[] = [];
   fetchSession.mockImplementation(
@@ -5345,7 +5383,7 @@ async function openStartRadar(
   await waitFor(() => expect(TestSocket.current).not.toBe(previousSocket));
   TestSocket.current.receive({
     ...snapshot,
-    projects: [project, digvin, zupaflow],
+    projects,
     items,
   });
   const svg = container.querySelector<SVGSVGElement>(".radar-svg")!;
@@ -5357,10 +5395,10 @@ async function openStartRadar(
     name: "Workspace command",
   });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
-  /** Clicks empty space in a cell (sectors: Inbox, dig.vin, Zupaflow). */
+  /** Clicks empty space in a cell. */
   const clickCell = (sector: number, band: Cell["band"], angle = 0.5) => {
     const { x, y } = cellPoint(
-      { band, sector, sectors: 3 },
+      { band, sector, sectors: projects.length },
       { angle, radius: 0.5 },
     );
     fireEvent.click(svg, { clientX: x, clientY: y });
@@ -5374,6 +5412,9 @@ it("starts a new item in the text line from an empty radar cell", async () => {
   expect(draft.value).toBe("dig.vin backlog: ");
   expect(document.activeElement).toBe(draft);
   expect(draft.selectionStart).toBe("dig.vin backlog: ".length);
+  expect(
+    screen.queryByRole("region", { name: "Command conversation" }),
+  ).toBeNull();
   expect(container.querySelector(".radar-start-bubble")).not.toBeNull();
 
   // Another empty spot replaces the untouched prefix.
@@ -5394,6 +5435,61 @@ it("starts a new item in the text line from an empty radar cell", async () => {
   expect(draft.value).toBe("dig.vin backlog: ");
   fireEvent.click(radar.getByRole("button", { name: notes.title }));
   expect(draft.value).toBe("");
+});
+
+it("opens chat on radar prefill only when there is session history", async () => {
+  const { draft, clickCell } = await openStartRadar();
+  clickCell(1, "backlog");
+  fireEvent.change(draft, {
+    target: { value: "dig.vin backlog: Draft notes" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  const socket = TestSocket.current;
+  await act(async () =>
+    socket.receive({
+      type: "ACK",
+      seq: 2,
+      requestId: socket.latestRequest().requestId,
+    }),
+  );
+  await screen.findByText("Added “Draft notes” to dig.vin backlog.");
+  const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
+  expect(thread.dataset.open).toBe("false");
+
+  // The radar can prefill even when the input already has focus.
+  expect(document.activeElement).toBe(draft);
+  clickCell(1, "backlog");
+  expect(draft.value).toBe("dig.vin backlog: ");
+  expect(
+    document.querySelector('.chat-thread[data-open="true"]'),
+  ).not.toBeNull();
+});
+
+it("adds to a clicked backlog when the project name contains a band delimiter", async () => {
+  const support = { ...digvin, name: "Ops today: Support" };
+  const { draft, clickCell, bodies } = await openStartRadar([], undefined, [
+    project,
+    support,
+    zupaflow,
+  ]);
+  clickCell(1, "backlog");
+  expect(draft.value).toBe("Ops today: Support backlog: ");
+  fireEvent.change(draft, { target: { value: draft.value + "Review" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+  const socket = TestSocket.current;
+  expect(socket.latestRequest()).toMatchObject({
+    type: "ADD_ITEM",
+    input: { title: "Review", project: support.id, scheduled_on: null },
+  });
+  await act(async () =>
+    socket.receive({
+      type: "ACK",
+      seq: 2,
+      requestId: socket.latestRequest().requestId,
+    }),
+  );
+  expect(bodies).toEqual([]);
 });
 
 it("highlights a new prefill and a moved prefill without restarting while typing", async () => {
@@ -5471,8 +5567,20 @@ it("never replaces or clears a prefix the person has typed on", async () => {
 
   // The prefix carries its own context, not the item selected since.
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  const socket = TestSocket.current;
+  expect(socket.latestRequest()).toMatchObject({
+    type: "ADD_ITEM",
+    input: { title: "Fix menu", project: digvin.id, scheduled_on: null },
+  });
+  await act(async () =>
+    socket.receive({
+      type: "ACK",
+      seq: 2,
+      requestId: socket.latestRequest().requestId,
+    }),
+  );
   await waitFor(() => expect(draft.value).toBe(""));
-  expect(bodies).toEqual([{ text: "dig.vin backlog: Fix menu" }]);
+  expect(bodies).toEqual([]);
   clickCell(2, "today");
   expect(draft.value).toBe("");
   clickCell(2, "today");
@@ -5557,7 +5665,7 @@ it("does not prefill while the line is busy or the workspace is offline", async 
 });
 
 it("draws a placeholder bubble where the new item will go until it is sent or dropped", async () => {
-  const { draft, radar, clickCell, container, bodies } = await openStartRadar();
+  const { draft, radar, clickCell, container } = await openStartRadar();
   const placeholder = () =>
     container.querySelector<SVGGElement>(".radar-start-bubble");
   const centre = () => {
@@ -5659,28 +5767,35 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
   fireEvent.click(radar.getByRole("button", { name: notes.title }));
 
   // Submitting removes it.
-  clickCell(2, "today");
-  clickCell(2, "today");
+  clickCell(2, "this-week");
+  clickCell(2, "this-week");
   expect(placeholder()).not.toBeNull();
-  fireEvent.change(draft, { target: { value: "Zupaflow today: Plan" } });
+  expect(draft.value).toBe("Zupaflow this week: ");
+  fireEvent.change(draft, { target: { value: draft.value + "Plan" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  const socket = TestSocket.current;
+  expect(socket.latestRequest()).toMatchObject({
+    type: "ADD_ITEM",
+    input: { title: "Plan", project: zupaflow.id, scheduled_on: "2024-04-05" },
+  });
+  await act(async () =>
+    socket.receive({
+      type: "ACK",
+      seq: 2,
+      requestId: socket.latestRequest().requestId,
+    }),
+  );
+  expect(
+    await screen.findByText("Added “Plan” to Zupaflow for this week."),
+  ).toBeTruthy();
   await waitFor(() => expect(draft.value).toBe(""));
-  expect(bodies).toEqual([{ text: "Zupaflow today: Plan" }]);
   expect(placeholder()).toBeNull();
 });
 
 it("removes the placeholder bubble as soon as the draft is sent", async () => {
-  const { draft, clickCell, container, bodies } = await openStartRadar();
+  const { draft, clickCell, container } = await openStartRadar();
   const placeholder = () => container.querySelector(".radar-start-bubble");
-  const responses: ((response: Response) => void)[] = [];
-  const answer = fetchSession.getMockImplementation()!;
-  fetchSession.mockImplementation(
-    async (path: string, options?: RequestInit) => {
-      if (path !== "/api/command") return answer(path, options);
-      bodies.push(JSON.parse(String(options?.body)));
-      return new Promise<Response>((resolve) => responses.push(resolve));
-    },
-  );
+  const socket = TestSocket.current;
 
   clickCell(1, "backlog");
   fireEvent.change(draft, { target: { value: "dig.vin backlog: Fix menu" } });
@@ -5688,11 +5803,20 @@ it("removes the placeholder bubble as soon as the draft is sent", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(placeholder()).toBeNull();
   expect(draft.value).toBe("");
-  await waitFor(() => expect(responses).toHaveLength(1));
+  const request = socket.latestRequest();
+  expect(request).toMatchObject({
+    type: "ADD_ITEM",
+    input: { title: "Fix menu", project: digvin.id, scheduled_on: null },
+  });
 
   // The failed exchange stays in the conversation for a retry.
   await act(async () => {
-    responses[0](Response.json({ error: "Unavailable" }, { status: 503 }));
+    socket.receive({
+      type: "ERROR",
+      seq: 2,
+      requestId: request.requestId,
+      error: { code: "invalid_input", message: "Unavailable" },
+    });
   });
   const retry = await screen.findByRole("button", { name: "Retry" });
   expect(draft.value).toBe("");
@@ -5700,16 +5824,22 @@ it("removes the placeholder bubble as soon as the draft is sent", async () => {
 
   // The retry keeps the prefix's top-level context.
   fireEvent.click(retry);
-  await waitFor(() => expect(responses).toHaveLength(2));
+  await waitFor(() =>
+    expect(socket.latestRequest().requestId).not.toBe(request.requestId),
+  );
+  expect(socket.latestRequest()).toMatchObject({
+    type: request.type,
+    input: request.input,
+  });
   expect(placeholder()).toBeNull();
   await act(async () => {
-    responses[1](Response.json({ summary: "Added.", changes: [] }));
+    socket.receive({
+      type: "ACK",
+      seq: 3,
+      requestId: socket.latestRequest().requestId,
+    });
   });
   await waitFor(() => expect(draft.value).toBe(""));
-  expect(bodies).toEqual([
-    { text: "dig.vin backlog: Fix menu" },
-    { text: "dig.vin backlog: Fix menu" },
-  ]);
   expect(placeholder()).toBeNull();
 });
 
