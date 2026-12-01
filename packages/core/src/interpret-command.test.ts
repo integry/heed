@@ -262,6 +262,120 @@ describe("interpretCommand", () => {
   );
 });
 
+describe("add destinations", () => {
+  const withProjects = {
+    ...context,
+    projects: [
+      { id: "propr", name: "Propr" },
+      { id: "release", name: "Ops for Release" },
+      { id: "design", name: "Ops for Design" },
+      { id: "tools", name: "Propr Backlog Tools" },
+    ],
+  };
+
+  it.each([
+    [
+      "add Write release notes to PROPR backlog",
+      "Write release notes",
+      "propr",
+      null,
+      "Propr backlog",
+    ],
+    [
+      'add Draft a checklist into "Ops for Release" tomorrow',
+      "Draft a checklist",
+      "release",
+      "2026-11-23",
+      "Ops for Release for tomorrow",
+    ],
+    [
+      "add Send notes to Anna for Ops for Release",
+      "Send notes to Anna",
+      "release",
+      "2026-11-22",
+      "Ops for Release for today",
+    ],
+    [
+      "add Review in Release",
+      "Review",
+      "release",
+      "2026-11-22",
+      "Ops for Release for today",
+    ],
+    [
+      "add Review to friday",
+      "Review",
+      "inbox",
+      "2026-11-27",
+      "Inbox for friday",
+    ],
+    [
+      "add Review in this week",
+      "Review",
+      "inbox",
+      "2026-11-23",
+      "Inbox for this week",
+    ],
+    [
+      "add Review to next week",
+      "Review",
+      "inbox",
+      "2026-11-23",
+      "Inbox for next week",
+    ],
+    ["add Review to later", "Review", "inbox", "2026-11-24", "Inbox for later"],
+    ["add Review in backlog", "Review", "inbox", null, "Inbox backlog"],
+    [
+      "add talk to Anna",
+      "talk to Anna",
+      "inbox",
+      "2026-11-22",
+      "Inbox for today",
+    ],
+    [
+      "add talk to Anna tomorrow",
+      "talk to Anna tomorrow",
+      "inbox",
+      "2026-11-22",
+      "Inbox for today",
+    ],
+    [
+      "Propr backlog: Fix menu: mobile",
+      "Fix menu: mobile",
+      "propr",
+      null,
+      "Propr backlog",
+    ],
+    [
+      "Ops for Release Thursday: Review",
+      "Review",
+      "release",
+      "2026-11-26",
+      "Ops for Release for thursday",
+    ],
+  ])("places %s", (command, title, project, date, destination) => {
+    expect(interpretCommand(command, withProjects)).toEqual({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: { title, project, scheduled_on: date },
+      },
+      text: `Added “${title}” to ${destination}.`,
+    });
+  });
+
+  it.each([
+    "add Review to Ops",
+    "add Review to Ops backlog",
+    "Ops backlog: Review",
+  ])("asks for a more specific project in %s", (command) => {
+    expect(interpretCommand(command, withProjects)).toEqual({
+      type: "message",
+      text: "“Ops” matches Ops for Release, Ops for Design. Use a more specific name.",
+    });
+  });
+});
+
 describe("dependency phrases", () => {
   // Items in three projects: the edge does not care which.
   const cloudflare = {

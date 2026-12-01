@@ -5171,8 +5171,20 @@ it("never replaces or clears a prefix the person has typed on", async () => {
 
   // The prefix carries its own context, not the item selected since.
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  const socket = TestSocket.current;
+  expect(socket.latestRequest()).toMatchObject({
+    type: "ADD_ITEM",
+    input: { title: "Fix menu", project: digvin.id, scheduled_on: null },
+  });
+  await act(async () =>
+    socket.receive({
+      type: "ACK",
+      seq: 2,
+      requestId: socket.latestRequest().requestId,
+    }),
+  );
   await waitFor(() => expect(draft.value).toBe(""));
-  expect(bodies).toEqual([{ text: "dig.vin backlog: Fix menu" }]);
+  expect(bodies).toEqual([]);
   clickCell(2, "today");
   expect(draft.value).toBe("");
   clickCell(2, "today");
@@ -5257,7 +5269,7 @@ it("does not prefill while the line is busy or the workspace is offline", async 
 });
 
 it("draws a placeholder bubble where the new item will go until it is sent or dropped", async () => {
-  const { draft, radar, clickCell, container, bodies } = await openStartRadar();
+  const { draft, radar, clickCell, container } = await openStartRadar();
   const placeholder = () =>
     container.querySelector<SVGGElement>(".radar-start-bubble");
   const centre = () => {
@@ -5364,23 +5376,26 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
   expect(placeholder()).not.toBeNull();
   fireEvent.change(draft, { target: { value: "Zupaflow today: Plan" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  const socket = TestSocket.current;
+  expect(socket.latestRequest()).toMatchObject({
+    type: "ADD_ITEM",
+    input: { title: "Plan", project: zupaflow.id, scheduled_on: "2024-04-03" },
+  });
+  await act(async () =>
+    socket.receive({
+      type: "ACK",
+      seq: 2,
+      requestId: socket.latestRequest().requestId,
+    }),
+  );
   await waitFor(() => expect(draft.value).toBe(""));
-  expect(bodies).toEqual([{ text: "Zupaflow today: Plan" }]);
   expect(placeholder()).toBeNull();
 });
 
 it("removes the placeholder bubble as soon as the draft is sent", async () => {
-  const { draft, clickCell, container, bodies } = await openStartRadar();
+  const { draft, clickCell, container } = await openStartRadar();
   const placeholder = () => container.querySelector(".radar-start-bubble");
-  const responses: ((response: Response) => void)[] = [];
-  const answer = fetchSession.getMockImplementation()!;
-  fetchSession.mockImplementation(
-    async (path: string, options?: RequestInit) => {
-      if (path !== "/api/command") return answer(path, options);
-      bodies.push(JSON.parse(String(options?.body)));
-      return new Promise<Response>((resolve) => responses.push(resolve));
-    },
-  );
+  const socket = TestSocket.current;
 
   clickCell(1, "backlog");
   fireEvent.change(draft, { target: { value: "dig.vin backlog: Fix menu" } });
@@ -5388,11 +5403,20 @@ it("removes the placeholder bubble as soon as the draft is sent", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(placeholder()).toBeNull();
   expect(draft.value).toBe("");
-  await waitFor(() => expect(responses).toHaveLength(1));
+  const request = socket.latestRequest();
+  expect(request).toMatchObject({
+    type: "ADD_ITEM",
+    input: { title: "Fix menu", project: digvin.id, scheduled_on: null },
+  });
 
   // The failed exchange stays in the conversation for a retry.
   await act(async () => {
-    responses[0](Response.json({ error: "Unavailable" }, { status: 503 }));
+    socket.receive({
+      type: "ERROR",
+      seq: 2,
+      requestId: request.requestId,
+      error: { code: "invalid_input", message: "Unavailable" },
+    });
   });
   const retry = await screen.findByRole("button", { name: "Retry" });
   expect(draft.value).toBe("");
@@ -5400,16 +5424,22 @@ it("removes the placeholder bubble as soon as the draft is sent", async () => {
 
   // The retry keeps the prefix's top-level context.
   fireEvent.click(retry);
-  await waitFor(() => expect(responses).toHaveLength(2));
+  await waitFor(() =>
+    expect(socket.latestRequest().requestId).not.toBe(request.requestId),
+  );
+  expect(socket.latestRequest()).toMatchObject({
+    type: request.type,
+    input: request.input,
+  });
   expect(placeholder()).toBeNull();
   await act(async () => {
-    responses[1](Response.json({ summary: "Added.", changes: [] }));
+    socket.receive({
+      type: "ACK",
+      seq: 3,
+      requestId: socket.latestRequest().requestId,
+    });
   });
   await waitFor(() => expect(draft.value).toBe(""));
-  expect(bodies).toEqual([
-    { text: "dig.vin backlog: Fix menu" },
-    { text: "dig.vin backlog: Fix menu" },
-  ]);
   expect(placeholder()).toBeNull();
 });
 

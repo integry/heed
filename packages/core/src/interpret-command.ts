@@ -100,6 +100,15 @@ const timePattern = new RegExp(
   `^(fixed|deadline) (${datePattern}) (\\d{2}:\\d{2})$`,
   "i",
 );
+const addSchedulePattern = `backlog|this[ -]week|later|${datePattern}`;
+const projectSchedulePattern = new RegExp(
+  `^(.+?) (${addSchedulePattern})$`,
+  "i",
+);
+const radarPrefillPattern = new RegExp(
+  `^(.+?) (${addSchedulePattern}):\\s+(.+)$`,
+  "i",
+);
 const priorities = new Map([
   ["urgent", 10],
   ["high", 8],
@@ -172,6 +181,96 @@ function mutate(
     text,
     ...(confirm ? { confirm: true } : {}),
   };
+}
+
+function addItemIntent(text: string, context: CommandContext) {
+  const add = /^add (.+)$/i.exec(text);
+  const prefill = radarPrefillPattern.exec(text);
+  if (!add && !prefill) return;
+
+  const dates = workspaceCalendar(context.today, context.timezone);
+  const projects = (context.projects ?? []).map(({ id, name }) => ({
+    id,
+    title: name,
+  }));
+  const schedule = (word: string) => {
+    const label = word.toLowerCase().replace(/^this-week$/, "this week");
+    if (label === "backlog") return { label, date: null };
+    if (label === "this week") return { label, date: dates.tomorrow };
+    if (label === "later") return { label, date: dates.laterStart };
+    const date = commandDate(label, dates);
+    if (date !== undefined) return { label, date };
+  };
+  const create = (
+    title: string,
+    target?: Named,
+    when?: ReturnType<typeof schedule>,
+  ) => {
+    const { label, date } = when ?? { label: "today", date: dates.today };
+    const project = target?.title ?? "Inbox";
+    const destination =
+      label === "backlog" ? `${project} backlog` : `${project} for ${label}`;
+    return mutate(
+      {
+        type: "ADD_ITEM",
+        input: {
+          title,
+          project: target?.id ?? INBOX_PROJECT_ID,
+          scheduled_on: date,
+        },
+      },
+      `Added “${title}” to ${destination}.`,
+    );
+  };
+  const inProject = (
+    title: string,
+    name: string,
+    when?: ReturnType<typeof schedule>,
+  ) => {
+    const matches = matchCommandName(name, projects);
+    if (matches.length)
+      return withName(name, matches, (target) => create(title, target, when));
+  };
+
+  if (prefill) {
+    const [, name, word, title] = prefill;
+    const when = schedule(word);
+    if (when) {
+      const intent = inProject(title, name, when);
+      if (intent) return intent;
+    }
+  }
+  if (!add) return;
+
+  const [, title] = add;
+  for (const separator of title.matchAll(/(?<=\s)(to|in|into|for)\s+/gi)) {
+    const name = title.slice(separator.index + separator[0].length).trim();
+    const itemTitle = title.slice(0, separator.index).trimEnd();
+    if (!itemTitle) continue;
+
+    // Let a full project name include words like "backlog" or "later".
+    if (
+      projects.some(({ title }) => title.toLowerCase() === name.toLowerCase())
+    )
+      return inProject(itemTitle, name);
+
+    const placed = projectSchedulePattern.exec(name);
+    if (placed) {
+      const when = schedule(placed[2]);
+      if (when) {
+        const intent = inProject(itemTitle, placed[1], when);
+        if (intent) return intent;
+      }
+    }
+    if (/^(?:to|in)$/i.test(separator[1])) {
+      const when = schedule(name);
+      if (when) return create(itemTitle, undefined, when);
+    }
+
+    const intent = inProject(itemTitle, name);
+    if (intent) return intent;
+  }
+  return create(title);
 }
 
 function answer(item: CommandItem, text: string) {
@@ -387,20 +486,8 @@ export function interpretCommand(
       ),
     );
   }
-  if ((match = /^add (.+)$/i.exec(text))) {
-    const title = match[1];
-    return mutate(
-      {
-        type: "ADD_ITEM",
-        input: {
-          title,
-          project: INBOX_PROJECT_ID,
-          scheduled_on: dates().today,
-        },
-      },
-      `Added “${title}” to Inbox for today.`,
-    );
-  }
+  const addition = addItemIntent(text, context);
+  if (addition) return addition;
   if ((match = /^(?:select|find) (.+)$/i.exec(text)))
     return item(match[1], ({ id }) => ({ type: "select", id }));
   if ((match = /^item details(?: (.+))?$/i.exec(text)))
