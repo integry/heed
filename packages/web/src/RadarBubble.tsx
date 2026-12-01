@@ -9,9 +9,16 @@ import type { ItemShape, ProjectColor } from "@heedwork/core";
 import { shapePath, shapeTop } from "./radar-shapes";
 import { workspaceInstant, type Ring } from "@heedwork/core";
 import type { CanvasItem } from "@heedwork/core";
-import { labelWidth, RADAR_LABEL_FONT, type Point } from "./radar-geometry";
+import {
+  labelWidth,
+  RADAR_LABEL_FONT,
+  type Cell,
+  type Point,
+  type Position,
+} from "./radar-geometry";
 import {
   fitRadarLabel,
+  radarLabelFont,
   RADAR_LABEL_HEIGHT,
   RADAR_LABEL_WIDTH,
   radarTimeBadge,
@@ -24,6 +31,8 @@ export interface Bubble {
   point: Point;
   radius: number;
   scale: number;
+  slot?: { cell: Cell; position: Position; scale: number };
+  visibility?: number;
   ring: Ring | null;
   rollup: Ring | null;
   opensGoal: boolean;
@@ -109,9 +118,10 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
   const text = bubble.item.short_title ?? bubble.item.title;
   const { x, y } = bubble.point;
   const radius = bubble.radius * scale;
+  const fontSize = bubble.slot ? radarLabelFont(radius) : RADAR_LABEL_FONT;
   const fit = useMemo(
-    () => measure && fitRadarLabel(text, shape, radius, measure),
-    [text, shape, radius, measure],
+    () => measure && fitRadarLabel(text, shape, radius, measure, fontSize),
+    [text, shape, radius, measure, fontSize],
   );
   const width = Math.max(RADAR_LABEL_WIDTH, Math.ceil(fit?.width ?? 0) + 2);
   return (
@@ -126,6 +136,7 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
         (bubble.waiting && bubble.item.status !== "done") || undefined
       }
       aria-hidden="true"
+      opacity={bubble.visibility}
       style={{ transform: `translate(${x}px,${y}px)` }}
     >
       <g className="radar-label-upright">
@@ -138,7 +149,7 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
         >
           <div
             className="radar-label-box"
-            style={{ fontSize: fit?.fontSize ?? RADAR_LABEL_FONT }}
+            style={{ fontSize: fit?.fontSize ?? fontSize }}
           >
             <span
               className="radar-bubble-title"
@@ -324,6 +335,7 @@ export const RadarBubble = memo(function RadarBubble({
   return (
     <g
       className="radar-node"
+      opacity={finishing ? undefined : bubble.visibility}
       transform={`translate(${point.x},${point.y})`}
       style={{ transform: `translate(${point.x}px,${point.y}px)` }}
     >

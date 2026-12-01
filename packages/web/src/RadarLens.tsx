@@ -1,4 +1,4 @@
-import { zoomIdentity, type ZoomTransform } from "d3-zoom";
+import { zoomIdentity } from "d3-zoom";
 import { nestProblem, nestTarget } from "./radar-nesting";
 import { shapeContains, shapeReach } from "./radar-shapes";
 import {
@@ -29,10 +29,7 @@ import {
   isWaiting,
   radarBandsFor,
   readiness,
-  radarSubgroups,
-  radarTimesToday,
   rollUpRing,
-  type RadarSubgroup,
   type StreamRow,
 } from "@heedwork/core";
 import type { CanvasItem } from "@heedwork/core";
@@ -55,6 +52,7 @@ import {
   bandBounds,
   cellBounds,
   cellPoint,
+  cellPosition,
   CENTER,
   GOAL_CHIP_Y,
   GOAL_RADIUS,
@@ -69,29 +67,51 @@ import {
   snapStart,
   RADAR_BANDS,
   RADAR_LABELS,
-  RADAR_LABEL_FONT,
   RADAR_RADIUS,
+  radarBandScale,
   radarBoundaries,
+  radarVisibility,
+  RADAR_DEPTH,
   radarDrop,
   radarViewport,
   readRadarPosition,
   ringLabel,
+  ringLabelClearance,
   scheduleForRing,
   targetCell,
   truncateLabel,
   WIDTH,
   type Cell,
   type Point,
-  type RadialBounds,
+  type Position,
 } from "./radar-geometry";
 import { useCanvasDrag } from "./use-canvas-drag";
-import { useCanvasZoom } from "./use-canvas-zoom";
-import { useRadarLabelMeasure } from "./radar-labels";
+import { useCanvasZoom, useRadarZoom } from "./use-canvas-zoom";
+import { radarLabelFont, useRadarLabelMeasure } from "./radar-labels";
 import { ITEM_DOUBLE_TAP_MS, useItemDoubleTap } from "./SelectedItem";
 import "./radar.css";
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const translate = ({ x, y }: Point) => `translate(${x},${y})`;
+
+function projectBubble(bubble: Bubble, edges: number[], focus: number): Bubble {
+  const { cell, position, scale: baseScale } = bubble.slot!;
+  const radial = bandBounds(cell.band, edges);
+  const visibility = radarVisibility(RADAR_BANDS.indexOf(cell.band), focus);
+  const scale = baseScale * radarBandScale(cell.band, radial, visibility);
+  return {
+    ...bubble,
+    point: cellPoint({ ...cell, radial }, position),
+    radius: bubbleRadius(bubble.item.priority) * scale,
+    scale,
+    visibility,
+  };
+}
+
+function placeholderMark(radius: number) {
+  const arm = radius * 0.4;
+  return `M ${-arm} 0 H ${arm} M 0 ${-arm} V ${arm}`;
+}
 
 const ROTATION_KEY = "heed.radarRotation";
 const EMPTY_RADAR_TARGET =
@@ -144,7 +164,6 @@ type Preview = {
   home?: boolean;
   touch?: boolean;
 };
-type Subring = RadarSubgroup & RadialBounds;
 type FinishStatus = "done" | "cancelled";
 /**
  * A message under the radar with an optional undo action.
@@ -169,20 +188,6 @@ const RADAR_MOUSE_DOUBLE_CLICK_MS = 1000;
 const GOAL_CHIP_HALF_HEIGHT = 18;
 
 const ignore = () => {};
-const weekday = new Intl.DateTimeFormat("en", {
-  weekday: "long",
-  timeZone: "UTC",
-});
-
-/** How a new item's prefix names a ring or sub-ring: "backlog", "Thursday". */
-function bandWords(band: RadarBand, group?: Subring) {
-  if (group?.day) return weekday.format(Date.parse(group.day));
-  // Later splits into weeks and months; Today and Backlog split by state and
-  // project, which are not times.
-  if (band === "later" && group && group.id !== "unassigned")
-    return group.label.replace(/^Week of/, "week of");
-  return RADAR_LABELS[band].toLowerCase();
-}
 const isOpen = (item: CanvasItem) =>
   item.status !== "done" && item.status !== "cancelled";
 
@@ -199,33 +204,6 @@ function dropZoneAt(
     if (zone) return zone.getAttribute(`data-${attribute}`);
   }
   return null;
-}
-
-function fitOrderedBubbles(
-  ordered: { bubble: Bubble; edgeClearance: number }[],
-) {
-  let fit = 1;
-  const padded = ordered.map(({ bubble, edgeClearance }) => {
-    const radius = bubble.radius + Math.min(2, bubble.scale * 8);
-    fit = Math.min(fit, edgeClearance / radius);
-    return { point: bubble.point, radius };
-  });
-  for (const [index, a] of padded.entries()) {
-    for (let next = index + 1; next < padded.length; next++) {
-      const b = padded[next];
-      fit = Math.min(fit, distance(a.point, b.point) / (a.radius + b.radius));
-    }
-  }
-  if (fit < 1) {
-    for (const { bubble } of ordered) {
-      bubble.radius *= fit;
-      bubble.scale *= fit;
-    }
-  }
-}
-
-function subgroupLabel({ inner, outer }: RadialBounds) {
-  return polar(-Math.PI / 2, (inner + outer) / 2);
 }
 
 function pathForCell(cell: Cell) {
@@ -254,19 +232,24 @@ function RadarField({
   selectedProjectId,
   highlight,
   edges,
-  subrings,
+  focus,
+  shownFocus,
+  shadeId,
 }: {
   projects: readonly Project[];
   selectedProjectId?: string;
   highlight: Cell | null;
   edges: number[];
-  subrings: readonly Subring[];
+  focus: number;
+  shownFocus: number;
+  shadeId: string;
 }) {
   const sectors = projects.length || 1;
   return (
     <g aria-hidden="true" className="radar-field">
       {[...RADAR_BANDS].reverse().map((band) => {
         const { outer } = bandBounds(band, edges);
+        const index = RADAR_BANDS.indexOf(band);
         return (
           <circle
             key={band}
@@ -275,18 +258,11 @@ function RadarField({
             r={outer}
             className="radar-band"
             data-band={band}
+            data-focused={index === focus}
+            opacity={0.55 + 0.45 * radarVisibility(index, shownFocus)}
           />
         );
       })}
-      {subrings.slice(0, -1).map(({ id, outer }) => (
-        <circle
-          key={id}
-          cx={CENTER.x}
-          cy={CENTER.y}
-          r={outer}
-          className="radar-subring"
-        />
-      ))}
       {projects.map((project, sector) => {
         const { start } = cellBounds({ band: "backlog", sector, sectors });
         const edge = polar(start, RADAR_RADIUS);
@@ -316,6 +292,13 @@ function RadarField({
           </g>
         );
       })}
+      <circle
+        className="radar-sphere-shade"
+        cx={CENTER.x}
+        cy={CENTER.y}
+        r={RADAR_RADIUS}
+        fill={`url(#${shadeId})`}
+      />
       {highlight && (
         <path d={pathForCell(highlight)} className="radar-drop-cell" />
       )}
@@ -591,21 +574,19 @@ function RadarProjectEditor({
 function RadarProjectLabels({
   projects,
   viewport,
-  zoom,
   editingId,
   openEditor,
 }: {
   projects: readonly Project[];
   viewport: ReturnType<typeof radarViewport>;
-  zoom: ZoomTransform;
   editingId?: string;
   openEditor?: (anchor: Element, id: string) => void;
 }) {
   const labelId = useId();
   const { scale, x, y } = viewport;
   const font = 15 / scale;
-  const labelRadius = RADAR_RADIUS * zoom.k + 16 / scale;
-  const [cx, cy] = zoom.apply([CENTER.x, CENTER.y]);
+  const labelRadius = RADAR_RADIUS + 16 / scale;
+  const { x: cx, y: cy } = CENTER;
   const pixelScale = scale * window.devicePixelRatio;
   const at = (angle: number): Point => ({
     x:
@@ -855,6 +836,7 @@ export function RadarLens({
   const [dropMessage, setDropMessage] = useState<DropMessage | null>(null);
   const clearPreview = useCallback(() => {
     setPreview(null);
+    setFocusPaused(false);
     setFinishTarget(null);
     setCrumbTarget(null);
   }, []);
@@ -907,9 +889,14 @@ export function RadarLens({
     );
   }, []);
   const [zoom, setZoom] = useState(zoomIdentity);
-  const [splitBand, setSplitBand] = useState<RadarBand | null>(null);
+  const [focus, setFocus] = useState(0);
+  const [layoutFocus, setLayoutFocus] = useState(0);
+  const [focusPaused, setFocusPaused] = useState(false);
+  const shownFocus = useRef(0);
+  const shadeId = useId();
   const chart = useRef<HTMLDivElement>(null);
   const scene = useRef<SVGGElement>(null);
+  const bandControls = useRef<HTMLDivElement>(null);
   const rotation = useRef(0);
   const rotating = useRef<RotationDrag | null>(null);
   const rotationFrame = useRef(0);
@@ -951,6 +938,7 @@ export function RadarLens({
     point: Point;
     text: string;
     goalId: string | null;
+    slot?: { cell: Cell; position: Position };
   } | null>(null);
   const arrowId = useId();
   const projects = useMemo(
@@ -977,10 +965,10 @@ export function RadarLens({
     )
       setProjectPopover(null);
   }, [projectPopover, editedProject, goal, live, hiddenProjects.length]);
-  const split = goal ? null : splitBand;
+  const edges = useMemo(() => radarBoundaries(layoutFocus), [layoutFocus]);
   const entries = goal?.children ?? roots;
   const viewport = radarViewport(width, height, Boolean(goal));
-  const labelScale = viewport.scale * zoom.k;
+  const labelScale = viewport.scale * (goal ? zoom.k : 1);
   const layoutKey = goal ? `radar-goal:${goal.item.id}` : "radar";
   const bandById = useMemo(
     () =>
@@ -1055,82 +1043,6 @@ export function RadarLens({
   if (layout.signature !== signature) setLayout(buildLayout());
 
   const visibleBands = layout.radar?.visibleBands ?? [];
-  const splitView = useMemo(() => {
-    const viewItems = setup.map(({ item }) => item);
-    const splitItems = setup
-      .filter(({ cell }) => cell.band === split)
-      .map(({ item }) => item);
-    const groups = split
-      ? radarSubgroups(split, splitItems, items, projects, now, timezone)
-      : [];
-    const assigned = new Set(groups.flatMap(({ itemIds }) => itemIds));
-    const unassigned = splitItems
-      .filter(({ id }) => !assigned.has(id))
-      .map(({ id }) => id);
-    if (unassigned.length) {
-      // Give ghosts outside the current date groups their own packing space.
-      // Each subring preserves the overview packing clearance within its bounds.
-      groups.push({
-        id: "unassigned",
-        label: split === "today" ? "Earlier completions" : "Other items",
-        itemIds: unassigned,
-      });
-    }
-    const edges = radarBoundaries(split, groups.length);
-    const subrings: Subring[] = [];
-    const membership = new Map<
-      string,
-      { radial: Subring; orderedRadius?: number }
-    >();
-    if (split) {
-      const { inner, outer } = bandBounds(split, edges);
-      const step = (outer - inner) / groups.length;
-      for (const [index, group] of groups.entries()) {
-        const radial = {
-          ...group,
-          inner: inner + index * step,
-          outer: inner + (index + 1) * step,
-        };
-        subrings.push(radial);
-        group.itemIds.forEach((id, rank) =>
-          membership.set(id, {
-            radial,
-            orderedRadius:
-              split === "today" && group.id === "next"
-                ? (rank + 0.5) / group.itemIds.length
-                : undefined,
-          }),
-        );
-      }
-    }
-    const markers = new Map<string, string[]>();
-    if (split === "today") {
-      for (const { item, time } of radarTimesToday(viewItems, now, timezone)) {
-        const stamp = timeFormatter.format(time);
-        if (!markers.has(stamp)) markers.set(stamp, []);
-        markers.get(stamp)!.push(item.title);
-      }
-    }
-    return { edges, membership, subrings, markers };
-  }, [split, setup, items, projects, now, timezone, timeFormatter]);
-  const { edges, subrings, markers } = splitView;
-  const shownBands = split ? RADAR_BANDS : visibleBands;
-  const rim = useMemo(
-    () =>
-      [...markers].map(([stamp, titles]) => {
-        const [hour, minute] = stamp.split(":").map(Number);
-        const angle = ((hour + minute / 60) * Math.PI) / 12 - Math.PI / 2;
-        const { outer } = bandBounds("today", edges);
-        return {
-          stamp,
-          titles,
-          tick: polar(angle, outer),
-          end: polar(angle, outer + 5 / labelScale),
-          point: polar(angle, outer + 16 / labelScale),
-        };
-      }),
-    [markers, edges, labelScale],
-  );
   const allItems = useMemo(() => [...items.values()], [items]);
   // Ready items, as a stable key so the set only changes when they do.
   const readyKey = useMemo(
@@ -1173,40 +1085,21 @@ export function RadarLens({
     [allItems, items, now, timezone],
   );
   const bubbles = useMemo(() => {
-    const ordered: { bubble: Bubble; edgeClearance: number }[] = [];
-    const projected = setup.flatMap(({ item, cell, position }) => {
+    return setup.flatMap(({ item, cell, position }) => {
       const packed = layout.packed?.get(item.id);
       const plotted = layout.radar?.placements.get(item.id);
-      const placement = goal ? packed : plotted;
-      if (!placement) return [];
-      let { scale } = placement;
-      const size = bubbleRadius(item.priority);
-      const group = splitView.membership.get(item.id);
-      const radial = group?.radial ?? bandBounds(cell.band, splitView.edges);
-      const base = bandBounds(cell.band);
-      const width = radial.outer - radial.inner;
-      if (split && !goal) {
-        // A band moved inward can lose more tangential than radial space.
-        scale *= Math.min(
-          1,
-          width / (base.outer - base.inner),
-          base.inner > 0 ? radial.inner / base.inner : 1,
-        );
-      }
-      const radius = size * scale;
+      if (!packed && !plotted) return [];
+      const slot = plotted && {
+        cell,
+        position: plotted.position,
+        scale: plotted.scale,
+      };
+      const scale = (packed ?? plotted)!.scale;
+      const radius = bubbleRadius(item.priority) * scale;
       const point =
-        "point" in placement
-          ? position
-            ? goalPoint(position, radius)
-            : placement.point
-          : cellPoint(
-              { ...cell, radial },
-              {
-                angle: placement.position.angle,
-                radius: group?.orderedRadius ?? placement.position.radius,
-              },
-            );
-
+        packed && position
+          ? goalPoint(position, radius)
+          : (packed?.point ?? CENTER);
       const ring = itemRing(item, now);
       const rollup =
         item.progress.total > 0
@@ -1223,30 +1116,20 @@ export function RadarLens({
         waiting: isWaiting(item, items, dependencies),
         ready: readyIds.has(item.id),
       };
-      if (group?.orderedRadius !== undefined) {
-        ordered.push({
-          bubble,
-          edgeClearance:
-            width * Math.min(group.orderedRadius, 1 - group.orderedRadius),
-        });
-      }
-      return [bubble];
+      return [
+        slot ? projectBubble({ ...bubble, slot }, edges, layoutFocus) : bubble,
+      ];
     });
-    // Rank changes the packed distances, so fit the reordered group as a unit.
-    fitOrderedBubbles(ordered);
-    return projected;
   }, [
     setup,
     layout,
-    goal,
+    edges,
+    layoutFocus,
     now,
     items,
     dependencies,
-    projects,
     rows,
     allItems,
-    split,
-    splitView,
     readyIds,
   ]);
   const drawOrder = useMemo(
@@ -1322,11 +1205,18 @@ export function RadarLens({
       if (existing) existing.conflict ||= conflict;
       else drawn.set(key, { source, target, conflict });
     }
+    return [...drawn].map(([key, arrow]) => ({
+      key,
+      ...arrow,
+      selectedBubble,
+    }));
+  })();
+
+  function arrowPath(source: Bubble, target: Bubble, selected: Bubble) {
     const end = (bubble: Bubble) => {
       const shape = itemShape(readTags(bubble.item.tags), tagShapes);
-      // Clear the selection ring around the selected bubble.
       const extra =
-        bubble === selectedBubble
+        bubble.item.id === selected.item.id
           ? (bubble.rollup ? 13 : 8) / Math.max(1, labelScale)
           : 0;
       return {
@@ -1335,11 +1225,8 @@ export function RadarLens({
           shapeReach(shape, bubble.radius, angle) + extra,
       };
     };
-    return [...drawn].flatMap(([key, { source, target, conflict }]) => {
-      const d = dependencyArrow(end(source), end(target), 3 / labelScale);
-      return d ? [{ key, d, conflict, source, target }] : [];
-    });
-  })();
+    return dependencyArrow(end(source), end(target), 3 / labelScale);
+  }
   const path: StreamRow<CanvasItem>[] = [];
   for (let current = goal; current;) {
     path.unshift(current);
@@ -1355,33 +1242,27 @@ export function RadarLens({
     {
       x: viewport.x,
       y: viewport.y,
-      minScale: goal || split ? undefined : 1,
-      pan: Boolean(goal || split),
-      pointLayer: scene,
+      enabled: Boolean(goal),
+      doubleTapZoom: false,
       onZoom: setZoom,
-      onZoomIn: (point) => {
-        if (goal) return;
-        const cell = targetCell(point, Math.max(1, projects.length), edges);
-        if (cell) setSplitBand(cell.band);
-      },
-      onZoomOut:
-        goal || split
-          ? () => {
-              if (goal) {
-                setSplitBand(splitBand ?? bandById.get(goal.item.id) ?? null);
-                goBack(null);
-              } else if (split) {
-                toggleBand(split);
-                resetZoom();
-              }
-            }
-          : undefined,
     },
   );
 
+  function stepZoom(direction: -1 | 1) {
+    if (drag.dragging()) return;
+    if (goal) {
+      if (direction < 0) goBack(null);
+      else zoomBy(1.35);
+      return;
+    }
+    setFocus((current) =>
+      Math.max(0, Math.min(RADAR_BANDS.length - 1, current + direction)),
+    );
+  }
+  useRadarZoom(svg, Boolean(goal), drag.dragging, stepZoom);
+
   const applyZoom = useEffectEvent((band: RadarBand | null) => {
-    resetZoom();
-    setSplitBand(band);
+    setFocus(band === null ? 0 : RADAR_BANDS.indexOf(band));
   });
   useEffect(() => {
     if (radarZoom) applyZoom(radarZoom.band);
@@ -1435,7 +1316,6 @@ export function RadarLens({
   function isOverviewItemDecoration(target: EventTarget) {
     return (
       !goal &&
-      !split &&
       (target as Element).closest(
         ".radar-bubble :is(text, .radar-project-badge, .radar-child-count, .radar-time-badge, .radar-waiting-mark)",
       )
@@ -1445,7 +1325,6 @@ export function RadarLens({
   function startRotation(event: PointerEvent<SVGSVGElement>) {
     if (
       goal ||
-      split ||
       picking ||
       !event.isPrimary ||
       event.button !== 0 ||
@@ -1520,8 +1399,8 @@ export function RadarLens({
     return () => window.removeEventListener("keydown", escape, true);
   }, []);
   useLayoutEffect(() => {
-    if (goal || split || picking) cancelRotation();
-  }, [goal, split, picking]);
+    if (goal || picking) cancelRotation();
+  }, [goal, picking]);
 
   const onGesture = useCallback(
     (
@@ -1529,6 +1408,13 @@ export function RadarLens({
       bubble: Bubble,
       kind: Gesture["kind"],
     ) => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      if (bubble.slot) {
+        const focus = shownFocus.current;
+        bubble = projectBubble(bubble, radarBoundaries(focus), focus);
+        setLayoutFocus(focus);
+        setFocusPaused(true);
+      }
       setDropMessage(null);
       setFinishTarget(null);
       setDragTransform(layer.current?.getAttribute("transform") ?? undefined);
@@ -1620,37 +1506,23 @@ export function RadarLens({
     return false;
   }
 
-  function dropTarget(point: Point) {
-    const cell = targetCell(point, projects.length, edges);
-    const radialDistance = distance(point, CENTER);
-    const group =
-      cell?.band === split
-        ? subrings.find(({ outer }) => radialDistance <= outer + 1e-9)
-        : undefined;
-    return {
-      cell: cell && group ? { ...cell, radial: group } : cell,
-      day: group?.day,
-      group,
-    };
-  }
-
   /** The text-line prefix that starts a new item at a point, if any. */
-  function startPrefix(point: Point) {
+  function startPrefix(point: Point, bounds = edges) {
     if (goal) {
       if (distance(point, CENTER) > GOAL_RADIUS) return null;
       const band = bandById.get(goal.item.id) ?? "backlog";
       return {
-        text: `${goal.item.title} › ${bandWords(band)}: `,
+        text: `${goal.item.title} › ${RADAR_LABELS[band].toLowerCase()}: `,
         parentId: goal.item.id,
         projectId: goal.item.project_id,
         cell: null,
       };
     }
-    const { cell, group } = dropTarget(point);
+    const cell = targetCell(point, projects.length, bounds);
     const project = cell && projects[cell.sector];
     if (!cell || !project) return null;
     return {
-      text: `${project.name} ${bandWords(cell.band, group)}: `,
+      text: `${project.name} ${RADAR_LABELS[cell.band].toLowerCase()}: `,
       parentId: undefined,
       projectId: project.id,
       cell,
@@ -1659,30 +1531,212 @@ export function RadarLens({
 
   /** Clicking empty sector and ring space starts a new item there. */
   function startAt(event: MouseEvent<SVGSVGElement>) {
-    // A double click zooms; labels and bubbles keep their own meaning.
     if (!startItem || !live || event.detail > 1 || drag.dragging()) return;
     if ((event.target as Element).closest(EMPTY_RADAR_TARGET)) return;
     const point = scenePoint(event);
-    const prefix = startPrefix(point);
-    if (prefix && startItem(prefix.text, prefix.parentId))
-      setStart({ point, text: prefix.text, goalId: goal?.item.id ?? null });
+    const prefix = startPrefix(point, radarBoundaries(shownFocus.current));
+    if (prefix && startItem(prefix.text, prefix.parentId)) {
+      const { cell } = prefix;
+      setStart({
+        point,
+        text: prefix.text,
+        goalId: goal?.item.id ?? null,
+        slot: cell ? { cell, position: cellPosition(cell, point) } : undefined,
+      });
+    }
   }
 
   /**
    * The placeholder bubble for the item being started, while the text line
    * still holds its prefix and the clicked spot still gives that prefix.
    */
-  function startBubble() {
+  function startBubble(bounds = edges) {
     if (!startingItem || !start || preview) return null;
     if ((goal?.item.id ?? null) !== start.goalId) return null;
-    const target = startPrefix(start.point);
-    if (target?.text !== start.text) return null;
+    const { slot } = start;
+    const project = slot
+      ? projects[slot.cell.sector]
+      : goal && allProjects.find(({ id }) => id === goal.item.project_id);
+    if (
+      slot &&
+      (!project ||
+        start.text !==
+          `${project.name} ${RADAR_LABELS[slot.cell.band].toLowerCase()}: `)
+    )
+      return null;
+    if (!slot && startPrefix(start.point)?.text !== start.text) return null;
+    const cell = slot
+      ? {
+          ...slot.cell,
+          sectors: projects.length,
+          radial: bandBounds(slot.cell.band, bounds),
+        }
+      : null;
+    const point = slot && cell ? cellPoint(cell, slot.position) : start.point;
     return {
-      ...snapStart(start.point, target.cell),
-      color: identities.get(target.projectId)?.color,
+      ...snapStart(point, cell),
+      color: project && identities.get(project.id)?.color,
     };
   }
   const placeholder = startBubble();
+
+  // SVG elements stay mounted during the turn. Project the packed slots into
+  // each frame without rerendering bubbles or remeasuring their labels.
+  const paintedFocus = useRef(false);
+  const paintFocus = useEffectEvent((value: number) => {
+    if (goal) return;
+    const element = scene.current!;
+    const turning = value !== layoutFocus;
+    const repaint = turning || paintedFocus.current;
+    paintedFocus.current = turning;
+    const frameEdges = turning ? radarBoundaries(value) : edges;
+    const frameBubbles = turning
+      ? displayed.map((bubble) =>
+          bubble.slot ? projectBubble(bubble, frameEdges, value) : bubble,
+        )
+      : displayed;
+
+    // The label keeps its screen size as the slot geometry compresses.
+    const toolbar = bandControls.current!;
+    const slotBubbles = turning ? frameBubbles : bubbles;
+    const labels =
+      element.querySelectorAll<SVGTextElement>(".radar-band-label");
+    const labelByBand = new Map(
+      Array.from(labels, (label) => [label.dataset.band, label]),
+    );
+    const active = document.activeElement;
+    let hasFallback = false;
+    let focusReplacement: SVGTextElement | HTMLButtonElement | undefined;
+    for (const button of toolbar.querySelectorAll<HTMLButtonElement>(
+      "button",
+    )) {
+      const band = button.dataset.band as RadarBand;
+      const label = labelByBand.get(band);
+      const bounds = ringLabel(band, frameEdges);
+      const clear =
+        label !== undefined &&
+        slotBubbles.every(
+          ({ point, radius }) =>
+            ringLabelClearance(point, labelScale, bounds) >= radius,
+        );
+      hasFallback ||= !clear;
+      button.hidden = clear;
+      if (!label) continue;
+
+      label.style.display = clear ? "" : "none";
+      if (!clear && active === label) focusReplacement = button;
+      if (clear && active === button) focusReplacement = label;
+      if (repaint) {
+        const visibility = radarVisibility(RADAR_BANDS.indexOf(band), value);
+        label.style.translate = turning
+          ? `0 ${bounds.point.y - ringLabel(band, edges).point.y}px`
+          : "";
+        label.style.opacity = turning ? String(visibility) : "";
+        label.style.fontSize = turning
+          ? `${(8 + 2 * visibility) / labelScale}px`
+          : "";
+      }
+    }
+    toolbar.hidden = !hasFallback;
+    focusReplacement?.focus({ preventScroll: true });
+
+    if (!repaint) return;
+    const projected = new Map(
+      frameBubbles.map((bubble) => [bubble.item.id, bubble]),
+    );
+
+    for (const ring of element.querySelectorAll<SVGCircleElement>(
+      ".radar-band",
+    )) {
+      const index = RADAR_BANDS.indexOf(ring.dataset.band as RadarBand);
+      ring.style.setProperty("r", turning ? `${frameEdges[index + 1]}px` : "");
+      ring.style.opacity = turning
+        ? String(0.55 + 0.45 * radarVisibility(index, value))
+        : "";
+    }
+    for (const body of element.querySelectorAll<SVGGElement>(
+      "[data-radar-bubble]",
+    )) {
+      const bubble = projected.get(body.dataset.radarBubble!)!;
+      const node = body.parentElement as unknown as SVGGElement;
+      const { x, y } = bubble.point;
+      const baseline = bubbleById.get(bubble.item.id)!;
+      const scale = turning ? ` scale(${bubble.radius / baseline.radius})` : "";
+      node.style.transform = `translate(${x}px,${y}px)${scale}`;
+      node.style.opacity = turning ? String(bubble.visibility) : "";
+    }
+    for (const label of element.querySelectorAll<SVGGElement>(
+      "[data-label-for]",
+    )) {
+      const {
+        point: { x, y },
+        visibility,
+        radius,
+      } = projected.get(label.dataset.labelFor!)!;
+      label.style.transform = `translate(${x}px,${y}px)`;
+      label.style.opacity = turning ? String(visibility) : "";
+      const box = label.querySelector<HTMLElement>(".radar-label-box")!;
+      box.style.setProperty(
+        "--radar-turn-label-size",
+        turning ? `${radarLabelFont(radius * labelScale)}px` : "",
+      );
+    }
+    for (const [index, path] of [
+      ...element.querySelectorAll<SVGPathElement>(".radar-dependency"),
+    ].entries()) {
+      const { source, target, selectedBubble } = arrows[index];
+      const d = arrowPath(
+        projected.get(source.item.id)!,
+        projected.get(target.item.id)!,
+        selectedBubble,
+      );
+      if (d) path.setAttribute("d", d);
+      else path.removeAttribute("d");
+    }
+    const marker = element.querySelector<SVGGElement>(".radar-start-bubble");
+    const framePlaceholder = marker && startBubble(frameEdges);
+    if (marker && framePlaceholder && placeholder) {
+      const { x, y } = framePlaceholder.point;
+      const scale = framePlaceholder.radius / placeholder.radius;
+      marker.style.transform = turning
+        ? `translate(${x}px,${y}px) scale(${scale})`
+        : "";
+    }
+  });
+
+  useLayoutEffect(() => {
+    if (goal) paintedFocus.current = false;
+    else paintFocus(shownFocus.current);
+  });
+
+  const inGoal = Boolean(goal);
+  useLayoutEffect(() => {
+    if (focusPaused && !inGoal) return;
+    const from = shownFocus.current;
+    const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    function settle() {
+      shownFocus.current = focus;
+      paintFocus(focus);
+      setLayoutFocus(focus);
+    }
+    if (inGoal || !motion || motion.matches || from === focus) {
+      settle();
+      return;
+    }
+    const started = performance.now();
+    let frame = requestAnimationFrame(turn);
+    function turn(now: number) {
+      const progress = Math.max(0, Math.min(1, (now - started) / 320));
+      if (progress === 1 || motion?.matches) {
+        settle();
+        return;
+      }
+      shownFocus.current = from + (focus - from) * (1 - (1 - progress) ** 3);
+      paintFocus(shownFocus.current);
+      frame = requestAnimationFrame(turn);
+    }
+    return () => cancelAnimationFrame(frame);
+  }, [focus, focusPaused, inGoal]);
 
   /** The breadcrumb under the pointer, as a parent ID ("" for the top level). */
   function crumbAt(event: PointerEvent): string | null {
@@ -1786,7 +1840,7 @@ export function RadarLens({
         nestUnder(item, goal.item.parent_id);
       }
     } else {
-      const { cell, day } = dropTarget(next.point);
+      const cell = targetCell(next.point, projects.length, edges);
       const drop = radarDrop(
         next.point,
         projectIds,
@@ -1798,7 +1852,6 @@ export function RadarLens({
         dropTime,
         timezone,
         cell,
-        day,
       );
       if (!drop) return;
       const { band: target, ...placement } = drop;
@@ -1850,23 +1903,25 @@ export function RadarLens({
     editTitle?.(bubble.item.id);
   }
 
-  /** Back to the starting view: whole radar, no split ring, no zoom, nothing selected. */
+  /** Restore Today, the original rotation, and an empty selection. */
   function resetView() {
     clearTimeout(goalTimer.current);
     endRotation(true);
     chart.current!.dataset.resettingRotation = "true";
     paintRotation(0);
     persistRotation(0);
-    setSplitBand(null);
+    cancelGesture();
+    setFocus(0);
     resetZoom();
     if (goal) navigate(null);
     select(null);
   }
   const resetViewEvent = useEffectEvent(resetView);
+  const stepZoomEvent = useEffectEvent(stepZoom);
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (
-        (event.key !== "0" && event.key !== "Home") ||
+        !["0", "Home", "+", "=", "-", "−"].includes(event.key) ||
         event.defaultPrevented ||
         event.repeat ||
         event.ctrlKey ||
@@ -1880,7 +1935,8 @@ export function RadarLens({
       )
         return;
       event.preventDefault();
-      resetViewEvent();
+      if (event.key === "0" || event.key === "Home") resetViewEvent();
+      else stepZoomEvent(event.key === "-" || event.key === "−" ? -1 : 1);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -1966,7 +2022,7 @@ export function RadarLens({
     !goalDropTarget(preview!.point);
   let highlight: Cell | null = null;
   if (!goal && moving && !nestCandidate && !finishing && !home) {
-    const { cell } = dropTarget(preview.point);
+    const cell = targetCell(preview.point, projects.length, edges);
     const item = bubbleById.get(preview.id)?.item;
     if (
       cell &&
@@ -1976,11 +2032,11 @@ export function RadarLens({
       highlight = cell;
   }
 
-  const font = RADAR_LABEL_FONT / labelScale;
   const measureLabel = useRadarLabelMeasure();
 
-  function toggleBand(band: RadarBand) {
-    setSplitBand((previous) => (previous === band ? null : band));
+  function focusBand(band: RadarBand) {
+    if (drag.dragging()) return;
+    setFocus(RADAR_BANDS.indexOf(band));
     setTooltip(null);
     setDropMessage(null);
   }
@@ -2008,15 +2064,7 @@ export function RadarLens({
   );
 
   return (
-    <div
-      className="radar"
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && split) {
-          event.stopPropagation();
-          setSplitBand(null);
-        }
-      }}
-    >
+    <div className="radar">
       {dependencyPick && pickSource && endDependencyPick && (
         <DependencyPicker
           key={`${dependencyPick.sourceId}:${dependencyPick.direction}`}
@@ -2064,25 +2112,25 @@ export function RadarLens({
             )}
           </nav>
         )}
-        {!goal && RADAR_BANDS.some((band) => !visibleBands.includes(band)) && (
+        {!goal && (
           <div
+            ref={bandControls}
             className="radar-band-controls"
             role="group"
             aria-label="Time bands"
           >
-            {RADAR_BANDS.filter((band) => !visibleBands.includes(band)).map(
-              (band) => (
-                <button
-                  key={band}
-                  className="subtle"
-                  type="button"
-                  aria-expanded={band === split}
-                  onClick={() => toggleBand(band)}
-                >
-                  {RADAR_LABELS[band]}
-                </button>
-              ),
-            )}
+            {RADAR_BANDS.map((band) => (
+              <button
+                key={band}
+                className="subtle"
+                type="button"
+                data-band={band}
+                aria-pressed={RADAR_BANDS[focus] === band}
+                onClick={() => focusBand(band)}
+              >
+                {RADAR_LABELS[band]}
+              </button>
+            ))}
           </div>
         )}
         <div
@@ -2099,7 +2147,9 @@ export function RadarLens({
             className="subtle"
             type="button"
             aria-label="Zoom out"
-            onClick={() => zoomBy(1 / 1.35)}
+            aria-keyshortcuts="- −"
+            disabled={!goal && focus === 0}
+            onClick={() => stepZoom(-1)}
           >
             −
           </button>
@@ -2117,7 +2167,9 @@ export function RadarLens({
             className="subtle"
             type="button"
             aria-label="Zoom in"
-            onClick={() => zoomBy(1.35)}
+            aria-keyshortcuts="+ ="
+            disabled={!goal && focus === RADAR_BANDS.length - 1}
+            onClick={() => stepZoom(1)}
           >
             +
           </button>
@@ -2144,7 +2196,7 @@ export function RadarLens({
       <div
         ref={chart}
         className="radar-chart"
-        data-overview={(!goal && !split) || undefined}
+        data-overview={!goal || undefined}
         data-dragging={Boolean(preview)}
         // Overlays over the chart's foot (inspector, question cards) sit above
         // the finish targets and the drop message while either is shown.
@@ -2245,6 +2297,19 @@ export function RadarLens({
           }}
         >
           <defs>
+            <radialGradient id={shadeId} cx="44%" cy="40%" r="68%">
+              <stop
+                offset="0%"
+                className="radar-gloss-stop"
+                stopOpacity={RADAR_DEPTH}
+              />
+              <stop offset="60%" className="radar-shade-stop" stopOpacity={0} />
+              <stop
+                offset="100%"
+                className="radar-shade-stop"
+                stopOpacity={Math.min(1, RADAR_DEPTH * 1.6)}
+              />
+            </radialGradient>
             {[false, true].map((conflict) => (
               <marker
                 key={String(conflict)}
@@ -2314,7 +2379,9 @@ export function RadarLens({
                   selectedProjectId={editedProject?.id ?? selectedProjectId}
                   highlight={highlight}
                   edges={edges}
-                  subrings={subrings}
+                  focus={focus}
+                  shownFocus={layoutFocus}
+                  shadeId={shadeId}
                 />
               )}
               {arrows.length > 0 && (
@@ -2323,27 +2390,31 @@ export function RadarLens({
                   aria-label={`Dependencies of ${items.get(selectedId!)?.title ?? "the selected item"}`}
                   role="img"
                 >
-                  {arrows.map(({ key, d, conflict, source, target }) => (
-                    <path
-                      key={key}
-                      className="radar-dependency"
-                      data-conflict={conflict || undefined}
-                      data-from={source.item.id}
-                      data-to={target.item.id}
-                      d={d}
-                      strokeWidth={1.8 / labelScale}
-                      strokeDasharray={
-                        conflict
-                          ? `${5 / labelScale} ${4 / labelScale}`
-                          : undefined
-                      }
-                      markerEnd={`url(#${conflict ? `${arrowId}-conflict` : arrowId})`}
-                    >
-                      <title>
-                        {`${source.item.title} first, then ${target.item.title}${conflict ? " (scheduled earlier than what it waits on)" : ""}`}
-                      </title>
-                    </path>
-                  ))}
+                  {arrows.map(
+                    ({ key, conflict, source, target, selectedBubble }) => (
+                      <path
+                        key={key}
+                        className="radar-dependency"
+                        data-conflict={conflict || undefined}
+                        data-from={source.item.id}
+                        data-to={target.item.id}
+                        d={
+                          arrowPath(source, target, selectedBubble) ?? undefined
+                        }
+                        strokeWidth={1.8 / labelScale}
+                        strokeDasharray={
+                          conflict
+                            ? `${5 / labelScale} ${4 / labelScale}`
+                            : undefined
+                        }
+                        markerEnd={`url(#${conflict ? `${arrowId}-conflict` : arrowId})`}
+                      >
+                        <title>
+                          {`${source.item.title} first, then ${target.item.title}${conflict ? " (scheduled earlier than what it waits on)" : ""}`}
+                        </title>
+                      </path>
+                    ),
+                  )}
                 </g>
               )}
               {placeholder && (
@@ -2354,9 +2425,7 @@ export function RadarLens({
                   transform={translate(placeholder.point)}
                 >
                   <circle r={placeholder.radius} />
-                  <path
-                    d={`M ${-placeholder.radius * 0.4} 0 H ${placeholder.radius * 0.4} M 0 ${-placeholder.radius * 0.4} V ${placeholder.radius * 0.4}`}
-                  />
+                  <path d={placeholderMark(placeholder.radius)} />
                 </g>
               )}
               {nestCandidate && (
@@ -2420,71 +2489,33 @@ export function RadarLens({
               )}
               {!goal && (
                 <>
-                  {subrings.map((group) => {
-                    const { x, y } = subgroupLabel(group);
-                    return (
-                      <text
-                        key={group.id}
-                        x={x}
-                        y={y}
-                        dy="0.35em"
-                        fontSize={font}
-                        textAnchor="middle"
-                        className="radar-subring-label"
-                        data-day={group.day}
-                      >
-                        {group.label}
-                      </text>
-                    );
-                  })}
-                  {rim.map(({ stamp, titles, tick, end, point }) => (
-                    <g
-                      key={stamp}
-                      className="radar-rim-marker"
-                      aria-label={`${stamp}, ${titles.join(", ")}`}
-                      role="img"
-                    >
-                      <title>{titles.join(", ")}</title>
-                      <line x1={tick.x} y1={tick.y} x2={end.x} y2={end.y} />
-                      <text
-                        x={point.x}
-                        y={point.y}
-                        dy="0.35em"
-                        textAnchor="middle"
-                        fontSize={font}
-                      >
-                        {stamp}
-                      </text>
-                    </g>
-                  ))}
-                  {shownBands.map((band) => {
-                    const { point, text } = ringLabel(
-                      band,
-                      edges,
-                      band === split,
-                    );
+                  {visibleBands.map((band) => {
+                    const { point, text } = ringLabel(band, edges);
+                    const index = RADAR_BANDS.indexOf(band);
+                    const visibility = radarVisibility(index, layoutFocus);
                     return (
                       <text
                         key={band}
                         x={point.x}
                         y={point.y}
                         dy="0.35em"
-                        fontSize={font}
+                        fontSize={(8 + 2 * visibility) / labelScale}
+                        opacity={visibility}
+                        data-band={band}
                         className="radar-band-label"
                         textAnchor="middle"
                         role="button"
-                        tabIndex={visibleBands.includes(band) ? 0 : undefined}
-                        aria-hidden={!visibleBands.includes(band) || undefined}
+                        tabIndex={0}
                         aria-label={RADAR_LABELS[band]}
-                        aria-expanded={band === split}
+                        aria-pressed={RADAR_BANDS[focus] === band}
                         onClick={(event) => {
                           event.stopPropagation();
-                          toggleBand(band);
+                          focusBand(band);
                         }}
                         onKeyDown={(event) => {
                           if (event.key === "Enter" || event.key === " ") {
                             event.preventDefault();
-                            toggleBand(band);
+                            focusBand(band);
                           }
                         }}
                       >
@@ -2520,7 +2551,6 @@ export function RadarLens({
             <RadarProjectLabels
               projects={projects}
               viewport={viewport}
-              zoom={zoom}
               editingId={editedProject?.id}
               openEditor={
                 live
@@ -2620,9 +2650,7 @@ export function RadarLens({
         )}
         {toast && !dropMessage?.link && toast}
         <div className="sr-only" aria-live="polite">
-          {split
-            ? `${RADAR_LABELS[split]} split${subrings.length ? `: ${subrings.map(({ label }) => label).join(", ")}` : ""}.`
-            : "Whole radar."}
+          {!goal && `${RADAR_LABELS[RADAR_BANDS[focus]]} in focus.`}
         </div>
         {!dropMessage && tooltip && !preview && !picking && (
           <p className="radar-tooltip">{tooltip.text}</p>
