@@ -280,8 +280,11 @@ export function ringLabel(band: RadarBand, edges = boundaries) {
   return { ...label, point: polar(START, (inner + outer) / 2) };
 }
 
-function ringLabelClearance(point: Point, scale: number, band: RadarBand) {
-  const label = ringLabel(band);
+export function ringLabelClearance(
+  point: Point,
+  scale: number,
+  label: ReturnType<typeof ringLabel>,
+) {
   return Math.hypot(
     Math.max(0, Math.abs(point.x - label.point.x) - label.halfWidth / scale),
     Math.max(0, Math.abs(point.y - label.point.y) - label.halfHeight / scale),
@@ -294,7 +297,9 @@ export function overlapsRingLabel(
   scale: number,
   bands: readonly RadarBand[] = RADAR_BANDS,
 ) {
-  return bands.some((band) => ringLabelClearance(point, scale, band) < radius);
+  return bands.some(
+    (band) => ringLabelClearance(point, scale, ringLabel(band)) < radius,
+  );
 }
 
 function hash(value: string) {
@@ -348,7 +353,10 @@ function packCell(
   function clearance(point: Point, angle: number, distance: number) {
     let space = cellClearance(cell, angle, distance);
     for (const band of bands)
-      space = Math.min(space, ringLabelClearance(point, labelScale, band));
+      space = Math.min(
+        space,
+        ringLabelClearance(point, labelScale, ringLabel(band)),
+      );
     return space;
   }
   const area = ((outer ** 2 - inner ** 2) * span) / 2;
@@ -483,7 +491,7 @@ export function layoutRadar(items: readonly CellItem[], fitScale = 1) {
         (band) =>
           !fallback.some(
             ({ point, radius }) =>
-              ringLabelClearance(point, labelScale, band) < radius,
+              ringLabelClearance(point, labelScale, ringLabel(band)) < radius,
           ),
       );
       packed = fallback;

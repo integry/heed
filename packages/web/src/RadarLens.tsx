@@ -76,6 +76,7 @@ import {
   radarViewport,
   readRadarPosition,
   ringLabel,
+  ringLabelClearance,
   scheduleForRing,
   targetCell,
   truncateLabel,
@@ -895,6 +896,7 @@ export function RadarLens({
   const shadeId = useId();
   const chart = useRef<HTMLDivElement>(null);
   const scene = useRef<SVGGElement>(null);
+  const bandControls = useRef<HTMLDivElement>(null);
   const rotation = useRef(0);
   const rotating = useRef<RotationDrag | null>(null);
   const rotationFrame = useRef(0);
@@ -1582,19 +1584,66 @@ export function RadarLens({
   // each frame without rerendering bubbles or remeasuring their labels.
   const paintedFocus = useRef(false);
   const paintFocus = useEffectEvent((value: number) => {
+    if (goal) return;
     const element = scene.current!;
     const turning = value !== layoutFocus;
-    if (goal || (!turning && !paintedFocus.current)) return;
+    const repaint = turning || paintedFocus.current;
     paintedFocus.current = turning;
     const frameEdges = turning ? radarBoundaries(value) : edges;
-    const projected = new Map<string, Bubble>();
-    for (const bubble of displayed)
-      projected.set(
-        bubble.item.id,
-        turning && bubble.slot
-          ? projectBubble(bubble, frameEdges, value)
-          : bubble,
-      );
+    const frameBubbles = turning
+      ? displayed.map((bubble) =>
+          bubble.slot ? projectBubble(bubble, frameEdges, value) : bubble,
+        )
+      : displayed;
+
+    // The label keeps its screen size as the slot geometry compresses.
+    const toolbar = bandControls.current!;
+    const slotBubbles = turning ? frameBubbles : bubbles;
+    const labels =
+      element.querySelectorAll<SVGTextElement>(".radar-band-label");
+    const labelByBand = new Map(
+      Array.from(labels, (label) => [label.dataset.band, label]),
+    );
+    const active = document.activeElement;
+    let hasFallback = false;
+    let focusReplacement: SVGTextElement | HTMLButtonElement | undefined;
+    for (const button of toolbar.querySelectorAll<HTMLButtonElement>(
+      "button",
+    )) {
+      const band = button.dataset.band as RadarBand;
+      const label = labelByBand.get(band);
+      const bounds = ringLabel(band, frameEdges);
+      const clear =
+        label !== undefined &&
+        slotBubbles.every(
+          ({ point, radius }) =>
+            ringLabelClearance(point, labelScale, bounds) >= radius,
+        );
+      hasFallback ||= !clear;
+      button.hidden = clear;
+      if (!label) continue;
+
+      label.style.display = clear ? "" : "none";
+      if (!clear && active === label) focusReplacement = button;
+      if (clear && active === button) focusReplacement = label;
+      if (repaint) {
+        const visibility = radarVisibility(RADAR_BANDS.indexOf(band), value);
+        label.style.translate = turning
+          ? `0 ${bounds.point.y - ringLabel(band, edges).point.y}px`
+          : "";
+        label.style.opacity = turning ? String(visibility) : "";
+        label.style.fontSize = turning
+          ? `${(8 + 2 * visibility) / labelScale}px`
+          : "";
+      }
+    }
+    toolbar.hidden = !hasFallback;
+    focusReplacement?.focus({ preventScroll: true });
+
+    if (!repaint) return;
+    const projected = new Map(
+      frameBubbles.map((bubble) => [bubble.item.id, bubble]),
+    );
 
     for (const ring of element.querySelectorAll<SVGCircleElement>(
       ".radar-band",
@@ -1603,19 +1652,6 @@ export function RadarLens({
       ring.style.setProperty("r", turning ? `${frameEdges[index + 1]}px` : "");
       ring.style.opacity = turning
         ? String(0.55 + 0.45 * radarVisibility(index, value))
-        : "";
-    }
-    for (const label of element.querySelectorAll<SVGTextElement>(
-      ".radar-band-label",
-    )) {
-      const band = label.dataset.band as RadarBand;
-      const visibility = radarVisibility(RADAR_BANDS.indexOf(band), value);
-      label.style.translate = turning
-        ? `0 ${ringLabel(band, frameEdges).point.y - ringLabel(band, edges).point.y}px`
-        : "";
-      label.style.opacity = turning ? String(visibility) : "";
-      label.style.fontSize = turning
-        ? `${(8 + 2 * visibility) / labelScale}px`
         : "";
     }
     for (const body of element.querySelectorAll<SVGGElement>(
@@ -2076,25 +2112,25 @@ export function RadarLens({
             )}
           </nav>
         )}
-        {!goal && RADAR_BANDS.some((band) => !visibleBands.includes(band)) && (
+        {!goal && (
           <div
+            ref={bandControls}
             className="radar-band-controls"
             role="group"
             aria-label="Time bands"
           >
-            {RADAR_BANDS.filter((band) => !visibleBands.includes(band)).map(
-              (band) => (
-                <button
-                  key={band}
-                  className="subtle"
-                  type="button"
-                  aria-pressed={RADAR_BANDS[focus] === band}
-                  onClick={() => focusBand(band)}
-                >
-                  {RADAR_LABELS[band]}
-                </button>
-              ),
-            )}
+            {RADAR_BANDS.map((band) => (
+              <button
+                key={band}
+                className="subtle"
+                type="button"
+                data-band={band}
+                aria-pressed={RADAR_BANDS[focus] === band}
+                onClick={() => focusBand(band)}
+              >
+                {RADAR_LABELS[band]}
+              </button>
+            ))}
           </div>
         )}
         <div

@@ -3479,6 +3479,88 @@ it("projects the rings and mounted bubbles at fractional focus during an animate
   expect(within(field).getByRole("button", { name: goal.title })).toBe(bubble);
 });
 
+it.each([false, true])(
+  "keeps the compressed Today label clear and selectable (animated: %s)",
+  async (animated) => {
+    if (animated) mockViewport(true);
+    mockRadarSize(800, 700);
+    const position = { angle: 0.25, radius: 80 / 103 };
+    const item = {
+      ...goal,
+      priority: 1,
+      progress: { done: 0, total: 0 },
+      layout_pos: JSON.stringify({ radar: position }),
+    };
+    await openWorkspace(undefined, { ...snapshot, items: [item] });
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    const today = radar.getByRole("button", { name: "Today" });
+    const bubble = radar.getByRole("button", { name: item.title });
+    const initial = radarBubbleGeometry(bubble);
+    expect(initial.x).toBeCloseTo(
+      CENTER.x + position.radius * radarBoundaries(0)[1],
+    );
+    today.focus();
+
+    vi.spyOn(performance, "now").mockReturnValue(100);
+    const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+    fireEvent.click(radar.getByRole("button", { name: "Backlog" }));
+    if (animated) {
+      act(() => frame.mock.lastCall![0](260));
+      expect(today.style.display).toBe("none");
+      expect(radarBubbleGeometry(bubble)).toEqual(initial);
+      act(() => frame.mock.lastCall![0](420));
+    }
+
+    const compressed = radarBubbleGeometry(bubble);
+    expect(compressed.x).toBeCloseTo(
+      CENTER.x + position.radius * radarBoundaries(3)[1],
+    );
+    expect(compressed.radius).toBeLessThan(initial.radius);
+    expect(today.style.display).toBe("none");
+    const fallback = within(
+      radar.getByRole("group", { name: "Time bands" }),
+    ).getByRole("button", { name: "Today" });
+    expect(fallback).toBe(document.activeElement);
+    expect(radar.getByRole("button", { name: "Today" })).toBe(fallback);
+
+    fireEvent.click(fallback);
+    if (animated) act(() => frame.mock.lastCall![0](420));
+    expect(radar.getByRole("button", { name: "Today", pressed: true })).toBe(
+      today,
+    );
+    expect(document.activeElement).toBe(today);
+    expect(radarBubbleGeometry(bubble)).toEqual(initial);
+  },
+);
+
+it("checks a spoke label at its projected position during a turn", async () => {
+  mockViewport(true);
+  mockRadarSize(800, 700);
+  const item = {
+    ...goal,
+    priority: 1,
+    progress: { done: 0, total: 0 },
+    scheduled_on: tomorrow.scheduled_on,
+    layout_pos: '{"radar":{"angle":0.085,"radius":0.5}}',
+  };
+  await openWorkspace(undefined, { ...snapshot, items: [item] });
+  const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  const label = radar.getByRole("button", { name: "This week" });
+  expect(label.tagName).toBe("text");
+  vi.spyOn(performance, "now").mockReturnValue(100);
+  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+  fireEvent.click(radar.getByRole("button", { name: "Backlog" }));
+  act(() => frame.mock.lastCall![0](340));
+  expect(label.style.display).toBe("none");
+  expect(radar.getByRole("button", { name: "This week" }).tagName).toBe(
+    "BUTTON",
+  );
+  act(() => frame.mock.lastCall![0](420));
+  expect(label.style.display).toBe("none");
+});
+
 it("offers a registered Dependencies lens for the focused goal", async () => {
   const dependencies: Lens = {
     id: "dependencies",

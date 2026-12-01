@@ -257,6 +257,10 @@
   gap: 4px;
 }
 
+.radar-band-controls[hidden] {
+  display: none;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .radar-chart:not([data-dragging="true"])
     .radar-scene[data-goal]
