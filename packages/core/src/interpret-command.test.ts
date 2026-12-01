@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { band } from "./derived-state.js";
 import { interpretCommand, type CommandContext } from "./interpret-command.js";
 
 const sdk = { id: "sdk", title: "SDK upgrade" };
@@ -260,6 +261,301 @@ describe("interpretCommand", () => {
       });
     },
   );
+});
+
+describe("add destinations", () => {
+  const withProjects = {
+    ...context,
+    projects: [
+      { id: "propr", name: "Propr" },
+      { id: "release", name: "Ops for Release" },
+      { id: "design", name: "Ops for Design" },
+      { id: "tools", name: "Propr Backlog Tools" },
+    ],
+  };
+
+  it.each([
+    [
+      "add Write release notes to PROPR backlog",
+      "Write release notes",
+      "propr",
+      null,
+      "Propr backlog",
+    ],
+    [
+      'add Draft a checklist into "Ops for Release" tomorrow',
+      "Draft a checklist",
+      "release",
+      "2026-11-23",
+      "Ops for Release for tomorrow",
+    ],
+    [
+      "add Send notes to Anna for Ops for Release",
+      "Send notes to Anna",
+      "release",
+      "2026-11-22",
+      "Ops for Release for today",
+    ],
+    [
+      "add Review in Release",
+      "Review",
+      "release",
+      "2026-11-22",
+      "Ops for Release for today",
+    ],
+    [
+      "add Review to friday",
+      "Review",
+      "inbox",
+      "2026-11-27",
+      "Inbox for friday",
+    ],
+    [
+      "add Review to next week",
+      "Review",
+      "inbox",
+      "2026-11-23",
+      "Inbox for next week",
+    ],
+    ["add Review to later", "Review", "inbox", "2026-11-24", "Inbox for later"],
+    ["add Review in backlog", "Review", "inbox", null, "Inbox backlog"],
+    [
+      "add talk to Anna",
+      "talk to Anna",
+      "inbox",
+      "2026-11-22",
+      "Inbox for today",
+    ],
+    [
+      "add talk to Anna tomorrow",
+      "talk to Anna tomorrow",
+      "inbox",
+      "2026-11-22",
+      "Inbox for today",
+    ],
+    [
+      "Propr backlog: Fix menu: mobile",
+      "Fix menu: mobile",
+      "propr",
+      null,
+      "Propr backlog",
+    ],
+    [
+      "Ops for Release Thursday: Review",
+      "Review",
+      "release",
+      "2026-11-26",
+      "Ops for Release for thursday",
+    ],
+  ])("places %s", (command, title, project, date, destination) => {
+    expect(interpretCommand(command, withProjects)).toEqual({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: { title, project, scheduled_on: date },
+      },
+      text: `Added “${title}” to ${destination}.`,
+    });
+  });
+
+  it("gives a full project name with an article precedence over the band", () => {
+    expect(
+      interpretCommand("add Review to the Propr backlog", {
+        ...withProjects,
+        projects: [
+          ...withProjects.projects,
+          { id: "propr-backlog", name: "Propr Backlog" },
+        ],
+      }),
+    ).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: {
+          title: "Review",
+          project: "propr-backlog",
+          scheduled_on: "2026-11-22",
+        },
+      },
+    });
+  });
+
+  it("keeps band precedence when the article fallback only finds a partial project name", () => {
+    expect(
+      interpretCommand("add Review to the Propr backlog", withProjects),
+    ).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: { title: "Review", project: "propr", scheduled_on: null },
+      },
+    });
+  });
+
+  it.each([
+    [
+      "note today: Call Anna",
+      "Notes",
+      {
+        type: "SET_NOTE",
+        input: { item_id: sdk.id, note: "today: Call Anna" },
+      },
+    ],
+    [
+      "add today: Call Anna",
+      "Add Ideas",
+      {
+        type: "ADD_ITEM",
+        input: {
+          title: "today: Call Anna",
+          project: "inbox",
+          scheduled_on: "2026-11-22",
+        },
+      },
+    ],
+    [
+      "rename project Ops to today: Support",
+      "Rename Project Ops to",
+      {
+        type: "UPDATE_PROJECT",
+        project_id: "ops",
+        input: { name: "today: Support" },
+      },
+    ],
+  ])("preserves the explicit command %s", (command, name, mutation) => {
+    expect(
+      interpretCommand(command, {
+        ...context,
+        selected: sdk,
+        projects: [
+          { id: "collision", name },
+          { id: "ops", name: "Ops" },
+        ],
+      }),
+    ).toMatchObject({ type: "mutate", mutation });
+  });
+
+  it.each([
+    [
+      "Ops today: Support backlog: Review",
+      [
+        { id: "ops", name: "Ops" },
+        { id: "support", name: "Ops today: Support" },
+      ],
+      "Review",
+    ],
+    [
+      "the Ops today: Support backlog: Review",
+      [
+        { id: "ops-tools", name: "The Ops Tools" },
+        { id: "support", name: "Ops today: Support" },
+      ],
+      "Review",
+    ],
+    [
+      "OPS today: SUPPORT backlog: Review today: call back",
+      [
+        { id: "support", name: "Ops today: Support" },
+        { id: "billing", name: "Ops Billing" },
+      ],
+      "Review today: call back",
+    ],
+    [
+      "Ops today: backlog: Review",
+      [{ id: "support", name: "Ops today:" }],
+      "Review",
+    ],
+  ])("resolves the full project prefix in %s", (command, projects, title) => {
+    expect(interpretCommand(command, { ...context, projects })).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: { title, project: "support", scheduled_on: null },
+      },
+    });
+  });
+
+  it("still accepts an unambiguous partial project in a prefill", () => {
+    expect(
+      interpretCommand(
+        "Release backlog: Review today: call back",
+        withProjects,
+      ),
+    ).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: {
+          title: "Review today: call back",
+          project: "release",
+          scheduled_on: null,
+        },
+      },
+    });
+  });
+
+  it.each([
+    ["add Review in this week", "inbox", "Inbox"],
+    ["add Review to Propr this week", "propr", "Propr"],
+    ["Propr this week: Review", "propr", "Propr"],
+  ])("places %s in the This week band", (command, project, name) => {
+    const today = Date.parse("2026-11-26T02:30:00Z");
+    const intent = interpretCommand(command, { ...withProjects, today });
+    expect(intent).toEqual({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: { title: "Review", project, scheduled_on: "2026-11-27" },
+      },
+      text: `Added “Review” to ${name} for this week.`,
+    });
+    if (intent.type !== "mutate" || intent.mutation.type !== "ADD_ITEM")
+      throw new Error("Expected an add mutation");
+    expect(
+      band(
+        {
+          id: "review",
+          parent_id: null,
+          scheduled_on: intent.mutation.input.scheduled_on ?? null,
+          status: "queued",
+          time_at: null,
+          completed_at: null,
+        },
+        new Map(),
+        today,
+        withProjects.timezone,
+      ),
+    ).toBe("this-week");
+  });
+
+  it.each([
+    "add Review in this week",
+    "add Review to Propr this week",
+    "Propr this week: Review",
+  ])("reports when %s has no date in This week", (command) => {
+    for (const instant of ["2026-11-22T02:30:00Z", "2026-11-23T02:30:00Z"]) {
+      expect(
+        interpretCommand(command, {
+          ...withProjects,
+          today: Date.parse(instant),
+        }),
+      ).toEqual({
+        type: "message",
+        text: "No dates are available in This week. Choose another date.",
+      });
+    }
+  });
+
+  it.each([
+    "add Review to Ops",
+    "add Review to Ops backlog",
+    "Ops backlog: Review",
+  ])("asks for a more specific project in %s", (command) => {
+    expect(interpretCommand(command, withProjects)).toEqual({
+      type: "message",
+      text: "“Ops” matches Ops for Release, Ops for Design. Use a more specific name.",
+    });
+  });
 });
 
 describe("dependency phrases", () => {
