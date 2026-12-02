@@ -1,14 +1,25 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-/** A view opened on top of the radar: an item's own radar, or the graph. */
+/**
+ * A view opened on top of the radar: an item's own radar, or the graph. The
+ * graph shows a goal, or the chain of `id` with `chain`; a URL does not say
+ * which. With a null `id` it is the goal list.
+ */
 export type OpenView =
-  { kind: "item"; id: string } | { kind: "graph"; id: string | null };
+  | { kind: "item"; id: string }
+  | { kind: "graph"; id: string | null; chain?: boolean };
 
 /** The key in history.state that holds an entry's open views, outermost first. */
 const STATE_KEY = "heedViews";
 
 function viewHash({ kind, id }: OpenView) {
   return id === null ? `#${kind}` : `#${kind}-${encodeURIComponent(id)}`;
+}
+
+/** Tells views apart, including graphs that share a hash. */
+function viewKey(view: OpenView) {
+  const chain = view.kind === "graph" && view.chain;
+  return viewHash(view) + (chain ? ":chain" : "");
 }
 
 function parseHash(hash: string): OpenView | null {
@@ -83,7 +94,7 @@ export function useViewHistory(
     while (
       common < current.length &&
       common < views.length &&
-      viewHash(current[common]) === viewHash(views[common])
+      viewKey(current[common]) === viewKey(views[common])
     )
       common++;
     if (common < current.length) {
@@ -99,7 +110,7 @@ export function useViewHistory(
     for (; common < views.length; common++)
       write("pushState", views.slice(0, common + 1));
   });
-  const key = views.map(viewHash).join("/");
+  const key = views.map(viewKey).join("/");
   useEffect(() => {
     if (applied) sync();
   }, [applied, key, navigations]);

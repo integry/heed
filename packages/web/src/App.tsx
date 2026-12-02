@@ -63,6 +63,7 @@ import { connectSolv, type SolvConfig, type SolvView } from "./solv";
 import { useViewHistory, type OpenView } from "./view-history";
 import { workspaceView, type MutationInput } from "./workspace-state";
 import { dependencyLinks, selectWorkspace } from "./workspace-view";
+import { scopeChain, visibleDependencies } from "./dependency-graph";
 
 type PanelState =
   | {
@@ -234,6 +235,8 @@ function Workspace({
   const [goalId, focusGoal] = useState<string | null>(null);
   // The item view the dependency graph was opened from.
   const [graphOrigin, setGraphOrigin] = useState<string | null>(null);
+  // The item whose chain the graph was opened for.
+  const [chainAnchor, setChainAnchor] = useState<string | null>(null);
   const [radarSelection, setRadarSelection] = useState<string | null>(null);
   const [commandProject, setCommandProject] = useState<string>();
   // Dependency saves can outlive the graph that submitted them.
@@ -420,6 +423,21 @@ function Workspace({
     () => [...view.dependencies.values()],
     [view.dependencies],
   );
+  const chainOf = (id: string) => {
+    const visible = visibleDependencies(filtered, showGhosts);
+    return visible.has(id) ? scopeChain(id, visible, dependencies) : undefined;
+  };
+  // In the graph outside a goal, the selected item's chain. Selecting another
+  // item in the chain keeps it; selecting one outside starts that item's chain.
+  const keepAnchor =
+    chainAnchor !== null &&
+    selection !== null &&
+    (selection === chainAnchor ||
+      chainOf(chainAnchor)?.nodes.has(selection) === true);
+  const anchor =
+    !inGraph || focusedGoal ? null : keepAnchor ? chainAnchor : selection;
+  if (anchor !== chainAnchor) setChainAnchor(anchor);
+  const chainId = anchor && chainOf(anchor)?.edges.length ? anchor : null;
   const inspectedGoal = inspected ? dependencyGoal(inspected.id) : null;
   // An item with links of its own and nothing nested opens as its chain.
   const inspectedChain =
@@ -502,16 +520,28 @@ function Workspace({
     if (target?.kind === "graph") {
       if (!dependenciesLens || (target.id !== null && !filtered.has(target.id)))
         return;
-      const chain = dependencies.some(
-        ({ item_id, blocked_by_id }) =>
-          item_id === target.id || blocked_by_id === target.id,
-      );
-      if (target.id === null) focusGoal(null);
-      else if (view.items.get(target.id)?.progress.total) focusGoal(target.id);
-      else if (chain) {
+      const { id } = target;
+      const hasChildren = id !== null && view.items.get(id)?.progress.total;
+      const chain =
+        target.chain ??
+        (!hasChildren &&
+          dependencies.some(
+            ({ item_id, blocked_by_id }) =>
+              item_id === id || blocked_by_id === id,
+          ));
+      if (id === null) {
+        // A selection would show its chain instead of the goal list.
         focusGoal(null);
-        setSelectedItem({ id: target.id });
-      } else focusGoal(dependencyGoal(target.id));
+        setReplyId(undefined);
+        setSelectedItem(null);
+        setRadarSelection(null);
+      } else if (chain) {
+        focusGoal(null);
+        setChainAnchor(id);
+        if (!selection || !chainOf(id)?.nodes.has(selection))
+          setSelectedItem({ id });
+      } else if (hasChildren || target.chain === false) focusGoal(id);
+      else focusGoal(dependencyGoal(id));
       setGraphOrigin(views.at(-2)?.id ?? null);
       setLensId(dependenciesLens.id);
       return;
@@ -537,7 +567,12 @@ function Workspace({
     kind: "item",
     id: item.id,
   }));
-  if (inGraph) openViews.push({ kind: "graph", id: focusedGoal ?? selection });
+  if (inGraph)
+    openViews.push({
+      kind: "graph",
+      id: focusedGoal ?? chainId,
+      chain: chainId !== null,
+    });
   useViewHistory(openViews, state.snapshotRevision > 0, applyViews);
 
   // Read before any Escape handling runs, since that can clear what it handles.
@@ -1347,6 +1382,7 @@ function Workspace({
               live={live}
               showGhosts={showGhosts}
               goalId={focusedGoal}
+              chainId={chainId}
               focusGoal={focusGoal}
               openDependencies={
                 dependenciesLens && focusedGoal

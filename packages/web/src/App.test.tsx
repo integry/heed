@@ -1909,6 +1909,113 @@ it("goes up one level with the browser's back button and down with forward", asy
   ).toBeTruthy();
 });
 
+const leaf = (id: string): typeof goal => ({
+  ...goal,
+  id,
+  title: `Leaf ${id}`,
+  progress: { done: 0, total: 0 },
+});
+const [leafA, leafB, leafC] = ["a", "b", "c"].map(leaf);
+// A and C both block B, so only B's chain has all three. The goal depends on A.
+const chained = {
+  ...snapshot,
+  items: [...snapshot.items, leafA, leafB, leafC],
+  dependencies: [
+    { item_id: leafB.id, blocked_by_id: leafA.id },
+    { item_id: leafB.id, blocked_by_id: leafC.id },
+    { item_id: goal.id, blocked_by_id: leafA.id },
+  ],
+};
+const shortcutLenses: readonly [Lens, ...Lens[]] = [
+  lensRegistry[0],
+  lensRegistry.find(({ id }) => id === "dependencies")!,
+];
+const chainRegion = (title: string) =>
+  screen.queryByRole("region", { name: `Dependency chain for ${title}` });
+const graphNode = (region: HTMLElement, title: string) =>
+  within(region).getByTitle(title).closest("button")!;
+async function closeThenForward(between = () => {}) {
+  fireEvent.click(
+    screen.getByRole("button", { name: "Close dependency graph" }),
+  );
+  await waitFor(() => expect(window.location.hash).toBe(""));
+  between();
+  window.history.forward();
+  await waitFor(() =>
+    expect(screen.getByRole("region", { name: "Dependencies" })).toBeTruthy(),
+  );
+}
+
+it.each([
+  ["a chain item", null],
+  ["an item outside the chain", leafC],
+])("restores the displayed chain with %s selected", async (_, other) => {
+  await openWorkspace(undefined, chained);
+  fireEvent.click(
+    selectItem(leafA.title).getByRole("button", {
+      name: "Open dependency graph",
+    }),
+  );
+  fireEvent.click(graphNode(chainRegion(leafA.title)!, leafB.title));
+  expect(window.location.hash).toBe("#graph-a");
+  await closeThenForward(() => {
+    if (other) selectItem(other.title);
+  });
+  const restored = chainRegion(leafA.title)!;
+  expect(restored).toBeTruthy();
+  expect(within(restored).queryByTitle(leafC.title)).toBeNull();
+  expect(
+    graphNode(restored, other ? leafA.title : leafB.title).getAttribute(
+      "aria-pressed",
+    ),
+  ).toBe("true");
+  expect(window.location.hash).toBe("#graph-a");
+});
+
+it("restores the chain of an item with children as a chain", async () => {
+  await openWorkspace(undefined, chained);
+  fireEvent.click(
+    selectItem(leafC.title).getByRole("button", {
+      name: "Open dependency graph",
+    }),
+  );
+  selectItem(goal.title);
+  expect(chainRegion(goal.title)).toBeTruthy();
+  await closeThenForward();
+  expect(chainRegion(goal.title)).toBeTruthy();
+});
+
+it("restores a goal without children picked from the list as a goal", async () => {
+  await openWorkspace(shortcutLenses, chained);
+  fireEvent.keyDown(window, { key: "2" });
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Dependencies" })).getByRole(
+      "button",
+      { name: leafA.title },
+    ),
+  );
+  expect(screen.getByRole("button", { name: "Change goal" })).toBeTruthy();
+  await closeThenForward();
+  expect(screen.getByRole("button", { name: "Change goal" })).toBeTruthy();
+});
+
+it("restores the goal list after a linked item was selected", async () => {
+  await openWorkspace(shortcutLenses, chained);
+  fireEvent.keyDown(window, { key: "2" });
+  expect(window.location.hash).toBe("#graph");
+  await closeThenForward(() => {
+    fireEvent.click(
+      attentionField().getByRole("button", { name: leafA.title }),
+    );
+    expect(
+      screen.getByRole("region", { name: "Selected item" }).textContent,
+    ).toContain(leafA.title);
+  });
+  expect(screen.getByText("Pick a goal to see its dependencies.")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Selected item" })).toBeNull();
+  expect(window.location.hash).toBe("#graph");
+});
+
 it("opens an item view from the URL, with its levels behind it", async () => {
   window.history.replaceState(null, "", "/?from=mail#item-child");
   await openWorkspace(undefined, nested);

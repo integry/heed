@@ -33,6 +33,8 @@ export interface LensProps {
   live: boolean;
   showGhosts: boolean;
   goalId: string | null;
+  /** Outside a goal, the item whose chain the Dependencies lens shows. */
+  chainId?: string | null;
   focusGoal: (id: string | null) => void;
   openDependencies?: () => void;
   /** The item view the dependency graph closes to; the radar without one. */

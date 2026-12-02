@@ -18,6 +18,7 @@ import {
   layoutDependencies,
   scopeChain,
   scopeDependencies,
+  visibleDependencies,
 } from "./dependency-graph";
 import type { LensProps } from "./lenses";
 import { itemStatus } from "./workspace-view";
@@ -59,6 +60,7 @@ export function DependenciesLens(props: LensProps) {
 
 function DependencyGraph({
   goalId,
+  chainId = null,
   items,
   filtered,
   dependencies,
@@ -110,26 +112,9 @@ function DependencyGraph({
     return () => window.removeEventListener("keydown", listener, true);
   }, []);
   const visible = useMemo(
-    () =>
-      showGhosts
-        ? filtered
-        : new Map([...filtered].filter(([, item]) => item.status !== "done")),
+    () => visibleDependencies(filtered, showGhosts),
     [filtered, showGhosts],
   );
-  // Outside a goal, the selected item's chain. Selecting another item in the
-  // chain keeps it; selecting one outside starts that item's chain.
-  const [anchor, setAnchor] = useState(goalId ? null : selectedId);
-  const chainOf = (id: string | null) =>
-    id && visible.has(id) ? scopeChain(id, visible, dependencies) : undefined;
-  const anchored = chainOf(anchor);
-  if (
-    !goalId &&
-    selectedId !== anchor &&
-    !(selectedId && anchored?.nodes.has(selectedId))
-  )
-    setAnchor(selectedId);
-  const chainId =
-    !goalId && anchor && anchored && anchored.edges.length > 0 ? anchor : null;
   const goal = goalId
     ? filtered.get(goalId)
     : chainId
