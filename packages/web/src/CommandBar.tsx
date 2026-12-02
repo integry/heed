@@ -21,6 +21,8 @@ import type {
   Project,
 } from "@heedwork/core";
 import { voiceAvailable, voiceTranscript } from "./command-voice";
+import { ToastRegion } from "./toasts";
+import type { Toast, Toasts } from "./toasts";
 import { useAction } from "./workspace-controls";
 import type { SaveMutation } from "./workspace-controls";
 
@@ -133,6 +135,7 @@ export function useCommandBar(
   ) => Promise<string | Pick<CommandResult, "summary" | "changes"> | undefined>,
   getContext: () => CommandContext,
   getCanvas: () => ChatCanvas,
+  notify: (text: string) => void,
 ) {
   const { postJson, requestJson } = useApi();
   const line = useRef<HTMLInputElement>(null);
@@ -612,7 +615,7 @@ export function useCommandBar(
         ),
       });
       if (current.exchanges.at(-1)?.id !== undoTarget.id)
-        setSummary("Command undone.");
+        notify("Command undone.");
     });
   }
 
@@ -944,7 +947,11 @@ function Conversation({
     ? exchanges
     : [...(latest ? [latest] : []), ...pending];
   return (
-    <section className="command-conversation" aria-label="Command conversation">
+    <section
+      className="command-conversation"
+      data-open={historyOpen}
+      aria-label="Command conversation"
+    >
       {!historyOpen && earlierCount > 0 && (
         <button
           type="button"
@@ -980,12 +987,16 @@ function Conversation({
 
 export function CommandBar({
   command,
+  toasts,
+  dismissToast,
   live,
   replyName,
   exitReply,
   changeTarget,
 }: {
   command: Command;
+  toasts: readonly Toast[];
+  dismissToast: Toasts["dismiss"];
   live: boolean;
   replyName?: string;
   exitReply: () => void;
@@ -993,6 +1004,21 @@ export function CommandBar({
 }) {
   const input = command.line;
   const dock = useRef<HTMLDivElement>(null);
+  const overlay = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = overlay.current;
+    const shell = node?.closest<HTMLElement>(".attention-app");
+    if (!node || !shell || typeof ResizeObserver === "undefined") return;
+    // The inspector and question cards sit above the chat and toasts.
+    const observer = new ResizeObserver(() => {
+      shell.style.setProperty(
+        "--command-overlay-height",
+        `${node.offsetHeight}px`,
+      );
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   const hintId = useId();
   const [focused, setFocused] = useState(false);
   const [lastActivity, setLastActivity] = useState(Date.now);
@@ -1099,7 +1125,8 @@ export function CommandBar({
             setHistoryOpen(false);
         }}
       >
-        <div className="command-overlay" onClick={reopen}>
+        <div className="command-overlay" ref={overlay} onClick={reopen}>
+          <ToastRegion list={toasts} dismiss={dismissToast} />
           <Conversation
             {...{ command, live, changeTarget, collapsed }}
             reopen={openHistory}

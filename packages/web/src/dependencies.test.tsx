@@ -126,6 +126,7 @@ async function openWorkspace(snapshot: SocketMessage = chain, role = "owner") {
   TestSocket.current.receive(snapshot);
 }
 
+const toastRegion = () => screen.getByRole("region", { name: "Confirmations" });
 const field = () => screen.getByRole("region", { name: "Attention field" });
 const stream = () =>
   within(screen.getByRole("complementary", { name: "Day stream" }));
@@ -406,7 +407,7 @@ it("switches to the radar to pick a prerequisite across projects, then undoes it
     dependency: edge,
   });
   TestSocket.current.receive({ type: "ACK", seq: 3, requestId: add.requestId });
-  fireEvent.click(within(field()).getByRole("button", { name: "Undo" }));
+  fireEvent.click(within(toastRegion()).getByRole("button", { name: "Undo" }));
   expect(latestRequest()).toMatchObject({
     type: "SET_DEPENDENCY",
     input: { ...edge, action: "remove" },
@@ -418,7 +419,7 @@ it("switches to the radar to pick a prerequisite across projects, then undoes it
   expect(picker().getByRole("button", { name: "Done" })).toBeTruthy();
 });
 
-it("shows a tappable Linked toast alongside the picker on a phone", async () => {
+it("shows a tappable Linked toast above the text line on a phone", async () => {
   vi.stubGlobal("innerWidth", 390);
   await openWorkspace({ ...chain, dependencies: edges.slice(0, 3) });
   fireEvent.click(bubble(analytics.title));
@@ -432,11 +433,11 @@ it("shows a tappable Linked toast alongside the picker on a phone", async () => 
     type: "SET_DEPENDENCY",
     input: { ...edge, action: "add" },
   });
-  const toast = within(field()).getByText("Linked ·").closest("[role=status]")!;
-  expect(toast.classList.contains("radar-toast")).toBe(true);
-  expect(toast.previousElementSibling?.classList.contains("radar-picker")).toBe(
-    true,
-  );
+  const toast = within(toastRegion())
+    .getByText("Linked ·")
+    .closest("[role=status]")!;
+  expect(toast.classList.contains("toast")).toBe(true);
+  expect(field().contains(toast)).toBe(false);
 
   TestSocket.current.receive({
     type: "DEPENDENCY_ADD",
@@ -543,7 +544,7 @@ it("types to find items in a hidden project, clears search with Escape, and link
   });
 });
 
-it("shows socket rejections by the radar, removes the provisional link and keeps picking", async () => {
+it("shows socket rejections as a toast, removes the provisional link and keeps picking", async () => {
   await openWorkspace();
   fireEvent.click(bubble(cloudflare.title));
   startPicking();
@@ -555,8 +556,9 @@ it("shows socket rejections by the radar, removes the provisional link and keeps
     error: { code: "forbidden", message: "You cannot link those items." },
   });
   expect(
-    await within(field()).findByText("You cannot link those items."),
+    await within(toastRegion()).findByText("You cannot link those items."),
   ).toBeTruthy();
+  expect(screen.queryByText("Linked ·")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(bubble(analytics.title).hasAttribute("aria-disabled")).toBe(false);
   expect(picker().getByRole("button", { name: "Done" })).toBeTruthy();
