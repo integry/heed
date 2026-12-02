@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -48,7 +49,13 @@ import { QuestionBubble } from "./QuestionBubble";
 import { AgentsPanel } from "./AgentsPanel";
 import { ItemActivity } from "./ItemActivity";
 import { EnableNotifications, runPushCommand } from "./push-commands";
-import { lensRegistry, resolveLens, type Lens, type LensProps } from "./lenses";
+import {
+  lensRegistry,
+  resolveLens,
+  type Lens,
+  type LensProps,
+  type RadarZoomRequest,
+} from "./lenses";
 import { isRadarRowVisible, radarPath, radarTree } from "./RadarLens";
 import { StreamHistory } from "./stream-history";
 import { createWorkspaceConnection } from "./workspace-connection";
@@ -259,6 +266,11 @@ function Workspace({
   const [activePanel, setActivePanel] = useState<PanelState | null>(null);
   const panel = activePanel?.kind;
   const [radarZoom, setRadarZoom] = useState<LensProps["radarZoom"]>();
+  const radarZoomApplied = useCallback(
+    (request: RadarZoomRequest) =>
+      setRadarZoom((current) => (current === request ? undefined : current)),
+    [],
+  );
   const [replyId, setReplyId] = useState<string>();
   const clock = useMinuteClock();
   const toasts = useToasts();
@@ -1459,6 +1471,7 @@ function Workspace({
                   : undefined
               }
               radarZoom={radarZoom}
+              radarZoomApplied={radarZoomApplied}
               save={connection.save}
               move={connection.mutate}
               reschedule={(id, date) => updateItem(id, { scheduled_on: date })}

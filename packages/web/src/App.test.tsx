@@ -4145,12 +4145,13 @@ describe("deep zoom", () => {
   };
 
   async function open() {
-    mockRadarSize(800, 760);
+    const resize = mockRadarSize(800, 760);
     const view = await openWorkspace(undefined, data);
     const region = screen.getByRole("region", { name: "Attention field" });
     const svg = region.querySelector<SVGSVGElement>("svg.radar-svg")!;
     return {
       ...view,
+      resize,
       svg,
       chart: svg.parentElement!,
       radar: within(region),
@@ -4328,6 +4329,125 @@ describe("deep zoom", () => {
     const svg = document.querySelector("svg.radar-svg")!;
     expect(zoomTransform(svg).k).toBe(1);
     expect(screen.queryByRole("group", { name: "Zoomed cell" })).toBeNull();
+  });
+
+  it.each(["zoom into zupaflow today", "zoom into backlog"])(
+    "does not replay “%s” on the overview after another lens",
+    async (command) => {
+      const { radar } = await open();
+      await sendCommand(command);
+      fireEvent.keyDown(window, { key: "0" });
+      expect(radar.getByText("Today in focus.")).toBeTruthy();
+      switchLens("List");
+      switchLens("Radar");
+      const svg = document.querySelector("svg.radar-svg")!;
+      expect(zoomTransform(svg).k).toBe(1);
+      expect(screen.queryByRole("group", { name: "Zoomed cell" })).toBeNull();
+      expect(screen.getByText("Today in focus.")).toBeTruthy();
+
+      // The same command again is a new request.
+      await sendCommand(command);
+      if (command.includes("backlog"))
+        expect(screen.getByText("Backlog in focus.")).toBeTruthy();
+      else expect(zoomTransform(svg).k).toBeGreaterThanOrEqual(2);
+    },
+  );
+
+  it("applies a command's zoom when it opens the radar", async () => {
+    await open();
+    switchLens("List");
+    await sendCommand("zoom into zupaflow this week");
+    const svg = document.querySelector("svg.radar-svg")!;
+    expect(zoomTransform(svg).k).toBeGreaterThanOrEqual(2);
+    switchLens("List");
+    switchLens("Radar");
+    expect(zoomTransform(document.querySelector("svg.radar-svg")!).k).toBe(1);
+  });
+
+  function drag(svg: Element, input: "mouse" | "touch", moves: boolean) {
+    const at = (x: number) => ({ ...empty, clientX: empty.clientX + x });
+    if (input === "touch") {
+      const touches = (x: number) =>
+        [{ identifier: 0, target: svg, ...at(x) }] as unknown as Touch[];
+      const fire = (
+        type: "touchStart" | "touchMove" | "touchEnd",
+        x: number,
+        time: number,
+      ) => {
+        const event = createEvent[type](svg, {
+          touches: type === "touchEnd" ? [] : touches(x),
+          changedTouches: touches(x),
+        });
+        Object.defineProperty(event, "timeStamp", { value: time });
+        fireEvent(svg, event);
+      };
+      fire("touchStart", 0, 0);
+      if (moves) fire("touchMove", -60, 200);
+      fire("touchEnd", moves ? -60 : 0, 600);
+      return;
+    }
+    const fire = (
+      type: "mouseDown" | "mouseMove" | "mouseUp",
+      target: Element | Window,
+      x: number,
+    ) => {
+      const event = createEvent[type](target, at(x));
+      // d3 listens for movement and release on the event's window.
+      Object.defineProperty(event, "view", { value: window });
+      fireEvent(target, event);
+    };
+    fire("mouseDown", svg, 0);
+    if (moves) fire("mouseMove", window, -60);
+    fire("mouseUp", window, moves ? -60 : 0);
+  }
+
+  it.each(["mouse", "touch"] as const)(
+    "keeps a %s pan of a fitted cell through a resize",
+    async (input) => {
+      const { svg, resize } = await open();
+      fireEvent.doubleClick(svg, empty);
+      const fitted = zoomTransform(svg);
+      drag(svg, input, true);
+      const panned = zoomTransform(svg);
+      expect(panned.k).toBe(fitted.k);
+      expect(panned.x).toBeLessThan(fitted.x);
+      resize(760, 700);
+      expect(zoomTransform(svg).toString()).toBe(panned.toString());
+    },
+  );
+
+  it.each(["mouse", "touch"] as const)(
+    "fits a cell again on a resize after a %s press without movement",
+    async (input) => {
+      const { svg, resize } = await open();
+      fireEvent.doubleClick(svg, empty);
+      const fitted = zoomTransform(svg);
+      drag(svg, input, false);
+      expect(zoomTransform(svg).toString()).toBe(fitted.toString());
+      resize(400, 700);
+      expect(zoomTransform(svg).toString()).not.toBe(fitted.toString());
+    },
+  );
+
+  it("lets a pan take over a cell still being fitted", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const { svg, resize } = await open();
+    vi.spyOn(performance, "now").mockReturnValue(100);
+    const frame = vi.spyOn(window, "requestAnimationFrame");
+    frame.mockReturnValue(1);
+    fireEvent.doubleClick(svg, empty);
+    act(() => frame.mock.calls.forEach(([run]) => run(150)));
+    expect(zoomTransform(svg).k).toBeGreaterThan(1);
+    drag(svg, "mouse", true);
+    const panned = zoomTransform(svg).toString();
+    frame.mockClear();
+    resize(760, 700);
+    act(() => frame.mock.calls.forEach(([run]) => run(1000)));
+    expect(zoomTransform(svg).toString()).toBe(panned);
   });
 
   it("zooms to a cell from the text line", async () => {

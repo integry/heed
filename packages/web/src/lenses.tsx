@@ -14,6 +14,11 @@ import type { RadarPlacement } from "./radar-geometry";
 import type { Toasts } from "./toasts";
 import type { DependencyPick } from "./DependencyPicker";
 
+export interface RadarZoomRequest {
+  band: RadarBand | null;
+  projectId?: string;
+}
+
 export interface LensProps {
   tree: readonly StreamRow<CanvasItem>[];
   projects: readonly Project[];
@@ -28,7 +33,9 @@ export interface LensProps {
   selectedProjectId?: string;
   save: SaveMutation;
   /** A band to focus, or with a project the cell to fit in the view. */
-  radarZoom?: { band: RadarBand | null; projectId?: string };
+  radarZoom?: RadarZoomRequest;
+  /** Consumes a request, so a later mount does not apply it again. Stable. */
+  radarZoomApplied?: (request: RadarZoomRequest) => void;
   now: number;
   timezone: string;
   live: boolean;

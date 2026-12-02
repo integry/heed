@@ -882,6 +882,7 @@ export function RadarLens({
   select,
   editTitle,
   radarZoom,
+  radarZoomApplied,
   focusGoal,
   openDependencies,
   moveRadar,
@@ -1843,6 +1844,7 @@ export function RadarLens({
       panOnly: !goal,
       doubleTapZoom: false,
       onZoom: paintZoom,
+      onPan: () => setCellTarget(null),
       onSettle: commitZoom,
     },
   );
@@ -2003,8 +2005,7 @@ export function RadarLens({
   }, [inGoal]);
   const applyZoom = useEffectEvent(
     ({ band, projectId }: NonNullable<RadarLensProps["radarZoom"]>) => {
-      // Back from another lens, an item view can still hold an old command.
-      if (!goal && band && projectId && projectIds.includes(projectId)) {
+      if (band && projectId && projectIds.includes(projectId)) {
         zoomToCell(projectId, band);
         return;
       }
@@ -2014,8 +2015,10 @@ export function RadarLens({
     },
   );
   useEffect(() => {
-    if (radarZoom) applyZoom(radarZoom);
-  }, [radarZoom]);
+    if (!radarZoom) return;
+    applyZoom(radarZoom);
+    radarZoomApplied?.(radarZoom);
+  }, [radarZoom, radarZoomApplied]);
 
   const updateProject: UpdateProject = async (id, input) => {
     await save(

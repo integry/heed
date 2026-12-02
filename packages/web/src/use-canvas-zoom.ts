@@ -191,6 +191,7 @@ export function useCanvasZoom<
     x = 0,
     y = 0,
     onZoom,
+    onPan,
     onSettle,
   }: {
     doubleTapZoom?: boolean;
@@ -199,6 +200,8 @@ export function useCanvasZoom<
     x?: number;
     y?: number;
     onZoom?: (transform: ZoomTransform) => void;
+    /** The user moved a pan-only canvas. */
+    onPan?: () => void;
     /** A pan, gesture or animation came to rest. Must be stable. */
     onSettle?: (transform: ZoomTransform) => void;
   } = {},
@@ -209,6 +212,7 @@ export function useCanvasZoom<
   const animation = useRef<{ frame: number; scale: number } | null>(null);
   const settleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const canZoom = useEffectEvent(() => enabled);
+  const panned = useEffectEvent(() => onPan?.());
   const extent: [[number, number], [number, number]] = [
     [x, y],
     [x + width, y + height],
@@ -285,6 +289,11 @@ export function useCanvasZoom<
         samples = [];
       })
       .on("zoom", ({ transform, sourceEvent }) => {
+        // Animations have no source event. One that began mid-pan yields.
+        if (sourceEvent && panOnly) {
+          stopZoomAnimation();
+          panned();
+        }
         if (sourceEvent?.type === "touchmove")
           samples = [
             ...samples.slice(-5),
