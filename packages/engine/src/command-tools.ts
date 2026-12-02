@@ -9,6 +9,7 @@ import {
   ReportProgressSchema,
   SetDependencySchema,
   SetGuidanceSchema,
+  sameReply,
   SUGGESTION_LABEL_LIMIT,
   SUGGESTION_TEXT_LIMIT,
   UpdateItemSchema,
@@ -261,7 +262,7 @@ delete suggestRepliesParameters.$schema;
 export const suggestRepliesTool = {
   name: "suggest_replies",
   description:
-    "Offer the user one to three follow-up replies as chips below your summary. label is what the chip shows; text is the complete message sent when it is tapped, naming its items and projects. Call it at most once, as the last tool call, together with your one-line summary as text in the same reply.",
+    "Offer the user one to three follow-up replies as chips below your summary. label is what the chip shows; text is the complete message sent when it is tapped, naming its items and projects. Never offer what the user just asked for or what is already done. Call it at most once, as the last tool call, together with your one-line summary as text in the same reply.",
   parameters: suggestRepliesParameters,
 } satisfies ToolDefinition;
 
@@ -285,13 +286,22 @@ const suggestedReply = z.object({
 });
 
 /** The usable options of a suggest_replies call, which may be none. */
-export function suggestedReplies(input: unknown): CommandSuggestion[] {
+export function suggestedReplies(
+  input: unknown,
+  request: string,
+): CommandSuggestion[] {
   const parsed = suggestRepliesInput.safeParse(input);
   if (!parsed.success) return [];
   const options = new Map<string, CommandSuggestion>();
   for (const value of parsed.data.options) {
     const option = suggestedReply.safeParse(value);
-    if (option.success && !options.has(option.data.text))
+    if (
+      option.success &&
+      !options.has(option.data.text) &&
+      // What the user just asked for is not a next step.
+      !sameReply(option.data.text, request) &&
+      !sameReply(option.data.label, request)
+    )
       options.set(option.data.text, option.data);
   }
   return [...options.values()].slice(0, COMMAND_SUGGESTION_LIMIT);

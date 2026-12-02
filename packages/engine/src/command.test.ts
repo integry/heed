@@ -1422,6 +1422,40 @@ it("drops suggested replies when clarification stops a command after changes", a
   });
 });
 
+it("drops a suggestion that repeats the user's request", async () => {
+  const next = vi.fn().mockResolvedValueOnce(
+    turn(
+      "Moved Create logo to Heed.",
+      call("suggest_replies", {
+        options: [
+          {
+            ...heedReply,
+            text: 'create project Heed and move "Create logo" there.',
+          },
+          { label: heedReply.text, text: "Create it" },
+          { label: "Schedule it", text: "Move “Create logo” to today" },
+        ],
+      }),
+    ),
+  );
+  const result = await runCommand(
+    workspace,
+    { next },
+    heedReply.text,
+    undefined,
+    {
+      previous: [{ text: "Heed: Create logo", summary: "Added.", changes: [] }],
+    },
+  );
+  expect(result.suggestions).toEqual([
+    { label: "Schedule it", text: "Move “Create logo” to today" },
+  ]);
+  const { system } = next.mock.calls[0][0];
+  expect(system).toContain("Never suggest anything the user just asked for");
+  // A literal example chip gets copied into later replies.
+  expect(system).not.toContain(heedReply.label);
+});
+
 it("keeps suggest_replies outside the tool-call budget", async () => {
   const writes = (count: number) =>
     Array.from({ length: count }, (_, i) =>

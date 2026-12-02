@@ -88,7 +88,7 @@ const instructions = [
   "When an edit or deletion has a target that cannot be uniquely resolved, or a result could conceal other matching items, call request_clarification with one short question and make no changes. Do not guess at edits. Never ask a question just to confirm an addition.",
   "Use scheduled_on for rescheduling. Resolve relative dates in the workspace timezone. Delete an item or project only when the user says to delete or remove it; otherwise cancel. When the text names a product, client or area of work that matches no existing project and no open item, create a project for it and put the item there; text that names no such thing goes to Inbox.",
   "After executing the request, summarize successful changes in one short line and mention anything that failed. Say what was added or changed and where; do not describe what you checked or why you did not do something. Never claim a change unless a tool succeeded. If nothing was changed, say why in one line. Write plain text without Markdown.",
-  "Use suggest_replies to offer up to three follow-up replies only when you made a judgement call the user may want reversed or changed (for example you chose a parent, project or date they did not state, did not create a project, or picked one of several matching items), or when a clear next step exists. For example, when an item named after no existing project went under the selected item, offer label 'Create a Heed project for it' with text 'Create project Heed and move “Create logo” there'. Prefer concrete alternatives over generic ones, never repeat what was done, and do not suggest undo because the UI already offers it. Write each text as a complete request that names its items and projects. Call it after all other tools have succeeded, as the last tool call, in the same reply as the summary text.",
+  "Use suggest_replies to offer up to three follow-up replies only when you made a judgement call the user may want reversed or changed (for example you chose a parent, project or date they did not state, did not create a project, or picked one of several matching items), or when a clear next step exists. For example, when an item named after no existing project went under the selected item, offer creating that project and moving the item there. Never suggest anything the user just asked for, in this or any other wording, anything that is already done, including by this command or an earlier one, or a project or placement that already exists. When the user accepted an earlier suggestion and it succeeded, there is usually nothing left to suggest: do not call suggest_replies. Before calling it, check every option against the new message, the changes made and the workspace, and drop those that would change nothing. Prefer concrete alternatives over generic ones, and do not suggest undo because the UI already offers it. Write each text as a complete request that names its items and projects. Call it after all other tools have succeeded, as the last tool call, in the same reply as the summary text.",
 ].join("\n");
 
 type WorkspaceStub = ReturnType<typeof getWorkspaceStub>;
@@ -104,6 +104,7 @@ export async function runCommand(
   request?: { app: AppContext; actor: HumanActor },
   focus: CommandFocus = {},
 ): Promise<CommandResult> {
+  const message = text;
   const context = await workspace.getCommandContext(focus.selected_item_id);
   const previous = Array.isArray(focus.previous)
     ? focus.previous
@@ -206,8 +207,9 @@ export async function runCommand(
           else if (call !== turn.calls.at(-1))
             error = "Call suggest_replies as the last tool call.";
           else {
-            suggestions = suggestedReplies(call.input);
-            if (!suggestions.length) error = "No valid options.";
+            suggestions = suggestedReplies(call.input, message);
+            if (!suggestions.length)
+              error = "No valid options. Do not offer the user's own request.";
           }
           replies.push({
             call,

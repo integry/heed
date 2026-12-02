@@ -1,4 +1,5 @@
 import { zoomIdentity, type ZoomTransform } from "d3-zoom";
+import { createPortal } from "react-dom";
 import { nestProblem, nestTarget } from "./radar-nesting";
 import { shapeContains, shapeReach } from "./radar-shapes";
 import {
@@ -810,6 +811,7 @@ export function RadarLens({
   finish,
   undoFinish,
   finishTargetsShown,
+  finishRow,
   tagShapes,
   startItem,
   startingItem,
@@ -2802,18 +2804,17 @@ export function RadarLens({
         )}
       </div>
       {live && finish && (
-        // The resting buttons take their own row under the chart, so they
-        // never cover bubbles. The row keeps its place during a drag, when
-        // the larger drop targets overlay the chart instead.
-        <div
-          className="radar-finish-slot"
-          data-shown={
-            (selectedId !== null && canFinish(selectedId)) || undefined
-          }
-        >
-          {finishSubject && !showFinish && finishTargets(finishSubject)}
-        </div>
+        // Space under the toolbar for the resting buttons. The text line's
+        // overlay draws them there, above the chat card, so the card pushes
+        // them up instead of covering them.
+        <div className="radar-finish-slot" />
       )}
+      {finishRow &&
+        live &&
+        finish &&
+        finishSubject &&
+        !showFinish &&
+        createPortal(finishTargets(finishSubject), finishRow)}
     </div>
   );
 }

@@ -9,6 +9,18 @@ export const VOICE_BYTES_LIMIT =
 /** Follow-up replies a command may offer, shown as chips. */
 export const COMMAND_SUGGESTION_LIMIT = 3;
 export const SUGGESTION_LABEL_LIMIT = 48;
+/** Whether two replies say the same, ignoring case, spacing, quotes and the final stop. */
+export function sameReply(a: string, b: string) {
+  const plain = (text: string) =>
+    text
+      .toLowerCase()
+      .replace(/["“”‘’']/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/[.!]+$/, "");
+  return plain(a) === plain(b);
+}
+
 export const SUGGESTION_TEXT_LIMIT = 200;
 
 export interface CommandCapabilities {
