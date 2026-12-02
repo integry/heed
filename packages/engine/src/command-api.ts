@@ -7,11 +7,19 @@ import {
   VOICE_SAMPLE_RATE,
   WAV_HEADER_BYTES,
 } from "@heedwork/core";
-import type { CommandCapabilities, CommandResult } from "@heedwork/core";
+import type {
+  CommandCapabilities,
+  CommandResult,
+  CommandSuggestion,
+} from "@heedwork/core";
 import { apiError } from "./api-response.js";
 import type { CommandExchange, CommandProvider } from "./command-provider.js";
 import { CommandProgress } from "./command-progress.js";
-import { commandTools } from "./command-tools.js";
+import {
+  commandTools,
+  suggestedReplies,
+  suggestRepliesTool,
+} from "./command-tools.js";
 import type { HumanActor } from "./session.js";
 import type { AppContext } from "./app.js";
 import {
@@ -25,7 +33,7 @@ import { getWorkspaceStub } from "./workspace.js";
 
 /** Model turns per command. */
 export const MAX_COMMAND_TURNS = 8;
-/** Tool calls per command, across all turns. */
+/** Tool calls per command, across all turns. suggest_replies is not counted. */
 export const MAX_COMMAND_TOOL_CALLS = 40;
 const previousExchange = z.strictObject({
   text: z.string().max(COMMAND_TEXT_LIMIT),
@@ -69,7 +77,7 @@ const instructions = [
   "When creating or renaming an item with a title longer than 24 characters, include a concise short_title of at most 24 characters in the same tool call. Keep the full title in title.",
   "Default to adding. Text that describes work to do, such as a bare phrase, a todo or a reminder, is a new item: add it straight away and do not ask what to change. When the text names an existing project (for example 'Acme menu', 'menu for Acme', 'Acme: menu' or 'under Acme'), put the item in that project and use the rest as the title. A project name in the text is where the item goes, never a request to change the project. Treat text as an edit only when it clearly refers to an existing item with a change to make (done, move, rename, reschedule, delete, answer). If an open item with the same title already exists, do not add a duplicate; say it is already there.",
   "Nest related work. Before adding, look through the open items: when the new work is clearly a step or part of one of them (it names the same initiative, product or deliverable, including by abbreviation), add it as a child with parent_id and name the parent in the summary. Sharing only a project, client or site is not enough; when unsure, add it at the top level and do not explain why. Keep the user's wording for the title, leaving out only the name of an existing project the item is placed in. Items nest at most three levels deep.",
-  "When the workspace context has a selected_item, the user is looking at it and it comes first. A change with no other target applies to it, and a question is about it. New work goes in as its child (parent_id = selected_item.id, which also sets the project), unless the text names a different existing project or item; never create a project while an item is selected. If the selected item is already three levels deep, add the new work beside it under the same parent.",
+  "When the workspace context has a selected_item, the user is looking at it and it comes first. A change with no other target applies to it, and a question is about it. New work goes in as its child (parent_id = selected_item.id, which also sets the project), unless the text names a different existing project or item; never create a project while an item is selected unless the text explicitly asks for a new project (for example 'create project Acme'). If the selected item is already three levels deep, add the new work beside it under the same parent.",
   "Clicking the radar starts a new item with a prefix that says where it goes: '<project> <band>: <title>' (for example 'Acme this week: menu') or, inside an item, '<item> › <band>: <title>'. Add the title as a new item there, in that project or as a child of that item, and set scheduled_on from radar_dates in the context: today → radar_dates.today, this week → radar_dates.this_week, later → radar_dates.later, backlog → leave scheduled_on unset. A split ring names a time instead of the band: a weekday → the first date after today on that weekday; 'week of <date>' → the next such date; a month → its first day, or radar_dates.later_months if that is later.",
   "A message may begin with earlier requests and what was done for each, oldest first. Use that context to resolve follow-up references. If the new message corrects that (for example 'no, under Acme', 'wrong project', 'I meant…'), amend what was done rather than adding more: move or rename the item. A project listed under Changed with created: true was made by that request; once its item has moved out and it is empty, delete it, or rename it when the user asks for a different name. Never delete a project that was not created by that request. Otherwise treat the new message on its own.",
   "Projects have a colour and a short badge code, and tags can give items a shape (see tag_shapes in the context). 'make Acme violet' or 'call Acme AC' changes the project with update_project; 'hide project Acme' and 'show project Acme' use update_project with hidden true or false. 'show calls as squares' uses set_tag_shape with the singular tag. When a new item is clearly one of the shaped types of work, add that tag.",
@@ -80,6 +88,7 @@ const instructions = [
   "When an edit or deletion has a target that cannot be uniquely resolved, or a result could conceal other matching items, call request_clarification with one short question and make no changes. Do not guess at edits. Never ask a question just to confirm an addition.",
   "Use scheduled_on for rescheduling. Resolve relative dates in the workspace timezone. Delete an item or project only when the user says to delete or remove it; otherwise cancel. When the text names a product, client or area of work that matches no existing project and no open item, create a project for it and put the item there; text that names no such thing goes to Inbox.",
   "After executing the request, summarize successful changes in one short line and mention anything that failed. Say what was added or changed and where; do not describe what you checked or why you did not do something. Never claim a change unless a tool succeeded. If nothing was changed, say why in one line. Write plain text without Markdown.",
+  "Use suggest_replies to offer up to three follow-up replies only when you made a judgement call the user may want reversed or changed (for example you chose a parent, project or date they did not state, did not create a project, or picked one of several matching items), or when a clear next step exists. For example, when an item named after no existing project went under the selected item, offer label 'Create a Heed project for it' with text 'Create project Heed and move “Create logo” there'. Prefer concrete alternatives over generic ones, never repeat what was done, and do not suggest undo because the UI already offers it. Write each text as a complete request that names its items and projects. Call it after all other tools have succeeded, as the last tool call, in the same reply as the summary text.",
 ].join("\n");
 
 type WorkspaceStub = ReturnType<typeof getWorkspaceStub>;
@@ -117,6 +126,7 @@ export async function runCommand(
   const tools = [
     ...commandTools.map(({ definition }) => definition),
     clarificationTool,
+    suggestRepliesTool,
   ];
   const history: CommandExchange[] = [];
   const effects: Awaited<
@@ -125,6 +135,7 @@ export async function runCommand(
   const progress = new CommandProgress();
   let callsRemaining = MAX_COMMAND_TOOL_CALLS;
   let summary: string | undefined;
+  let suggestions: CommandSuggestion[] = [];
   let failed = false;
   let refusal: LimitError | undefined;
   let retriedEmpty = false;
@@ -178,11 +189,33 @@ export async function runCommand(
           ...(options?.length && { options: [...new Set(options)] }),
         };
       }
+      const work = turn.calls.filter(
+        ({ name }) => name !== suggestRepliesTool.name,
+      );
+      // Offers made before more work no longer describe the outcome.
+      if (work.length) suggestions = [];
       // Run the calls that fit the budget, in order, and stop after them.
-      const calls = turn.calls.slice(0, callsRemaining);
-      for (const call of turn.calls.slice(calls.length)) progress.skipped(call);
+      const runnable = new Set(work.slice(0, callsRemaining));
+      for (const call of work.slice(runnable.size)) progress.skipped(call);
       const replies = [];
-      for (const call of calls) {
+      for (const call of turn.calls) {
+        if (call.name === suggestRepliesTool.name) {
+          let error: string | undefined;
+          if (suggestions.length) error = "Replies were already suggested.";
+          else if (call !== turn.calls.at(-1))
+            error = "Call suggest_replies as the last tool call.";
+          else {
+            suggestions = suggestedReplies(call.input);
+            if (!suggestions.length) error = "No valid options.";
+          }
+          replies.push({
+            call,
+            content: JSON.stringify(error ? { error } : { ok: true }),
+            isError: Boolean(error),
+          });
+          continue;
+        }
+        if (!runnable.has(call)) continue;
         const execute = (allowItemCreation = true) =>
           workspace.executeCommandTool(
             call.name,
@@ -249,8 +282,13 @@ export async function runCommand(
           });
         }
       }
-      callsRemaining -= calls.length;
-      if (calls.length < turn.calls.length) break;
+      callsRemaining -= runnable.size;
+      if (runnable.size < work.length) break;
+      // Suggestions sent with the summary need no further model call.
+      if (!work.length && turn.text.trim()) {
+        summary = formatSummary(turn.text);
+        break;
+      }
       history.push({ turn, replies });
     } catch (error) {
       console.error(
@@ -263,6 +301,8 @@ export async function runCommand(
       break;
     }
   }
+  // Suggestions describe a completed command, not one that stopped early.
+  const completed = summary !== undefined && !failed && !refusal;
   summary ??= progress.stepLimitSummary();
   if (refusal && !effects.length) throw refusal;
   if (failed && !effects.length)
@@ -282,6 +322,7 @@ export async function runCommand(
     summary,
     needsClarification: false,
     changes,
+    ...(completed && suggestions.length && { suggestions }),
     ...(undoId && { undoId }),
     ...(refusal && { refusal: refusal.detail }),
   };

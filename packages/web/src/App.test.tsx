@@ -793,6 +793,103 @@ it("links changed items and projects to the radar and undoes the latest changes"
   expect(within(chat).queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
+const suggestedReplies = [
+  {
+    label: "Create a Heed project for it",
+    text: "Create project Heed and move “Create logo” there",
+  },
+  { label: "Move it to Inbox", text: "Move “Create logo” to Inbox" },
+];
+
+it.each(["compact", "expanded"])(
+  "sends a tapped suggestion and clears the chips in the %s view",
+  async (view) => {
+    const { draft, send, submit, bodies } = await openCommandBar(
+      commandResult("Added Create logo.", { suggestions: suggestedReplies }),
+      commandResult("Created Heed."),
+    );
+    const field = screen.getByRole("region", { name: "Attention field" });
+    fireEvent.click(within(field).getByRole("button", { name: goal.title }));
+    send("Heed: Create logo");
+    const chips = await screen.findByRole("group", {
+      name: "Suggested replies",
+    });
+    const thread = document.querySelector<HTMLElement>(".chat-thread")!;
+    expect(
+      within(chips)
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent),
+    ).toEqual(suggestedReplies.map(({ label }) => label));
+    act(() => draft.focus());
+    if (view === "compact") fireEvent.keyDown(draft, { key: "Escape" });
+    expect(thread.dataset.open).toBe(String(view === "expanded"));
+    fireEvent.change(draft, { target: { value: "Keep this draft" } });
+
+    const chip = within(thread).getByRole("button", {
+      name: suggestedReplies[0].label,
+    });
+    fireEvent.click(chip, { detail: 1 });
+    fireEvent.click(chip, { detail: 1 });
+    expect(
+      screen.queryByRole("group", { name: "Suggested replies" }),
+    ).toBeNull();
+    expect([...thread.querySelectorAll(".chat-user")].at(-1)?.textContent).toBe(
+      suggestedReplies[0].text,
+    );
+    expect(draft.value).toBe("Keep this draft");
+    expect(document.activeElement).toBe(thread);
+    await screen.findByText("Created Heed.");
+    expect(submit.mock.calls.slice(1)).toEqual([[suggestedReplies[0].text]]);
+    expect(bodies[1]).toMatchObject({ selected_item_id: goal.id });
+  },
+);
+
+it("sends suggestions to the model even when the quick interpreter knows the text", async () => {
+  const { send, submit } = await openCommandBar(
+    commandResult("Added Create logo.", {
+      suggestions: [{ label: "Done", text: "zoom into today" }],
+    }),
+    commandResult("Here it is."),
+  );
+  send("Heed: Create logo");
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  await screen.findByText("Here it is.");
+  expect(submit).toHaveBeenLastCalledWith("zoom into today");
+});
+
+it("clears suggestions for good when another message is sent", async () => {
+  const { send } = await openCommandBar(
+    commandResult("Added Create logo.", { suggestions: suggestedReplies }),
+    new Response(null, { status: 502 }),
+  );
+  send("Heed: Create logo");
+  await screen.findByRole("group", { name: "Suggested replies" });
+  send("Plan the launch");
+  expect(screen.queryByRole("group", { name: "Suggested replies" })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  expect(screen.getByText("Added Create logo.")).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "Suggested replies" })).toBeNull();
+});
+
+it("tabs from the line through the suggestions and back", async () => {
+  const { draft, send } = await openCommandBar(
+    commandResult("Added Create logo.", { suggestions: suggestedReplies }),
+  );
+  send("Heed: Create logo");
+  const [first, last] = within(
+    await screen.findByRole("group", { name: "Suggested replies" }),
+  ).getAllByRole("button");
+  act(() => draft.focus());
+  expect(fireEvent.keyDown(draft, { key: "Tab" })).toBe(false);
+  expect(document.activeElement).toBe(first);
+  expect(fireEvent.keyDown(first, { key: "Tab", shiftKey: true })).toBe(false);
+  expect(document.activeElement).toBe(draft);
+  // The browser continues past the line from the last chip.
+  act(() => last.focus());
+  expect(fireEvent.keyDown(last, { key: "Tab" })).toBe(true);
+  expect(document.activeElement).toBe(draft);
+});
+
 it("stacks toasts newest first above the compact chat card", async () => {
   const { draft, send } = await openCommandBar(
     commandResult("Release notes ready."),

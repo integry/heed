@@ -2,16 +2,24 @@ import { z } from "zod";
 import {
   AddItemSchema,
   AnswerHandoffSchema,
+  COMMAND_SUGGESTION_LIMIT,
   CanvasQuerySchema,
   FlagHandoffSchema,
   ReopenItemSchema,
   ReportProgressSchema,
   SetDependencySchema,
   SetGuidanceSchema,
+  SUGGESTION_LABEL_LIMIT,
+  SUGGESTION_TEXT_LIMIT,
   UpdateItemSchema,
   UpdateItemsSchema,
 } from "@heedwork/core";
-import type { Actor, ItemOperationResult, WorkspaceUser } from "@heedwork/core";
+import type {
+  Actor,
+  CommandSuggestion,
+  ItemOperationResult,
+  WorkspaceUser,
+} from "@heedwork/core";
 import type { Workspace } from "./workspace.js";
 import { workspaceToolDefinitions, workspaceTools } from "./workspace-tools.js";
 
@@ -232,3 +240,59 @@ export const commandTools = [
     ) => workspace.runWorkspaceTool({ ...commandActor, user }, name, args),
   })),
 ];
+
+const suggestRepliesParameters = z.toJSONSchema(
+  z.strictObject({
+    options: z
+      .array(
+        z.strictObject({
+          label: z.string().min(1).max(SUGGESTION_LABEL_LIMIT),
+          text: z.string().min(1).max(SUGGESTION_TEXT_LIMIT),
+        }),
+      )
+      .min(1)
+      .max(COMMAND_SUGGESTION_LIMIT),
+  }),
+  { io: "input" },
+);
+delete suggestRepliesParameters.$schema;
+
+/** Handled by the command loop. It never reaches the workspace or MCP. */
+export const suggestRepliesTool = {
+  name: "suggest_replies",
+  description:
+    "Offer the user one to three follow-up replies as chips below your summary. label is what the chip shows; text is the complete message sent when it is tapped, naming its items and projects. Call it at most once, as the last tool call, together with your one-line summary as text in the same reply.",
+  parameters: suggestRepliesParameters,
+} satisfies ToolDefinition;
+
+const suggestRepliesInput = z.object({ options: z.array(z.unknown()) });
+const replyText = z
+  .string()
+  .transform((value) => value.replace(/\s+/g, " ").trim())
+  .pipe(z.string().min(1));
+const suggestedReply = z.object({
+  label: replyText.transform((label) =>
+    label.length > SUGGESTION_LABEL_LIMIT
+      ? // Never leave half of a surrogate pair before the ellipsis.
+        `${label
+          .slice(0, SUGGESTION_LABEL_LIMIT - 1)
+          .replace(/[\ud800-\udbff]$/, "")
+          .trimEnd()}…`
+      : label,
+  ),
+  // Cutting a message could change its meaning, so long ones are rejected.
+  text: replyText.pipe(z.string().max(SUGGESTION_TEXT_LIMIT)),
+});
+
+/** The usable options of a suggest_replies call, which may be none. */
+export function suggestedReplies(input: unknown): CommandSuggestion[] {
+  const parsed = suggestRepliesInput.safeParse(input);
+  if (!parsed.success) return [];
+  const options = new Map<string, CommandSuggestion>();
+  for (const value of parsed.data.options) {
+    const option = suggestedReply.safeParse(value);
+    if (option.success && !options.has(option.data.text))
+      options.set(option.data.text, option.data);
+  }
+  return [...options.values()].slice(0, COMMAND_SUGGESTION_LIMIT);
+}

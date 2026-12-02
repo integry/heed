@@ -1255,3 +1255,180 @@ it("links items in different projects and reports what a finish unblocked", asyn
     unblocked: [{ id: game.item_id, title: "Trading game integration" }],
   });
 });
+
+const heedReply = {
+  label: "Create a Heed project for it",
+  text: "Create project Heed and move “Create logo” there",
+};
+
+it("returns suggested replies with the summary, without counting them as a change", async () => {
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(turn("", call("add_item", { title: "Create logo" })))
+    .mockResolvedValueOnce(
+      turn(
+        "Added Create logo to Inbox.",
+        call("suggest_replies", { options: [heedReply] }),
+      ),
+    );
+  const result = await runCommand(workspace, { next }, "Heed: Create logo");
+  expect(result).toEqual({
+    summary: "Added Create logo to Inbox.",
+    needsClarification: false,
+    changes: [{ type: "item", id: expect.any(String) }],
+    suggestions: [heedReply],
+  });
+  // The summary came with the suggestions, so there is no third model call.
+  expect(next).toHaveBeenCalledTimes(2);
+  const { system, tools } = next.mock.calls[0][0];
+  expect(system).toContain("suggest_replies");
+  expect(
+    tools.find(({ name }: { name: string }) => name === "suggest_replies"),
+  ).toMatchObject({
+    parameters: {
+      properties: { options: { minItems: 1, maxItems: 3 } },
+    },
+  });
+  // Only the command loop knows the tool.
+  expect(
+    await workspace.executeCommandTool("suggest_replies", {
+      options: [heedReply],
+    }),
+  ).toMatchObject({ isError: true });
+});
+
+it("returns suggested replies from /api/command", async () => {
+  run.mockResolvedValueOnce({
+    response: "Nothing is blocked.",
+    tool_calls: [
+      { name: "suggest_replies", arguments: { options: [heedReply] } },
+    ],
+  });
+  const response = await command("What should I do next?");
+  expect(await response.json()).toEqual({
+    summary: "Nothing is blocked.",
+    needsClarification: false,
+    changes: [],
+    suggestions: [heedReply],
+  });
+});
+
+it("caps suggested replies and drops or trims invalid options", async () => {
+  const options = [
+    { label: "  Long\n label ".padEnd(80, "x"), text: "  Move it\nto Acme " },
+    { label: "Duplicate", text: "Move it to Acme" },
+    { label: "Too long", text: "x".repeat(201) },
+    { label: " ", text: "Blank label" },
+    "not an option",
+    { label: "Second", text: "x".repeat(200) },
+    { label: "Third", text: "Third" },
+    { label: "Fourth", text: "Fourth" },
+  ];
+  const { suggestions } = await runCommand(
+    workspace,
+    {
+      next: vi
+        .fn()
+        .mockResolvedValueOnce(
+          turn("Done.", call("suggest_replies", { options })),
+        ),
+    },
+    "Plan the launch",
+  );
+  expect(suggestions).toEqual([
+    {
+      label: expect.stringMatching(/^Long label x+…$/),
+      text: "Move it to Acme",
+    },
+    { label: "Second", text: "x".repeat(200) },
+    { label: "Third", text: "Third" },
+  ]);
+  expect(suggestions![0].label).toHaveLength(48);
+});
+
+it.each([
+  { options: [] },
+  { options: [{ label: "No text" }] },
+  { options: "Create a project" },
+  null,
+])("ignores an unusable suggestion call: %j", async (input) => {
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn("", { id: "bad", name: "suggest_replies", input }),
+    )
+    .mockResolvedValueOnce(turn("Nothing to change."));
+  expect(await runCommand(workspace, { next }, "Anything else?")).toEqual({
+    summary: "Nothing to change.",
+    needsClarification: false,
+    changes: [],
+  });
+  expect(next.mock.calls[1][0].history[0].replies[0].isError).toBe(true);
+});
+
+it("accepts suggested replies once, as the last call, and drops outdated ones", async () => {
+  const suggest = (text: string, id = text) =>
+    call("suggest_replies", { options: [{ label: text, text }] }, id);
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        "",
+        suggest("Misplaced"),
+        call("set_guidance", { text: "First" }),
+        suggest("Outdated"),
+      ),
+    )
+    .mockResolvedValueOnce(
+      turn("", call("set_guidance", { text: "Second" }), suggest("Kept")),
+    )
+    .mockResolvedValueOnce(turn("", suggest("Repeated")))
+    .mockResolvedValueOnce(turn("Updated guidance."));
+  const result = await runCommand(workspace, { next }, "Update guidance");
+  expect(result.suggestions).toEqual([{ label: "Kept", text: "Kept" }]);
+  expect(
+    next.mock.calls[3][0].history.map(
+      ({ replies }: { replies: { isError: boolean }[] }) =>
+        replies.map(({ isError }) => isError),
+    ),
+  ).toEqual([[true, false, false], [false, false], [true]]);
+});
+
+it("keeps suggest_replies outside the tool-call budget", async () => {
+  const writes = (count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      call("set_guidance", { text: `Guidance ${i}` }, `write-${i}`),
+    );
+  const suggest = call("suggest_replies", { options: [heedReply] });
+  const within = await runCommand(
+    workspace,
+    {
+      next: vi
+        .fn()
+        .mockResolvedValueOnce(
+          turn("", ...writes(MAX_COMMAND_TOOL_CALLS), suggest),
+        )
+        .mockResolvedValueOnce(turn("Updated guidance.")),
+    },
+    "Update guidance",
+  );
+  expect(within).toMatchObject({
+    summary: "Updated guidance.",
+    suggestions: [heedReply],
+  });
+  const over = await runCommand(
+    workspace,
+    {
+      next: vi
+        .fn()
+        .mockResolvedValueOnce(
+          turn("", ...writes(MAX_COMMAND_TOOL_CALLS + 1), suggest),
+        ),
+    },
+    "Update guidance",
+  );
+  expect(over.summary).toBe(
+    `Made ${MAX_COMMAND_TOOL_CALLS} changes before reaching the step limit. Ask again to finish.`,
+  );
+  expect(over.suggestions).toBeUndefined();
+}, 30_000);

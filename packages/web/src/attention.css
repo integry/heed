@@ -856,6 +856,27 @@
   overflow-wrap: anywhere;
 }
 
+.chat-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.chat-suggestion {
+  min-height: 28px;
+  align-items: center;
+  border-color: color-mix(in srgb, var(--project-violet) 45%, var(--border));
+}
+
+@media (pointer: coarse) {
+  .chat-suggestion {
+    min-height: 36px;
+    padding-inline: 11px;
+    border-radius: 18px;
+  }
+}
+
 button.chat-chip:hover {
   border-color: var(--muted);
 }
