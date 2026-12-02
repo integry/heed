@@ -43,6 +43,11 @@ export function verdictMatches(
   );
 }
 
+/** The agent on an item; the user's own items name no owner. */
+export function itemOwner(item: Pick<Item, "agent_name" | "created_by">) {
+  return item.agent_name || (item.created_by === "agent" ? "Agent" : null);
+}
+
 export const ITEM_DOUBLE_TAP_MS = 350;
 
 export function useItemDoubleTap() {
@@ -219,7 +224,7 @@ export function SelectedItem({
   startDependencyPick?: (direction: DependencyPick["direction"]) => void;
   /** Removes an edge; absent while the workspace is offline. */
   unlink?: (edge: { item_id: string; blocked_by_id: string }) => void;
-  /** "waiting" or "ready", shown beside the owner. */
+  /** "waiting" or "ready", shown after the agent, if there is one. */
   state?: string;
 }) {
   const criteria = JSON.parse(item.acceptance) as string[];
@@ -236,6 +241,7 @@ export function SelectedItem({
       : undefined;
   const verdict =
     latest && verdictMatches(latest, criteria) ? latest : undefined;
+  const owner = itemOwner(item);
   const link = item.ref_url && safeLink(item.ref_url);
   const actions = startDependencyPick && (
     <div className="selected-actions selected-dependency-actions">
@@ -279,15 +285,17 @@ export function SelectedItem({
           ×
         </button>
       </div>
-      <p className="selected-owner">
-        {item.agent_name ?? (item.created_by === "human" ? "you" : "Agent")}
-        {state && (
-          <span className="selected-state" data-state={state}>
-            {" "}
-            · {state}
-          </span>
-        )}
-      </p>
+      {(owner || state) && (
+        <p className="selected-owner">
+          {owner}
+          {owner && state && " · "}
+          {state && (
+            <span className="selected-state" data-state={state}>
+              {state}
+            </span>
+          )}
+        </p>
+      )}
       {item.note && <p className="selected-note">{item.note}</p>}
       {criteria.length > 0 && (
         <ul aria-label="Acceptance criteria">

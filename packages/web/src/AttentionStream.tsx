@@ -12,14 +12,16 @@ import {
   type StreamRow,
 } from "@heedwork/core";
 import {
+  Fragment,
   useEffect,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
-import { useItemDoubleTap } from "./SelectedItem";
+import { itemOwner, useItemDoubleTap } from "./SelectedItem";
 import { lastSeen } from "./RadarBubble";
 import { hasFixedOrder, reorderMove, type StreamMove } from "./stream-move";
 import { useItemDrag, type DropSlot } from "./use-item-drag";
@@ -147,43 +149,27 @@ function rowFact({
   }
 }
 
-/** "ready: X is done", "after: X (+2 more) · that is This week", "2 items wait on this". */
-function DependencyDetail({ note }: { note?: DependencyNote }) {
-  if (!note) return null;
+/** "ready: X is done", "after: X (+2 more)", "that is This week", "2 items wait on this". */
+function dependencyParts(note?: DependencyNote): ReactNode[] {
+  if (!note) return [];
   const { after, conflict, holds, ready } = note;
-  return (
-    <>
-      {ready && (
-        <>
-          {" · "}
-          <span className="attention-ready">
-            ready: {ready.title} {ready.dropped ? "was dropped" : "is done"}
-          </span>
-        </>
-      )}
-      {after && (
-        <>
-          {" · "}
-          <span className="attention-after">
-            after: {after.title}
-            {after.more > 0 && ` (+${after.more} more)`}
-          </span>
-        </>
-      )}
-      {conflict && (
-        <>
-          {" · "}
-          <span className="attention-conflict">that is {conflict}</span>
-        </>
-      )}
-      {holds !== undefined && holds > 0 && (
-        <>
-          {" · "}
-          {holds} {holds === 1 ? "item waits" : "items wait"} on this
-        </>
-      )}
-    </>
-  );
+  return [
+    ready && (
+      <span className="attention-ready">
+        ready: {ready.title} {ready.dropped ? "was dropped" : "is done"}
+      </span>
+    ),
+    after && (
+      <span className="attention-after">
+        after: {after.title}
+        {after.more > 0 && ` (+${after.more} more)`}
+      </span>
+    ),
+    conflict && <span className="attention-conflict">that is {conflict}</span>,
+    holds !== undefined &&
+      holds > 0 &&
+      `${holds} ${holds === 1 ? "item waits" : "items wait"} on this`,
+  ];
 }
 
 function Rows({
@@ -232,7 +218,19 @@ function Rows({
                   ? "fixed time"
                   : null;
 
+        const parts = [
+          itemOwner(item),
+          detail,
+          ...dependencyParts(notes.get(item.id)),
+        ].filter(Boolean);
+
         const id = `${prefix}-${item.id}`;
+        const describedBy = [
+          fact && `${id}-time`,
+          parts.length > 0 && `${id}-agent`,
+        ]
+          .filter(Boolean)
+          .join(" ");
         return (
           <li
             key={item.id}
@@ -251,7 +249,7 @@ function Rows({
                 group === "done" || item.status === "cancelled" || undefined
               }
               aria-labelledby={`${id}-title`}
-              aria-describedby={fact ? `${id}-time ${id}-agent` : `${id}-agent`}
+              aria-describedby={describedBy || undefined}
               aria-pressed={selectedId === item.id}
               aria-keyshortcuts={
                 reorderable ? "Alt+ArrowUp Alt+ArrowDown" : undefined
@@ -322,12 +320,16 @@ function Rows({
                   )}
                   {item.title}
                 </span>
-                <span id={`${id}-agent`} className="attention-agent">
-                  {item.agent_name ??
-                    (item.created_by === "human" ? "you" : "Agent")}
-                  {detail && ` · ${detail}`}
-                  <DependencyDetail note={notes.get(item.id)} />
-                </span>
+                {parts.length > 0 && (
+                  <span id={`${id}-agent`} className="attention-agent">
+                    {parts.map((part, index) => (
+                      <Fragment key={index}>
+                        {index > 0 && " · "}
+                        {part}
+                      </Fragment>
+                    ))}
+                  </span>
+                )}
               </span>
             </button>
             {reorderable && ordering && (
