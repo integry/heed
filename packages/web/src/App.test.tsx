@@ -2014,7 +2014,7 @@ it("goes up one level with the back control and jumps with the breadcrumb", asyn
 });
 
 it("lets a long ancestor title shrink in the breadcrumb", async () => {
-  loadRadarStyles();
+  loadStyles("radar.css");
   const title = "A very long ancestor title ".repeat(12).trim();
   const leaf = {
     ...grandchild,
