@@ -495,9 +495,14 @@
 .selected-summary {
   position: absolute;
   z-index: 2;
-  inset: auto auto 36px 0;
+  /* Clear of the chat card and toasts, which overlay the field's foot. */
+  --inspector-foot: max(
+    var(--inspector-rest, 36px),
+    calc(var(--command-overlay-height, 0px) + 8px)
+  );
+  inset: auto auto var(--inspector-foot) 0;
   width: min(330px, 50%);
-  max-height: 42%;
+  max-height: max(6rem, min(42%, calc(100% - var(--inspector-foot))));
   overflow: auto;
   padding: 10px 14px;
   border-inline-start: 1px solid var(--ring);
@@ -685,6 +690,7 @@
   position: absolute;
   inset: auto 0 calc(100% + 8px);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
   gap: 6px;
   pointer-events: none;
@@ -694,37 +700,85 @@
   pointer-events: auto;
 }
 
+/* Toasts share the overlay's column with the chat card, so they never meet. */
+.command-overlay > .toast-region {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 6px;
+  max-width: min(100%, 540px);
+  max-height: calc(var(--attention-height, 100dvh) * 0.25);
+  overflow: auto;
+  pointer-events: none;
+}
+
+.toast-region:empty {
+  display: none;
+}
+
+.toast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--ring);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+
+.toast .toast-undo {
+  min-height: 28px;
+  padding: 2px 5px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-weight: 650;
+  text-decoration: underline;
+}
+
 .attention-app:has(.radar-chart[data-dragging="true"]) .command-conversation,
-.attention-app:has(.radar-chart[data-dragging="true"]) .chat-idle {
+.attention-app:has(.radar-chart[data-dragging="true"]) .chat-idle,
+.attention-app:has(.radar-chart[data-dragging="true"]) .toast-region {
   visibility: hidden;
 }
 
 .command-conversation {
-  width: min(100%, 540px);
-  min-width: 0;
+  box-sizing: border-box;
+  width: fit-content;
+  min-width: min(100%, 240px);
+  max-width: min(100%, 540px);
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
   font-size: 14px;
   line-height: 1.35;
 }
 
+.command-conversation[data-open="true"] {
+  width: 100%;
+}
+
 .chat-thread {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  max-height: 40dvh;
+  /* With the card's padding and border, 40% of the visible viewport. */
+  max-height: calc(var(--attention-height, 100dvh) * 0.4 - 22px);
   min-width: 0;
   overflow: auto;
   overscroll-behavior: contain;
 }
 
-.chat-thread[data-open="true"] {
-  max-height: calc(var(--attention-height, 100dvh) * 0.4);
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-}
-
 .chat-exchange {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -736,7 +790,7 @@
 .chat-user,
 .chat-reply {
   min-width: 0;
-  max-width: 93%;
+  max-width: min(100%, 480px);
   overflow-wrap: anywhere;
 }
 
@@ -745,16 +799,7 @@
   padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 12px 12px 4px 12px;
-  background: var(--surface);
-}
-
-.chat-thread[data-open="true"] .chat-user {
   background: color-mix(in srgb, var(--project-violet) 12%, var(--surface));
-}
-
-.chat-thread[data-open="true"] .chat-reply {
-  padding-inline: 0;
-  background: transparent;
 }
 
 .chat-user small {
@@ -766,9 +811,7 @@
 
 .chat-reply {
   justify-self: start;
-  padding: 5px 9px;
-  border-radius: 4px 12px 12px;
-  background: var(--page);
+  padding-block: 5px;
 }
 
 .chat-message {
@@ -821,9 +864,6 @@
 
 .chat-earlier {
   margin-bottom: 3px;
-  padding-inline: 6px;
-  border-radius: 5px;
-  background: var(--page);
 }
 
 .chat-chip {
@@ -856,9 +896,7 @@ button.chat-chip:hover {
 
 .chat-thinking {
   justify-self: start;
-  padding: 3px 8px;
-  border-radius: 5px;
-  background: var(--page);
+  padding-block: 3px;
   color: var(--muted);
   font: 12px var(--mono);
 }
@@ -1093,16 +1131,30 @@ button.chat-chip:hover {
   visibility: hidden;
 }
 
-/*
- * The radar's foot holds the finish targets and a one-line drop message (with
- * Undo); the inspector and question cards sit above both instead of on them.
- */
+/* The inspector and question cards sit above the finish targets, not on them. */
 .attention-field:has(.radar-chart[data-bottom-row]) .selected-summary {
-  bottom: calc(36px + var(--radar-finish-rest) + 52px);
+  --inspector-rest: calc(36px + var(--radar-finish-rest) + 52px);
 }
 
 .attention-field:has(.radar-chart[data-bottom-row]) .field-questions {
   bottom: calc(42px + var(--radar-finish-rest) + 52px);
+}
+
+/* On a narrower split the chat card reaches the question cards' column. */
+@media (760px < width <= 1260px) {
+  .attention-field .field-questions,
+  .attention-field:has(.radar-chart[data-bottom-row]) .field-questions {
+    --questions-foot: max(42px, calc(var(--command-overlay-height, 0px) + 8px));
+    bottom: var(--questions-foot);
+    max-height: max(6rem, min(58%, calc(100% - var(--questions-foot))));
+  }
+
+  .attention-field:has(.radar-chart[data-bottom-row]) .field-questions {
+    --questions-foot: max(
+      calc(42px + var(--radar-finish-rest) + 52px),
+      calc(var(--command-overlay-height, 0px) + 8px)
+    );
+  }
 }
 
 .field-question {
@@ -1168,6 +1220,8 @@ button.chat-chip:hover {
     grid-template-rows: max-content max-content;
     align-content: start;
     gap: 10px;
+    /* Content under the chat and toasts can scroll clear of them. */
+    padding-bottom: var(--command-overlay-height, 0);
     overflow: auto;
   }
 
@@ -1212,11 +1266,22 @@ button.chat-chip:hover {
     margin-block: 6px;
   }
 
-  .command-conversation:has(.chat-thread[data-open="false"]) {
-    padding: 6px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
+  /* Full width, so no page text shows in slivers around the stack. */
+  .command-conversation,
+  .command-overlay > .toast-region {
+    width: 100%;
+  }
+
+  .command-overlay > .toast-region {
+    justify-items: stretch;
+    margin-bottom: -6px;
+    padding-bottom: 6px;
+    border-radius: 6px;
     background: var(--page);
+  }
+
+  .toast {
+    justify-content: space-between;
   }
 
   .selected-summary {

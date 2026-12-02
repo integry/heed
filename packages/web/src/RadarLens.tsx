@@ -170,23 +170,10 @@ type Preview = {
   touch?: boolean;
 };
 type FinishStatus = "done" | "cancelled";
-/**
- * A message under the radar with an optional undo action.
- * A `brief` message clears itself after a moment.
- */
-type DropMessage = {
-  text: string;
-  undo?: () => void;
-  brief?: boolean;
-  link?: boolean;
-};
-
 const FINISH_TARGETS = [
   { status: "done", glyph: "✓", label: "Done" },
   { status: "cancelled", glyph: "⊘", label: "Won't do" },
 ] as const;
-const FINISH_MESSAGE_MS = 8000;
-const BRIEF_MESSAGE_MS = 2500;
 // The browser recognizes mouse double-clicks using a platform interval that it
 // does not expose. Allow up to one second before a single click changes the view.
 const RADAR_MOUSE_DOUBLE_CLICK_MS = 1000;
@@ -842,6 +829,7 @@ export function RadarLens({
   tagShapes,
   startItem,
   startingItem,
+  toasts,
 }: RadarLensProps) {
   // Keep the project tint even when the bubble has no badge.
   const identities = useMemo(
@@ -865,7 +853,6 @@ export function RadarLens({
   // A breadcrumb under the pointer while dragging inside an item: an item ID,
   // or "" for the top level.
   const [crumbTarget, setCrumbTarget] = useState<string | null>(null);
-  const [dropMessage, setDropMessage] = useState<DropMessage | null>(null);
   const clearPreview = useCallback(() => {
     setPreview(null);
     setFocusPaused(false);
@@ -873,8 +860,8 @@ export function RadarLens({
     setCrumbTarget(null);
   }, []);
   const cancelled = useCallback(
-    () => setDropMessage({ text: "Move cancelled.", brief: true }),
-    [],
+    () => toasts.show({ text: "Move cancelled.", brief: true }),
+    [toasts],
   );
   const drag = useCanvasDrag<Gesture>(clearPreview, cancelled);
   const { cancel: cancelGesture, start: startDrag } = drag;
@@ -889,13 +876,18 @@ export function RadarLens({
     [dependencyPick, dependencies],
   );
 
-  function saveDependency(edge: Dependency, action: "add" | "remove") {
+  function saveDependency(
+    edge: Dependency,
+    action: "add" | "remove",
+    onError?: () => void,
+  ) {
     void save(
       { type: "SET_DEPENDENCY", input: { ...edge, action } },
       { callerReportsError: true },
-    ).catch((error: Error) =>
-      setDropMessage({ text: error.message, link: true }),
-    );
+    ).catch((error: Error) => {
+      onError?.();
+      toasts.show({ text: error.message });
+    });
   }
 
   function pickDependency(item: CanvasItem) {
@@ -905,12 +897,12 @@ export function RadarLens({
       direction === "needs"
         ? { item_id: sourceId, blocked_by_id: item.id }
         : { item_id: item.id, blocked_by_id: sourceId };
-    saveDependency(edge, "add");
-    setDropMessage({
+    const linked = toasts.show({
       text: "Linked ·",
-      link: true,
+      key: "linked",
       undo: () => saveDependency(edge, "remove"),
     });
+    saveDependency(edge, "add", () => toasts.dismiss(linked));
   }
   const [tooltip, setTooltip] = useState<{ id: string; text: string } | null>(
     null,
@@ -960,14 +952,6 @@ export function RadarLens({
     observer.observe(chart.current);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => {
-    if (!dropMessage?.undo && !dropMessage?.brief) return;
-    const timer = setTimeout(
-      () => setDropMessage(null),
-      dropMessage.undo ? FINISH_MESSAGE_MS : BRIEF_MESSAGE_MS,
-    );
-    return () => clearTimeout(timer);
-  }, [dropMessage]);
   // The zoom transform at the start of a gesture, for the drag layer.
   const [dragTransform, setDragTransform] = useState<string>();
   // The empty spot clicked to start a new item, and the prefix it gave.
@@ -1393,7 +1377,7 @@ export function RadarLens({
       { type: "UPDATE_PROJECT", project_id: id, input },
       { callerReportsError: true },
     ).catch((error: Error) =>
-      setDropMessage({ text: error.message, brief: true }),
+      toasts.show({ text: error.message, brief: true }),
     );
   };
 
@@ -1614,7 +1598,7 @@ export function RadarLens({
         setLayoutFocus(focus);
         setFocusPaused(true);
       }
-      setDropMessage(null);
+      toasts.clear();
       setFinishTarget(null);
       setDragTransform(layer.current?.getAttribute("transform") ?? undefined);
       // Capture on the canvas: the dragged bubble is re-ordered to the top.
@@ -1631,7 +1615,7 @@ export function RadarLens({
         svg.current ?? undefined,
       );
     },
-    [startDrag, layer, svg],
+    [startDrag, layer, svg, toasts],
   );
 
   function dragPreview(event: PointerEvent<SVGSVGElement>, active?: Gesture) {
@@ -1702,7 +1686,7 @@ export function RadarLens({
       reason = "it would inherit a schedule from an ancestor";
     else if (target === "backlog") reason = "it still has a time set";
     else reason = "its time keeps it in Today";
-    setDropMessage({
+    toasts.show({
       text: `${item.title} can’t move to ${RADAR_LABELS[target]} because ${reason}.`,
     });
     return false;
@@ -1954,7 +1938,7 @@ export function RadarLens({
       open > 0
         ? ` ${open} ${open === 1 ? "sub-item is" : "sub-items are"} still open.`
         : "";
-    setDropMessage({
+    toasts.show({
       text: `Marked ${item.title} ${status === "done" ? "done" : "won't do"}.${children}`,
       undo: undoFinish && (() => undoFinish(item.id)),
     });
@@ -1965,14 +1949,14 @@ export function RadarLens({
     if (!reparent || parentId === item.parent_id) return false;
     const problem = nestProblem(item, parentId, items);
     if (problem) {
-      setDropMessage({
+      toasts.show({
         text: `${item.title} can’t move there because ${problem}.`,
       });
       return true;
     }
     reparent(item.id, parentId);
     const parent = parentId === null ? undefined : items.get(parentId);
-    setDropMessage({
+    toasts.show({
       text: parent
         ? `Moved ${item.title} into ${parent.title}.`
         : `Moved ${item.title} to the top level.`,
@@ -2054,10 +2038,10 @@ export function RadarLens({
     (id: string | null) => {
       focusGoal(id);
       setTooltip(null);
-      setDropMessage(null);
+      toasts.clear();
       cancelGesture();
     },
-    [focusGoal, cancelGesture],
+    [focusGoal, cancelGesture, toasts],
   );
 
   // The browser's back button and Escape change the view from outside.
@@ -2234,30 +2218,8 @@ export function RadarLens({
     if (drag.dragging()) return;
     setFocus(RADAR_BANDS.indexOf(band));
     setTooltip(null);
-    setDropMessage(null);
+    toasts.clear();
   }
-
-  const toast = dropMessage && (
-    <div
-      className="radar-toast"
-      data-link={dropMessage.link || undefined}
-      role="status"
-    >
-      <span>{dropMessage.text}</span>
-      {dropMessage.undo && (
-        <button
-          type="button"
-          className="subtle radar-undo"
-          onClick={() => {
-            dropMessage.undo?.();
-            setDropMessage(null);
-          }}
-        >
-          Undo
-        </button>
-      )}
-    </div>
-  );
 
   return (
     <div className="radar">
@@ -2275,7 +2237,6 @@ export function RadarLens({
           done={endDependencyPick}
         />
       )}
-      {dropMessage?.link && toast}
       {goal && (
         <nav className="radar-breadcrumb" aria-label="Goal breadcrumb">
           <button
@@ -2412,8 +2373,8 @@ export function RadarLens({
         data-magnified={(!goal && zoom.k > 1) || undefined}
         data-dragging={Boolean(preview)}
         // Overlays over the chart's foot (inspector, question cards) sit above
-        // the finish targets and the drop message while either is shown.
-        data-bottom-row={Boolean(finishSubject || dropMessage) || undefined}
+        // the finish targets while they are shown.
+        data-bottom-row={Boolean(finishSubject) || undefined}
       >
         <svg
           ref={svg}
@@ -2868,11 +2829,10 @@ export function RadarLens({
             </svg>
           </div>
         )}
-        {toast && !dropMessage?.link && toast}
         <div className="sr-only" aria-live="polite">
           {!goal && `${RADAR_LABELS[RADAR_BANDS[focus]]} in focus.`}
         </div>
-        {!dropMessage && tooltip && !preview && !picking && (
+        {tooltip && !preview && !picking && (
           <p className="radar-tooltip">{tooltip.text}</p>
         )}
       </div>

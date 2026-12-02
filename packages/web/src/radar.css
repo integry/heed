@@ -555,8 +555,7 @@
   font-size: 15px;
 }
 
-.radar-tooltip,
-.radar-toast {
+.radar-tooltip {
   position: absolute;
   inset: auto auto 10px 10px;
   max-width: calc(100% - 20px);
@@ -891,30 +890,6 @@
 .radar-bubble[data-finishing] .radar-progress-track,
 .radar-bubble[data-finishing] .radar-pulse {
   display: none;
-}
-
-.radar-toast {
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-}
-
-.radar-toast[data-link] {
-  position: relative;
-  inset: auto;
-  align-self: flex-start;
-  flex: none;
-  margin-block: 4px;
-  padding-block: 2px;
-}
-
-.radar .radar-undo {
-  font-weight: 650;
-  min-height: 28px;
-  text-decoration: underline;
-  color: var(--text);
 }
 
 .radar-drag-layer {

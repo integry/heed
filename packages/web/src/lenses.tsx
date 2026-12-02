@@ -11,6 +11,7 @@ import { RadarLens } from "./RadarLens";
 import { TreemapLens } from "./TreemapLens";
 import type { SaveMutation } from "./workspace-controls";
 import type { RadarPlacement } from "./radar-geometry";
+import type { Toasts } from "./toasts";
 import type { DependencyPick } from "./DependencyPicker";
 
 export interface LensProps {
@@ -65,6 +66,8 @@ export interface LensProps {
    * or without a title typed after it.
    */
   startingItem?: boolean;
+  /** Shows confirmations in the shared toast region above the text line. */
+  toasts: Toasts;
 }
 
 export interface Lens {
