@@ -758,7 +758,7 @@ export function isRadarRowVisible(item: CanvasItem, showGhosts: boolean) {
   return showGhosts || item.status !== "done";
 }
 
-function radarTree(
+export function radarTree(
   tree: readonly StreamRow<CanvasItem>[],
   showGhosts: boolean,
 ) {
@@ -777,6 +777,22 @@ function radarTree(
     });
   }
   return { roots: visit(tree, null), rows, parents };
+}
+
+/** The rows from the top level to the view of item `id`; empty without one. */
+export function radarPath(
+  { rows, parents }: Pick<ReturnType<typeof radarTree>, "rows" | "parents">,
+  id: string | null,
+) {
+  const path: StreamRow<CanvasItem>[] = [];
+  let current = id === null ? undefined : rows.get(id);
+  if (!current?.children.length) return path;
+  while (current) {
+    path.unshift(current);
+    const parent = parents.get(current.item.id);
+    current = parent ? rows.get(parent) : undefined;
+  }
+  return path;
 }
 
 type RadarLensProps = Omit<LensProps, "select"> & {
@@ -1281,12 +1297,8 @@ export function RadarLens({
     };
   });
 
-  const path: StreamRow<CanvasItem>[] = [];
-  for (let current = goal; current;) {
-    path.unshift(current);
-    const parent = parents.get(current.item.id);
-    current = parent ? rows.get(parent) : undefined;
-  }
+  const path = radarPath({ rows, parents }, goalId);
+  const parentView = path.at(-2)?.item;
 
   const { svg, layer, zoomBy, resetZoom, isMagnified, magnify } = useCanvasZoom(
     viewport.width,
@@ -1327,7 +1339,7 @@ export function RadarLens({
   function stepZoom(direction: -1 | 1, client?: Point) {
     if (drag.dragging()) return;
     if (goal) {
-      if (direction < 0) goBack(null);
+      if (direction < 0) goBack(parentView?.id ?? null);
       else zoomBy(1.35);
       return;
     }
@@ -2034,6 +2046,13 @@ export function RadarLens({
     [focusGoal, cancelGesture, toasts],
   );
 
+  // The browser's back button and Escape change the view from outside.
+  useLayoutEffect(() => {
+    setTooltip(null);
+    clearTimeout(goalTimer.current);
+    cancelGesture();
+  }, [goalId, cancelGesture]);
+
   function openBubbleDetails(bubble: Bubble, event?: MouseEvent<SVGElement>) {
     clearTimeout(goalTimer.current);
     const isCurrentSelection = select(bubble.item.id);
@@ -2220,38 +2239,54 @@ export function RadarLens({
           done={endDependencyPick}
         />
       )}
-      <div className="radar-toolbar">
-        {goal && (
-          <nav className="radar-breadcrumb" aria-label="Goal breadcrumb">
-            <button
-              className="subtle"
-              type="button"
-              data-drop-parent=""
-              data-drop-target={crumbTarget === ""}
-              onClick={() => goBack(null)}
-            >
-              All projects
-            </button>
-            {path.map(({ item }) =>
-              item.id === goal.item.id ? (
-                <span key={item.id} aria-current="page">
-                  {item.title}
-                </span>
-              ) : (
+      {goal && (
+        <nav className="radar-breadcrumb" aria-label="Goal breadcrumb">
+          <button
+            className="subtle view-back"
+            type="button"
+            aria-label={`Back to ${parentView?.title ?? "All projects"}`}
+            title={parentView?.title}
+            data-drop-parent={parentView?.id ?? ""}
+            data-drop-target={crumbTarget === (parentView?.id ?? "")}
+            onClick={() => goBack(parentView?.id ?? null)}
+          >
+            <span aria-hidden="true">←</span>
+            <span className="view-back-label">
+              {parentView?.title ?? "All projects"}
+            </span>
+          </button>
+          <span aria-current="page" title={goal.item.title}>
+            {goal.item.title}
+          </span>
+          {parentView && (
+            <span className="radar-ancestors">
+              <button
+                className="subtle"
+                type="button"
+                data-drop-parent=""
+                data-drop-target={crumbTarget === ""}
+                onClick={() => goBack(null)}
+              >
+                All projects
+              </button>
+              {path.slice(0, -2).map(({ item }) => (
                 <button
                   key={item.id}
                   className="subtle"
                   type="button"
+                  title={item.title}
                   data-drop-parent={item.id}
                   data-drop-target={crumbTarget === item.id}
                   onClick={() => goBack(item.id)}
                 >
                   {item.title}
                 </button>
-              ),
-            )}
-          </nav>
-        )}
+              ))}
+            </span>
+          )}
+        </nav>
+      )}
+      <div className="radar-toolbar">
         {!goal && (
           <div
             ref={bandControls}

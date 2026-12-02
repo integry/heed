@@ -58,6 +58,16 @@ function walk(
   return reached;
 }
 
+/** The items the Dependencies lens shows; done ones only as ghosts. */
+export function visibleDependencies(
+  filtered: ReadonlyMap<string, CanvasItem>,
+  showGhosts: boolean,
+) {
+  return showGhosts
+    ? filtered
+    : new Map([...filtered].filter(([, item]) => item.status !== "done"));
+}
+
 /**
  * An item's chain: everything upstream (what it waits on, and what those wait
  * on) and downstream (what waits on it, and so on), across projects. The two

@@ -51,7 +51,7 @@ function cellPoint(cell: Cell, position: Position, focus = 0) {
 
 class TestSocket extends EventTarget {
   static OPEN = 1;
-  static current: TestSocket;
+  static current: TestSocket = undefined!;
   readyState = TestSocket.OPEN;
   send = vi.fn();
 
@@ -99,10 +99,15 @@ beforeEach(() => {
   localStorage.setItem("heed.showGhosts", "true");
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => mounted?.unmount());
   mounted = undefined;
   cleanup();
+  TestSocket.current = undefined!;
+  // Leaving a view goes back in history asynchronously; let that land first.
+  vi.useRealTimers();
+  if (window.location.hash)
+    await new Promise((resolve) => setTimeout(resolve, 20));
   window.history.replaceState(null, "", "/");
   localStorage.clear();
   vi.restoreAllMocks();
@@ -414,9 +419,14 @@ async function sendCommand(text: string) {
   });
 }
 
+/** The header can render before the effect that opens the socket has run. */
+async function openedSocket() {
+  await waitFor(() => expect(TestSocket.current).toBeDefined());
+  return TestSocket.current;
+}
+
 async function sendHostCommand(text: string) {
-  await screen.findByRole("banner");
-  TestSocket.current.receive(snapshot);
+  (await openedSocket()).receive(snapshot);
   await sendCommand(text);
 }
 
@@ -466,8 +476,7 @@ it("hands free text to the configured widget and exposes four view-only page act
     return Response.json([]);
   });
   const app = mountHost();
-  await screen.findByRole("banner");
-  const initialSocket = TestSocket.current;
+  const initialSocket = await openedSocket();
   initialSocket.receive(snapshot);
   const script = await waitFor(() => {
     const widgetScript = document.querySelector(
@@ -1941,9 +1950,333 @@ it("defaults to Radar, opens a goal, and cross-highlights and resizes its childr
     type: "UPDATE_ITEM",
     input: { item_id: child.id, priority: 10 },
   });
-  fireEvent.click(radar.getByRole("button", { name: "All projects" }));
+  fireEvent.click(radar.getByRole("button", { name: "Back to All projects" }));
   expect(radar.getByRole("button", { name: goal.title })).toBeTruthy();
 });
+
+const grandchild = {
+  ...child,
+  id: "grandchild",
+  parent_id: child.id,
+  depth: 3,
+  title: "Check backoff",
+  status: "queued" as const,
+};
+const nested = {
+  ...snapshot,
+  items: [...snapshot.items, grandchild],
+};
+const attentionField = () =>
+  within(screen.getByRole("region", { name: "Attention field" }));
+const itemView = () =>
+  attentionField()
+    .queryByRole("navigation", { name: "Goal breadcrumb" })
+    ?.querySelector("[aria-current]")?.textContent ?? null;
+const inGraph = () =>
+  screen.queryByRole("region", {
+    name: `Dependency graph for ${goal.title}`,
+  }) !== null;
+function openNestedView() {
+  for (const { title } of [goal, child])
+    fireEvent.click(attentionField().getByRole("button", { name: title }));
+  expect(itemView()).toBe(child.title);
+}
+
+it("goes up one level with the back control and jumps with the breadcrumb", async () => {
+  // Drop the forward entries of earlier tests.
+  window.history.pushState(null, "", "/");
+  await openWorkspace(undefined, nested);
+  const base = window.history.length;
+  openNestedView();
+  expect(window.location.hash).toBe("#item-child");
+  expect(window.history.length).toBe(base + 2);
+  const back = attentionField().getByRole("button", {
+    name: `Back to ${goal.title}`,
+  });
+  expect(back.textContent).toBe(`←${goal.title}`);
+  fireEvent.click(back);
+  expect(itemView()).toBe(goal.title);
+  await waitFor(() => expect(window.location.hash).toBe("#item-goal"));
+  fireEvent.click(
+    attentionField().getByRole("button", { name: "Back to All projects" }),
+  );
+  expect(itemView()).toBeNull();
+  await waitFor(() => expect(window.location.hash).toBe(""));
+
+  // Re-entering replaces the entries left behind.
+  openNestedView();
+  expect(window.history.length).toBe(base + 2);
+  fireEvent.click(
+    attentionField().getByRole("button", { name: "All projects" }),
+  );
+  expect(itemView()).toBeNull();
+  await waitFor(() => expect(window.location.hash).toBe(""));
+});
+
+it("lets a long ancestor title shrink in the breadcrumb", async () => {
+  loadRadarStyles();
+  const title = "A very long ancestor title ".repeat(12).trim();
+  const leaf = {
+    ...grandchild,
+    id: "leaf",
+    parent_id: grandchild.id,
+    title: "Leaf",
+  };
+  await openWorkspace(undefined, {
+    ...nested,
+    items: [
+      ...nested.items.map((item) =>
+        item.id === goal.id ? { ...item, title } : item,
+      ),
+      leaf,
+    ],
+  });
+  for (const name of [title, child.title, grandchild.title])
+    fireEvent.click(attentionField().getByRole("button", { name }));
+  expect(itemView()).toBe(grandchild.title);
+
+  // jsdom has no layout: every control must be an item of the row itself and
+  // clip its text, and all but "All projects" must be able to shrink.
+  const nav = attentionField().getByRole("navigation", {
+    name: "Goal breadcrumb",
+  });
+  expect(getComputedStyle(nav).flexWrap).toBe("nowrap");
+  const ancestor = within(nav).getByRole("button", { name: title });
+  expect(getComputedStyle(ancestor.parentElement!).display).toBe("contents");
+  for (const control of [
+    within(nav).getByRole("button", { name: `Back to ${child.title}` }),
+    nav.querySelector("[aria-current]")!,
+    ancestor,
+  ]) {
+    const style = getComputedStyle(control);
+    expect(Number(style.flexShrink)).toBeGreaterThan(0);
+    expect(style.minWidth).not.toBe("auto");
+    expect(style.overflow).toBe("hidden");
+    expect(style.textOverflow).toBe("ellipsis");
+    expect(style.whiteSpace).toBe("nowrap");
+  }
+
+  fireEvent.click(ancestor);
+  expect(itemView()).toBe(title);
+});
+
+it("zooms out of an item view one level at a time", async () => {
+  await openWorkspace(undefined, nested);
+  openNestedView();
+  fireEvent.keyDown(window, { key: "-" });
+  expect(itemView()).toBe(goal.title);
+  fireEvent.click(attentionField().getByRole("button", { name: "Zoom out" }));
+  expect(itemView()).toBeNull();
+});
+
+it.each(["Back to radar", "Close dependency graph"])(
+  "leaves the graph for the radar with %s",
+  async (name) => {
+    await openWorkspace();
+    fireEvent.click(
+      selectItem(goal.title).getByRole("button", {
+        name: "Open dependency graph",
+      }),
+    );
+    expect(inGraph()).toBe(true);
+    expect(window.location.hash).toBe("#graph-goal");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: name === "Back to radar" ? /Back to radar$/ : name,
+      }),
+    );
+    expect(inGraph()).toBe(false);
+    expect(itemView()).toBeNull();
+    await waitFor(() => expect(window.location.hash).toBe(""));
+  },
+);
+
+it("goes up one level with Escape, except while typing or cancelling a connection", async () => {
+  await openWorkspace(undefined, nested);
+  openGraph();
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `Connect ${child.title} as a blocker`,
+    }),
+  );
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(inGraph()).toBe(true);
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(inGraph()).toBe(false);
+  expect(itemView()).toBe(goal.title);
+  fireEvent.click(attentionField().getByRole("button", { name: child.title }));
+  expect(itemView()).toBe(child.title);
+
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+  expect(itemView()).toBe(child.title);
+  fireEvent.click(menuAction("Hidden items"));
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(itemView()).toBe(child.title);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(itemView()).toBe(goal.title);
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(itemView()).toBeNull();
+});
+
+it("goes up one level with the browser's back button and down with forward", async () => {
+  await openWorkspace(undefined, nested);
+  openGraph();
+  window.history.back();
+  await waitFor(() => expect(inGraph()).toBe(false));
+  expect(itemView()).toBe(goal.title);
+  window.history.back();
+  await waitFor(() => expect(itemView()).toBeNull());
+  expect(window.location.hash).toBe("");
+  window.history.forward();
+  await waitFor(() => expect(itemView()).toBe(goal.title));
+  window.history.forward();
+  await waitFor(() => expect(inGraph()).toBe(true));
+  expect(
+    screen.getByRole("button", { name: new RegExp(`Back to ${goal.title}$`) }),
+  ).toBeTruthy();
+});
+
+const leaf = (id: string): typeof goal => ({
+  ...goal,
+  id,
+  title: `Leaf ${id}`,
+  progress: { done: 0, total: 0 },
+});
+const [leafA, leafB, leafC] = ["a", "b", "c"].map(leaf);
+// A and C both block B, so only B's chain has all three. The goal depends on A.
+const chained = {
+  ...snapshot,
+  items: [...snapshot.items, leafA, leafB, leafC],
+  dependencies: [
+    { item_id: leafB.id, blocked_by_id: leafA.id },
+    { item_id: leafB.id, blocked_by_id: leafC.id },
+    { item_id: goal.id, blocked_by_id: leafA.id },
+  ],
+};
+const shortcutLenses: readonly [Lens, ...Lens[]] = [
+  lensRegistry[0],
+  lensRegistry.find(({ id }) => id === "dependencies")!,
+];
+const chainRegion = (title: string) =>
+  screen.queryByRole("region", { name: `Dependency chain for ${title}` });
+const graphNode = (region: HTMLElement, title: string) =>
+  within(region).getByTitle(title).closest("button")!;
+async function closeThenForward(between = () => {}) {
+  fireEvent.click(
+    screen.getByRole("button", { name: "Close dependency graph" }),
+  );
+  await waitFor(() => expect(window.location.hash).toBe(""));
+  between();
+  window.history.forward();
+  await waitFor(() =>
+    expect(screen.getByRole("region", { name: "Dependencies" })).toBeTruthy(),
+  );
+}
+
+it.each([
+  ["a chain item", null],
+  ["an item outside the chain", leafC],
+])("restores the displayed chain with %s selected", async (_, other) => {
+  await openWorkspace(undefined, chained);
+  fireEvent.click(
+    selectItem(leafA.title).getByRole("button", {
+      name: "Open dependency graph",
+    }),
+  );
+  fireEvent.click(graphNode(chainRegion(leafA.title)!, leafB.title));
+  expect(window.location.hash).toBe("#graph-a");
+  await closeThenForward(() => {
+    if (other) selectItem(other.title);
+  });
+  const restored = chainRegion(leafA.title)!;
+  expect(restored).toBeTruthy();
+  expect(within(restored).queryByTitle(leafC.title)).toBeNull();
+  expect(
+    graphNode(restored, other ? leafA.title : leafB.title).getAttribute(
+      "aria-pressed",
+    ),
+  ).toBe("true");
+  expect(window.location.hash).toBe("#graph-a");
+});
+
+it("restores the chain of an item with children as a chain", async () => {
+  await openWorkspace(undefined, chained);
+  fireEvent.click(
+    selectItem(leafC.title).getByRole("button", {
+      name: "Open dependency graph",
+    }),
+  );
+  selectItem(goal.title);
+  expect(chainRegion(goal.title)).toBeTruthy();
+  await closeThenForward();
+  expect(chainRegion(goal.title)).toBeTruthy();
+});
+
+it("restores a goal without children picked from the list as a goal", async () => {
+  await openWorkspace(shortcutLenses, chained);
+  fireEvent.keyDown(window, { key: "2" });
+  fireEvent.click(
+    within(screen.getByRole("region", { name: "Dependencies" })).getByRole(
+      "button",
+      { name: leafA.title },
+    ),
+  );
+  expect(screen.getByRole("button", { name: "Change goal" })).toBeTruthy();
+  await closeThenForward();
+  expect(screen.getByRole("button", { name: "Change goal" })).toBeTruthy();
+});
+
+it("restores the goal list after a linked item was selected", async () => {
+  await openWorkspace(shortcutLenses, chained);
+  fireEvent.keyDown(window, { key: "2" });
+  expect(window.location.hash).toBe("#graph");
+  await closeThenForward(() => {
+    fireEvent.click(
+      attentionField().getByRole("button", { name: leafA.title }),
+    );
+    expect(
+      screen.getByRole("region", { name: "Selected item" }).textContent,
+    ).toContain(leafA.title);
+  });
+  expect(screen.getByText("Pick a goal to see its dependencies.")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Selected item" })).toBeNull();
+  expect(window.location.hash).toBe("#graph");
+});
+
+it("opens an item view from the URL, with its levels behind it", async () => {
+  window.history.replaceState(null, "", "/?from=mail#item-child");
+  await openWorkspace(undefined, nested);
+  expect(itemView()).toBe(child.title);
+  expect(window.location.hash).toBe("#item-child");
+  window.history.back();
+  await waitFor(() => expect(itemView()).toBe(goal.title));
+  window.history.back();
+  await waitFor(() => expect(itemView()).toBeNull());
+  expect(window.location.href).toMatch(/\/\?from=mail$/);
+});
+
+it("opens the graph from the URL", async () => {
+  window.history.replaceState(null, "", "/#graph-goal");
+  await openWorkspace();
+  expect(inGraph()).toBe(true);
+  window.history.back();
+  await waitFor(() => expect(itemView()).toBeNull());
+  expect(inGraph()).toBe(false);
+});
+
+it.each(["#item-missing", "#graph-missing", "#item-%E0"])(
+  "ignores %s in the URL",
+  async (hash) => {
+    window.history.replaceState(null, "", `/${hash}`);
+    const { length } = window.history;
+    await openWorkspace();
+    expect(itemView()).toBeNull();
+    expect(inGraph()).toBe(false);
+    expect(window.history.length).toBe(length);
+  },
+);
 
 function mockRadarSize(width: number, height: number) {
   let resize: (width: number, height: number) => void;
@@ -3887,7 +4220,7 @@ it("offers a registered Dependencies lens for the focused goal", async () => {
 });
 
 it.each(["Radar", "selection"])(
-  "returns to the focused radar goal with touch controls after opening Dependencies from %s",
+  "returns to where it was opened with touch controls after opening Dependencies from %s",
   async (entry) => {
     mockViewport(false);
     await openWorkspace();
@@ -3910,7 +4243,12 @@ it.each(["Radar", "selection"])(
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
     );
-    expect(radar.getByRole("button", { name: child.title })).toBeTruthy();
+    // From the overview it goes back there, not into the goal.
+    expect(
+      radar.getByRole("button", {
+        name: entry === "Radar" ? child.title : goal.title,
+      }),
+    ).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Dependencies" })).toBeNull();
   },
 );
@@ -5734,8 +6072,7 @@ it("applies built-in commands before handing unknown input to the host", async (
       : Response.json([]),
   );
   mountHost({ freeText });
-  await screen.findByRole("banner");
-  const socket = TestSocket.current;
+  const socket = await openedSocket();
   socket.receive(snapshot);
   const svg = screen
     .getByRole("region", { name: "Attention field" })
@@ -6632,8 +6969,7 @@ it("shows only connection instructions when the host hides tokens", async () => 
       : agentsApi(path),
   );
   mountHost({ hideScreens: ["tokens"] });
-  await screen.findByRole("banner");
-  TestSocket.current.receive({
+  (await openedSocket()).receive({
     ...snapshot,
     settings: { ...snapshot.settings, agents_connected: 2 },
   });

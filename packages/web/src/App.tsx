@@ -48,7 +48,7 @@ import { AgentsPanel } from "./AgentsPanel";
 import { ItemActivity } from "./ItemActivity";
 import { EnableNotifications, runPushCommand } from "./push-commands";
 import { lensRegistry, resolveLens, type Lens } from "./lenses";
-import { isRadarRowVisible } from "./RadarLens";
+import { isRadarRowVisible, radarPath, radarTree } from "./RadarLens";
 import { StreamHistory } from "./stream-history";
 import { createWorkspaceConnection } from "./workspace-connection";
 import {
@@ -60,8 +60,10 @@ import {
 import { ApiContext, createApi, useApi, useResource } from "./api";
 import type { AppUser, BuiltInScreenId, MountAppOptions } from "./web-options";
 import { connectSolv, type SolvConfig, type SolvView } from "./solv";
+import { useViewHistory, type OpenView } from "./view-history";
 import { workspaceView, type MutationInput } from "./workspace-state";
 import { dependencyLinks, selectWorkspace } from "./workspace-view";
+import { scopeChain, visibleDependencies } from "./dependency-graph";
 
 type PanelState =
   | {
@@ -232,6 +234,10 @@ function Workspace({
     version: number;
   }>();
   const [goalId, focusGoal] = useState<string | null>(null);
+  // The item view the dependency graph was opened from.
+  const [graphOrigin, setGraphOrigin] = useState<string | null>(null);
+  // The item whose chain the graph was opened for.
+  const [chainAnchor, setChainAnchor] = useState<string | null>(null);
   const [radarSelection, setRadarSelection] = useState<string | null>(null);
   const [commandProject, setCommandProject] = useState<string>();
   // Dependency saves can outlive the graph that submitted them.
@@ -330,6 +336,16 @@ function Workspace({
     connected === undefined ? undefined : Math.max(connected, liveCount);
   const focusedGoal = goalId && filtered.has(goalId) ? goalId : null;
   const lens = resolveLens(registry, lensId);
+  const radarRows = useMemo(
+    () => radarTree(tree, showGhosts),
+    [tree, showGhosts],
+  );
+  // The item views on the way to what is shown, outermost first.
+  const inGraph = lens.id === "dependencies";
+  const radarViews =
+    lens.id === "radar" || inGraph
+      ? radarPath(radarRows, inGraph ? graphOrigin : focusedGoal)
+      : [];
   // A lens's new-item prefix does not outlive the lens.
   const clearPrefill = useEffectEvent(() => command.clearPrefill());
   useEffect(() => clearPrefill(), [lens.id]);
@@ -408,6 +424,21 @@ function Workspace({
     () => [...view.dependencies.values()],
     [view.dependencies],
   );
+  const chainOf = (id: string) => {
+    const visible = visibleDependencies(filtered, showGhosts);
+    return visible.has(id) ? scopeChain(id, visible, dependencies) : undefined;
+  };
+  // In the graph outside a goal, the selected item's chain. Selecting another
+  // item in the chain keeps it; selecting one outside starts that item's chain.
+  const keepAnchor =
+    chainAnchor !== null &&
+    selection !== null &&
+    (selection === chainAnchor ||
+      chainOf(chainAnchor)?.nodes.has(selection) === true);
+  const anchor =
+    !inGraph || focusedGoal ? null : keepAnchor ? chainAnchor : selection;
+  if (anchor !== chainAnchor) setChainAnchor(anchor);
+  const chainId = anchor && chainOf(anchor)?.edges.length ? anchor : null;
   const inspectedGoal = inspected ? dependencyGoal(inspected.id) : null;
   // An item with links of its own and nothing nested opens as its chain.
   const inspectedChain =
@@ -463,6 +494,136 @@ function Workspace({
     [connection, onSessionExpired],
   );
 
+  function showLens(id: string) {
+    if (id === "dependencies" && !inGraph) setGraphOrigin(focusedGoal);
+    setLensId(id);
+  }
+  const showLensEvent = useEffectEvent(showLens);
+
+  /** Shows the item view `id`, or the whole radar, selecting the item left. */
+  function leaveItemView(id: string | null) {
+    const left =
+      radarViews[radarViews.findIndex(({ item }) => item.id === id) + 1];
+    setReplyId(undefined);
+    setSelectedItem(left ? { id: left.item.id } : null);
+    setRadarSelection(left?.item.id ?? null);
+    focusGoal(id);
+  }
+
+  function closeGraph() {
+    if (!radarLens) return;
+    focusGoal(radarViews.at(-1)?.item.id ?? null);
+    setLensId(radarLens.id);
+  }
+
+  function applyViews(views: OpenView[]) {
+    const target = views.at(-1);
+    if (target?.kind === "graph") {
+      if (!dependenciesLens || (target.id !== null && !filtered.has(target.id)))
+        return;
+      const { id } = target;
+      const hasChildren = id !== null && view.items.get(id)?.progress.total;
+      const chain =
+        target.chain ??
+        (!hasChildren &&
+          dependencies.some(
+            ({ item_id, blocked_by_id }) =>
+              item_id === id || blocked_by_id === id,
+          ));
+      if (id === null) {
+        // A selection would show its chain instead of the goal list.
+        focusGoal(null);
+        setReplyId(undefined);
+        setSelectedItem(null);
+        setRadarSelection(null);
+      } else if (chain) {
+        focusGoal(null);
+        setChainAnchor(id);
+        if (!selection || !chainOf(id)?.nodes.has(selection))
+          setSelectedItem({ id });
+      } else if (hasChildren || target.chain === false) focusGoal(id);
+      else focusGoal(dependencyGoal(id));
+      setGraphOrigin(views.at(-2)?.id ?? null);
+      setLensId(dependenciesLens.id);
+      return;
+    }
+    if (!radarLens) return;
+    if (inGraph) {
+      focusGoal(target?.id ?? null);
+      setLensId(radarLens.id);
+      return;
+    }
+    if (target) setLensId(radarLens.id);
+    if (
+      lens.id === "radar" &&
+      (target
+        ? radarViews.slice(0, -1).some(({ item }) => item.id === target.id)
+        : radarViews.length > 0)
+    )
+      leaveItemView(target?.id ?? null);
+    else focusGoal(target?.id ?? null);
+  }
+
+  const openViews: OpenView[] = radarViews.map(({ item }) => ({
+    kind: "item",
+    id: item.id,
+  }));
+  if (inGraph)
+    openViews.push({
+      kind: "graph",
+      id: focusedGoal ?? chainId,
+      chain: chainId !== null,
+    });
+  useViewHistory(openViews, state.snapshotRevision > 0, applyViews);
+
+  // Read before any Escape handling runs, since that can clear what it handles.
+  const ownsEscape = useEffectEvent(
+    () =>
+      Boolean(panel) ||
+      command.historyOpen ||
+      command.prefilled ||
+      Boolean(activePick) ||
+      document.querySelector("dialog[open]") !== null,
+  );
+  const goUp = useEffectEvent(() => {
+    if (inGraph) closeGraph();
+    else if (radarViews.length)
+      leaveItemView(radarViews.at(-2)?.item.id ?? null);
+    else return false;
+    return true;
+  });
+  useEffect(() => {
+    let owned = false;
+    function before(event: KeyboardEvent) {
+      if (event.key === "Escape") owned = ownsEscape();
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        owned ||
+        event.defaultPrevented ||
+        event.repeat ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.isComposing ||
+        (event.target instanceof Element &&
+          event.target.closest(
+            "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog, [role='dialog']",
+          ))
+      )
+        return;
+      if (goUp()) event.preventDefault();
+    }
+    window.addEventListener("keydown", before, true);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", before, true);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (
@@ -484,7 +645,7 @@ function Workspace({
       const next = registry[Number(event.key) - 1];
       if (next) {
         event.preventDefault();
-        setLensId(next.id);
+        showLensEvent(next.id);
       }
     }
     window.addEventListener("keydown", onKeyDown);
@@ -640,14 +801,14 @@ function Workspace({
   const openGraph =
     dependenciesLens && inspectedChain
       ? lens.id !== "dependencies"
-        ? () => setLensId(dependenciesLens.id)
+        ? () => showLens(dependenciesLens.id)
         : undefined
       : dependenciesLens &&
           inspectedGoal &&
           (lens.id !== "dependencies" || focusedGoal !== inspectedGoal)
         ? () => {
             focusGoal(inspectedGoal);
-            setLensId(dependenciesLens.id);
+            showLens(dependenciesLens.id);
           }
         : undefined;
 
@@ -772,7 +933,7 @@ function Workspace({
     if (!registry.some((entry) => entry.id === id)) return false;
     if (id === "dependencies" && inspectedGoal && !inspectedChain)
       focusGoal(inspectedGoal);
-    setLensId(id);
+    showLens(id);
     return true;
   }
 
@@ -1101,7 +1262,7 @@ function Workspace({
               <button
                 className="text-control"
                 type="button"
-                onClick={() => setLensId(radarLens.id)}
+                onClick={closeGraph}
               >
                 Back to Radar
               </button>
@@ -1222,12 +1383,15 @@ function Workspace({
               live={live}
               showGhosts={showGhosts}
               goalId={focusedGoal}
+              chainId={chainId}
               focusGoal={focusGoal}
               openDependencies={
                 dependenciesLens && focusedGoal
-                  ? () => setLensId(dependenciesLens.id)
+                  ? () => showLens(dependenciesLens.id)
                   : undefined
               }
+              dependenciesParent={radarViews.at(-1)?.item.title}
+              closeDependencies={radarLens && closeGraph}
               select={(id) => {
                 setCommandProject(undefined);
                 if (lens.id === "list" && id) selectStreamItem(id);
