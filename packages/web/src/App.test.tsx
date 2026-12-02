@@ -1836,6 +1836,53 @@ it("goes up one level with the back control and jumps with the breadcrumb", asyn
   await waitFor(() => expect(window.location.hash).toBe(""));
 });
 
+it("lets a long ancestor title shrink in the breadcrumb", async () => {
+  loadRadarStyles();
+  const title = "A very long ancestor title ".repeat(12).trim();
+  const leaf = {
+    ...grandchild,
+    id: "leaf",
+    parent_id: grandchild.id,
+    title: "Leaf",
+  };
+  await openWorkspace(undefined, {
+    ...nested,
+    items: [
+      ...nested.items.map((item) =>
+        item.id === goal.id ? { ...item, title } : item,
+      ),
+      leaf,
+    ],
+  });
+  for (const name of [title, child.title, grandchild.title])
+    fireEvent.click(attentionField().getByRole("button", { name }));
+  expect(itemView()).toBe(grandchild.title);
+
+  // jsdom has no layout: every control must be an item of the row itself and
+  // clip its text, and all but "All projects" must be able to shrink.
+  const nav = attentionField().getByRole("navigation", {
+    name: "Goal breadcrumb",
+  });
+  expect(getComputedStyle(nav).flexWrap).toBe("nowrap");
+  const ancestor = within(nav).getByRole("button", { name: title });
+  expect(getComputedStyle(ancestor.parentElement!).display).toBe("contents");
+  for (const control of [
+    within(nav).getByRole("button", { name: `Back to ${child.title}` }),
+    nav.querySelector("[aria-current]")!,
+    ancestor,
+  ]) {
+    const style = getComputedStyle(control);
+    expect(Number(style.flexShrink)).toBeGreaterThan(0);
+    expect(style.minWidth).not.toBe("auto");
+    expect(style.overflow).toBe("hidden");
+    expect(style.textOverflow).toBe("ellipsis");
+    expect(style.whiteSpace).toBe("nowrap");
+  }
+
+  fireEvent.click(ancestor);
+  expect(itemView()).toBe(title);
+});
+
 it("zooms out of an item view one level at a time", async () => {
   await openWorkspace(undefined, nested);
   openNestedView();

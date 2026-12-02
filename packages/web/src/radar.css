@@ -35,7 +35,8 @@
   color: var(--muted);
 }
 
-.radar-breadcrumb > * {
+.radar-breadcrumb > *,
+.radar-ancestors > * {
   flex: 0 1 auto;
   min-width: 2.5em;
   overflow: hidden;
@@ -53,8 +54,18 @@
   color: var(--text);
 }
 
-/* The levels above the parent, at the far end of the row. */
-.radar-breadcrumb > .radar-ancestors {
+/* The levels above the parent, at the far end of the row. Each title shrinks on
+   its own, so a long title ends in an ellipsis instead of widening the row. */
+.radar-ancestors {
+  display: contents;
+}
+
+/* Give way before the parent and the current title do. */
+.radar-ancestors > * {
+  flex-shrink: 1000;
+}
+
+.radar-ancestors > :first-child {
   flex-shrink: 0;
   margin-left: auto;
 }
