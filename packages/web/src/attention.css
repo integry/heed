@@ -674,6 +674,34 @@
   pointer-events: auto;
 }
 
+/* In flow above the chat card, centred below the radar circle. */
+.command-overlay > .command-finish {
+  box-sizing: border-box;
+  /* The stage's field column: all but the stream and its gap. */
+  --field-width: calc(100% - 320px);
+  width: var(--field-width);
+  outline: 0;
+  pointer-events: none;
+}
+
+@media (min-width: 1100px) {
+  .command-overlay > .command-finish {
+    /* The lens leaves this much for the day sentence. */
+    padding-left: calc(min(300px, var(--field-width) * 0.3) - 40px);
+  }
+}
+
+.command-finish:empty {
+  display: none;
+}
+
+.command-finish .radar-finish {
+  position: static;
+  max-width: 520px;
+  margin-inline: auto;
+  pointer-events: auto;
+}
+
 /* Toasts share the overlay's column with the chat card, so they never meet. */
 .command-overlay > .toast-region {
   display: grid;
@@ -716,9 +744,8 @@
   text-decoration: underline;
 }
 
-.attention-app:has(.radar-chart[data-dragging="true"]) .command-conversation,
-.attention-app:has(.radar-chart[data-dragging="true"]) .chat-idle,
-.attention-app:has(.radar-chart[data-dragging="true"]) .toast-region {
+/* Nothing covers the drop targets across the radar's foot. */
+.attention-app:has(.radar-chart[data-dragging="true"]) .command-overlay {
   visibility: hidden;
 }
 
@@ -854,6 +881,27 @@
   font: 12px var(--mono);
   text-align: start;
   overflow-wrap: anywhere;
+}
+
+.chat-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.chat-suggestion {
+  min-height: 28px;
+  align-items: center;
+  border-color: color-mix(in srgb, var(--project-violet) 45%, var(--border));
+}
+
+@media (pointer: coarse) {
+  .chat-suggestion {
+    min-height: 36px;
+    padding-inline: 11px;
+    border-radius: 18px;
+  }
 }
 
 button.chat-chip:hover {
@@ -1110,24 +1158,23 @@ button.chat-chip:hover {
   --inspector-rest: calc(36px + var(--radar-finish-rest) + 52px);
 }
 
-.attention-field:has(.radar-chart[data-bottom-row]) .field-questions {
-  bottom: calc(42px + var(--radar-finish-rest) + 52px);
-}
-
-/* On a narrower split the chat card reaches the question cards' column. */
-@media (760px < width <= 1260px) {
-  .attention-field .field-questions,
-  .attention-field:has(.radar-chart[data-bottom-row]) .field-questions {
-    --questions-foot: max(42px, calc(var(--command-overlay-height, 0px) + 8px));
-    bottom: var(--questions-foot);
-    max-height: max(6rem, min(58%, calc(100% - var(--questions-foot))));
-  }
-
+@media (width > 760px) {
   .attention-field:has(.radar-chart[data-bottom-row]) .field-questions {
     --questions-foot: max(
       calc(42px + var(--radar-finish-rest) + 52px),
       calc(var(--command-overlay-height, 0px) + 8px)
     );
+    bottom: var(--questions-foot);
+    max-height: max(6rem, min(58%, calc(100% - var(--questions-foot))));
+  }
+}
+
+/* On a narrower split the chat card reaches the question cards' column. */
+@media (760px < width <= 1260px) {
+  .attention-field .field-questions {
+    --questions-foot: max(42px, calc(var(--command-overlay-height, 0px) + 8px));
+    bottom: var(--questions-foot);
+    max-height: max(6rem, min(58%, calc(100% - var(--questions-foot))));
   }
 }
 
@@ -1215,11 +1262,6 @@ button.chat-chip:hover {
     height: var(--radar-height);
   }
 
-  /* The resting finish buttons add a row under the radar without shrinking it. */
-  .attention-lens:has(.radar-finish-slot[data-shown]) {
-    height: calc(var(--radar-height) + var(--radar-finish-rest) + 8px);
-  }
-
   .attention-lens:has(.radar-picker) {
     height: auto;
   }
@@ -1242,6 +1284,7 @@ button.chat-chip:hover {
 
   /* Full width, so no page text shows in slivers around the stack. */
   .command-conversation,
+  .command-overlay > .command-finish,
   .command-overlay > .toast-region {
     width: 100%;
   }

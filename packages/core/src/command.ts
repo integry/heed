@@ -6,6 +6,23 @@ export const WAV_HEADER_BYTES = 44;
 export const VOICE_BYTES_LIMIT =
   WAV_HEADER_BYTES + VOICE_SECONDS * VOICE_SAMPLE_RATE * 2;
 
+/** Follow-up replies a command may offer, shown as chips. */
+export const COMMAND_SUGGESTION_LIMIT = 3;
+export const SUGGESTION_LABEL_LIMIT = 48;
+/** Whether two replies say the same, ignoring case, spacing, quotes and the final stop. */
+export function sameReply(a: string, b: string) {
+  const plain = (text: string) =>
+    text
+      .toLowerCase()
+      .replace(/["“”‘’']/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/[.!]+$/, "");
+  return plain(a) === plain(b);
+}
+
+export const SUGGESTION_TEXT_LIMIT = 200;
+
 export interface CommandCapabilities {
   command: boolean;
   transcription: boolean;
@@ -19,10 +36,19 @@ export interface CommandChange {
   created?: true;
 }
 
+export interface CommandSuggestion {
+  /** What the chip shows. */
+  label: string;
+  /** The message sent when the chip is tapped. */
+  text: string;
+}
+
 export interface CommandResult {
   summary: string;
   needsClarification: boolean;
   options?: string[];
+  /** Up to three follow-up replies, sent as a new message when chosen. */
+  suggestions?: CommandSuggestion[];
   changes: CommandChange[];
   undoId?: string;
   refusal?: { code: string; message: string; limit: string };

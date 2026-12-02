@@ -12,11 +12,14 @@ import {
   COMMAND_BODY_BYTES_LIMIT,
   COMMAND_TEXT_LIMIT,
   projectIdentity,
+  sameReply,
   VOICE_SECONDS,
 } from "@heedwork/core";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import type {
   CommandChange,
   CommandResult,
+  CommandSuggestion,
   Item,
   Project,
 } from "@heedwork/core";
@@ -78,6 +81,8 @@ type Exchange = {
   sentAt: number;
   context: CommandContext;
   answerTo?: Clarification;
+  /** A tapped suggestion, written for the command model. */
+  suggested?: CommandSuggestion;
 } & (
   | { status: "queued" | "thinking" }
   | { status: "failed"; error: string }
@@ -166,6 +171,7 @@ export function useCommandBar(
   const [validation, setValidation] = useState("");
   const [preferRecording, setPreferRecording] = useState(false);
   const sequence = useRef(0);
+  const [latestId, setLatestId] = useState(0);
   const inFlight = useRef(false);
   const previous = useRef<
     {
@@ -329,10 +335,29 @@ export function useCommandBar(
     if (canAnswer) enqueue(value, request, "option");
   }
 
+  // Only the newest message can have suggestions. Sending any message uses
+  // them up, even if it is later dismissed.
+  const last = exchanges.at(-1);
+  const suggestions =
+    last?.status === "done" && last.id === latestId && !request
+      ? (last.result.suggestions ?? [])
+      : [];
+
+  function submitSuggestion(from: Exchange, suggestion: CommandSuggestion) {
+    if (sequence.current === from.id)
+      enqueue(suggestion.text, undefined, "suggestion", {
+        context: { selected: from.context.selected },
+        suggestion,
+      });
+  }
+
   function enqueue(
     value: string,
     answerTo: Clarification | undefined,
-    source: "typed" | "option" | "spoken",
+    source: "typed" | "option" | "spoken" | "suggestion",
+    // A suggestion keeps the selection it was made for, and is never a reply
+    // to an open question.
+    suggested?: { context: CommandContext; suggestion: CommandSuggestion },
   ) {
     const text = value.trim();
     if (!text) return false;
@@ -365,7 +390,7 @@ export function useCommandBar(
       setValidation(clarificationTooLong);
       return false;
     }
-    const context = answerTo?.context ?? getContext();
+    const context = suggested?.context ?? answerTo?.context ?? getContext();
     if (
       !answerTo &&
       source === "typed" &&
@@ -379,8 +404,10 @@ export function useCommandBar(
       text,
       context,
       answerTo,
+      suggested: suggested?.suggestion,
       status: "queued",
     };
+    setLatestId(exchange.id);
     const entries =
       current.exchanges.length >= SESSION_LIMIT && oldest
         ? current.exchanges.filter(({ id }) => id !== oldest.id)
@@ -453,7 +480,10 @@ export function useCommandBar(
       if (text.length > COMMAND_TEXT_LIMIT)
         throw new Error(clarificationTooLong);
 
-      const local = answerTo ? undefined : await execute(text, context);
+      const local =
+        answerTo || exchange.suggested
+          ? undefined
+          : await execute(text, context);
       let result: CommandResult;
       if (local !== undefined || !model) {
         result = {
@@ -520,6 +550,16 @@ export function useCommandBar(
         );
       }
       const after = getCanvas();
+      // A model may offer the tapped suggestion again in other words.
+      if (exchange.suggested && result.suggestions)
+        result = {
+          ...result,
+          suggestions: result.suggestions.filter(
+            ({ label, text }) =>
+              !sameReply(label, exchange.suggested!.label) &&
+              !sameReply(text, exchange.suggested!.text),
+          ),
+        };
       const labels = result.changes.map(
         (change) =>
           commandChangeLabel(change, after) ??
@@ -672,6 +712,8 @@ export function useCommandBar(
     drafting,
     submit,
     submitAnswer,
+    suggestions,
+    submitSuggestion,
     retry,
     dismiss,
     undo,
@@ -724,12 +766,15 @@ function ChatExchange({
   exchange,
   command,
   faded,
+  latest,
   live,
   changeTarget,
 }: {
   exchange: Exchange;
   command: Command;
   faded?: boolean;
+  /** Whether this is the newest exchange, the only one with suggestions. */
+  latest: boolean;
   live: boolean;
   changeTarget: (change: CommandChange) => ChangeTarget;
 }) {
@@ -846,6 +891,36 @@ function ChatExchange({
                 <Undo command={command} live={live} />
               )}
             </div>
+            {latest && command.suggestions.length > 0 && (
+              <div
+                className="chat-suggestions"
+                role="group"
+                aria-label="Suggested replies"
+              >
+                {command.suggestions.map((suggestion) => (
+                  <button
+                    key={suggestion.text}
+                    type="button"
+                    className="chat-chip chat-suggestion"
+                    disabled={!live}
+                    onClick={(event) => {
+                      // The chip is about to go. Keep focus in the chat,
+                      // without opening the phone keyboard on a tap.
+                      const next =
+                        event.detail === 0
+                          ? command.line.current
+                          : event.currentTarget.closest<HTMLElement>(
+                              ".chat-thread",
+                            );
+                      command.submitSuggestion(exchange, suggestion);
+                      next?.focus({ preventScroll: true });
+                    }}
+                  >
+                    {suggestion.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
     </article>
@@ -976,6 +1051,7 @@ function Conversation({
         {visible.map((exchange) => (
           <ChatExchange
             key={exchange.id}
+            latest={exchange === exchanges.at(-1)}
             faded={!historyOpen && exchange === latest && Boolean(head)}
             {...{ exchange, command, live, changeTarget }}
           />
@@ -989,6 +1065,7 @@ export function CommandBar({
   command,
   toasts,
   dismissToast,
+  finishRow,
   live,
   replyName,
   exitReply,
@@ -997,6 +1074,8 @@ export function CommandBar({
   command: Command;
   toasts: readonly Toast[];
   dismissToast: Toasts["dismiss"];
+  /** Receives the element the radar draws its resting finish buttons in. */
+  finishRow: (element: HTMLElement | null) => void;
   live: boolean;
   replyName?: string;
   exitReply: () => void;
@@ -1055,7 +1134,11 @@ export function CommandBar({
   useEffect(() => {
     if (!historyOpen) return;
     function onClick(event: MouseEvent) {
-      if (event.target instanceof Node && !dock.current?.contains(event.target))
+      if (!(event.target instanceof Element)) return;
+      if (
+        !dock.current?.contains(event.target) ||
+        event.target.closest(".command-finish")
+      )
         setHistoryOpen(false);
     }
     function onKeyDown(event: KeyboardEvent) {
@@ -1106,6 +1189,34 @@ export function CommandBar({
     if (command.submit(text)) reopen();
   }
 
+  // Suggestions sit above the line, so Tab has to be led to them and back.
+  function tabThroughSuggestions(event: ReactKeyboardEvent) {
+    if (
+      event.key !== "Tab" ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.nativeEvent.isComposing
+    )
+      return;
+    const chips = [
+      ...event.currentTarget.querySelectorAll<HTMLElement>(
+        ".chat-suggestion:not(:disabled)",
+      ),
+    ];
+    if (!chips.length) return;
+    if (event.target === input.current && !event.shiftKey) {
+      event.preventDefault();
+      chips[0].focus();
+    } else if (event.target === chips[0] && event.shiftKey) {
+      event.preventDefault();
+      input.current?.focus({ preventScroll: true });
+    } else if (event.target === chips.at(-1) && !event.shiftKey) {
+      // The browser then moves on from the line, to Send or the examples.
+      input.current?.focus({ preventScroll: true });
+    }
+  }
+
   const message =
     voice === "listening"
       ? "Listening…"
@@ -1117,6 +1228,7 @@ export function CommandBar({
       <div
         className="command-dock"
         ref={dock}
+        onKeyDown={tabThroughSuggestions}
         onBlur={(event) => {
           if (
             !command.draft.trim() &&
@@ -1127,6 +1239,17 @@ export function CommandBar({
       >
         <div className="command-overlay" ref={overlay} onClick={reopen}>
           <ToastRegion list={toasts} dismiss={dismissToast} />
+          {/*
+           * Focusable, so pressing a button in browsers that do not focus
+           * buttons keeps focus in the dock. Otherwise an open thread would
+           * fold and move the buttons before the click lands.
+           */}
+          <div
+            className="command-finish"
+            ref={finishRow}
+            tabIndex={-1}
+            onClick={(event) => event.stopPropagation()}
+          />
           <Conversation
             {...{ command, live, changeTarget, collapsed }}
             reopen={openHistory}

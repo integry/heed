@@ -205,6 +205,7 @@ function Workspace({
   const [lensId, setLensId] = useState<string | null>(null);
   const [dependencyPick, setDependencyPick] = useState<DependencyPick>();
   const [finishTargetsShown, setFinishTargetsShown] = useState(false);
+  const [finishRow, setFinishRow] = useState<HTMLElement | null>(null);
   const [selectedItem, updateSelectedItem] = useState<{
     id: string;
     fromNotification?: boolean;
@@ -1272,6 +1273,7 @@ function Workspace({
                 connection.mutate({ type: "UNDO_FINISH", input: { item_id } })
               }
               finishTargetsShown={setFinishTargetsShown}
+              finishRow={finishRow}
               tagShapes={state.settings?.tag_shapes}
               startItem={(prefix, parentId) =>
                 live && command.prefill(prefix, parentId)
@@ -1401,6 +1403,7 @@ function Workspace({
           command={command}
           toasts={toasts.list}
           dismissToast={toasts.actions.dismiss}
+          finishRow={setFinishRow}
           changeTarget={commandChangeTarget}
           live={live}
           replyName={replyTarget?.agent_name ?? replyTarget?.title}

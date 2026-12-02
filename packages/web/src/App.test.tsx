@@ -793,6 +793,182 @@ it("links changed items and projects to the radar and undoes the latest changes"
   expect(within(chat).queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
+const suggestedReplies = [
+  {
+    label: "Create a Heed project for it",
+    text: "Create project Heed and move “Create logo” there",
+  },
+  { label: "Move it to Inbox", text: "Move “Create logo” to Inbox" },
+];
+
+it.each(["compact", "expanded"])(
+  "sends a tapped suggestion and clears the chips in the %s view",
+  async (view) => {
+    const { draft, send, submit, bodies } = await openCommandBar(
+      commandResult("Added Create logo.", { suggestions: suggestedReplies }),
+      commandResult("Created Heed."),
+    );
+    const field = screen.getByRole("region", { name: "Attention field" });
+    fireEvent.click(within(field).getByRole("button", { name: goal.title }));
+    send("Heed: Create logo");
+    const chips = await screen.findByRole("group", {
+      name: "Suggested replies",
+    });
+    const thread = document.querySelector<HTMLElement>(".chat-thread")!;
+    expect(
+      within(chips)
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent),
+    ).toEqual(suggestedReplies.map(({ label }) => label));
+    act(() => draft.focus());
+    if (view === "compact") fireEvent.keyDown(draft, { key: "Escape" });
+    expect(thread.dataset.open).toBe(String(view === "expanded"));
+    fireEvent.change(draft, { target: { value: "Keep this draft" } });
+
+    const chip = within(thread).getByRole("button", {
+      name: suggestedReplies[0].label,
+    });
+    fireEvent.click(chip, { detail: 1 });
+    fireEvent.click(chip, { detail: 1 });
+    expect(
+      screen.queryByRole("group", { name: "Suggested replies" }),
+    ).toBeNull();
+    expect([...thread.querySelectorAll(".chat-user")].at(-1)?.textContent).toBe(
+      suggestedReplies[0].text,
+    );
+    expect(draft.value).toBe("Keep this draft");
+    expect(document.activeElement).toBe(thread);
+    await screen.findByText("Created Heed.");
+    expect(submit.mock.calls.slice(1)).toEqual([[suggestedReplies[0].text]]);
+    expect(bodies[1]).toMatchObject({ selected_item_id: goal.id });
+  },
+);
+
+it("sends suggestions to the model even when the quick interpreter knows the text", async () => {
+  const { send, submit } = await openCommandBar(
+    commandResult("Added Create logo.", {
+      suggestions: [{ label: "Done", text: "zoom into today" }],
+    }),
+    commandResult("Here it is."),
+  );
+  send("Heed: Create logo");
+  fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+  await screen.findByText("Here it is.");
+  expect(submit).toHaveBeenLastCalledWith("zoom into today");
+});
+
+it("clears suggestions for good when another message is sent", async () => {
+  const { send } = await openCommandBar(
+    commandResult("Added Create logo.", { suggestions: suggestedReplies }),
+    new Response(null, { status: 502 }),
+  );
+  send("Heed: Create logo");
+  await screen.findByRole("group", { name: "Suggested replies" });
+  send("Plan the launch");
+  expect(screen.queryByRole("group", { name: "Suggested replies" })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  expect(screen.getByText("Added Create logo.")).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "Suggested replies" })).toBeNull();
+});
+
+it.each([
+  ["no suggestions", undefined, []],
+  [
+    "the tapped one again",
+    [
+      { ...suggestedReplies[0], text: "Put “Create logo” in project Heed" },
+      { label: "Make a project", text: suggestedReplies[0].text },
+    ],
+    [],
+  ],
+  [
+    "its own suggestions",
+    [suggestedReplies[0], { label: "Do it today", text: "Move it to today" }],
+    ["Do it today"],
+  ],
+])(
+  "shows only the new reply's chips after a tap when it has %s",
+  async (_, suggestions, expected) => {
+    const { send, draft } = await openCommandBar(
+      commandResult("Added Create logo.", { suggestions: suggestedReplies }),
+      commandResult("Moved it to Heed.", { suggestions }),
+    );
+    send("Heed: Create logo");
+    fireEvent.click(
+      await screen.findByRole("button", { name: suggestedReplies[0].label }),
+    );
+    await screen.findByText("Moved it to Heed.");
+    const labels = () =>
+      [...document.querySelectorAll(".chat-suggestion")].map(
+        ({ textContent }) => textContent,
+      );
+    expect(labels()).toEqual(expected);
+    // The same in the thread, where the earlier reply is visible too.
+    act(() => draft.focus());
+    expect(screen.getByText("Added Create logo.")).toBeTruthy();
+    expect(labels()).toEqual(expected);
+  },
+);
+
+it("keeps the finish buttons in their own row above the chat card", async () => {
+  loadStyles("attention.css");
+  const { draft, send } = await openCommandBar(
+    commandResult("Added Create logo.", { suggestions: suggestedReplies }),
+  );
+  const field = screen.getByRole("region", { name: "Attention field" });
+  fireEvent.click(within(field).getByRole("button", { name: goal.title }));
+  send("Heed: Create logo");
+  await screen.findByText("Added Create logo.");
+  const card = screen.getByRole("region", { name: "Command conversation" });
+  const row = document.querySelector<HTMLElement>(".command-finish")!;
+  const overlay = document.querySelector<HTMLElement>(".command-overlay")!;
+  for (const open of [false, true]) {
+    if (open)
+      act(() => {
+        draft.blur();
+        draft.focus();
+      });
+    else fireEvent.keyDown(draft, { key: "Escape" });
+    expect(card.dataset.open).toBe(String(open));
+    for (const status of ["done", "cancelled"] as const)
+      expect(row.contains(finishTarget(status))).toBe(true);
+    // Adjacent in one grid column, in normal flow: they cannot overlap.
+    expect(row.nextElementSibling).toBe(card);
+    expect(row.parentElement).toBe(overlay);
+    expect(getComputedStyle(overlay).display).toBe("grid");
+    expect(getComputedStyle(row.querySelector(".radar-finish")!).position).toBe(
+      "static",
+    );
+  }
+
+  fireEvent.click(finishTarget("done")!);
+  expect(card.dataset.open).toBe("false");
+  expect(TestSocket.current.latestRequest()).toMatchObject({
+    type: "SET_STATUS",
+    input: { item_id: goal.id, status: "done" },
+  });
+  expect(row.children).toHaveLength(0);
+});
+
+it("tabs from the line through the suggestions and back", async () => {
+  const { draft, send } = await openCommandBar(
+    commandResult("Added Create logo.", { suggestions: suggestedReplies }),
+  );
+  send("Heed: Create logo");
+  const [first, last] = within(
+    await screen.findByRole("group", { name: "Suggested replies" }),
+  ).getAllByRole("button");
+  act(() => draft.focus());
+  expect(fireEvent.keyDown(draft, { key: "Tab" })).toBe(false);
+  expect(document.activeElement).toBe(first);
+  expect(fireEvent.keyDown(first, { key: "Tab", shiftKey: true })).toBe(false);
+  expect(document.activeElement).toBe(draft);
+  // The browser continues past the line from the last chip.
+  act(() => last.focus());
+  expect(fireEvent.keyDown(last, { key: "Tab" })).toBe(true);
+  expect(document.activeElement).toBe(draft);
+});
+
 it("stacks toasts newest first above the compact chat card", async () => {
   const { draft, send } = await openCommandBar(
     commandResult("Release notes ready."),
@@ -808,14 +984,15 @@ it("stacks toasts newest first above the compact chat card", async () => {
   const field = screen.getByRole("region", { name: "Attention field" });
   for (const { title } of [goal, tomorrow]) {
     fireEvent.click(within(field).getByRole("button", { name: title }));
-    fireEvent.click(
-      within(field).getByRole("button", { name: `Mark ${title} done` }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: `Mark ${title} done` }));
   }
   const card = screen.getByRole("region", { name: "Command conversation" });
   const region = screen.getByRole("region", { name: "Confirmations" });
   // Siblings in the overlay's column, toasts first: they cannot overlap.
-  expect(region.nextElementSibling).toBe(card);
+  expect(
+    region.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(card.parentElement).toBe(region.parentElement);
   expect(region.parentElement!.className).toBe("command-overlay");
   expect(
     Array.from(
@@ -2710,13 +2887,12 @@ it("shows the finish targets while an open item is selected or a bubble is moved
     finishTarget("done")!.closest<HTMLElement>(".radar-finish")!.dataset
       .resting,
   ).toBe("true");
-  expect(radar.getByRole("button", { name: `Mark ${goal.title} done` })).toBe(
+  expect(screen.getByRole("button", { name: `Mark ${goal.title} done` })).toBe(
     finishTarget("done"),
   );
-  // At rest they take their own row under the chart instead of covering it.
-  const slot = document.querySelector<HTMLElement>(".radar-finish-slot")!;
-  expect(slot.dataset.shown).toBe("true");
-  expect(slot.contains(finishTarget("done"))).toBe(true);
+  // At rest they share the chat card's column instead of covering the chart.
+  const row = document.querySelector<HTMLElement>(".command-finish")!;
+  expect(row.contains(finishTarget("done"))).toBe(true);
   expect(finishTarget("done")!.closest(".radar-chart")).toBeNull();
 
   // Dragging another, unselected bubble retargets them to that bubble.
@@ -2734,10 +2910,9 @@ it("shows the finish targets while an open item is selected or a bubble is moved
   expect(
     finishTarget("done")!.closest<HTMLElement>(".radar-finish")!.dataset,
   ).toMatchObject({ goal: "true", resting: "false" });
-  // While dragging, the targets overlay the chart and the row keeps its place.
+  // While dragging, the targets overlay the chart.
   expect(finishTarget("done")!.closest(".radar-chart")).toBeTruthy();
-  expect(slot.isConnected && slot.dataset.shown).toBe("true");
-  expect(slot.querySelector("[data-drop-finish]")).toBeNull();
+  expect(row.children).toHaveLength(0);
   // The canvas holds capture, so re-ordering the dragged bubble on top
   // (which releases the bubble's own capture) does not end the drag.
   expect(drag.capture).toHaveBeenCalledWith(1);
@@ -3145,7 +3320,7 @@ it.each([
     );
     const socket = TestSocket.current;
     fireEvent.click(radar.getByRole("button", { name: goal.title }));
-    const button = radar.getByRole("button", {
+    const button = screen.getByRole("button", {
       name: `Mark ${goal.title} ${status === "done" ? "done" : "won't do"}`,
     });
     expect(button.textContent).toBe(`${status === "done" ? "✓" : "⊘"}${label}`);
@@ -3283,7 +3458,7 @@ it("keeps question cards visible beside the finish buttons of a selected item", 
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
   fireEvent.click(radar.getByRole("button", { name: question.title }));
   expect(
-    radar.getByRole("button", { name: `Mark ${question.title} done` }),
+    screen.getByRole("button", { name: `Mark ${question.title} done` }),
   ).toBeTruthy();
   // The radar foot is in use, so the cards sit above it (CSS), not hidden.
   expect(
@@ -6796,17 +6971,17 @@ it("coasts after a fast touch release and interrupts motion at the current angle
   expect(steps()).toBe("3");
 });
 
-function loadRadarStyles() {
+function loadStyles(file: string) {
   // jsdom does not hit-test SVG. Load the real stylesheet to check whether
   // the browser can target each label before dispatching pointer events.
   const style = document.createElement("style");
-  style.textContent = readFileSync(`${import.meta.dirname}/radar.css`, "utf8");
+  style.textContent = readFileSync(`${import.meta.dirname}/${file}`, "utf8");
   document.head.append(style);
   onTestFinished(() => style.remove());
 }
 
 it("lets pointer events through the globe shading", async () => {
-  loadRadarStyles();
+  loadStyles("radar.css");
   const { container } = await openWorkspace();
   const shade = container.querySelector(".radar-sphere-shade")!;
   expect(getComputedStyle(shade).pointerEvents).toBe("none");
@@ -6851,7 +7026,7 @@ it.each([false, true])(
 it("counter-rotates the bubble, badges and title after a two-step drag", async () => {
   mockViewport(true, true);
   mockRadarSize(800, 655);
-  loadRadarStyles();
+  loadStyles("radar.css");
   const { container } = await openWorkspace(undefined, {
     ...snapshot,
     projects: [
@@ -7074,7 +7249,7 @@ it("flips project names and badges during a drag and keeps band labels on the to
 it.each(["mouse", "touch"])(
   "does not rotate or save the overview on a %s drag from an item label or its badge",
   async (pointerType) => {
-    loadRadarStyles();
+    loadStyles("radar.css");
     mockRadarSize(800, 655);
     localStorage.setItem("heed.radarRotation", "150");
     const delivery = { ...project, id: "delivery", name: "Delivery", sort: 1 };

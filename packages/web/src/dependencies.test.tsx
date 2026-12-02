@@ -456,9 +456,7 @@ it("switches to the radar to pick a prerequisite across projects, then undoes it
   ).toContain(analytics.title);
   expect(bubble(analytics.title).getAttribute("aria-pressed")).toBe("true");
   expect(field().querySelector("[data-radar-resize]")).toBeNull();
-  expect(
-    within(field()).queryByRole("button", { name: /^Mark .* done$/ }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Mark .* done$/ })).toBeNull();
   fireEvent.click(bubble(cloudflare.title));
   const edge = { item_id: analytics.id, blocked_by_id: cloudflare.id };
   const add = latestRequest();
