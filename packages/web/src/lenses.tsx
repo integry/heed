@@ -27,7 +27,8 @@ export interface LensProps {
   selectedId: string | null;
   selectedProjectId?: string;
   save: SaveMutation;
-  radarZoom?: { band: RadarBand | null };
+  /** A band to focus, or with a project the cell to fit in the view. */
+  radarZoom?: { band: RadarBand | null; projectId?: string };
   now: number;
   timezone: string;
   live: boolean;

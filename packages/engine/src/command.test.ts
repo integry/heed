@@ -1297,6 +1297,35 @@ it("returns suggested replies with the summary, without counting them as a chang
   ).toMatchObject({ isError: true });
 });
 
+it("returns where the radar should zoom without counting it as a change", async () => {
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        "Zoomed into Nowhere.",
+        call("zoom_radar", { band: "today", project: "Nowhere" }),
+      ),
+    )
+    .mockResolvedValueOnce(
+      turn(
+        "Zoomed into Inbox today.",
+        call("zoom_radar", { band: "today", project: "inbox" }),
+      ),
+    );
+  const result = await runCommand(workspace, { next }, "look at inbox today");
+  expect(result).toEqual({
+    summary: "Zoomed into Inbox today.",
+    needsClarification: false,
+    changes: [],
+    zoom: { band: "today", project_id: "inbox" },
+  });
+  // The unknown project went back to the model instead of ending the command.
+  expect(next.mock.calls[1][0].history[0].replies[0]).toMatchObject({
+    content: JSON.stringify({ error: "Project not found." }),
+    isError: true,
+  });
+});
+
 it("returns suggested replies from /api/command", async () => {
   run.mockResolvedValueOnce({
     response: "Nothing is blocked.",

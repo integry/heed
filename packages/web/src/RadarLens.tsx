@@ -47,9 +47,10 @@ import {
   RadarProjectBadge,
   radarProjectBadgeWidth,
   type Bubble,
+  type PlacedLabel,
 } from "./RadarBubble";
 import { sizedSvg } from "./project-logo";
-import { itemRing } from "./workspace-view";
+import { itemRing, ringLabels as ringNames } from "./workspace-view";
 import {
   bubbleRadius,
   bandBounds,
@@ -89,16 +90,34 @@ import {
   type Position,
 } from "./radar-geometry";
 import { useCanvasDrag } from "./use-canvas-drag";
+import { useCanvasZoom, useRadarZoom } from "./use-canvas-zoom";
 import {
+  bubbleLimit,
+  cellKey,
+  cellLevelScale,
+  CHILD_LABEL_WIDTH,
+  childOrbit,
+  childScale,
+  fitCell,
+  layoutCell,
+  placeLabels,
   RADAR_MAX_SCALE,
-  useCanvasZoom,
-  useRadarZoom,
-} from "./use-canvas-zoom";
+  RADAR_TITLE_SCALE,
+  rotatePoint,
+  visibleCell,
+  type CellLayout,
+  type Extent,
+  type LabelRequest,
+} from "./radar-zoom";
 import {
+  fitRadarLabel,
+  RADAR_LINE,
   radarLabelFont,
   radarNodeTransform,
   radarRimViewport,
+  radarTimeBadge,
   useRadarLabelMeasure,
+  wrapRadarLabel,
 } from "./radar-labels";
 import {
   readRotationSteps,
@@ -119,14 +138,53 @@ function projectBubble(bubble: Bubble, edges: number[], focus: number): Bubble {
   const { cell, position, scale: baseScale } = bubble.slot!;
   const radial = bandBounds(cell.band, edges);
   const visibility = radarVisibility(RADAR_BANDS.indexOf(cell.band), focus);
-  const scale = baseScale * radarBandScale(cell.band, radial, visibility);
+  const size = bubbleRadius(bubble.item.priority);
+  const radius =
+    bubble.slot!.radius ??
+    Math.min(
+      bubble.slot!.limit ?? Infinity,
+      size * baseScale * radarBandScale(cell.band, radial, visibility),
+    );
   return {
     ...bubble,
     point: cellPoint({ ...cell, radial }, position),
-    radius: bubbleRadius(bubble.item.priority) * scale,
-    scale,
+    radius,
+    scale: radius / size,
     visibility,
   };
+}
+
+const TITLE_FONT = 11;
+const TITLE_WIDTH = 132;
+const DETAIL_FONT = 10;
+const DETAIL_LINE = 12;
+/** Space under a bubble's outline before its details, in CSS pixels. */
+const DETAIL_GAP = 9;
+const MAX_GESTURE_LABELS = 80;
+const EMPTY_DOUBLE_TAP_MS = 350;
+const EMPTY_DOUBLE_TAP_REACH = 40;
+
+/**
+ * Undoes a zoom that the layout has not followed yet, so bubbles and text keep
+ * their size while the scene scales. Set on each node: a custom property on the
+ * chart would restyle everything in it on every frame.
+ */
+function paintGestureScale(chart: HTMLElement | null, scale: number) {
+  if (!chart) return;
+  const zooming = Math.abs(scale - 1) > 1e-6;
+  if (!zooming && !chart.hasAttribute("data-zooming")) return;
+  chart.toggleAttribute("data-zooming", zooming);
+  const value = zooming ? String(scale) : "";
+  for (const node of chart.querySelectorAll<SVGElement>(
+    ".radar-node > *, .radar-bubble-label > *, .radar-band-label",
+  ))
+    node.style.setProperty("scale", value);
+}
+
+/** What is drawn around a bubble at 1× chrome size, in CSS pixels. */
+function bubbleExtent(radius: number, below = 0): Extent {
+  const side = radius + DETAIL_GAP;
+  return { left: side, right: side, top: side, bottom: side + below };
 }
 
 function placeholderMark(radius: number) {
@@ -564,26 +622,32 @@ function RadarProjectEditor({
   );
 }
 
+type RadarRim = {
+  rotate: (angle: number) => void;
+  zoom: (zoom: ZoomTransform) => void;
+};
+
 function RadarProjectLabels({
   ref,
   initialAngle,
+  initialZoom,
   projects,
   viewport,
-  zoom,
   editingId,
   openEditor,
 }: {
-  ref: Ref<(angle: number) => void>;
+  ref: Ref<RadarRim>;
   initialAngle: number;
+  initialZoom: ZoomTransform;
   projects: readonly Project[];
   viewport: ReturnType<typeof radarViewport>;
-  zoom: ZoomTransform;
   editingId?: string;
   openEditor?: (anchor: Element, id: string) => void;
 }) {
   const labelId = useId();
   const [rotation, setRotation] = useState(initialAngle);
-  useImperativeHandle(ref, () => setRotation, []);
+  const [zoom, setZoom] = useState(initialZoom);
+  useImperativeHandle(ref, () => ({ rotate: setRotation, zoom: setZoom }), []);
   const scale = viewport.scale * zoom.k;
   const [x, y] = zoom.invert([viewport.x, viewport.y]);
   const font = 15 / scale;
@@ -914,7 +978,21 @@ export function RadarLens({
       text ? { id, text } : current?.id === id ? null : current,
     );
   }, []);
-  const [zoom, setZoom] = useState(zoomIdentity);
+  // The zoom and rotation the bubbles are laid out for. During a gesture only
+  // the layer's transform changes; this follows when the gesture settles.
+  const [view, setView] = useState({ zoom: zoomIdentity, rotation: 0 });
+  const { zoom } = view;
+  const liveScale = useRef(1);
+  const liveZoom = useRef<() => ZoomTransform>(() => zoomIdentity);
+  // The cell zoomed to by double-click or command, refitted on resize until
+  // the person zooms or pans.
+  const [cellTarget, setCellTarget] = useState<{
+    project: string;
+    band: RadarBand;
+    near?: Point;
+    /** Counts requests, so asking again fits again. */
+    request: number;
+  } | null>(null);
   const [focus, setFocus] = useState(0);
   const [layoutFocus, setLayoutFocus] = useState(0);
   const [focusPaused, setFocusPaused] = useState(false);
@@ -924,7 +1002,7 @@ export function RadarLens({
   const scene = useRef<SVGGElement>(null);
   const ringLabels = useRef<SVGGElement>(null);
   const bandControls = useRef<HTMLDivElement>(null);
-  const rotateProjectLabels = useRef<(angle: number) => void>(null);
+  const rim = useRef<RadarRim>(null);
   const rotateArrows = useRef<() => void>(null);
   const rotation = useRef(0);
   const rotating = useRef<RotationDrag | null>(null);
@@ -989,6 +1067,7 @@ export function RadarLens({
     )
       setProjectPopover(null);
   }, [projectPopover, editedProject, goal, live, hiddenProjects.length]);
+  const inGoal = Boolean(goal);
   const edges = useMemo(() => radarBoundaries(layoutFocus), [layoutFocus]);
   const entries = goal?.children ?? roots;
   const hasRimLabels =
@@ -1116,7 +1195,8 @@ export function RadarLens({
     () => bandsFor(allItems, items, now, timezone),
     [allItems, items, now, timezone],
   );
-  const bubbles = useMemo(() => {
+  // Slots as packed at 1×. Zooming never changes them.
+  const packedBubbles = useMemo(() => {
     return setup.flatMap(({ item, cell, position }) => {
       const packed = layout.packed?.get(item.id);
       const plotted = layout.radar?.placements.get(item.id);
@@ -1164,6 +1244,421 @@ export function RadarLens({
     allItems,
     readyIds,
   ]);
+  const measureLabel = useRadarLabelMeasure();
+  // The cell in view, and what fits it, at the settled zoom.
+  const zoomed = useMemo(() => {
+    if (goal || zoom.k <= 1 || !projects.length) return null;
+    const target =
+      cellTarget &&
+      projectIds.includes(cellTarget.project) &&
+      `${cellTarget.band}:${projectIds.indexOf(cellTarget.project)}`;
+    const cell = visibleCell(
+      zoom,
+      view.rotation,
+      viewport,
+      projects.length,
+      edges,
+      target || undefined,
+    );
+    if (!cell) return null;
+    const fit = fitCell(cell, view.rotation, viewport).k;
+    return { cell, fit, from: cellLevelScale(fit) };
+  }, [
+    goal,
+    zoom,
+    view.rotation,
+    viewport.width,
+    viewport.height,
+    viewport.scale,
+    projects.length,
+    projectIds,
+    edges,
+    cellTarget,
+  ]);
+  const atCell = Boolean(zoomed && zoom.k >= zoomed.from);
+  const zoomedKey = atCell ? cellKey(zoomed!.cell) : null;
+  const zoomedCell = atCell ? zoomed!.cell : null;
+  const cellFrom = atCell ? zoomed!.from : 0;
+
+  /** The full title and details of an item, wrapped to a width. */
+  const describe = useCallback(
+    (bubble: Bubble, width: number, child = false) => {
+      const { item } = bubble;
+      const measure = measureLabel ?? labelWidth;
+      const font = child ? DETAIL_FONT : TITLE_FONT;
+      const title = wrapRadarLabel(item.title, width, font, measure);
+      const { stamp } = radarTimeBadge(item, timeFormatter);
+      const { done, total } = item.progress;
+      const status =
+        item.status === "done"
+          ? "Done"
+          : bubble.ring === "handoff"
+            ? "Needs you"
+            : bubble.ring
+              ? ringNames[bubble.ring]
+              : bubble.waiting
+                ? "Waiting"
+                : bubble.ready
+                  ? "Ready"
+                  : null;
+      const facts = [
+        status,
+        bubble.ring && bubble.waiting && item.status !== "done" && "Waiting",
+        !child && stamp,
+        total > 0 && `${done}/${total}`,
+        !child && item.agent_name,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      const detail = facts
+        ? wrapRadarLabel(facts, width, DETAIL_FONT, measure)
+        : undefined;
+      return {
+        lines: title.lines,
+        detail: detail?.lines,
+        width: Math.ceil(Math.max(title.width, detail?.width ?? 0)),
+        height: Math.ceil(
+          title.lines.length * font * RADAR_LINE +
+            (detail?.lines.length ?? 0) * DETAIL_LINE,
+        ),
+        fontSize: font,
+      };
+    },
+    [measureLabel, timeFormatter],
+  );
+
+  // Depends on the cell, not on the magnification inside it, so items stay put
+  // while zooming further in.
+  const cellLayout = useMemo<CellLayout | null>(() => {
+    if (!zoomedCell) return null;
+    const inCell = new Map(
+      packedBubbles
+        .filter(({ slot }) => slot && cellKey(slot.cell) === zoomedKey)
+        .map((bubble) => [bubble.item.id, bubble]),
+    );
+    if (!inCell.size) return null;
+    const stored = new Map(setup.map(({ id, position }) => [id, position]));
+    return layoutCell(
+      [...inCell.values()].map(({ item, slot }) => ({
+        id: item.id,
+        priority: item.priority,
+        position: stored.get(item.id) ?? slot!.position,
+      })),
+      zoomedCell,
+      view.rotation,
+      viewport.scale,
+      cellFrom,
+      (id, radius, width) => {
+        const text = describe(inCell.get(id)!, width);
+        const half = Math.max(radius + DETAIL_GAP, text.width / 2);
+        return {
+          left: half,
+          right: half,
+          top: radius + DETAIL_GAP,
+          bottom: radius + DETAIL_GAP + text.height,
+        };
+      },
+    );
+    // The key and edges stand for the cell, which is new at every settle.
+  }, [
+    zoomedKey,
+    edges,
+    cellFrom,
+    packedBubbles,
+    setup,
+    view.rotation,
+    viewport.scale,
+    describe,
+  ]);
+
+  const magnification = goal ? 1 : zoom.k;
+  const bubbles = useMemo(() => {
+    if (goal || zoom.k === 1) return packedBubbles;
+    return packedBubbles.map((bubble) => {
+      if (!bubble.slot) return bubble;
+      const room = cellLayout?.items.get(bubble.item.id);
+      return projectBubble(
+        {
+          ...bubble,
+          slot: {
+            ...bubble.slot,
+            limit: bubbleLimit(bubble.item.priority, zoom.k),
+            ...(room && {
+              position: room.position,
+              // Below the layout's scale its items shrink to stay apart.
+              radius:
+                room.radius /
+                (viewport.scale * Math.max(zoom.k, cellLayout!.scale)),
+            }),
+          },
+        },
+        edges,
+        layoutFocus,
+      );
+    });
+  }, [
+    goal,
+    zoom.k,
+    packedBubbles,
+    cellLayout,
+    edges,
+    layoutFocus,
+    viewport.scale,
+  ]);
+  const detailed = Boolean(cellLayout && zoom.k >= cellLayout.scale - 1e-6);
+
+  /** Whether a scene point is on screen at the settled zoom. */
+  const inView = useCallback(
+    (point: Point) => {
+      const turned = rotatePoint(point, view.rotation);
+      const x = zoom.applyX(turned.x);
+      const y = zoom.applyY(turned.y);
+      return (
+        x >= viewport.x &&
+        x <= viewport.x + viewport.width &&
+        y >= viewport.y &&
+        y <= viewport.y + viewport.height
+      );
+    },
+    [
+      zoom,
+      view.rotation,
+      viewport.x,
+      viewport.y,
+      viewport.width,
+      viewport.height,
+    ],
+  );
+
+  // Children around the items of the zoomed cell that are in view and have
+  // reached their level.
+  const families = useMemo(() => {
+    if (!cellLayout || !detailed || !zoomed) return [];
+    const floor = Math.max(cellLayout.scale, zoomed.fit * 1.5);
+    if (zoom.k < Math.min(RADAR_MAX_SCALE, floor) - 1e-6) return [];
+    const pixels = viewport.scale * zoom.k;
+    const members = bubbles.flatMap((bubble) => {
+      const room = cellLayout.items.get(bubble.item.id);
+      if (!room) return [];
+      const children = (rows.get(bubble.item.id)?.children ?? []).flatMap(
+        ({ item }) => {
+          if (!projectIds.includes(item.project_id)) return [];
+          const radius = bubbleRadius(item.priority) * viewport.scale * 0.5 + 3;
+          const ring = itemRing(item, now);
+          const child: Bubble = {
+            item,
+            point: bubble.point,
+            radius: radius / pixels,
+            scale: radius / pixels / bubbleRadius(item.priority),
+            ring,
+            rollup: null,
+            opensGoal: Boolean(rows.get(item.id)?.children.length),
+            waiting: isWaiting(item, items, dependencies),
+            ready: readyIds.has(item.id),
+          };
+          const label = describe(child, CHILD_LABEL_WIDTH, true);
+          const half = Math.max(radius + 6, label.width / 2);
+          const extent: Extent = {
+            left: half,
+            right: half,
+            top: radius + 6,
+            bottom: radius + 6 + label.height,
+          };
+          return [{ child, label, radius, extent }];
+        },
+      );
+      const orbit = childOrbit(
+        room.extent,
+        children.map(({ extent }) => extent),
+      );
+      return [
+        {
+          bubble,
+          children,
+          orbit,
+          point: rotatePoint(bubble.point, view.rotation),
+        },
+      ];
+    });
+    return members
+      .filter(
+        (member) =>
+          member.children.length > 0 &&
+          inView(member.bubble.point) &&
+          zoom.k >=
+            childScale(
+              member.point,
+              member.orbit.extent,
+              members
+                .filter((other) => other !== member)
+                .map(({ point, orbit }) => ({ point, extent: orbit.extent })),
+              viewport.scale,
+              floor,
+            ) -
+              1e-6,
+      )
+      .map(({ bubble, children, orbit, point }) => ({
+        parent: bubble,
+        children: children.map(({ child, label, radius }, index) => {
+          const offset = orbit.offsets[index];
+          const placed: PlacedLabel = {
+            ...label,
+            x: -label.width / 2,
+            y: radius + 6,
+          };
+          return {
+            bubble: {
+              ...child,
+              point: rotatePoint(
+                {
+                  x: point.x + offset.x / pixels,
+                  y: point.y + offset.y / pixels,
+                },
+                -view.rotation,
+              ),
+            },
+            placed,
+          };
+        }),
+      }));
+  }, [
+    cellLayout,
+    detailed,
+    zoomed,
+    zoom.k,
+    viewport.scale,
+    bubbles,
+    rows,
+    projectIds,
+    now,
+    items,
+    dependencies,
+    readyIds,
+    describe,
+    view.rotation,
+    inView,
+  ]);
+  // A dragged parent leaves its children behind, so they wait for the drop.
+  const childBubbles = families
+    .filter(({ parent }) => parent.item.id !== preview?.id)
+    .flatMap(({ children }) => children);
+
+  // Labels that a zoom gesture leaves out until it settles: those off screen,
+  // and all of them when there are too many to paint on every frame.
+  const gestureLabels = useMemo(() => {
+    const visible = new Set(
+      bubbles
+        .filter(({ point }) => goal || inView(point))
+        .map(({ item }) => item.id),
+    );
+    return visible.size > MAX_GESTURE_LABELS
+      ? { shows: () => false }
+      : { shows: (id: string) => visible.has(id) };
+  }, [bubbles, goal, inView]);
+
+  // From 2× every label shows its whole title, where it overlaps the least.
+  const placedLabels = useMemo(() => {
+    const result = new Map<string, PlacedLabel | null>();
+    if (goal || zoom.k < RADAR_TITLE_SCALE) return result;
+    const pixels = viewport.scale * zoom.k;
+    const requests: LabelRequest[] = [];
+    const texts = new Map<string, Omit<PlacedLabel, "x" | "y">>();
+    for (const bubble of bubbles) {
+      const { item } = bubble;
+      const room = detailed ? cellLayout!.items.get(item.id) : undefined;
+      const turned = rotatePoint(bubble.point, view.rotation);
+      const point = { x: turned.x * pixels, y: turned.y * pixels };
+      const radius = bubble.radius * pixels;
+      const shape = itemShape(readTags(item.tags), tagShapes);
+      const fit = room
+        ? undefined
+        : fitRadarLabel(
+            item.title,
+            shape,
+            radius,
+            measureLabel ?? labelWidth,
+            TITLE_FONT,
+          );
+      const text = room
+        ? describe(bubble, cellLayout!.width)
+        : fit
+          ? {
+              lines: fit.lines,
+              width: Math.ceil(fit.width),
+              height: Math.ceil(fit.lines.length * fit.fontSize * RADAR_LINE),
+              fontSize: fit.fontSize,
+            }
+          : (() => {
+              const wrapped = wrapRadarLabel(
+                item.title,
+                TITLE_WIDTH,
+                TITLE_FONT,
+                measureLabel,
+              );
+              return {
+                lines: wrapped.lines,
+                width: Math.ceil(wrapped.width),
+                height: Math.ceil(wrapped.height),
+                fontSize: TITLE_FONT,
+              };
+            })();
+      const inside = Boolean(fit);
+      texts.set(item.id, { ...text, inside });
+      // Badges hang under the bubble until the details replace them.
+      const badges = room
+        ? 0
+        : (bubble.opensGoal && radius >= 14 ? 18 : 0) +
+          (radarTimeBadge(item, timeFormatter).badge ? 18 : 0) +
+          (bubble.ready && radius >= 14 ? 14 : 0);
+      const extent = bubbleExtent(Math.max(radius, badges ? 9 : 0), badges);
+      const offscreen = !inView(bubble.point);
+      if (offscreen) {
+        result.set(item.id, {
+          ...texts.get(item.id)!,
+          x: -text.width / 2,
+          y: inside ? -text.height / 2 : extent.bottom + 3,
+        });
+        continue;
+      }
+      requests.push({
+        id: item.id,
+        point,
+        extent,
+        width: text.width,
+        height: text.height,
+        inside,
+        fixed: Boolean(room),
+        // Close up on a cell, its neighbours' labels give way to its own.
+        optional:
+          bubble.slot &&
+          zoomedKey !== null &&
+          cellKey(bubble.slot.cell) !== zoomedKey &&
+          bubble.item.id !== selectedId,
+        priority: item.priority,
+      });
+    }
+    const offsets = placeLabels(requests);
+    for (const { id } of requests) {
+      const offset = offsets.get(id);
+      result.set(id, offset ? { ...texts.get(id)!, ...offset } : null);
+    }
+    return result;
+  }, [
+    goal,
+    zoom.k,
+    detailed,
+    viewport.scale,
+    bubbles,
+    cellLayout,
+    view.rotation,
+    tagShapes,
+    measureLabel,
+    describe,
+    zoomedKey,
+    selectedId,
+    timeFormatter,
+    inView,
+  ]);
   const drawOrder = useMemo(
     () =>
       [...bubbles].sort(
@@ -1191,7 +1686,9 @@ export function RadarLens({
     ...displayed.filter(({ item }) => item.id === topLabelId),
   ];
   const bubbleById = new Map(
-    displayed.map((bubble) => [bubble.item.id, bubble]),
+    [...displayed, ...childBubbles.map(({ bubble }) => bubble)].map(
+      (bubble) => [bubble.item.id, bubble],
+    ),
   );
   /** The bubble that stands for an item: its own, or its nearest shown ancestor. */
   function shownBubble(id: string, exact: boolean) {
@@ -1268,8 +1765,8 @@ export function RadarLens({
     ].entries()) {
       const { source, target, selectedBubble } = arrows[index];
       const d = arrowPath(
-        projected.get(source.item.id)!,
-        projected.get(target.item.id)!,
+        projected.get(source.item.id) ?? source,
+        projected.get(target.item.id) ?? target,
         selectedBubble,
       );
       if (d) path.setAttribute("d", d);
@@ -1300,7 +1797,42 @@ export function RadarLens({
   const path = radarPath({ rows, parents }, goalId);
   const parentView = path.at(-2)?.item;
 
-  const { svg, layer, zoomBy, resetZoom, isMagnified, magnify } = useCanvasZoom(
+  const restingRotation = () =>
+    rotationTarget.current === null
+      ? rotation.current
+      : rotationTarget.current * sectorAngle;
+  const restingAngle = useRef(restingRotation);
+  useLayoutEffect(() => {
+    restingAngle.current = restingRotation;
+  });
+  // The layout for the settled zoom is drawn at its own scale.
+  useLayoutEffect(() => {
+    liveScale.current = view.zoom.k;
+    paintGestureScale(chart.current, view.zoom.k / liveZoom.current().k);
+  }, [view]);
+  const paintZoom = useCallback(
+    (transform: ZoomTransform) => {
+      if (inGoal) {
+        setView({ zoom: transform, rotation: 0 });
+        return;
+      }
+      paintGestureScale(chart.current, liveScale.current / transform.k);
+      rim.current?.zoom(transform);
+    },
+    [inGoal],
+  );
+  const commitZoom = useCallback((transform: ZoomTransform) => {
+    const angle = restingAngle.current();
+    setView((current) =>
+      current.zoom.k === transform.k &&
+      current.zoom.x === transform.x &&
+      current.zoom.y === transform.y &&
+      current.rotation === angle
+        ? current
+        : { zoom: transform, rotation: angle },
+    );
+  }, []);
+  const { svg, layer, zoomBy, resetZoom, ...canvas } = useCanvasZoom(
     viewport.width,
     viewport.height,
     goal?.item.id ?? null,
@@ -1310,12 +1842,78 @@ export function RadarLens({
       y: viewport.y,
       panOnly: !goal,
       doubleTapZoom: false,
-      onZoom: setZoom,
+      onZoom: paintZoom,
+      onSettle: commitZoom,
     },
   );
+  const { isMagnified, magnify } = canvas;
+  useLayoutEffect(() => {
+    liveZoom.current = canvas.liveZoom;
+  });
+
+  function zoomOutFully() {
+    setCellTarget(null);
+    magnify(CENTER);
+  }
+
+  /** Focuses a band and fits its cell for one project in the view. */
+  function zoomToCell(project: string, band: RadarBand, near?: Point) {
+    endRotation(true);
+    setTooltip(null);
+    setFocus(RADAR_BANDS.indexOf(band));
+    setCellTarget((current) => ({
+      project,
+      band,
+      near,
+      request: (current?.request ?? 0) + 1,
+    }));
+  }
+  const fitTarget = useEffectEvent(() => {
+    if (!cellTarget || goal) return;
+    const sector = projectIds.indexOf(cellTarget.project);
+    if (sector === -1) {
+      setCellTarget(null);
+      return;
+    }
+    const bounds = radarBoundaries(RADAR_BANDS.indexOf(cellTarget.band));
+    canvas.animateTo(
+      fitCell(
+        {
+          band: cellTarget.band,
+          sector,
+          sectors: projects.length,
+          radial: bandBounds(cellTarget.band, bounds),
+        },
+        restingRotation(),
+        viewport,
+        cellTarget.near,
+      ).transform,
+    );
+  });
+  // Fits again once the chart has its size, or an item view has closed.
+  useEffect(() => {
+    fitTarget();
+  }, [
+    cellTarget,
+    inGoal,
+    viewport.width,
+    viewport.height,
+    viewport.scale,
+    projects.length,
+  ]);
+  const zoomedProject = zoomed && projects[zoomed.cell.sector];
+  const caption =
+    !goal && zoom.k > 1
+      ? zoomed && zoomedProject
+        ? `${zoomedProject.name} · ${RADAR_LABELS[zoomed.cell.band]}`
+        : RADAR_LABELS[RADAR_BANDS[focus]]
+      : null;
 
   function focusedBandAnchor(frameEdges: number[]): Point {
-    const [x, y] = zoom.invert([CENTER.x, CENTER.y]);
+    const live = canvas.liveZoom();
+    // Inside a zoomed cell, keep what is in the middle in the middle.
+    if (zoomedCell) return CENTER;
+    const [x, y] = live.invert([CENTER.x, CENTER.y]);
     const { inner, outer } = bandBounds(RADAR_BANDS[focus], frameEdges);
     const radius = Math.hypot(x - CENTER.x, y - CENTER.y);
     if (radius >= inner && radius <= outer) return CENTER;
@@ -1327,15 +1925,28 @@ export function RadarLens({
     return {
       x: Math.max(
         viewport.x,
-        Math.min(viewport.x + viewport.width, zoom.applyX(point.x)),
+        Math.min(viewport.x + viewport.width, live.applyX(point.x)),
       ),
       y: Math.max(
         viewport.y,
-        Math.min(viewport.y + viewport.height, zoom.applyY(point.y)),
+        Math.min(viewport.y + viewport.height, live.applyY(point.y)),
       ),
     };
   }
 
+  const clientAnchor = ({ x, y }: Point) =>
+    pointIn(svg.current, { clientX: x, clientY: y });
+
+  /** The band under a pointer, or null outside the globe. */
+  function bandUnder(client: Point) {
+    const anchor = clientAnchor(client);
+    const [x, y] = canvas.liveZoom().invert([anchor.x, anchor.y]);
+    return (
+      targetCell({ x, y }, 1, radarBoundaries(shownFocus.current))?.band ?? null
+    );
+  }
+
+  /** Steps the focus ring, or leaves an item view. Buttons also magnify. */
   function stepZoom(direction: -1 | 1, client?: Point) {
     if (drag.dragging()) return;
     if (goal) {
@@ -1343,35 +1954,61 @@ export function RadarLens({
       else zoomBy(1.35);
       return;
     }
-    const frameEdges = radarBoundaries(shownFocus.current);
-    const anchor = client
-      ? pointIn(svg.current, { clientX: client.x, clientY: client.y })
-      : focusedBandAnchor(frameEdges);
-    if (direction < 0) {
-      if (isMagnified()) magnify(anchor);
-      else if (focus > 0) setFocus(focus - 1);
+    if (client) {
+      const band = bandUnder(client);
+      if (direction > 0) {
+        if (band) focusBand(band);
+      } else if (focus > 0) setFocus(focus - 1);
       return;
     }
-    if (client) {
-      const [x, y] = zoom.invert([anchor.x, anchor.y]);
-      const cell = targetCell({ x, y }, 1, frameEdges);
-      if (!cell) return;
-      if (RADAR_BANDS[focus] !== cell.band) {
-        focusBand(cell.band);
+    if (direction < 0 && !isMagnified()) {
+      if (focus > 0) setFocus(focus - 1);
+      return;
+    }
+    const anchor = focusedBandAnchor(radarBoundaries(shownFocus.current));
+    setCellTarget(null);
+    endRotation(true);
+    magnify(anchor, direction > 0 ? 1.5 : 1 / 1.5);
+  }
+  useRadarZoom(svg, Boolean(goal), drag.dragging, {
+    magnifies(direction, client) {
+      const magnified = isMagnified();
+      if (direction < 0) return magnified || focus === 0;
+      const band = bandUnder(client);
+      // Close up, a neighbouring ring in view must not turn the globe away.
+      return (
+        (magnified && canvas.liveZoom().k >= RADAR_TITLE_SCALE) ||
+        (band !== null && band === RADAR_BANDS[focus])
+      );
+    },
+    step: stepZoom,
+    magnify(factor, client) {
+      setCellTarget(null);
+      endRotation(true);
+      canvas.scaleBy(factor, clientAnchor(client));
+    },
+    pinch(client) {
+      setCellTarget(null);
+      endRotation(true);
+      const follow = canvas.pinchFrom(clientAnchor(client));
+      return (factor, at) => follow(factor, clientAnchor(at));
+    },
+    settle: canvas.settle,
+  });
+
+  const applyZoom = useEffectEvent(
+    ({ band, projectId }: NonNullable<RadarLensProps["radarZoom"]>) => {
+      if (band && projectId && projectIds.includes(projectId)) {
+        zoomToCell(projectId, band);
         return;
       }
-    }
-    endRotation(true);
-    magnify(anchor, 1.5);
-  }
-  useRadarZoom(svg, Boolean(goal), drag.dragging, stepZoom);
-
-  const applyZoom = useEffectEvent((band: RadarBand | null) => {
-    resetZoom();
-    setFocus(band === null ? 0 : RADAR_BANDS.indexOf(band));
-  });
+      setCellTarget(null);
+      resetZoom();
+      setFocus(band === null ? 0 : RADAR_BANDS.indexOf(band));
+    },
+  );
   useEffect(() => {
-    if (radarZoom) applyZoom(radarZoom.band);
+    if (radarZoom) applyZoom(radarZoom);
   }, [radarZoom]);
 
   const updateProject: UpdateProject = async (id, input) => {
@@ -1417,7 +2054,7 @@ export function RadarLens({
   function paintRotation(angle: number) {
     rotation.current = angle;
     chart.current?.style.setProperty("--radar-rotation", `${angle % 360}deg`);
-    rotateProjectLabels.current?.(angle);
+    rim.current?.rotate(angle);
     rotateArrows.current?.();
   }
 
@@ -1567,6 +2204,7 @@ export function RadarLens({
     rotationSteps.current = steps;
     paintRotation((steps ?? 0) * sectorAngle);
     if (target !== null) saveRotationSteps(target);
+    canvas.settle();
   });
   useLayoutEffect(() => {
     alignRotation();
@@ -1787,7 +2425,11 @@ export function RadarLens({
     // Retain the zoom fallback when the packed slots crowd a band label.
     // Use slot geometry before rotation so turning alone cannot hide a label.
     const toolbar = bandControls.current!;
-    const slotBubbles = turning ? frameBubbles : bubbles;
+    const slotBubbles = turning
+      ? packedBubbles.map((bubble) =>
+          bubble.slot ? projectBubble(bubble, frameEdges, value) : bubble,
+        )
+      : packedBubbles;
     const labelByBand = new Map(
       Array.from(ringLabels.current!.querySelectorAll("text"), (label) => [
         label.dataset.band,
@@ -1847,25 +2489,31 @@ export function RadarLens({
     for (const body of element.querySelectorAll<SVGGElement>(
       "[data-radar-bubble]",
     )) {
-      const bubble = projected.get(body.dataset.radarBubble!)!;
+      const bubble = projected.get(body.dataset.radarBubble!);
+      if (!bubble) continue;
       const node = body.parentElement as unknown as SVGGElement;
       const baseline = bubbleById.get(bubble.item.id)!;
       const scale = turning ? bubble.radius / baseline.radius : 1;
-      node.style.transform = radarNodeTransform(bubble.point, scale);
+      node.style.transform = radarNodeTransform(
+        bubble.point,
+        scale / magnification,
+      );
       node.style.opacity = turning ? String(bubble.visibility) : "";
     }
     for (const label of element.querySelectorAll<SVGGElement>(
       "[data-label-for]",
     )) {
-      const { point, visibility, radius } = projected.get(
-        label.dataset.labelFor!,
-      )!;
+      const bubble = projected.get(label.dataset.labelFor!);
+      if (!bubble) continue;
+      const { point, visibility, radius } = bubble;
       label.style.transform = radarNodeTransform(point);
       label.style.opacity = turning ? String(visibility) : "";
       const box = label.querySelector<HTMLElement>(".radar-label-box")!;
       box.style.setProperty(
         "--radar-turn-label-size",
-        turning ? `${radarLabelFont(radius * labelScale)}px` : "",
+        turning && !("placed" in label.dataset)
+          ? `${radarLabelFont(radius * labelScale)}px`
+          : "",
       );
     }
     paintArrows(projected);
@@ -1885,7 +2533,6 @@ export function RadarLens({
     else paintFocus(shownFocus.current);
   });
 
-  const inGoal = Boolean(goal);
   useLayoutEffect(() => {
     if (focusPaused && !inGoal) return;
     const from = shownFocus.current;
@@ -2056,7 +2703,8 @@ export function RadarLens({
   function openBubbleDetails(bubble: Bubble, event?: MouseEvent<SVGElement>) {
     clearTimeout(goalTimer.current);
     const isCurrentSelection = select(bubble.item.id);
-    if (!bubble.opensGoal) return;
+    // Inside a zoomed cell a click only selects, so zooming can go on there.
+    if (!bubble.opensGoal || (event && zoomedCell)) return;
     if (editTitle && event && event.detail > 0) {
       const touch =
         "pointerType" in event.nativeEvent &&
@@ -2086,6 +2734,71 @@ export function RadarLens({
     editTitle?.(bubble.item.id);
   }
 
+  /** A double-click edits the title; in a zoomed cell it opens a parent. */
+  function doubleActivate(bubble: Bubble) {
+    if (zoomedCell && bubble.opensGoal) {
+      select(bubble.item.id);
+      navigate(bubble.item.id);
+    } else editBubble(bubble);
+  }
+  const canDoubleActivate = (bubble: Bubble) =>
+    Boolean(editTitle || (zoomedCell && bubble.opensGoal));
+
+  /** Double-clicking empty space fits the cell there, or zooms out again. */
+  function zoomAt(event: MouseEvent<SVGSVGElement>) {
+    if (goal || picking || drag.dragging()) return false;
+    if ((event.target as Element).closest(EMPTY_RADAR_TARGET)) return false;
+    const point = scenePoint(event);
+    const cell = targetCell(
+      point,
+      projects.length,
+      radarBoundaries(shownFocus.current),
+    );
+    const project = cell && projects[cell.sector];
+    if (!cell || !project) return false;
+    if (zoomedCell && cellKey(cell) === zoomedKey) zoomOutFully();
+    else {
+      const target = {
+        ...cell,
+        radial: bandBounds(
+          cell.band,
+          radarBoundaries(RADAR_BANDS.indexOf(cell.band)),
+        ),
+      };
+      zoomToCell(
+        project.id,
+        cell.band,
+        // The clicked spot, where it will be once its ring has the focus.
+        rotatePoint(
+          cellPoint(target, cellPosition(cell, point)),
+          restingRotation(),
+        ),
+      );
+    }
+    setStart(null);
+    return true;
+  }
+  const lastEmptyTap = useRef<{ x: number; y: number; time: number }>(null);
+  /** Browsers do not always report a double-click for two taps. */
+  function emptyDoubleTap(event: MouseEvent<SVGSVGElement>) {
+    if (
+      !("pointerType" in event.nativeEvent) ||
+      event.nativeEvent.pointerType !== "touch"
+    )
+      return false;
+    const tap = { x: event.clientX, y: event.clientY, time: event.timeStamp };
+    const previous = lastEmptyTap.current;
+    lastEmptyTap.current = tap;
+    if (
+      !previous ||
+      tap.time - previous.time > EMPTY_DOUBLE_TAP_MS ||
+      distance(tap, previous) > EMPTY_DOUBLE_TAP_REACH
+    )
+      return false;
+    lastEmptyTap.current = null;
+    return true;
+  }
+
   /** Restore Today, the original rotation, and an empty selection. */
   function resetView() {
     clearTimeout(goalTimer.current);
@@ -2093,6 +2806,7 @@ export function RadarLens({
     // Take the shortest path to the zero orientation across full turns.
     restRotation(0, 0, 0, 360 * Math.round(rotation.current / 360));
     cancelGesture();
+    setCellTarget(null);
     setFocus(0);
     resetZoom();
     if (goal) navigate(null);
@@ -2214,10 +2928,9 @@ export function RadarLens({
       highlight = cell;
   }
 
-  const measureLabel = useRadarLabelMeasure();
-
   function focusBand(band: RadarBand) {
     if (drag.dragging()) return;
+    setCellTarget(null);
     setFocus(RADAR_BANDS.indexOf(band));
     setTooltip(null);
     toasts.clear();
@@ -2373,6 +3086,7 @@ export function RadarLens({
         className="radar-chart"
         data-overview={!goal || undefined}
         data-magnified={(!goal && zoom.k > 1) || undefined}
+        data-level={zoomedCell ? "cell" : undefined}
         data-dragging={Boolean(preview)}
         // Overlays over the chart's foot (inspector, question cards) sit above
         // the finish targets while they are shown.
@@ -2438,23 +3152,30 @@ export function RadarLens({
               event.stopPropagation();
             }
             if (isOverviewItemDecoration(event.target)) event.stopPropagation();
-            if (event.isPropagationStopped() || picking || !editTitle) return;
+            if (event.isPropagationStopped() || picking) return;
             const bubble = itemAt(event.target);
-            if (bubble && doubleTap(event, bubble.item.id)) {
+            if (
+              bubble &&
+              canDoubleActivate(bubble) &&
+              doubleTap(event, bubble.item.id)
+            ) {
               event.stopPropagation();
-              editBubble(bubble);
+              doubleActivate(bubble);
             }
           }}
           onDoubleClick={(event) => {
             if (isOverviewItemDecoration(event.target)) return;
             const bubble = itemAt(event.target);
-            if (!bubble || picking || !editTitle) return;
-            event.stopPropagation();
-            if (
+            const mouse =
               !("pointerType" in event.nativeEvent) ||
-              event.nativeEvent.pointerType !== "touch"
-            )
-              editBubble(bubble);
+              event.nativeEvent.pointerType !== "touch";
+            if (!bubble) {
+              if (mouse) zoomAt(event);
+              return;
+            }
+            if (picking || !canDoubleActivate(bubble)) return;
+            event.stopPropagation();
+            if (mouse) doubleActivate(bubble);
           }}
           onClick={(event) => {
             const bubble = itemAt(event.target);
@@ -2465,6 +3186,12 @@ export function RadarLens({
             }
             if (pickSource) {
               endDependencyPick?.();
+              return;
+            }
+            if (emptyDoubleTap(event) && zoomAt(event)) {
+              // Put away the keyboard that the first tap opened.
+              if (document.activeElement instanceof HTMLElement)
+                document.activeElement.blur();
               return;
             }
             // With an item selected, the first click only deselects it.
@@ -2635,6 +3362,8 @@ export function RadarLens({
                   disabled={isPickDisabled(bubble.item)}
                   now={now}
                   labelScale={labelScale}
+                  magnification={magnification}
+                  detailed={detailed && cellLayout!.items.has(bubble.item.id)}
                   timeFormatter={timeFormatter}
                   onActivate={
                     pickSource
@@ -2650,6 +3379,31 @@ export function RadarLens({
                       ? (finishing ?? undefined)
                       : undefined
                   }
+                />
+              ))}
+              {childBubbles.map(({ bubble }) => (
+                <RadarBubble
+                  key={bubble.item.id}
+                  bubble={bubble}
+                  project={identities.get(bubble.item.project_id)}
+                  shape={itemShape(readTags(bubble.item.tags), tagShapes)}
+                  selected={selectedId === bubble.item.id}
+                  // Children are moved and resized in the item view.
+                  live={false}
+                  disabled={isPickDisabled(bubble.item)}
+                  now={now}
+                  labelScale={labelScale}
+                  magnification={magnification}
+                  detailed
+                  timeFormatter={timeFormatter}
+                  onActivate={
+                    pickSource
+                      ? ({ item }) => pickDependency(item)
+                      : openBubbleDetails
+                  }
+                  onGesture={ignore}
+                  onPriority={ignore}
+                  onTooltip={showTooltip}
                 />
               ))}
               {origin && (
@@ -2668,13 +3422,19 @@ export function RadarLens({
                 </g>
               )}
               {labelOrder.map((bubble) =>
-                finishing && bubble.item.id === preview?.id ? null : (
+                (finishing && bubble.item.id === preview?.id) ||
+                placedLabels.get(bubble.item.id) === null ? null : (
                   <RadarBubbleLabel
                     key={bubble.item.id}
                     bubble={bubble}
                     scale={labelScale}
                     shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                     measure={measureLabel}
+                    far={
+                      bubble.item.id !== selectedId &&
+                      !gestureLabels.shows(bubble.item.id)
+                    }
+                    placed={placedLabels.get(bubble.item.id) ?? undefined}
                     onPointerDown={
                       live && !picking && bubble.item.status !== "done"
                         ? (event) => onGesture(event, bubble, "move")
@@ -2687,9 +3447,22 @@ export function RadarLens({
                   />
                 ),
               )}
+              {childBubbles.map(({ bubble, placed }) => (
+                <RadarBubbleLabel
+                  key={bubble.item.id}
+                  bubble={bubble}
+                  scale={labelScale}
+                  shape={itemShape(readTags(bubble.item.tags), tagShapes)}
+                  measure={measureLabel}
+                  placed={placed}
+                  disabled={
+                    bubble.item.id !== selectedId && isPickDisabled(bubble.item)
+                  }
+                />
+              ))}
             </g>
             {!goal && (
-              <g ref={ringLabels}>
+              <g ref={ringLabels} className="radar-ring-labels">
                 {visibleBands.map((band) => {
                   const { point, text } = ringLabel(band, edges);
                   const index = RADAR_BANDS.indexOf(band);
@@ -2729,11 +3502,11 @@ export function RadarLens({
           </g>
           {!goal && (
             <RadarProjectLabels
-              ref={rotateProjectLabels}
+              ref={rim}
               initialAngle={rotation.current}
               projects={projects}
               viewport={viewport}
-              zoom={zoom}
+              initialZoom={zoom}
               editingId={editedProject?.id}
               openEditor={
                 live
@@ -2783,6 +3556,20 @@ export function RadarLens({
               </ul>
             </RadarPopover>
           ) : null)}
+        {caption && (
+          <div className="radar-caption" role="group" aria-label="Zoomed cell">
+            <span>{caption}</span>
+            <button
+              className="subtle"
+              type="button"
+              aria-label="Zoom out fully"
+              title="Zoom out fully"
+              onClick={zoomOutFully}
+            >
+              ×
+            </button>
+          </div>
+        )}
         {showFinish && finishTargets(finishSubject!)}
         {preview && !preview.touch && (
           <p
@@ -2819,6 +3606,7 @@ export function RadarLens({
                     live={false}
                     now={now}
                     labelScale={labelScale}
+                    magnification={magnification}
                     timeFormatter={timeFormatter}
                     onActivate={ignore}
                     onGesture={ignore}

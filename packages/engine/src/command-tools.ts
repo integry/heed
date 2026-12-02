@@ -12,12 +12,14 @@ import {
   sameReply,
   SUGGESTION_LABEL_LIMIT,
   SUGGESTION_TEXT_LIMIT,
+  RadarBandSchema,
   UpdateItemSchema,
   UpdateItemsSchema,
 } from "@heedwork/core";
 import type {
   Actor,
   CommandSuggestion,
+  CommandZoom,
   ItemOperationResult,
   WorkspaceUser,
 } from "@heedwork/core";
@@ -265,6 +267,41 @@ export const suggestRepliesTool = {
     "Offer the user one to three follow-up replies as chips below your summary. label is what the chip shows; text is the complete message sent when it is tapped, naming its items and projects. Never offer what the user just asked for or what is already done. Call it at most once, as the last tool call, together with your one-line summary as text in the same reply.",
   parameters: suggestRepliesParameters,
 } satisfies ToolDefinition;
+
+const zoomRadarInput = z.strictObject({
+  band: RadarBandSchema,
+  project: z.string().trim().min(1).max(120).optional(),
+});
+const zoomRadarParameters = z.toJSONSchema(zoomRadarInput, { io: "input" });
+delete zoomRadarParameters.$schema;
+
+/** Handled by the command loop and the client. It changes only the view. */
+export const zoomRadarTool = {
+  name: "zoom_radar",
+  description:
+    "Zoom the user's radar into a time band, or with project (name or ID) into that project's part of the band. Use it only when the user asks to zoom or look there. It changes no items.",
+  parameters: zoomRadarParameters,
+} satisfies ToolDefinition;
+
+/** Where a zoom_radar call points, or why it cannot. */
+export function radarZoom(
+  input: unknown,
+  projects: readonly { id: string; name: string; hidden: number }[],
+): { zoom: CommandZoom } | { error: string } {
+  const parsed = zoomRadarInput.safeParse(input);
+  if (!parsed.success) return { error: "Choose a band and optional project." };
+  const { band, project: wanted } = parsed.data;
+  if (wanted === undefined) return { zoom: { band } };
+  const name = wanted.toLowerCase();
+  const matches = projects.filter(
+    (project) => project.id === wanted || project.name.toLowerCase() === name,
+  );
+  const project = matches.find(({ id }) => id === wanted) ?? matches[0];
+  if (!project) return { error: "Project not found." };
+  if (project.hidden)
+    return { error: "This project is hidden. Show it first." };
+  return { zoom: { band, project_id: project.id } };
+}
 
 const suggestRepliesInput = z.object({ options: z.array(z.unknown()) });
 const replyText = z

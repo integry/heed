@@ -61,7 +61,12 @@ export type CommandIntent =
       text: string;
       confirm?: true;
     }
-  | { type: "zoom"; band: RadarBand | null }
+  | {
+      type: "zoom";
+      band: RadarBand | null;
+      /** Fit this project's part of the band in the view. */
+      project?: { id: string; title: string };
+    }
   | { type: "lens"; id: string }
   | { type: "select" | "details"; id: string }
   | {
@@ -105,6 +110,8 @@ const projectSchedulePattern = new RegExp(
   `^(.+?) (${addSchedulePattern})$`,
   "i",
 );
+const zoomCellPattern =
+  /^zoom(?: in)?(?: into| to)? (.+?) (today|this[ -]week|later|backlog)$/;
 const radarPrefillDelimiter = new RegExp(
   ` (${addSchedulePattern}):(?=\\s+.+$)`,
   "gi",
@@ -457,6 +464,15 @@ export function interpretCommand(
   if (zoom) {
     const band = RadarBandSchema.safeParse(zoom[1].replace(/ /g, "-"));
     if (band.success) return { type: "zoom", band: band.data };
+    const cell = zoomCellPattern.exec(command);
+    const cellBand =
+      cell && RadarBandSchema.safeParse(cell[2].replace(/ /g, "-"));
+    if (cell && cellBand?.success)
+      return project(cell[1], (id, title) => ({
+        type: "zoom",
+        band: cellBand.data,
+        project: { id, title },
+      }));
   }
 
   const lensName = command

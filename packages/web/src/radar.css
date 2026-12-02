@@ -204,6 +204,7 @@
 
 .radar-band,
 .radar-goal-field {
+  vector-effect: non-scaling-stroke;
   fill: var(--surface);
   stroke: var(--ring);
   stroke-width: 1;
@@ -238,6 +239,7 @@
 }
 
 .radar-sector-line {
+  vector-effect: non-scaling-stroke;
   stroke: var(--ring);
   stroke-width: 0.8;
   stroke-opacity: 0.58;
@@ -338,6 +340,7 @@
 }
 
 .radar-drop-cell {
+  vector-effect: non-scaling-stroke;
   fill: var(--muted);
   fill-opacity: 0.2;
   stroke: var(--text);
@@ -417,6 +420,77 @@
 
 .radar-bubble-label[data-backed] .radar-bubble-title {
   background: color-mix(in srgb, var(--surface) 68%, transparent);
+}
+
+/* A placed label shows its whole title, with details under it. */
+.radar-bubble-label[data-placed] .radar-label-box {
+  align-content: start;
+  justify-items: center;
+}
+
+.radar-bubble-label[data-placed] .radar-bubble-title {
+  overflow: visible;
+  max-width: none;
+  background: none;
+}
+
+.radar-bubble-label[data-placed][data-backed] .radar-label-box {
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  border-radius: 4px;
+}
+
+.radar-bubble-detail {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: pre;
+}
+
+/* A zoom gesture scales band labels about their middle (see RadarLens). */
+.radar-chart[data-overview] .radar-band-label {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* The caption names the zoomed cell, and the ring's own label would cover it. */
+.radar-chart[data-level="cell"] .radar-ring-labels {
+  display: none;
+}
+
+.radar-chart[data-zooming] .radar-bubble-label[data-far] {
+  display: none;
+}
+
+.radar-caption {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 20px);
+  padding-left: 12px;
+  border: 1px solid var(--ring);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.82rem;
+  font-weight: 650;
+  transform: translateX(-50%);
+}
+
+.radar-caption > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.radar .radar-caption .subtle {
+  flex: none;
+  min-width: 36px;
+  min-height: 32px;
+  font-size: 1.1rem;
+  line-height: 1;
 }
 
 .radar-bubble-label[data-waiting] .radar-bubble-title {

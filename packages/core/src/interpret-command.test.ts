@@ -201,6 +201,29 @@ describe("interpretCommand", () => {
     expect(interpretCommand(command, context)).toEqual(intent);
   });
 
+  it.each([
+    ["zoom into zupaflow today", "today", "zupaflow"],
+    ["Zoom to Zupaflow this week", "this-week", "zupaflow"],
+    ["zoom Zupaflow backlog", "backlog", "zupaflow"],
+    ["zoom into Later Labs later", "later", "labs"],
+  ])("zooms into a project’s part of a band with %s", (command, band, id) => {
+    const projects = [
+      { id: "zupaflow", name: "Zupaflow" },
+      { id: "labs", name: "Later Labs" },
+    ];
+    expect(interpretCommand(command, { ...context, projects })).toEqual({
+      type: "zoom",
+      band,
+      project: { id, title: projects.find((entry) => entry.id === id)!.name },
+    });
+  });
+
+  it("names a project it cannot zoom into", () => {
+    expect(
+      interpretCommand("zoom into Nowhere today", { ...context, projects: [] }),
+    ).toEqual({ type: "message", text: "No match for “nowhere”." });
+  });
+
   it.each(["reply with Ship it", "Ship it"])(
     "answers the selected question with %s",
     (command) => {

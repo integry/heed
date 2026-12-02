@@ -1,3 +1,5 @@
+import type { RadarBand } from "./workspace.js";
+
 export const COMMAND_TEXT_LIMIT = 2_000;
 export const COMMAND_BODY_BYTES_LIMIT = 16_384;
 export const VOICE_SECONDS = 30;
@@ -36,6 +38,12 @@ export interface CommandChange {
   created?: true;
 }
 
+/** A part of the radar for the client to show. */
+export interface CommandZoom {
+  band: RadarBand;
+  project_id?: string;
+}
+
 export interface CommandSuggestion {
   /** What the chip shows. */
   label: string;
@@ -50,6 +58,8 @@ export interface CommandResult {
   /** Up to three follow-up replies, sent as a new message when chosen. */
   suggestions?: CommandSuggestion[];
   changes: CommandChange[];
+  /** The client zooms its radar here. */
+  zoom?: CommandZoom;
   undoId?: string;
   refusal?: { code: string; message: string; limit: string };
 }

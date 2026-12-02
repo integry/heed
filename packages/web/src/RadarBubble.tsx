@@ -32,7 +32,15 @@ export interface Bubble {
   point: Point;
   radius: number;
   scale: number;
-  slot?: { cell: Cell; position: Position; scale: number };
+  slot?: {
+    cell: Cell;
+    position: Position;
+    scale: number;
+    /** The largest radius at the current magnification, in scene units. */
+    limit?: number;
+    /** A fixed radius, where a zoomed cell has made room for it. */
+    radius?: number;
+  };
   visibility?: number;
   ring: Ring | null;
   rollup: Ring | null;
@@ -101,16 +109,34 @@ function childCountBadge(bubble: Bubble, shape: ItemShape, scale: number) {
   };
 }
 
+/** A full title placed beside its bubble, in CSS pixels from its centre. */
+export interface PlacedLabel {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  lines: string[];
+  /** Status, time, progress and agent, under the title. */
+  detail?: string[];
+  fontSize: number;
+  inside?: boolean;
+}
+
 export const RadarBubbleLabel = memo(function RadarBubbleLabel({
   bubble,
   scale,
   shape,
   measure,
+  placed,
+  far,
   disabled,
   onPointerDown,
 }: {
   bubble: Bubble;
   scale: number;
+  placed?: PlacedLabel;
+  /** Left out while a zoom is in progress, to keep it smooth. */
+  far?: boolean;
   shape: ItemShape;
   measure: ReturnType<typeof useRadarLabelMeasure>;
   disabled?: boolean;
@@ -130,7 +156,9 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
       data-label-for={bubble.item.id}
       data-canvas-drag
       onPointerDown={onPointerDown}
-      data-backed={(measure && !fit) || undefined}
+      data-backed={(placed ? !placed.inside : measure && !fit) || undefined}
+      data-far={far || undefined}
+      data-placed={Boolean(placed) || undefined}
       data-disabled={disabled || undefined}
       data-waiting={
         (bubble.waiting && bubble.item.status !== "done") || undefined
@@ -141,21 +169,30 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
     >
       <foreignObject
         transform={`scale(${1 / scale})`}
-        x={-width / 2}
-        y={-RADAR_LABEL_HEIGHT / 2}
-        width={width}
-        height={RADAR_LABEL_HEIGHT}
+        x={placed ? placed.x - 2 : -width / 2}
+        y={placed ? placed.y : -RADAR_LABEL_HEIGHT / 2}
+        width={placed ? placed.width + 4 : width}
+        height={placed ? placed.height : RADAR_LABEL_HEIGHT}
       >
         <div
           className="radar-label-box"
-          style={{ fontSize: fit?.fontSize ?? fontSize }}
+          style={{ fontSize: placed?.fontSize ?? fit?.fontSize ?? fontSize }}
         >
           <span
             className="radar-bubble-title"
-            data-fitted={Boolean(fit) || undefined}
+            data-fitted={Boolean(placed || fit) || undefined}
           >
-            {fit ? fit.lines.join("\n") : text}
+            {placed
+              ? placed.lines.join("\n")
+              : fit
+                ? fit.lines.join("\n")
+                : text}
           </span>
+          {placed?.detail && placed.detail.length > 0 && (
+            <span className="radar-bubble-detail">
+              {placed.detail.join("\n")}
+            </span>
+          )}
         </div>
       </foreignObject>
     </g>
@@ -257,7 +294,9 @@ export const RadarBubble = memo(function RadarBubble({
   disabled,
   live,
   now,
-  labelScale,
+  labelScale: sceneScale,
+  magnification = 1,
+  detailed,
   project,
   showProjectBadge,
   shape = "circle",
@@ -275,6 +314,10 @@ export const RadarBubble = memo(function RadarBubble({
   live: boolean;
   now: number;
   labelScale: number;
+  /** The zoom of the scene, undone here so rings and badges keep their size. */
+  magnification?: number;
+  /** The label carries the status, time and progress. */
+  detailed?: boolean;
   project?: RadarBadgeProject;
   showProjectBadge?: boolean;
   shape?: ItemShape;
@@ -293,7 +336,8 @@ export const RadarBubble = memo(function RadarBubble({
   pulse?: boolean;
 }) {
   const { item, point } = bubble;
-  const radius = bubble.radius;
+  const radius = bubble.radius * magnification;
+  const labelScale = sceneScale / magnification;
   const ring = finishing ? null : bubble.ring;
   const rollup = finishing ? null : bubble.rollup;
   const ghost = item.status === "done";
@@ -310,14 +354,15 @@ export const RadarBubble = memo(function RadarBubble({
   const roomy = radius * labelScale >= 14;
   const markFont = (RADAR_LABEL_FONT - 2.5) / labelScale;
   const readyRadius = radius + (ring ? 6 : 4);
-  const childBadge = finishing
-    ? undefined
-    : childCountBadge(bubble, shape, labelScale);
+  const childBadge =
+    finishing || detailed
+      ? undefined
+      : childCountBadge({ ...bubble, radius }, shape, labelScale);
   const badgeBottom = childBadge
     ? childBadge.y - point.y + childBadge.halfHeight
     : Math.max(top, RADAR_LABEL_HEIGHT / (2 * labelScale));
   const timeFont = 9 / labelScale;
-  const timeText = finishing ? null : roomy ? stamp : badge;
+  const timeText = finishing || detailed ? null : roomy ? stamp : badge;
   const timeWidth = timeText
     ? labelWidth(timeText, timeFont) + 10 / labelScale
     : 0;
@@ -328,7 +373,7 @@ export const RadarBubble = memo(function RadarBubble({
       className="radar-node"
       opacity={finishing ? undefined : bubble.visibility}
       transform={`translate(${point.x},${point.y})`}
-      style={{ transform: radarNodeTransform(point) }}
+      style={{ transform: radarNodeTransform(point, 1 / magnification) }}
     >
       <g
         data-canvas-drag
@@ -453,7 +498,7 @@ export const RadarBubble = memo(function RadarBubble({
             </text>
           </g>
         )}
-        {waiting && roomy && (
+        {waiting && roomy && !detailed && (
           <g
             className="radar-waiting-mark"
             data-glyph="⧗"
@@ -467,7 +512,7 @@ export const RadarBubble = memo(function RadarBubble({
             />
           </g>
         )}
-        {ready && roomy && (
+        {ready && roomy && !detailed && (
           <text
             className="radar-ready-chip"
             textAnchor="middle"

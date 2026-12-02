@@ -19,6 +19,7 @@ import {
   needsMe,
   type CommandCapabilities,
   type CommandChange,
+  type CommandZoom,
   type CommandResult,
   type ConnectedApp,
   type CreatedToken,
@@ -47,7 +48,7 @@ import { QuestionBubble } from "./QuestionBubble";
 import { AgentsPanel } from "./AgentsPanel";
 import { ItemActivity } from "./ItemActivity";
 import { EnableNotifications, runPushCommand } from "./push-commands";
-import { lensRegistry, resolveLens, type Lens } from "./lenses";
+import { lensRegistry, resolveLens, type Lens, type LensProps } from "./lenses";
 import { isRadarRowVisible, radarPath, radarTree } from "./RadarLens";
 import { StreamHistory } from "./stream-history";
 import { createWorkspaceConnection } from "./workspace-connection";
@@ -257,7 +258,7 @@ function Workspace({
   };
   const [activePanel, setActivePanel] = useState<PanelState | null>(null);
   const panel = activePanel?.kind;
-  const [radarZoom, setRadarZoom] = useState<{ band: RadarBand | null }>();
+  const [radarZoom, setRadarZoom] = useState<LensProps["radarZoom"]>();
   const [replyId, setReplyId] = useState<string>();
   const clock = useMinuteClock();
   const toasts = useToasts();
@@ -282,11 +283,31 @@ function Workspace({
         selectStreamItem(id);
         return true;
       },
-      zoomBand,
+      zoomBand(band, name) {
+        if (name === undefined) return zoomBand(band);
+        const project = projects.find(
+          ({ id, name: title }) =>
+            id === name || title.toLowerCase() === name.toLowerCase(),
+        );
+        return project ? zoomBand(band, project.id) : false;
+      },
       switchLens,
       openGuidance,
     };
   });
+  // A finished command can ask for a zoom; each one applies once.
+  const zoomedExchange = useRef(-1);
+  const applyCommandZoom = useEffectEvent(({ band, project_id }: CommandZoom) =>
+    zoomBand(band, project_id),
+  );
+  useEffect(() => {
+    for (const exchange of command.exchanges) {
+      if (exchange.status !== "done" || exchange.id <= zoomedExchange.current)
+        continue;
+      zoomedExchange.current = exchange.id;
+      if (exchange.result.zoom) applyCommandZoom(exchange.result.zoom);
+    }
+  }, [command.exchanges]);
   useEffect(() => {
     if (!widgetUrl || !assistantKey || scopeSignal?.aborted) return;
     const controller = new AbortController();
@@ -301,7 +322,8 @@ function Workspace({
           postJson("/api/assistant-token", null, signal),
         view: {
           selectItem: (id) => solvView.current?.selectItem(id) ?? false,
-          zoomBand: (band) => solvView.current?.zoomBand(band) ?? false,
+          zoomBand: (band, project) =>
+            solvView.current?.zoomBand(band, project) ?? false,
           switchLens: (id) => solvView.current?.switchLens(id) ?? false,
           openGuidance: () => solvView.current?.openGuidance() ?? false,
         },
@@ -937,11 +959,16 @@ function Workspace({
     return true;
   }
 
-  function zoomBand(band: RadarBand | null) {
+  function zoomBand(band: RadarBand | null, projectId?: string) {
     if (!radarLens) return false;
+    if (
+      projectId !== undefined &&
+      !projects.some(({ id, hidden }) => id === projectId && hidden === 0)
+    )
+      return false;
     focusGoal(null);
     setLensId(radarLens.id);
-    setRadarZoom({ band });
+    setRadarZoom({ band, projectId });
     return true;
   }
 
@@ -1034,9 +1061,12 @@ function Workspace({
         switchLens(intent.id);
         return `${registry.find(({ id }) => id === intent.id)?.label} lens.`;
       case "zoom":
-        if (!zoomBand(intent.band)) return "Radar is unavailable.";
+        if (!zoomBand(intent.band, intent.project?.id))
+          return radarLens && intent.project
+            ? `${intent.project.title} is hidden. Show it first.`
+            : "Radar is unavailable.";
         return intent.band
-          ? `Zoomed into ${intent.band.replace("-", " ")}.`
+          ? `Zoomed into ${[intent.project?.title, intent.band.replace("-", " ")].filter(Boolean).join(" · ")}.`
           : "Whole radar.";
       case "time":
         return saveCommand(
