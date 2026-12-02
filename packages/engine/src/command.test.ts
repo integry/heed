@@ -1394,6 +1394,34 @@ it("accepts suggested replies once, as the last call, and drops outdated ones", 
   ).toEqual([[true, false, false], [false, false], [true]]);
 });
 
+it("drops suggested replies when clarification stops a command after changes", async () => {
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(turn("", call("add_item", { title: "Create logo" })))
+    .mockResolvedValueOnce(
+      turn("", call("suggest_replies", { options: [heedReply] })),
+    )
+    .mockResolvedValueOnce(
+      turn(
+        "",
+        call("request_clarification", { question: "Which project is it for?" }),
+      ),
+    );
+  const result = await runCommand(workspace, { next }, "Heed: Create logo");
+  expect(next).toHaveBeenCalledTimes(3);
+  // The earlier offer was accepted.
+  expect(next.mock.calls[2][0].history[1].replies[0]).toMatchObject({
+    content: JSON.stringify({ ok: true }),
+    isError: false,
+  });
+  expect(result).toEqual({
+    summary:
+      "The command made changes before asking for clarification. Review those changes before continuing.",
+    needsClarification: false,
+    changes: [{ type: "item", id: expect.any(String) }],
+  });
+});
+
 it("keeps suggest_replies outside the tool-call budget", async () => {
   const writes = (count: number) =>
     Array.from({ length: count }, (_, i) =>

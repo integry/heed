@@ -175,6 +175,7 @@ export async function runCommand(
         // A continuation resubmits the original instruction, so it is safe
         // only if this command has made no changes.
         if (effects.length) {
+          suggestions = [];
           summary =
             "The command made changes before asking for clarification. Review those changes before continuing.";
           break;
