@@ -237,13 +237,84 @@ it.each([
   },
 );
 
+const describedBy = (row: HTMLElement) =>
+  (row.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+
+it.each([
+  ["no facts", base, null],
+  ["a progress fact", { ...base, progress: { done: 1, total: 2 } }, "1/2"],
+])(
+  "shows no owner or second line for a user's item with %s",
+  async (_, item, fact) => {
+    await openWorkspace({ ...chain, items: [item], dependencies: [] });
+    const row = stream().getByRole("button", { name: item.title });
+    expect(row.textContent).toBe(`${fact ?? ""}${item.title}`);
+    expect(row.querySelector(".attention-agent")).toBeNull();
+    expect(
+      describedBy(row).map((id) => document.getElementById(id)?.textContent),
+    ).toEqual(fact ? [fact] : []);
+    expect(row.hasAttribute("aria-describedby")).toBe(fact !== null);
+
+    fireEvent.click(row);
+    const summary = screen.getByRole("region", { name: "Selected item" });
+    expect(summary.querySelector(".selected-owner")).toBeNull();
+    expect(within(summary).queryByText(/\byou\b/i)).toBeNull();
+  },
+);
+
+it("shows the agent on rows and the card, then the dependency note", async () => {
+  const named = { ...cloudflare, agent_name: "Codex" };
+  const unnamed = { ...ios, created_by: "agent" as const };
+  await openWorkspace({
+    ...chain,
+    items: [named, trading, unnamed, russian, login, analytics],
+  });
+  const line = (title: string) => {
+    const row = stream().getByRole("button", { name: title });
+    const agent = row.querySelector(".attention-agent")!;
+    expect(describedBy(row)).toContain(agent.id);
+    return agent.textContent;
+  };
+  expect(line(named.title)).toBe("Codex · 1 item waits on this");
+  expect(line(unnamed.title)).toBe(
+    "Agent · after: Trading game integration · that is This week",
+  );
+
+  const owner = () =>
+    screen
+      .getByRole("region", { name: "Selected item" })
+      .querySelector(".selected-owner")?.textContent;
+  fireEvent.click(stream().getByRole("button", { name: named.title }));
+  expect(owner()).toBe("Codex");
+  fireEvent.click(stream().getByRole("button", { name: unnamed.title }));
+  expect(owner()).toBe("Agent · waiting");
+  fireEvent.click(stream().getByRole("button", { name: analytics.title }));
+  expect(owner()).toBe("ready");
+});
+
+it("shows a fixed time detail without an owner", async () => {
+  const fixed = {
+    ...cloudflare,
+    time_type: "fixed" as const,
+    time_at: "2024-04-03T15:00:00Z",
+  };
+  await openWorkspace({ ...chain, items: [fixed, trading] });
+  expect(
+    stream()
+      .getByRole("button", { name: fixed.title })
+      .querySelector(".attention-agent")?.textContent,
+  ).toBe("fixed time · 1 item waits on this");
+});
+
 it("shows Ready, waiting and prerequisite notes in the Stream, and keeps waiting out of Needs me", async () => {
   await openWorkspace();
   const ready = within(
     stream().getByRole("heading", { name: "Ready" }).closest("section")!,
   );
   const row = ready.getByRole("button", { name: analytics.title });
-  expect(row.textContent).toContain("ready: Fix Google login is done");
+  expect(row.querySelector(".attention-agent")?.textContent).toBe(
+    "ready: Fix Google login is done",
+  );
   expect(row.textContent).toContain("10 min");
   expect(stream().queryByRole("heading", { name: "Needs you" })).toBeNull();
 
@@ -251,10 +322,14 @@ it("shows Ready, waiting and prerequisite notes in the Stream, and keeps waiting
     stream().getByRole("heading", { name: "Today" }).closest("section")!,
   );
   expect(
-    today.getByRole("button", { name: cloudflare.title }).textContent,
-  ).toContain("1 item waits on this");
+    today
+      .getByRole("button", { name: cloudflare.title })
+      .querySelector(".attention-agent")?.textContent,
+  ).toBe("1 item waits on this");
   const waiting = today.getByRole("button", { name: ios.title });
-  expect(waiting.textContent).toContain("after: Trading game integration");
+  expect(waiting.querySelector(".attention-agent")?.textContent).toBe(
+    "after: Trading game integration · that is This week",
+  );
   expect(waiting.querySelector(".attention-conflict")?.textContent).toBe(
     "that is This week",
   );
@@ -273,7 +348,7 @@ it("lists both directions in the card, selects a row and removes a link with ×"
   await openWorkspace();
   fireEvent.click(stream().getByRole("button", { name: trading.title }));
   const card = within(screen.getByRole("region", { name: "Selected item" }));
-  expect(card.getByText("· waiting")).toBeTruthy();
+  expect(card.getByText("waiting")).toBeTruthy();
   const needs = card.getByRole("heading", { name: "Needs first" });
   const unblocks = card.getByRole("heading", { name: "Then unblocks" });
   const list = (heading: HTMLElement) =>
