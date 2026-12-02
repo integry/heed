@@ -1,0 +1,103 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+const TOAST_MS = 8000;
+const BRIEF_TOAST_MS = 2500;
+
+export interface ToastMessage {
+  text: string;
+  undo?: () => void;
+  /** Clears sooner than other messages. */
+  brief?: boolean;
+  /** Replaces the shown toast with the same key. Plain repeats use the text. */
+  key?: string;
+}
+
+export type Toast = ToastMessage & { id: number };
+
+export interface Toasts {
+  show: (message: ToastMessage) => number;
+  dismiss: (id: number) => void;
+  clear: () => void;
+}
+
+let sequence = 0;
+
+/** The workspace's confirmations, newest first. The actions are stable. */
+export function useToasts() {
+  const [list, setList] = useState<readonly Toast[]>([]);
+  const actions = useMemo<Toasts>(
+    () => ({
+      show(message) {
+        const id = ++sequence;
+        const key = message.key ?? (message.undo ? undefined : message.text);
+        setList((current) => [
+          { ...message, key, id },
+          ...current.filter((toast) => !key || toast.key !== key),
+        ]);
+        return id;
+      },
+      dismiss(id) {
+        setList((current) => current.filter((toast) => toast.id !== id));
+      },
+      clear() {
+        setList((current) => (current.length ? [] : current));
+      },
+    }),
+    [],
+  );
+  return { list, actions };
+}
+
+function ToastRow({
+  toast,
+  dismiss,
+}: {
+  toast: Toast;
+  dismiss: Toasts["dismiss"];
+}) {
+  const { id, text, undo, brief } = toast;
+  const close = useCallback(() => dismiss(id), [dismiss, id]);
+  useEffect(() => {
+    const timer = setTimeout(close, brief ? BRIEF_TOAST_MS : TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [brief, close]);
+  return (
+    <div className="toast" role="status">
+      <span>{text}</span>
+      {undo && (
+        <button
+          type="button"
+          className="subtle toast-undo"
+          onClick={() => {
+            undo();
+            close();
+          }}
+        >
+          Undo
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The only place toasts are drawn: in flow above the chat card. */
+export function ToastRegion({
+  list,
+  dismiss,
+}: {
+  list: readonly Toast[];
+  dismiss: Toasts["dismiss"];
+}) {
+  return (
+    <section
+      className="toast-region"
+      aria-label="Confirmations"
+      // Using a toast must not count as chat activity.
+      onClick={(event) => event.stopPropagation()}
+    >
+      {list.map((toast) => (
+        <ToastRow key={toast.id} {...{ toast, dismiss }} />
+      ))}
+    </section>
+  );
+}

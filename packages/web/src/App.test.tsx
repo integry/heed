@@ -578,6 +578,10 @@ async function openWorkspace(
   return view;
 }
 
+function toastRegion() {
+  return within(screen.getByRole("region", { name: "Confirmations" }));
+}
+
 async function openCommandBar(...results: (Response | Promise<Response>)[]) {
   const submit = vi.fn<(_text: string) => Response | Promise<Response>>();
   const bodies: Record<string, unknown>[] = [];
@@ -787,6 +791,54 @@ it("links changed items and projects to the radar and undoes the latest changes"
   });
   await screen.findByText("Command undone.");
   expect(within(chat).queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+it("stacks toasts newest first above the compact chat card", async () => {
+  const { draft, send } = await openCommandBar(
+    commandResult("Release notes ready."),
+    commandResult("Review scheduled."),
+  );
+  act(() => draft.focus());
+  send("Prepare release notes");
+  await screen.findByText("Release notes ready.");
+  send("Schedule the review");
+  await screen.findByText("Review scheduled.");
+  act(() => draft.blur());
+
+  const field = screen.getByRole("region", { name: "Attention field" });
+  for (const { title } of [goal, tomorrow]) {
+    fireEvent.click(within(field).getByRole("button", { name: title }));
+    fireEvent.click(
+      within(field).getByRole("button", { name: `Mark ${title} done` }),
+    );
+  }
+  const card = screen.getByRole("region", { name: "Command conversation" });
+  const region = screen.getByRole("region", { name: "Confirmations" });
+  // Siblings in the overlay's column, toasts first: they cannot overlap.
+  expect(region.nextElementSibling).toBe(card);
+  expect(region.parentElement!.className).toBe("command-overlay");
+  expect(
+    Array.from(
+      region.querySelectorAll(".toast > span"),
+      (toast) => toast.textContent!.split(" done.")[0],
+    ),
+  ).toEqual([`Marked ${tomorrow.title}`, `Marked ${goal.title}`]);
+  expect(field.querySelector(".toast")).toBeNull();
+
+  expect(card.dataset.open).toBe("false");
+  const [user, reply] = card.querySelector(".chat-exchange")!.children;
+  expect(user.className).toBe("chat-user");
+  expect(user.textContent).toBe("Schedule the review");
+  expect(reply.className).toBe("chat-reply");
+
+  fireEvent.click(within(region).getAllByRole("button", { name: "Undo" })[1]);
+  expect(TestSocket.current.latestRequest()).toMatchObject({
+    type: "UNDO_FINISH",
+    input: { item_id: goal.id },
+  });
+  expect(region.children).toHaveLength(1);
+  // Using a toast leaves the chat compact.
+  expect(card.dataset.open).toBe("false");
 });
 
 it("collapses an unfocused exchange after two minutes and reopens on focus", async () => {
@@ -2393,7 +2445,7 @@ it.each(["goal", "overview", "new ancestor schedule", "no ancestor schedule"])(
       expect(radar.queryByText(rejection)).toBeNull();
     } else {
       expect(socket.send).not.toHaveBeenCalled();
-      expect(radar.getByText(rejection)).toBeTruthy();
+      expect(toastRegion().getByText(rejection)).toBeTruthy();
     }
   },
 );
@@ -2435,13 +2487,13 @@ it.each(["overview", "goal"])(
 
     startDrop(timedTask.title)();
     expect(
-      radar.getByText(
+      toastRegion().getByText(
         `${timedTask.title} can’t move to Backlog because it still has a time set.`,
       ),
     ).toBeTruthy();
     startDrop(activeTask.title)();
     expect(
-      radar.getByText(
+      toastRegion().getByText(
         `${activeTask.title} can’t move to Backlog because it is active.`,
       ),
     ).toBeTruthy();
@@ -2454,7 +2506,7 @@ it.each(["overview", "goal"])(
     });
     release();
     expect(
-      radar.getByText(
+      toastRegion().getByText(
         `${task.title} can’t move to Backlog because it still has a time set.`,
       ),
     ).toBeTruthy();
@@ -2511,7 +2563,7 @@ it.each(["overview", "goal"])(
 
     startDrop(overdue.title, "this-week")();
     expect(
-      radar.getByText(
+      toastRegion().getByText(
         `${overdue.title} can’t move to This week because its time keeps it in Today.`,
       ),
     ).toBeTruthy();
@@ -2524,7 +2576,7 @@ it.each(["overview", "goal"])(
     });
     release();
     expect(
-      radar.getByText(
+      toastRegion().getByText(
         `${task.title} can’t move to Later because it is active.`,
       ),
     ).toBeTruthy();
@@ -2567,7 +2619,7 @@ it("checks a Radar drop after a time becomes due between clock ticks", async () 
   clock.mockReturnValue(Date.parse("2024-04-04T00:00:08Z"));
   release();
   expect(
-    radar.getByText(
+    toastRegion().getByText(
       `${task.title} can’t move to Later because its time keeps it in Today.`,
     ),
   ).toBeTruthy();
@@ -2753,15 +2805,15 @@ it.each([
       input: { item_id: goal.id, status },
     });
     expect(finishTarget(status)).toBeNull();
-    expect(radar.getByText(message)).toBeTruthy();
+    expect(toastRegion().getByText(message)).toBeTruthy();
 
-    fireEvent.click(radar.getByRole("button", { name: "Undo" }));
+    fireEvent.click(toastRegion().getByRole("button", { name: "Undo" }));
     expect(socket.send).toHaveBeenCalledTimes(2);
     expect(socket.latestRequest()).toMatchObject({
       type: "UNDO_FINISH",
       input: { item_id: goal.id },
     });
-    expect(radar.queryByText(message)).toBeNull();
+    expect(toastRegion().queryByText(message)).toBeNull();
   },
 );
 
@@ -2846,7 +2898,7 @@ it("keeps today's radar drop when the bubble is released off the finish targets"
     type: "UPDATE_ITEM",
     input: { item_id: goal.id, scheduled_on: null },
   });
-  expect(radar.queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(toastRegion().queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
 const bubblePoint = (bubble: HTMLElement) => {
@@ -2907,7 +2959,7 @@ it("cancels a radar move with Escape and ignores the release that follows", asyn
   expect(document.querySelector(".radar-drag-hint")).toBeNull();
   expect(card.dataset.finishing).toBeUndefined();
   expect(card.hasAttribute("inert")).toBe(false);
-  expect(radar.getByText("Move cancelled.")).toBeTruthy();
+  expect(toastRegion().getByText("Move cancelled.")).toBeTruthy();
 
   // The release neither drops nor counts as a click.
   drag.release(point, [target]);
@@ -3104,7 +3156,7 @@ it.each([
       type: "SET_STATUS",
       input: { item_id: goal.id, status },
     });
-    expect(radar.getByText(message)).toBeTruthy();
+    expect(toastRegion().getByText(message)).toBeTruthy();
 
     // Once the item is finished the buttons go; Undo stays.
     socket.receive({
@@ -3113,7 +3165,7 @@ it.each([
       item: { ...goal, status, completed_at: "2024-04-03T12:00:00Z" },
     });
     expect(finishTarget("done")).toBeNull();
-    fireEvent.click(radar.getByRole("button", { name: "Undo" }));
+    fireEvent.click(toastRegion().getByRole("button", { name: "Undo" }));
     expect(socket.latestRequest()).toMatchObject({
       type: "UNDO_FINISH",
       input: { item_id: goal.id },
@@ -3269,9 +3321,11 @@ it("clears the finish message and its Undo after a few seconds", async () => {
       type: "SET_STATUS",
       input: { item_id: tomorrow.id, status: "done" },
     });
-    expect(radar.getByText(/^Marked Run failover drill done\./)).toBeTruthy();
+    expect(
+      toastRegion().getByText(/^Marked Run failover drill done\./),
+    ).toBeTruthy();
     act(() => vi.advanceTimersByTime(8000));
-    expect(radar.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(toastRegion().queryByRole("button", { name: "Undo" })).toBeNull();
   } finally {
     vi.useRealTimers();
   }

@@ -31,6 +31,7 @@ import {
   type TokenMetadata,
 } from "@heedwork/core";
 import { CommandBar, commandChangeLabel, useCommandBar } from "./CommandBar";
+import { useToasts } from "./toasts";
 import { AttentionStream } from "./AttentionStream";
 import { SelectedItem } from "./SelectedItem";
 import type { DependencyPick } from "./DependencyPicker";
@@ -252,6 +253,8 @@ function Workspace({
   const [radarZoom, setRadarZoom] = useState<{ band: RadarBand | null }>();
   const [replyId, setReplyId] = useState<string>();
   const clock = useMinuteClock();
+  const toasts = useToasts();
+  const notify = (text: string) => void (text && toasts.actions.show({ text }));
   const command = useCommandBar(
     connection.save,
     capabilities.transcription,
@@ -262,6 +265,7 @@ function Workspace({
       return { selected: inspectedId.current, replyTo: replyId };
     },
     connection.getSnapshot,
+    notify,
   );
   const { line } = command;
   useLayoutEffect(() => {
@@ -760,7 +764,7 @@ function Workspace({
       { type: "ANSWER_HANDOFF", input: { item_id: id, text } },
       `Answered “${item?.title ?? "question"}”.`,
     );
-    command.setSummary(result.summary);
+    notify(result.summary);
   }
 
   function switchLens(id: string) {
@@ -1273,6 +1277,7 @@ function Workspace({
                 live && command.prefill(prefix, parentId)
               }
               startingItem={command.drafting}
+              toasts={toasts.actions}
             />
           </div>
           {dependencyError && showDependencyErrorInline && (
@@ -1394,6 +1399,8 @@ function Workspace({
         )}
         <CommandBar
           command={command}
+          toasts={toasts.list}
+          dismissToast={toasts.actions.dismiss}
           changeTarget={commandChangeTarget}
           live={live}
           replyName={replyTarget?.agent_name ?? replyTarget?.title}
@@ -1474,7 +1481,7 @@ function Workspace({
         <Panel title="Notifications" close={closePanel}>
           <EnableNotifications
             finish={(message) => {
-              command.setSummary(message);
+              notify(message);
               closePanel();
             }}
           />
@@ -1512,7 +1519,7 @@ function Workspace({
             phrase={activePanel.phrase}
             description={activePanel.description}
             confirm={async () => {
-              command.setSummary(
+              notify(
                 (await saveCommand(activePanel.mutation, activePanel.result))
                   .summary,
               );
