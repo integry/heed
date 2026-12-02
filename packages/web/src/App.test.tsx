@@ -51,7 +51,7 @@ function cellPoint(cell: Cell, position: Position, focus = 0) {
 
 class TestSocket extends EventTarget {
   static OPEN = 1;
-  static current: TestSocket;
+  static current: TestSocket = undefined!;
   readyState = TestSocket.OPEN;
   send = vi.fn();
 
@@ -103,6 +103,7 @@ afterEach(async () => {
   act(() => mounted?.unmount());
   mounted = undefined;
   cleanup();
+  TestSocket.current = undefined!;
   // Leaving a view goes back in history asynchronously; let that land first.
   vi.useRealTimers();
   if (window.location.hash)
@@ -418,9 +419,14 @@ async function sendCommand(text: string) {
   });
 }
 
+/** The header can render before the effect that opens the socket has run. */
+async function openedSocket() {
+  await waitFor(() => expect(TestSocket.current).toBeDefined());
+  return TestSocket.current;
+}
+
 async function sendHostCommand(text: string) {
-  await screen.findByRole("banner");
-  TestSocket.current.receive(snapshot);
+  (await openedSocket()).receive(snapshot);
   await sendCommand(text);
 }
 
@@ -470,8 +476,7 @@ it("hands free text to the configured widget and exposes four view-only page act
     return Response.json([]);
   });
   const app = mountHost();
-  await screen.findByRole("banner");
-  const initialSocket = TestSocket.current;
+  const initialSocket = await openedSocket();
   initialSocket.receive(snapshot);
   const script = await waitFor(() => {
     const widgetScript = document.querySelector(
@@ -5845,8 +5850,7 @@ it("applies built-in commands before handing unknown input to the host", async (
       : Response.json([]),
   );
   mountHost({ freeText });
-  await screen.findByRole("banner");
-  const socket = TestSocket.current;
+  const socket = await openedSocket();
   socket.receive(snapshot);
   const svg = screen
     .getByRole("region", { name: "Attention field" })
@@ -6743,8 +6747,7 @@ it("shows only connection instructions when the host hides tokens", async () => 
       : agentsApi(path),
   );
   mountHost({ hideScreens: ["tokens"] });
-  await screen.findByRole("banner");
-  TestSocket.current.receive({
+  (await openedSocket()).receive({
     ...snapshot,
     settings: { ...snapshot.settings, agents_connected: 2 },
   });
