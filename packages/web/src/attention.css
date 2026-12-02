@@ -112,7 +112,8 @@
 }
 
 @media (760px < width < 1100px) {
-  .attention-field[data-lens="radar"]:has(.radar-picker) .day-sentence {
+  .attention-field[data-lens="radar"]:has(.radar-picker, .radar-breadcrumb)
+    .day-sentence {
     position: static;
     max-width: 100%;
   }
@@ -143,6 +144,31 @@
 
 .day-sentence h1[data-needs="false"] {
   color: var(--text);
+}
+
+/* The way back out of an item view or the dependency graph. */
+.view-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.view-back-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dependency-nav {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
 .attention-lens {

@@ -34,6 +34,9 @@ export interface LensProps {
   goalId: string | null;
   focusGoal: (id: string | null) => void;
   openDependencies?: () => void;
+  /** The item view the dependency graph closes to; the radar without one. */
+  dependenciesParent?: string;
+  closeDependencies?: () => void;
   select: (id: string | null) => void;
   editTitle?: (id: string) => void;
   move: (mutation: StreamMove) => boolean;

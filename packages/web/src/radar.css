@@ -14,26 +14,49 @@
 }
 
 .radar-breadcrumb {
+  flex: none;
+  flex-wrap: nowrap;
   min-width: 0;
+  padding-bottom: 4px;
   color: var(--muted);
   font-size: 0.9rem;
 }
 
-.radar-breadcrumb > * + *::before {
+/* Beside the day sentence, which reaches past the lens's left padding. */
+@media (min-width: 1100px) {
+  .radar-breadcrumb {
+    margin-left: 52px;
+  }
+}
+
+.radar-breadcrumb > [aria-current]::before {
   content: "›";
   margin-right: 7px;
   color: var(--muted);
 }
 
-.radar-breadcrumb button,
-.radar-breadcrumb [aria-current] {
-  max-width: 100%;
-  overflow-wrap: anywhere;
+.radar-breadcrumb > * {
+  flex: 0 1 auto;
+  min-width: 2.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.radar-breadcrumb [aria-current] {
+.radar-breadcrumb > [aria-current] {
+  flex-shrink: 2;
   font-weight: 650;
   color: var(--text);
+}
+
+.radar .view-back {
+  color: var(--text);
+}
+
+/* The levels above the parent, at the far end of the row. */
+.radar-breadcrumb > .radar-ancestors {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 .radar-zoom-controls {

@@ -99,10 +99,14 @@ beforeEach(() => {
   localStorage.setItem("heed.showGhosts", "true");
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => mounted?.unmount());
   mounted = undefined;
   cleanup();
+  // Leaving a view goes back in history asynchronously; let that land first.
+  vi.useRealTimers();
+  if (window.location.hash)
+    await new Promise((resolve) => setTimeout(resolve, 20));
   window.history.replaceState(null, "", "/");
   localStorage.clear();
   vi.restoreAllMocks();
@@ -1712,9 +1716,179 @@ it("defaults to Radar, opens a goal, and cross-highlights and resizes its childr
     type: "UPDATE_ITEM",
     input: { item_id: child.id, priority: 10 },
   });
-  fireEvent.click(radar.getByRole("button", { name: "All projects" }));
+  fireEvent.click(radar.getByRole("button", { name: "Back to All projects" }));
   expect(radar.getByRole("button", { name: goal.title })).toBeTruthy();
 });
+
+const grandchild = {
+  ...child,
+  id: "grandchild",
+  parent_id: child.id,
+  depth: 3,
+  title: "Check backoff",
+  status: "queued" as const,
+};
+const nested = {
+  ...snapshot,
+  items: [...snapshot.items, grandchild],
+};
+const attentionField = () =>
+  within(screen.getByRole("region", { name: "Attention field" }));
+const itemView = () =>
+  attentionField()
+    .queryByRole("navigation", { name: "Goal breadcrumb" })
+    ?.querySelector("[aria-current]")?.textContent ?? null;
+const inGraph = () =>
+  screen.queryByRole("region", {
+    name: `Dependency graph for ${goal.title}`,
+  }) !== null;
+function openNestedView() {
+  for (const { title } of [goal, child])
+    fireEvent.click(attentionField().getByRole("button", { name: title }));
+  expect(itemView()).toBe(child.title);
+}
+
+it("goes up one level with the back control and jumps with the breadcrumb", async () => {
+  // Drop the forward entries of earlier tests.
+  window.history.pushState(null, "", "/");
+  await openWorkspace(undefined, nested);
+  const base = window.history.length;
+  openNestedView();
+  expect(window.location.hash).toBe("#item-child");
+  expect(window.history.length).toBe(base + 2);
+  const back = attentionField().getByRole("button", {
+    name: `Back to ${goal.title}`,
+  });
+  expect(back.textContent).toBe(`←${goal.title}`);
+  fireEvent.click(back);
+  expect(itemView()).toBe(goal.title);
+  await waitFor(() => expect(window.location.hash).toBe("#item-goal"));
+  fireEvent.click(
+    attentionField().getByRole("button", { name: "Back to All projects" }),
+  );
+  expect(itemView()).toBeNull();
+  await waitFor(() => expect(window.location.hash).toBe(""));
+
+  // Re-entering replaces the entries left behind.
+  openNestedView();
+  expect(window.history.length).toBe(base + 2);
+  fireEvent.click(
+    attentionField().getByRole("button", { name: "All projects" }),
+  );
+  expect(itemView()).toBeNull();
+  await waitFor(() => expect(window.location.hash).toBe(""));
+});
+
+it("zooms out of an item view one level at a time", async () => {
+  await openWorkspace(undefined, nested);
+  openNestedView();
+  fireEvent.keyDown(window, { key: "-" });
+  expect(itemView()).toBe(goal.title);
+  fireEvent.click(attentionField().getByRole("button", { name: "Zoom out" }));
+  expect(itemView()).toBeNull();
+});
+
+it.each(["Back to radar", "Close dependency graph"])(
+  "leaves the graph for the radar with %s",
+  async (name) => {
+    await openWorkspace();
+    fireEvent.click(
+      selectItem(goal.title).getByRole("button", {
+        name: "Open dependency graph",
+      }),
+    );
+    expect(inGraph()).toBe(true);
+    expect(window.location.hash).toBe("#graph-goal");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: name === "Back to radar" ? /Back to radar$/ : name,
+      }),
+    );
+    expect(inGraph()).toBe(false);
+    expect(itemView()).toBeNull();
+    await waitFor(() => expect(window.location.hash).toBe(""));
+  },
+);
+
+it("goes up one level with Escape, except while typing or cancelling a connection", async () => {
+  await openWorkspace(undefined, nested);
+  openGraph();
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `Connect ${child.title} as a blocker`,
+    }),
+  );
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(inGraph()).toBe(true);
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(inGraph()).toBe(false);
+  expect(itemView()).toBe(goal.title);
+  fireEvent.click(attentionField().getByRole("button", { name: child.title }));
+  expect(itemView()).toBe(child.title);
+
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+  expect(itemView()).toBe(child.title);
+  fireEvent.click(menuAction("Hidden items"));
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(itemView()).toBe(child.title);
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(itemView()).toBe(goal.title);
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(itemView()).toBeNull();
+});
+
+it("goes up one level with the browser's back button and down with forward", async () => {
+  await openWorkspace(undefined, nested);
+  openGraph();
+  window.history.back();
+  await waitFor(() => expect(inGraph()).toBe(false));
+  expect(itemView()).toBe(goal.title);
+  window.history.back();
+  await waitFor(() => expect(itemView()).toBeNull());
+  expect(window.location.hash).toBe("");
+  window.history.forward();
+  await waitFor(() => expect(itemView()).toBe(goal.title));
+  window.history.forward();
+  await waitFor(() => expect(inGraph()).toBe(true));
+  expect(
+    screen.getByRole("button", { name: new RegExp(`Back to ${goal.title}$`) }),
+  ).toBeTruthy();
+});
+
+it("opens an item view from the URL, with its levels behind it", async () => {
+  window.history.replaceState(null, "", "/?from=mail#item-child");
+  await openWorkspace(undefined, nested);
+  expect(itemView()).toBe(child.title);
+  expect(window.location.hash).toBe("#item-child");
+  window.history.back();
+  await waitFor(() => expect(itemView()).toBe(goal.title));
+  window.history.back();
+  await waitFor(() => expect(itemView()).toBeNull());
+  expect(window.location.href).toMatch(/\/\?from=mail$/);
+});
+
+it("opens the graph from the URL", async () => {
+  window.history.replaceState(null, "", "/#graph-goal");
+  await openWorkspace();
+  expect(inGraph()).toBe(true);
+  window.history.back();
+  await waitFor(() => expect(itemView()).toBeNull());
+  expect(inGraph()).toBe(false);
+});
+
+it.each(["#item-missing", "#graph-missing", "#item-%E0"])(
+  "ignores %s in the URL",
+  async (hash) => {
+    window.history.replaceState(null, "", `/${hash}`);
+    const { length } = window.history;
+    await openWorkspace();
+    expect(itemView()).toBeNull();
+    expect(inGraph()).toBe(false);
+    expect(window.history.length).toBe(length);
+  },
+);
 
 function mockRadarSize(width: number, height: number) {
   let resize: (width: number, height: number) => void;
@@ -3658,7 +3832,7 @@ it("offers a registered Dependencies lens for the focused goal", async () => {
 });
 
 it.each(["Radar", "selection"])(
-  "returns to the focused radar goal with touch controls after opening Dependencies from %s",
+  "returns to where it was opened with touch controls after opening Dependencies from %s",
   async (entry) => {
     mockViewport(false);
     await openWorkspace();
@@ -3681,7 +3855,12 @@ it.each(["Radar", "selection"])(
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
     );
-    expect(radar.getByRole("button", { name: child.title })).toBeTruthy();
+    // From the overview it goes back there, not into the goal.
+    expect(
+      radar.getByRole("button", {
+        name: entry === "Radar" ? child.title : goal.title,
+      }),
+    ).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Dependencies" })).toBeNull();
   },
 );

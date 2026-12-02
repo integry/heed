@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useMemo,
   useRef,
@@ -25,7 +26,35 @@ import "./dependencies.css";
 type Point = { x: number; y: number };
 
 export function DependenciesLens(props: LensProps) {
-  return <DependencyGraph key={props.goalId} {...props} />;
+  const { closeDependencies, dependenciesParent } = props;
+  const back = `Back to ${dependenciesParent ?? "radar"}`;
+  return (
+    <>
+      {closeDependencies && (
+        <div className="dependency-nav">
+          <button
+            className="subtle view-back"
+            type="button"
+            title={dependenciesParent}
+            onClick={closeDependencies}
+          >
+            <span aria-hidden="true">← </span>
+            <span className="view-back-label">{back}</span>
+          </button>
+          <button
+            className="subtle"
+            type="button"
+            aria-label="Close dependency graph"
+            title="Close"
+            onClick={closeDependencies}
+          >
+            ×
+          </button>
+        </div>
+      )}
+      <DependencyGraph key={props.goalId} {...props} />
+    </>
+  );
 }
 
 function DependencyGraph({
@@ -61,17 +90,25 @@ function DependencyGraph({
     setSource(undefined);
   }, []);
 
+  const onEscape = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.isComposing) return;
+    if (gesture.current) event.stopImmediatePropagation();
+    else if (
+      (!source && !chosenEdge) ||
+      (event.target instanceof Element &&
+        event.target.closest("input, textarea, select, dialog"))
+    )
+      return;
+    event.preventDefault();
+    cancelConnection();
+    setChosenEdge(undefined);
+  });
   useEffect(() => {
     // Capture phase, so a drag's Escape reaches no other Escape handling.
-    function onEscape(event: KeyboardEvent) {
-      if (event.key !== "Escape" || !gesture.current) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      cancelConnection();
-    }
-    window.addEventListener("keydown", onEscape, true);
-    return () => window.removeEventListener("keydown", onEscape, true);
-  }, [cancelConnection]);
+    const listener = (event: KeyboardEvent) => onEscape(event);
+    window.addEventListener("keydown", listener, true);
+    return () => window.removeEventListener("keydown", listener, true);
+  }, []);
   const visible = useMemo(
     () =>
       showGhosts
@@ -238,14 +275,7 @@ function DependencyGraph({
   }
 
   return (
-    <div
-      className="dependency-lens"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        cancelConnection();
-        setChosenEdge(undefined);
-      }}
-    >
+    <div className="dependency-lens">
       <div className="dependency-toolbar">
         <h2>{chainId ? `Chain for ${goal.title}` : goal.title}</h2>
         <button
