@@ -1027,6 +1027,108 @@ it("stacks toasts newest first above the compact chat card", async () => {
   expect(card.dataset.open).toBe("false");
 });
 
+async function openCompactCard(...later: (Response | Promise<Response>)[]) {
+  const bar = await openCommandBar(
+    commandResult("Added Create logo.", { suggestions: suggestedReplies }),
+    ...later,
+  );
+  bar.send("Heed: Create logo");
+  await screen.findByText("Added Create logo.");
+  act(() => bar.draft.blur());
+  return bar;
+}
+
+const chatCard = () =>
+  screen.queryByRole("region", { name: "Command conversation" });
+
+const closeChat = () =>
+  fireEvent.click(screen.getByRole("button", { name: "Close chat" }));
+
+it("closes the compact card with its suggestions and toasts until a new toast", async () => {
+  await openCompactCard();
+  const field = screen.getByRole("region", { name: "Attention field" });
+  const finish = ({ title }: { title: string }) => {
+    fireEvent.click(within(field).getByRole("button", { name: title }));
+    fireEvent.click(screen.getByRole("button", { name: `Mark ${title} done` }));
+  };
+  finish(goal);
+  expect(toastRegion().getByText(/^Marked/)).toBeTruthy();
+  closeChat();
+  expect(chatCard()).toBeNull();
+  expect(screen.queryByRole("group", { name: "Suggested replies" })).toBeNull();
+  expect(toastRegion().queryByText(/^Marked/)).toBeNull();
+
+  // Idle time does not bring it back as a chip.
+  vi.mocked(Date.now).mockReturnValue(Date.now() + 120_000);
+  fireEvent(document, new Event("visibilitychange"));
+  expect(screen.queryByRole("button", { name: "1 message" })).toBeNull();
+
+  finish(tomorrow);
+  expect(toastRegion().getByText(/^Marked/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "1 message" })).toBeTruthy();
+});
+
+it("shows a closed card again for a sent message and for its reply", async () => {
+  const next = deferredCommandResult();
+  const { draft, send } = await openCompactCard(next.promise);
+  closeChat();
+  send("Schedule the review");
+  // Sending focuses the line.
+  act(() => draft.blur());
+  expect(chatCard()!.dataset.open).toBe("false");
+  closeChat();
+  expect(chatCard()).toBeNull();
+  await act(async () => next.resolve(commandResult("Review scheduled.")));
+  expect(await screen.findByText("Review scheduled.")).toBeTruthy();
+  expect(chatCard()).not.toBeNull();
+});
+
+it("opens the full history from the line after the card is closed", async () => {
+  const { draft, send } = await openCompactCard(
+    commandResult("Review scheduled."),
+  );
+  send("Schedule the review");
+  await screen.findByText("Review scheduled.");
+  act(() => draft.blur());
+  closeChat();
+  expect(chatCard()).toBeNull();
+  act(() => draft.focus());
+  expect(chatCard()!.dataset.open).toBe("true");
+  expect(screen.getByText("Added Create logo.")).toBeTruthy();
+  expect(screen.getByText("Review scheduled.")).toBeTruthy();
+  // The close button belongs to the compact card.
+  expect(screen.queryByRole("button", { name: "Close chat" })).toBeNull();
+});
+
+it("closes the compact card with Escape, leaving the view behind it open", async () => {
+  await openCompactCard();
+  openGraph();
+  expect(inGraph()).toBe(true);
+  const close = screen.getByRole("button", { name: "Close chat" });
+  act(() => close.focus());
+  fireEvent.keyDown(close, { key: "Escape", isComposing: true });
+  expect(chatCard()).not.toBeNull();
+  expect(fireEvent.keyDown(close, { key: "Escape" })).toBe(false);
+  expect(chatCard()).toBeNull();
+  expect(inGraph()).toBe(true);
+  // Focus keeps its place beside the line without opening the thread.
+  expect(document.activeElement?.className).toBe("command-overlay");
+});
+
+it("keeps the stage's scroll room while the card is closed", async () => {
+  const { draft } = await openCompactCard();
+  const overlay = document.querySelector<HTMLElement>(".command-overlay")!;
+  vi.spyOn(overlay, "offsetHeight", "get").mockReturnValue(120);
+  const room = () =>
+    overlay
+      .closest<HTMLElement>(".attention-app")!
+      .style.getPropertyValue("--command-closed-height");
+  closeChat();
+  expect(room()).toBe("120px");
+  act(() => draft.focus());
+  expect(room()).toBe("");
+});
+
 it("collapses an unfocused exchange after two minutes and reopens on focus", async () => {
   const { send, draft } = await openCommandBar(
     commandResult("Release notes are ready. Review them today."),
