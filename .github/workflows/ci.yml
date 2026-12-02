@@ -19,8 +19,9 @@ jobs:
           # Keep the generated report outside Prettier's workspace scan.
           output: ${{ runner.temp }}/lychee-report.md
           # The deploy link hands off to the authenticated Cloudflare dashboard.
+          # A 429 means the host rate-limited the runner, not that the link is broken.
           args: >-
-            --no-progress --exclude-loopback --include-fragments=anchor-only
+            --no-progress --accept '100..=103,200..=299,429' --exclude-loopback --include-fragments=anchor-only
             --exclude '^https://deploy\.workers\.cloudflare\.com/\?url='
             README.md 'docs/**/*.md'
       - uses: actions/setup-node@v6
