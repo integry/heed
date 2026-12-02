@@ -4086,6 +4086,28 @@ it("zooms the radar where a command response points, once", async () => {
   expect(zoomTransform(svg).k).toBe(1);
 });
 
+it("waits for a command's project to reach the browser before zooming", async () => {
+  mockRadarSize(800, 760);
+  const { send } = await openCommandBar(
+    commandResult("Zoomed into Acme today.", {
+      zoom: { band: "today", project_id: "acme" },
+    }),
+  );
+  const svg = document.querySelector("svg.radar-svg")!;
+  send("please make Acme visible and look at it");
+  await screen.findByText("Zoomed into Acme today.");
+  expect(zoomTransform(svg).k).toBe(1);
+  act(() =>
+    TestSocket.current.receive({
+      type: "PROJECT_UPSERT",
+      seq: 2,
+      project: { ...project, id: "acme", name: "Acme", sort: 1 },
+    }),
+  );
+  await waitFor(() => expect(zoomTransform(svg).k).toBeGreaterThanOrEqual(2));
+  expect(screen.getByText("Acme · Today")).toBeTruthy();
+});
+
 it("treats a trackpad pinch as a continuous zoom", async () => {
   await openWorkspace();
   const svg = document.querySelector("svg.radar-svg")!;
@@ -4263,6 +4285,49 @@ describe("deep zoom", () => {
     );
     expect(scale()).toBe(1);
     expect(children()).toBeNull();
+  });
+
+  function leaveGoal() {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to All projects" }),
+    );
+  }
+
+  it("returns to 1× from a parent opened right after fitting its cell", async () => {
+    const { svg, radar, scale, caption } = await open();
+    fireEvent.doubleClick(svg, empty);
+    expect(scale()).toBeGreaterThanOrEqual(2);
+    fireEvent.doubleClick(radar.getByRole("button", { name: longTitle }));
+    leaveGoal();
+    expect(scale()).toBe(1);
+    expect(caption()).toBeNull();
+  });
+
+  it("fits a cell for a command that closes an item view", async () => {
+    const { svg, radar, scale, caption } = await open();
+    fireEvent.doubleClick(svg, empty);
+    fireEvent.doubleClick(radar.getByRole("button", { name: longTitle }));
+    await sendCommand("zoom into zupaflow this week");
+    expect(
+      screen.queryByRole("button", { name: "Back to All projects" }),
+    ).toBeNull();
+    expect(scale()).toBeGreaterThanOrEqual(2);
+    expect(caption()!.textContent).toContain("Zupaflow · This week");
+  });
+
+  it("does not refit an old command's cell after another lens", async () => {
+    const { radar } = await open();
+    await sendCommand("zoom into zupaflow today");
+    fireEvent.doubleClick(radar.getByRole("button", { name: longTitle }));
+    expect(
+      screen.getByRole("button", { name: "Back to All projects" }),
+    ).toBeTruthy();
+    switchLens("List");
+    switchLens("Radar");
+    leaveGoal();
+    const svg = document.querySelector("svg.radar-svg")!;
+    expect(zoomTransform(svg).k).toBe(1);
+    expect(screen.queryByRole("group", { name: "Zoomed cell" })).toBeNull();
   });
 
   it("zooms to a cell from the text line", async () => {

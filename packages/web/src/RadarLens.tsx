@@ -1996,9 +1996,15 @@ export function RadarLens({
     settle: canvas.settle,
   });
 
+  // An item view returns to the globe at 1×. Declared before commands apply, so
+  // a command that closes the view keeps its target.
+  useEffect(() => {
+    if (inGoal) setCellTarget(null);
+  }, [inGoal]);
   const applyZoom = useEffectEvent(
     ({ band, projectId }: NonNullable<RadarLensProps["radarZoom"]>) => {
-      if (band && projectId && projectIds.includes(projectId)) {
+      // Back from another lens, an item view can still hold an old command.
+      if (!goal && band && projectId && projectIds.includes(projectId)) {
         zoomToCell(projectId, band);
         return;
       }

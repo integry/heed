@@ -210,7 +210,10 @@ export async function runCommand(
       let zoomError = false;
       for (const call of turn.calls) {
         if (call.name === zoomRadarTool.name) {
-          const result = radarZoom(call.input, context.projects);
+          // Earlier calls may have added, renamed or shown the project.
+          const result = await radarZoom(call.input, () =>
+            workspace.listProjects(),
+          );
           if ("zoom" in result) zoom = result.zoom;
           else zoomError = true;
           replies.push({

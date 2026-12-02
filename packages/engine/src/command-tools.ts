@@ -284,16 +284,18 @@ export const zoomRadarTool = {
 } satisfies ToolDefinition;
 
 /** Where a zoom_radar call points, or why it cannot. */
-export function radarZoom(
+export async function radarZoom(
   input: unknown,
-  projects: readonly { id: string; name: string; hidden: number }[],
-): { zoom: CommandZoom } | { error: string } {
+  listProjects: () => Promise<
+    readonly { id: string; name: string; hidden: number }[]
+  >,
+): Promise<{ zoom: CommandZoom } | { error: string }> {
   const parsed = zoomRadarInput.safeParse(input);
   if (!parsed.success) return { error: "Choose a band and optional project." };
   const { band, project: wanted } = parsed.data;
   if (wanted === undefined) return { zoom: { band } };
   const name = wanted.toLowerCase();
-  const matches = projects.filter(
+  const matches = (await listProjects()).filter(
     (project) => project.id === wanted || project.name.toLowerCase() === name,
   );
   const project = matches.find(({ id }) => id === wanted) ?? matches[0];

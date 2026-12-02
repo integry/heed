@@ -295,19 +295,6 @@ function Workspace({
       openGuidance,
     };
   });
-  // A finished command can ask for a zoom; each one applies once.
-  const zoomedExchange = useRef(-1);
-  const applyCommandZoom = useEffectEvent(({ band, project_id }: CommandZoom) =>
-    zoomBand(band, project_id),
-  );
-  useEffect(() => {
-    for (const exchange of command.exchanges) {
-      if (exchange.status !== "done" || exchange.id <= zoomedExchange.current)
-        continue;
-      zoomedExchange.current = exchange.id;
-      if (exchange.result.zoom) applyCommandZoom(exchange.result.zoom);
-    }
-  }, [command.exchanges]);
   useEffect(() => {
     if (!widgetUrl || !assistantKey || scopeSignal?.aborted) return;
     const controller = new AbortController();
@@ -356,6 +343,31 @@ function Workspace({
   const connected = state.settings?.agents_connected;
   const connectedCount =
     connected === undefined ? undefined : Math.max(connected, liveCount);
+  // A finished command can ask for a zoom; each one applies once. The response
+  // can arrive before the broadcast that shows its project.
+  const zoomedExchange = useRef(-1);
+  const pendingZoom = useRef<{ zoom: CommandZoom; until: number }>(undefined);
+  const applyCommandZoom = useEffectEvent(({ band, project_id }: CommandZoom) =>
+    zoomBand(band, project_id),
+  );
+  useEffect(() => {
+    for (const exchange of command.exchanges) {
+      if (exchange.status !== "done" || exchange.id <= zoomedExchange.current)
+        continue;
+      zoomedExchange.current = exchange.id;
+      const { zoom } = exchange.result;
+      pendingZoom.current = zoom && {
+        zoom,
+        until: Date.now() + COMMAND_ZOOM_WAIT_MS,
+      };
+    }
+    const pending = pendingZoom.current;
+    if (
+      pending &&
+      (Date.now() > pending.until || applyCommandZoom(pending.zoom))
+    )
+      pendingZoom.current = undefined;
+  }, [command.exchanges, projects]);
   const focusedGoal = goalId && filtered.has(goalId) ? goalId : null;
   const lens = resolveLens(registry, lensId);
   const radarRows = useMemo(
@@ -1763,6 +1775,8 @@ function Workspace({
 }
 
 const SHOW_GHOSTS_KEY = "heed.showGhosts";
+/** How long a command zoom waits for its project to reach this browser. */
+const COMMAND_ZOOM_WAIT_MS = 5_000;
 
 function readShowGhosts() {
   try {
