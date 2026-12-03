@@ -107,31 +107,54 @@ export function fitCell(
 export const cellLevelScale = (fit: number) =>
   Math.max(MIN_CELL_SCALE, fit * CELL_LEVEL);
 
-/** The cell that fills most of the view. `preferred` wins while it is in it. */
+/**
+ * The cell the view is about: `preferred` while it is in view, or the one under
+ * the anchor on screen, or under the middle of the view. With neither on the
+ * globe, the one that fills most of the view.
+ */
 export function visibleCell(
   zoom: ZoomTransform,
   rotation: number,
   viewport: Viewport,
   sectors: number,
   edges: number[],
+  anchor?: Point | null,
   preferred?: string,
 ): Cell | null {
+  const cellAt = (x: number, y: number) => {
+    const [worldX, worldY] = zoom.invert([x, y]);
+    return targetCell(
+      rotatePoint({ x: worldX, y: worldY }, -rotation),
+      sectors,
+      edges,
+    );
+  };
   const steps = 12;
   const found = new Map<string, { cell: Cell; count: number }>();
   for (let row = 0; row < steps; row++)
     for (let column = 0; column < steps; column++) {
-      const [x, y] = zoom.invert([
+      const cell = cellAt(
         viewport.x + (viewport.width * (column + 0.5)) / steps,
         viewport.y + (viewport.height * (row + 0.5)) / steps,
-      ]);
-      const cell = targetCell(rotatePoint({ x, y }, -rotation), sectors, edges);
+      );
       if (!cell) continue;
       const entry = found.get(cellKey(cell));
       if (entry) entry.count++;
       else found.set(cellKey(cell), { cell, count: 1 });
     }
   const kept = preferred === undefined ? undefined : found.get(preferred);
-  if (kept && kept.count >= steps * steps * 0.15) return kept.cell;
+  if (kept) return kept.cell;
+  // A resize can leave the anchor outside the view.
+  const inView =
+    anchor &&
+    anchor.x >= viewport.x &&
+    anchor.x <= viewport.x + viewport.width &&
+    anchor.y >= viewport.y &&
+    anchor.y <= viewport.y + viewport.height;
+  const aimed =
+    (inView ? cellAt(anchor.x, anchor.y) : null) ??
+    cellAt(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2);
+  if (aimed) return aimed;
   let best: { cell: Cell; count: number } | undefined;
   for (const entry of found.values())
     if (!best || entry.count > best.count) best = entry;

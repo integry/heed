@@ -37,6 +37,7 @@ import {
   cellPoint as pointInCell,
   radarBoundaries,
   radarVisibility,
+  polar,
   snapStart,
   targetCell,
   RADAR_BANDS,
@@ -4211,6 +4212,46 @@ describe("deep zoom", () => {
       within(caption()!).getByRole("button", { name: "Zoom out fully" }),
     );
     expect(scale()).toBe(1);
+  });
+
+  it.each([0, 1, 2])(
+    "captions the cell under the first zoom step, turned by %s sectors",
+    async (steps) => {
+      localStorage.setItem("heed.radarRotationSteps", String(steps));
+      const { svg, chart, scale, caption } = await open();
+      expect(chart.style.getPropertyValue("--radar-rotation")).toBe(
+        `${steps * 120}deg`,
+      );
+      expect(svg.hasAttribute("data-edge-fade")).toBe(false);
+      // Zupaflow is the second of three sectors, clockwise from the top.
+      const at = polar(-Math.PI / 2 + ((1.5 + steps) * 2 * Math.PI) / 3, 60);
+      for (let notch = 0; notch < 4; notch++)
+        fireEvent.wheel(svg, { clientX: at.x, clientY: at.y, deltaY: -100 });
+      expect(scale()).toBeGreaterThan(2);
+      expect(svg.hasAttribute("data-edge-fade")).toBe(true);
+      await waitFor(() =>
+        expect(caption()!.textContent).toContain("Zupaflow · Today"),
+      );
+      fireEvent.click(
+        within(caption()!).getByRole("button", { name: "Zoom out fully" }),
+      );
+      expect(scale()).toBe(1);
+      expect(svg.hasAttribute("data-edge-fade")).toBe(false);
+    },
+  );
+
+  it("captions the middle of the view after a pan", async () => {
+    const { svg, caption } = await open();
+    fireEvent.wheel(svg, { ...empty, deltaY: -600 });
+    await waitFor(() => expect(caption()).toBeTruthy());
+    const anchored = zoomTransform(svg);
+    drag(svg, "mouse", true);
+    expect(zoomTransform(svg).x).toBeLessThan(anchored.x);
+    const [x, y] = zoomTransform(svg).invert([CENTER.x, CENTER.y]);
+    const { band, sector } = targetCell({ x, y }, 3, radarBoundaries(0))!;
+    expect(caption()!.textContent).toContain(
+      `${["Attention", "Zupaflow", "Design"][sector]} · ${RADAR_LABELS[band]}`,
+    );
   });
 
   it("fits a cell on a touch double-tap", async () => {

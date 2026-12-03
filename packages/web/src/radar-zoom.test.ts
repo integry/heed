@@ -1,3 +1,4 @@
+import { zoomIdentity } from "d3-zoom";
 import { describe, expect, it } from "vitest";
 import {
   bandBounds,
@@ -64,6 +65,47 @@ it.each([0, 60, 135])(
     });
   },
 );
+
+describe("the cell in view", () => {
+  // The first zoom step from 1×: several cells are still in view.
+  it.each([0, 60, 135, -100])(
+    "is the one under the anchor on a globe turned by %s°",
+    (turn) => {
+      for (const band of ["today", "this-week"] as const)
+        for (let sector = 0; sector < 6; sector++) {
+          const aimed = {
+            ...cell,
+            band,
+            sector,
+            radial: bandBounds(band, edges),
+          };
+          const at = rotatePoint(
+            cellPoint(aimed, { angle: 0.3, radius: 0.6 }),
+            turn,
+          );
+          const k = 1.2;
+          const zoom = zoomIdentity
+            .translate(at.x * (1 - k), at.y * (1 - k))
+            .scale(k);
+          expect(visibleCell(zoom, turn, viewport, 6, edges, at)).toMatchObject(
+            { band, sector },
+          );
+        }
+    },
+  );
+
+  it("is in the middle of the view without an anchor on the globe", () => {
+    const at = rotatePoint(cellPoint(cell, { angle: 0.5, radius: 0.6 }), 60);
+    const zoom = zoomIdentity
+      .translate(CENTER.x - at.x * 2, CENTER.y - at.y * 2)
+      .scale(2);
+    for (const anchor of [null, { x: viewport.x - 50, y: CENTER.y }])
+      expect(visibleCell(zoom, 60, viewport, 6, edges, anchor)).toMatchObject({
+        band: "today",
+        sector: 1,
+      });
+  });
+});
 
 describe("layoutCell", () => {
   const entries = Array.from({ length: 12 }, (_, index) => ({

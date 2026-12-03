@@ -160,6 +160,8 @@ const DETAIL_FONT = 10;
 const DETAIL_LINE = 12;
 /** Space under a bubble's outline before its details, in CSS pixels. */
 const DETAIL_GAP = 9;
+/** The magnification from which the edges fade over their full width. */
+const EDGE_FADE_SCALE = 1.5;
 const MAX_GESTURE_LABELS = 80;
 const EMPTY_DOUBLE_TAP_MS = 350;
 const EMPTY_DOUBLE_TAP_REACH = 40;
@@ -179,6 +181,15 @@ function paintGestureScale(chart: HTMLElement | null, scale: number) {
     ".radar-node > *, .radar-bubble-label > *, .radar-band-label",
   ))
     node.style.setProperty("scale", value);
+}
+
+/** Fades the globe out at the canvas's edges as it magnifies past 1×. */
+function paintEdgeFade(svg: SVGSVGElement | null, k: number) {
+  if (!svg) return;
+  const fade = Math.max(0, Math.min(1, (k - 1) / (EDGE_FADE_SCALE - 1)));
+  svg.toggleAttribute("data-edge-fade", fade > 0);
+  if (fade) svg.style.setProperty("--radar-edge-fade", String(fade));
+  else svg.style.removeProperty("--radar-edge-fade");
 }
 
 /** What is drawn around a bubble at 1× chrome size, in CSS pixels. */
@@ -981,10 +992,16 @@ export function RadarLens({
   }, []);
   // The zoom and rotation the bubbles are laid out for. During a gesture only
   // the layer's transform changes; this follows when the gesture settles.
-  const [view, setView] = useState({ zoom: zoomIdentity, rotation: 0 });
+  const [view, setView] = useState<{
+    zoom: ZoomTransform;
+    rotation: number;
+    anchor: Point | null;
+  }>({ zoom: zoomIdentity, rotation: 0, anchor: null });
   const { zoom } = view;
   const liveScale = useRef(1);
   const liveZoom = useRef<() => ZoomTransform>(() => zoomIdentity);
+  // Where on screen the last zoom was aimed; null for the middle of the view.
+  const zoomAnchor = useRef<Point | null>(null);
   // The cell zoomed to by double-click or command, refitted on resize until
   // the person zooms or pans.
   const [cellTarget, setCellTarget] = useState<{
@@ -1259,6 +1276,7 @@ export function RadarLens({
       viewport,
       projects.length,
       edges,
+      view.anchor,
       target || undefined,
     );
     if (!cell) return null;
@@ -1268,6 +1286,7 @@ export function RadarLens({
     goal,
     zoom,
     view.rotation,
+    view.anchor,
     viewport.width,
     viewport.height,
     viewport.scale,
@@ -1814,23 +1833,26 @@ export function RadarLens({
   const paintZoom = useCallback(
     (transform: ZoomTransform) => {
       if (inGoal) {
-        setView({ zoom: transform, rotation: 0 });
+        setView({ zoom: transform, rotation: 0, anchor: null });
         return;
       }
       paintGestureScale(chart.current, liveScale.current / transform.k);
+      paintEdgeFade(chart.current?.querySelector("svg") ?? null, transform.k);
       rim.current?.zoom(transform);
     },
     [inGoal],
   );
   const commitZoom = useCallback((transform: ZoomTransform) => {
     const angle = restingAngle.current();
+    const anchor = zoomAnchor.current;
     setView((current) =>
       current.zoom.k === transform.k &&
       current.zoom.x === transform.x &&
       current.zoom.y === transform.y &&
-      current.rotation === angle
+      current.rotation === angle &&
+      current.anchor === anchor
         ? current
-        : { zoom: transform, rotation: angle },
+        : { zoom: transform, rotation: angle, anchor },
     );
   }, []);
   const { svg, layer, zoomBy, resetZoom, ...canvas } = useCanvasZoom(
@@ -1844,7 +1866,7 @@ export function RadarLens({
       panOnly: !goal,
       doubleTapZoom: false,
       onZoom: paintZoom,
-      onPan: () => setCellTarget(null),
+      onPan: () => aimZoom(null),
       onSettle: commitZoom,
     },
   );
@@ -1852,9 +1874,19 @@ export function RadarLens({
   useLayoutEffect(() => {
     liveZoom.current = canvas.liveZoom;
   });
+  // Leaving or entering an item view switches whether the canvas fades.
+  useLayoutEffect(() => {
+    paintEdgeFade(svg.current, inGoal ? 1 : liveZoom.current().k);
+  }, [svg, view, inGoal]);
+
+  /** A zoom or pan by hand takes over from a fitted cell. */
+  function aimZoom(anchor: Point | null) {
+    setCellTarget(null);
+    zoomAnchor.current = anchor;
+  }
 
   function zoomOutFully() {
-    setCellTarget(null);
+    aimZoom(null);
     magnify(CENTER);
   }
 
@@ -1863,6 +1895,7 @@ export function RadarLens({
     endRotation(true);
     setTooltip(null);
     setFocus(RADAR_BANDS.indexOf(band));
+    zoomAnchor.current = null;
     setCellTarget((current) => ({
       project,
       band,
@@ -1968,7 +2001,7 @@ export function RadarLens({
       return;
     }
     const anchor = focusedBandAnchor(radarBoundaries(shownFocus.current));
-    setCellTarget(null);
+    aimZoom(anchor);
     endRotation(true);
     magnify(anchor, direction > 0 ? 1.5 : 1 / 1.5);
   }
@@ -1985,15 +2018,21 @@ export function RadarLens({
     },
     step: stepZoom,
     magnify(factor, client) {
-      setCellTarget(null);
+      const anchor = clientAnchor(client);
+      aimZoom(anchor);
       endRotation(true);
-      canvas.scaleBy(factor, clientAnchor(client));
+      canvas.scaleBy(factor, anchor);
     },
     pinch(client) {
-      setCellTarget(null);
+      const start = clientAnchor(client);
+      aimZoom(start);
       endRotation(true);
-      const follow = canvas.pinchFrom(clientAnchor(client));
-      return (factor, at) => follow(factor, clientAnchor(at));
+      const follow = canvas.pinchFrom(start);
+      return (factor, at) => {
+        const anchor = clientAnchor(at);
+        zoomAnchor.current = anchor;
+        follow(factor, anchor);
+      };
     },
     settle: canvas.settle,
   });
@@ -2009,7 +2048,7 @@ export function RadarLens({
         zoomToCell(projectId, band);
         return;
       }
-      setCellTarget(null);
+      aimZoom(null);
       resetZoom();
       setFocus(band === null ? 0 : RADAR_BANDS.indexOf(band));
     },
@@ -2815,7 +2854,7 @@ export function RadarLens({
     // Take the shortest path to the zero orientation across full turns.
     restRotation(0, 0, 0, 360 * Math.round(rotation.current / 360));
     cancelGesture();
-    setCellTarget(null);
+    aimZoom(null);
     setFocus(0);
     resetZoom();
     if (goal) navigate(null);
