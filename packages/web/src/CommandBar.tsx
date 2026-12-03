@@ -951,12 +951,15 @@ function Conversation({
   changeTarget,
   collapsed,
   reopen,
+  close,
 }: {
   command: Command;
   live: boolean;
   changeTarget: (change: CommandChange) => ChangeTarget;
   collapsed: boolean;
   reopen: () => void;
+  /** Hides the compact card. */
+  close: () => void;
 }) {
   const {
     exchanges,
@@ -1026,6 +1029,18 @@ function Conversation({
       className="command-conversation"
       data-open={historyOpen}
       aria-label="Command conversation"
+      onKeyDown={(event) => {
+        if (
+          historyOpen ||
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing
+        )
+          return;
+        // This Escape only closes the card, not the view behind it.
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }}
     >
       {!historyOpen && earlierCount > 0 && (
         <button
@@ -1057,6 +1072,30 @@ function Conversation({
           />
         ))}
       </div>
+      {!historyOpen && (
+        <button
+          type="button"
+          className="subtle chat-close"
+          aria-label="Close chat"
+          title="Close chat"
+          onClick={(event) => {
+            // Closing must not count as chat activity.
+            event.stopPropagation();
+            close();
+          }}
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+          >
+            <path d="m4 4 8 8m0-8-8 8" />
+          </svg>
+        </button>
+      )}
     </section>
   );
 }
@@ -1152,6 +1191,37 @@ export function CommandBar({
     };
   }, [historyOpen, setHistoryOpen]);
 
+  // Any message, reply or toast after the dismissal, or opening the thread,
+  // ends it. Every change to the chat makes a new exchanges array.
+  const [closed, setClosed] = useState<{
+    exchanges: typeof exchanges;
+    height: number;
+  }>();
+  if (
+    closed &&
+    (closed.exchanges !== exchanges || toasts.length > 0 || historyOpen)
+  )
+    setClosed(undefined);
+
+  function close() {
+    for (const { id } of toasts) dismissToast(id);
+    setClosed({ exchanges, height: overlay.current?.offsetHeight ?? 0 });
+  }
+
+  useLayoutEffect(() => {
+    const node = overlay.current;
+    const shell = node?.closest<HTMLElement>(".attention-app");
+    if (!closed || !node || !shell) return;
+    // Keep the single column's scroll room, so a scrolled radar stays put.
+    shell.style.setProperty("--command-closed-height", `${closed.height}px`);
+    // Focus was in the card. Keep its place without opening the thread.
+    if (document.activeElement === document.body)
+      node.focus({ preventScroll: true });
+    return () => {
+      shell.style.removeProperty("--command-closed-height");
+    };
+  }, [closed]);
+
   const latest = exchanges.at(-1);
   const collapsed = latest !== undefined && latest.id === collapsedId;
   useEffect(() => {
@@ -1237,7 +1307,12 @@ export function CommandBar({
             setHistoryOpen(false);
         }}
       >
-        <div className="command-overlay" ref={overlay} onClick={reopen}>
+        <div
+          className="command-overlay"
+          ref={overlay}
+          tabIndex={closed ? -1 : undefined}
+          onClick={reopen}
+        >
           <ToastRegion list={toasts} dismiss={dismissToast} />
           {/*
            * Focusable, so pressing a button in browsers that do not focus
@@ -1250,10 +1325,12 @@ export function CommandBar({
             tabIndex={-1}
             onClick={(event) => event.stopPropagation()}
           />
-          <Conversation
-            {...{ command, live, changeTarget, collapsed }}
-            reopen={openHistory}
-          />
+          {!closed && (
+            <Conversation
+              {...{ command, live, changeTarget, collapsed, close }}
+              reopen={openHistory}
+            />
+          )}
           {command.retainedTranscript && (
             <div
               className="command-feedback"

@@ -696,6 +696,11 @@
   pointer-events: none;
 }
 
+/* Only holds focus's place after the chat card closes. */
+.command-overlay:focus-visible {
+  outline: 0;
+}
+
 .command-overlay > * {
   pointer-events: auto;
 }
@@ -790,6 +795,51 @@
 
 .command-conversation[data-open="true"] {
   width: 100%;
+}
+
+/* The close button's column, clear of the messages. */
+.command-conversation[data-open="false"] {
+  position: relative;
+  padding-inline-end: 42px;
+}
+
+.command-conversation > .chat-close {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.chat-close svg {
+  width: 16px;
+  height: 16px;
+}
+
+.command-conversation > .chat-close:hover {
+  color: var(--text);
+}
+
+.command-conversation > .chat-close:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  .command-conversation[data-open="false"] {
+    padding-inline-end: 46px;
+  }
+
+  .command-conversation > .chat-close {
+    width: 36px;
+    height: 36px;
+  }
 }
 
 .chat-thread {
@@ -1268,7 +1318,10 @@ button.chat-chip:hover {
     align-content: start;
     gap: 10px;
     /* Content under the chat and toasts can scroll clear of them. */
-    padding-bottom: var(--command-overlay-height, 0);
+    padding-bottom: max(
+      var(--command-overlay-height, 0px),
+      var(--command-closed-height, 0px)
+    );
     overflow: auto;
   }
 
