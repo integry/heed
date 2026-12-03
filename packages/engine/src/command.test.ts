@@ -1297,6 +1297,88 @@ it("returns suggested replies with the summary, without counting them as a chang
   ).toMatchObject({ isError: true });
 });
 
+it("returns where the radar should zoom without counting it as a change", async () => {
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        "Zoomed into Nowhere.",
+        call("zoom_radar", { band: "today", project: "Nowhere" }),
+      ),
+    )
+    .mockResolvedValueOnce(
+      turn(
+        "Zoomed into Inbox today.",
+        call("zoom_radar", { band: "today", project: "inbox" }),
+      ),
+    );
+  const result = await runCommand(workspace, { next }, "look at inbox today");
+  expect(result).toEqual({
+    summary: "Zoomed into Inbox today.",
+    needsClarification: false,
+    changes: [],
+    zoom: { band: "today", project_id: "inbox" },
+  });
+  // The unknown project went back to the model instead of ending the command.
+  expect(next.mock.calls[1][0].history[0].replies[0]).toMatchObject({
+    content: JSON.stringify({ error: "Project not found." }),
+    isError: true,
+  });
+});
+
+it.each(["shown", "created", "renamed"])(
+  "zooms into a project %s earlier in the same command",
+  async (change) => {
+    const before =
+      change === "created"
+        ? undefined
+        : await workspace.createProject({
+            name: change === "renamed" ? "Old" : "Acme",
+            hidden: change === "shown" ? 1 : 0,
+          });
+    const edit =
+      change === "created"
+        ? call("create_project", { name: "Acme" })
+        : call("update_project", {
+            project: before!.id,
+            ...(change === "shown" ? { hidden: false } : { name: "Acme" }),
+          });
+    const zoom = call("zoom_radar", { band: "today", project: "Acme" }, "zoom");
+    const next = vi
+      .fn()
+      .mockResolvedValueOnce(turn("", edit, zoom))
+      .mockResolvedValueOnce(turn("Zoomed into Acme today."));
+    const result = await runCommand(workspace, { next }, "Zoom into Acme");
+    const project = (await workspace.listProjects()).find(
+      ({ name }) => name === "Acme",
+    )!;
+    expect(result.zoom).toEqual({ band: "today", project_id: project.id });
+    expect(next.mock.calls[1][0].history[0].replies[1].isError).toBe(false);
+  },
+);
+
+it("does not zoom into a project hidden earlier in the same command", async () => {
+  const project = await workspace.createProject({ name: "Acme" });
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        "",
+        call("update_project", { project: project.id, hidden: true }),
+        call("zoom_radar", { band: "today", project: "Acme" }, "zoom"),
+      ),
+    )
+    .mockResolvedValueOnce(turn("Hid Acme."));
+  const result = await runCommand(workspace, { next }, "Hide Acme");
+  expect(result.zoom).toBeUndefined();
+  expect(next.mock.calls[1][0].history[0].replies[1]).toMatchObject({
+    content: JSON.stringify({
+      error: "This project is hidden. Show it first.",
+    }),
+    isError: true,
+  });
+});
+
 it("returns suggested replies from /api/command", async () => {
   run.mockResolvedValueOnce({
     response: "Nothing is blocked.",

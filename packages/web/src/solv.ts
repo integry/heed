@@ -37,7 +37,8 @@ interface PageActions {
 
 export interface SolvView {
   selectItem(id: string): boolean;
-  zoomBand(band: RadarBand): boolean;
+  /** `project` is a name or ID; with it, its part of the band fills the view. */
+  zoomBand(band: RadarBand, project?: string): boolean;
   switchLens(id: string): boolean;
   openGuidance(): boolean;
 }
@@ -90,6 +91,7 @@ function registerActions(
     run: Action["run"],
     field?: string,
     values?: readonly string[],
+    optional?: Record<string, { type: "string" }>,
   ) {
     actions.register({
       name,
@@ -97,7 +99,10 @@ function registerActions(
       input: {
         type: "object",
         properties: field
-          ? { [field]: { type: "string", ...(values && { enum: values }) } }
+          ? {
+              [field]: { type: "string", ...(values && { enum: values }) },
+              ...optional,
+            }
           : {},
         ...(field && { required: [field] }),
       },
@@ -117,13 +122,21 @@ function registerActions(
     ),
     register(
       "zoom_band",
-      "Zoom the Heed radar into a time band.",
-      ({ band }) => {
+      "Zoom the Heed radar into a time band, or into one project's part of it.",
+      ({ band, project }) => {
         const value = RadarBandSchema.safeParse(band);
-        return { ok: value.success && view.zoomBand(value.data) };
+        return {
+          ok:
+            value.success &&
+            view.zoomBand(
+              value.data,
+              typeof project === "string" && project ? project : undefined,
+            ),
+        };
       },
       "band",
       RadarBandSchema.options,
+      { project: { type: "string" } },
     ),
     register(
       "switch_lens",

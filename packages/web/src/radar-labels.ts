@@ -6,6 +6,7 @@ import {
 import { useLayoutEffect, useState } from "react";
 import {
   CENTER,
+  labelWidth,
   RADAR_LABEL_FONT,
   RADAR_RADIUS,
   type Point,
@@ -46,7 +47,7 @@ export function radarLabelFont(screenRadius: number) {
   );
 }
 const LINE_HEIGHT = 1.15;
-type Measure = (text: string, fontSize: number) => number;
+export type Measure = (text: string, fontSize: number) => number;
 export type RadarLabelFit = {
   fontSize: number;
   lines: string[];
@@ -103,6 +104,48 @@ export function fitRadarLabel(
     );
     return wrap(characters.slice(1).sort(balanced), MIN_LABEL_FONT);
   }
+}
+
+export const RADAR_LINE = LINE_HEIGHT;
+
+/** Wraps a whole title to a width, breaking words only where they must. */
+export function wrapRadarLabel(
+  title: string,
+  width: number,
+  fontSize: number,
+  measure: Measure = labelWidth,
+) {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of title.trim().split(/\s+/)) {
+    const joined = line ? `${line} ${word}` : word;
+    if (measure(joined, fontSize) <= width) {
+      line = joined;
+      continue;
+    }
+    if (line) lines.push(line);
+    line = "";
+    if (measure(word, fontSize) <= width) {
+      line = word;
+      continue;
+    }
+    const parts = graphemes
+      ? Array.from(graphemes.segment(word), ({ segment }) => segment)
+      : Array.from(word);
+    for (const part of parts) {
+      if (line && measure(line + part, fontSize) > width) {
+        lines.push(line);
+        line = "";
+      }
+      line += part;
+    }
+  }
+  if (line) lines.push(line);
+  return {
+    lines,
+    width: Math.max(0, ...lines.map((text) => measure(text, fontSize))),
+    height: lines.length * fontSize * LINE_HEIGHT,
+  };
 }
 
 export function useRadarLabelMeasure() {

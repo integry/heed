@@ -12,7 +12,15 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import {
   COMMAND_HELP,
   COMMAND_TEXT_LIMIT,
@@ -29,6 +37,7 @@ import {
   cellPoint as pointInCell,
   radarBoundaries,
   radarVisibility,
+  polar,
   snapStart,
   targetCell,
   RADAR_BANDS,
@@ -4025,7 +4034,7 @@ function radarZoomGesture(
         fireEvent.wheel(svg, {
           clientX: x,
           clientY: y,
-          deltaY: -Math.log2(factor / lastFactor) / 0.002,
+          deltaY: -Math.log2(factor / lastFactor) / 0.003,
         });
         lastFactor = factor;
       } else {
@@ -4059,7 +4068,7 @@ it.each(["wheel", "pinch"] as const)(
     function gesture(factor: number, anchor = today) {
       const current = radarZoomGesture(svg, input, anchor);
       current.scale(factor);
-      current.scale(factor > 1 ? 1.65 : 0.65);
+      current.scale(factor > 1 ? 1.65 : Math.min(0.65, factor / 2));
       current.end();
     }
 
@@ -4071,13 +4080,14 @@ it.each(["wheel", "pinch"] as const)(
 
     gesture(1.25);
     focus("Today");
-    expect(scale()).toBeCloseTo(1.5);
+    expect(scale()).toBeGreaterThan(1.2);
     expect(todayRadius()).toBeGreaterThan(fittedRadius);
-    expect(zoomTransform(svg).apply([today.x, today.y])).toEqual([
-      today.x,
-      today.y,
-    ]);
-    gesture(0.85);
+    const [x, y] = zoomTransform(svg).apply([today.x, today.y]);
+    expect(x).toBeCloseTo(today.x);
+    expect(y).toBeCloseTo(today.y);
+
+    // Zooming out returns to 1× first, and never past it in one gesture.
+    gesture(0.2);
     focus("Today");
     expect(scale()).toBe(1);
 
@@ -4096,8 +4106,8 @@ it.each(["wheel", "pinch"] as const)(
 
     gesture(1.25, backlog);
     focus("Backlog");
-    expect(scale()).toBeCloseTo(1.5);
-    gesture(0.85, backlog);
+    expect(scale()).toBeGreaterThan(1.2);
+    gesture(0.2, backlog);
     focus("Backlog");
     expect(scale()).toBe(1);
     gesture(0.85, backlog);
@@ -4110,6 +4120,495 @@ it.each(["wheel", "pinch"] as const)(
     expect(scale()).toBe(1);
   },
 );
+
+it.each(["wheel", "pinch"] as const)(
+  "magnifies continuously with a %s up to the cap and back to 1×",
+  async (input) => {
+    await openWorkspace();
+    vi.spyOn(performance, "now").mockReturnValue(0);
+    const region = screen.getByRole("region", { name: "Attention field" });
+    const svg = region.querySelector<SVGSVGElement>("svg.radar-svg")!;
+    const chart = svg.parentElement!;
+    const node = within(region).getByRole("button", {
+      name: goal.title,
+    }).parentElement!;
+    const anchor = { x: CENTER.x + 50, y: CENTER.y - 20 };
+    const scales: number[] = [];
+    const gesture = radarZoomGesture(svg, input, anchor);
+    for (const factor of [1.1, 1.5, 2, 3, 5]) {
+      const drawn = node.style.transform;
+      gesture.scale(factor);
+      scales.push(zoomTransform(svg).k);
+      // Only the layer moves during a gesture.
+      expect(node.style.transform).toBe(drawn);
+      const live = Number(
+        node
+          .querySelector<SVGElement>(".radar-bubble")!
+          .style.getPropertyValue("scale") || 1,
+      );
+      expect(live * zoomTransform(svg).k).toBeCloseTo(1);
+    }
+    expect(scales).toEqual([...new Set(scales)].sort((a, b) => a - b));
+    expect(scales.at(-1)).toBeGreaterThan(3);
+    gesture.end();
+    await waitFor(() => expect(chart.dataset.magnified).toBe("true"));
+    expect(chart.hasAttribute("data-zooming")).toBe(false);
+    expect(
+      node
+        .querySelector<SVGElement>(".radar-bubble")!
+        .style.getPropertyValue("scale"),
+    ).toBe("");
+    expect(within(region).getByText("Today in focus.")).toBeTruthy();
+
+    const again = radarZoomGesture(svg, input, anchor);
+    again.scale(1.1);
+    again.scale(40);
+    again.end();
+    expect(zoomTransform(svg).k).toBe(16);
+    const out = radarZoomGesture(svg, input, anchor);
+    out.scale(0.9);
+    out.scale(0.01);
+    out.end();
+    expect(zoomTransform(svg).k).toBe(1);
+    await waitFor(() => expect(chart.dataset.magnified).toBeUndefined());
+  },
+);
+
+it("zooms the radar where a command response points, once", async () => {
+  mockRadarSize(800, 760);
+  const { send } = await openCommandBar(
+    commandResult("Zoomed into Inbox.", {
+      zoom: { band: "later", project_id: "inbox" },
+    }),
+  );
+  const svg = document.querySelector("svg.radar-svg")!;
+  send("please look at the far inbox");
+  await waitFor(() => expect(zoomTransform(svg).k).toBeGreaterThanOrEqual(2));
+  expect(screen.getByText("Inbox · Later")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Zoom out fully" }));
+  expect(zoomTransform(svg).k).toBe(1);
+});
+
+it("waits for a command's project to reach the browser before zooming", async () => {
+  mockRadarSize(800, 760);
+  const { send } = await openCommandBar(
+    commandResult("Zoomed into Acme today.", {
+      zoom: { band: "today", project_id: "acme" },
+    }),
+  );
+  const svg = document.querySelector("svg.radar-svg")!;
+  send("please make Acme visible and look at it");
+  await screen.findByText("Zoomed into Acme today.");
+  expect(zoomTransform(svg).k).toBe(1);
+  act(() =>
+    TestSocket.current.receive({
+      type: "PROJECT_UPSERT",
+      seq: 2,
+      project: { ...project, id: "acme", name: "Acme", sort: 1 },
+    }),
+  );
+  await waitFor(() => expect(zoomTransform(svg).k).toBeGreaterThanOrEqual(2));
+  expect(screen.getByText("Acme · Today")).toBeTruthy();
+});
+
+it("treats a trackpad pinch as a continuous zoom", async () => {
+  await openWorkspace();
+  const svg = document.querySelector("svg.radar-svg")!;
+  const pinch = createEvent.wheel(svg, {
+    clientX: CENTER.x,
+    clientY: CENTER.y,
+    deltaY: -4,
+    ctrlKey: true,
+  });
+  fireEvent(svg, pinch);
+  expect(pinch.defaultPrevented).toBe(true);
+  const { k } = zoomTransform(svg);
+  expect(k).toBeGreaterThan(1.02);
+  expect(k).toBeLessThan(1.1);
+});
+
+describe("deep zoom", () => {
+  const longTitle =
+    "Reconcile the quarterly payment reports with the operations team";
+  const parent = {
+    ...goal,
+    priority: 9,
+    title: longTitle,
+    short_title: "Reconcile",
+    agent_name: "Billing agent",
+  };
+  const zupaflow = { ...project, id: "zupaflow", name: "Zupaflow", sort: 1 };
+  const design = { ...project, id: "design", name: "Design", sort: 2 };
+  const own = { ...parent, project_id: zupaflow.id };
+  const sub = { ...child, project_id: zupaflow.id };
+  const data = {
+    ...snapshot,
+    projects: [project, zupaflow, design],
+    items: [own, sub],
+  };
+
+  async function open() {
+    const resize = mockRadarSize(800, 760);
+    const view = await openWorkspace(undefined, data);
+    const region = screen.getByRole("region", { name: "Attention field" });
+    const svg = region.querySelector<SVGSVGElement>("svg.radar-svg")!;
+    return {
+      ...view,
+      resize,
+      svg,
+      chart: svg.parentElement!,
+      radar: within(region),
+      scale: () => zoomTransform(svg).k,
+      caption: () =>
+        within(region).queryByRole("group", { name: "Zoomed cell" }),
+    };
+  }
+  /** A point in Zupaflow's part of Today, away from its items. */
+  const empty = {
+    clientX: CENTER.x + 40 * Math.cos(Math.PI / 6 + 0.9),
+    clientY: CENTER.y + 40 * Math.sin(Math.PI / 6 + 0.9),
+  };
+  const bubbleLabel = (id: string) =>
+    document.querySelector(`[data-label-for="${id}"]`);
+  const text = (element: Element | null) =>
+    element
+      ?.querySelector(".radar-bubble-title")
+      ?.textContent.replace(/\n/g, " ");
+
+  it("shows whole titles from 2×, short ones before", async () => {
+    const { radar, scale } = await open();
+    expect(text(bubbleLabel(goal.id))).toBe("Reconcile");
+    const plus = radar.getByRole("button", { name: "Zoom in" });
+    fireEvent.click(plus);
+    expect(scale()).toBeLessThan(2);
+    expect(text(bubbleLabel(goal.id))).toBe("Reconcile");
+    fireEvent.click(plus);
+    expect(scale()).toBeGreaterThanOrEqual(2);
+    expect(text(bubbleLabel(goal.id))).toBe(longTitle);
+    expect(bubbleLabel(goal.id)!.hasAttribute("data-placed")).toBe(true);
+  });
+
+  it("fits a cell on double-click, captions it, and zooms out on the next", async () => {
+    const { svg, scale, caption, chart } = await open();
+    expect(caption()).toBeNull();
+    fireEvent.doubleClick(svg, empty);
+    const fitted = scale();
+    expect(fitted).toBeGreaterThanOrEqual(2);
+    expect(caption()!.textContent).toContain("Zupaflow · Today");
+    expect(chart.dataset.level).toBe("cell");
+    // Details replace the badges.
+    const label = bubbleLabel(goal.id)!;
+    expect(text(label)).toBe(longTitle);
+    expect(
+      label
+        .querySelector(".radar-bubble-detail")!
+        .textContent.replace(/\n/g, " "),
+    ).toContain("Billing agent");
+
+    fireEvent.doubleClick(svg, empty);
+    expect(scale()).toBe(1);
+    expect(caption()).toBeNull();
+
+    fireEvent.doubleClick(svg, empty);
+    fireEvent.click(
+      within(caption()!).getByRole("button", { name: "Zoom out fully" }),
+    );
+    expect(scale()).toBe(1);
+  });
+
+  it.each([0, 1, 2])(
+    "captions the cell under the first zoom step, turned by %s sectors",
+    async (steps) => {
+      localStorage.setItem("heed.radarRotationSteps", String(steps));
+      const { svg, chart, scale, caption } = await open();
+      expect(chart.style.getPropertyValue("--radar-rotation")).toBe(
+        `${steps * 120}deg`,
+      );
+      expect(svg.hasAttribute("data-edge-fade")).toBe(false);
+      // Zupaflow is the second of three sectors, clockwise from the top.
+      const at = polar(-Math.PI / 2 + ((1.5 + steps) * 2 * Math.PI) / 3, 60);
+      for (let notch = 0; notch < 4; notch++)
+        fireEvent.wheel(svg, { clientX: at.x, clientY: at.y, deltaY: -100 });
+      expect(scale()).toBeGreaterThan(2);
+      expect(svg.hasAttribute("data-edge-fade")).toBe(true);
+      await waitFor(() =>
+        expect(caption()!.textContent).toContain("Zupaflow · Today"),
+      );
+      fireEvent.click(
+        within(caption()!).getByRole("button", { name: "Zoom out fully" }),
+      );
+      expect(scale()).toBe(1);
+      expect(svg.hasAttribute("data-edge-fade")).toBe(false);
+    },
+  );
+
+  it("captions the middle of the view after a pan", async () => {
+    const { svg, caption } = await open();
+    fireEvent.wheel(svg, { ...empty, deltaY: -600 });
+    await waitFor(() => expect(caption()).toBeTruthy());
+    const anchored = zoomTransform(svg);
+    drag(svg, "mouse", true);
+    expect(zoomTransform(svg).x).toBeLessThan(anchored.x);
+    const [x, y] = zoomTransform(svg).invert([CENTER.x, CENTER.y]);
+    const { band, sector } = targetCell({ x, y }, 3, radarBoundaries(0))!;
+    expect(caption()!.textContent).toContain(
+      `${["Attention", "Zupaflow", "Design"][sector]} · ${RADAR_LABELS[band]}`,
+    );
+  });
+
+  it("fits a cell on a touch double-tap", async () => {
+    const { svg, scale } = await open();
+    for (const time of [0, 200]) {
+      const tap = createEvent.click(svg, { ...empty, detail: 1 });
+      Object.defineProperty(tap, "pointerType", { value: "touch" });
+      Object.defineProperty(tap, "timeStamp", { value: time });
+      fireEvent(svg, tap);
+    }
+    expect(scale()).toBeGreaterThanOrEqual(2);
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLInputElement>("textbox", { name: /command/i })
+          .value,
+      ).toBe(""),
+    );
+  });
+
+  it("shows children only past their threshold and selects them in place", async () => {
+    const { svg, radar, scale } = await open();
+    fireEvent.doubleClick(svg, empty);
+    const fitted = scale();
+    const children = () => radar.queryByRole("button", { name: child.title });
+    expect(children()).toBeNull();
+    const plus = radar.getByRole("button", { name: "Zoom in" });
+    vi.spyOn(performance, "now").mockReturnValue(0);
+    function zoomTo(k: number) {
+      vi.mocked(performance.now).mockReturnValue(performance.now() + 400);
+      const at = zoomTransform(svg).apply(
+        itemPoint(radar.getByRole("button", { name: longTitle })),
+      );
+      fireEvent.wheel(svg, {
+        clientX: at[0],
+        clientY: at[1],
+        deltaY: -Math.log2(k / scale()) / 0.003,
+      });
+    }
+    function itemPoint(bubble: HTMLElement): [number, number] {
+      const [x, y] = bubble
+        .parentElement!.getAttribute("transform")!
+        .match(/-?[\d.]+/g)!
+        .map(Number);
+      return [x, y];
+    }
+    zoomTo(fitted * 1.3);
+    await waitFor(() =>
+      expect(svg.querySelector(".radar-bubble-detail")).toBeTruthy(),
+    );
+    expect(children()).toBeNull();
+    zoomTo(20);
+    await waitFor(() => expect(children()).toBeTruthy());
+    expect((plus as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(children()!);
+    expect(children()!.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      radar.queryByRole("navigation", { name: "Goal breadcrumb" }),
+    ).toBeNull();
+
+    // A click on the parent only selects it; Enter opens its view.
+    const bubble = radar.getByRole("button", { name: longTitle });
+    fireEvent.click(bubble, { detail: 1 });
+    expect(bubble.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      radar.queryByRole("navigation", { name: "Goal breadcrumb" }),
+    ).toBeNull();
+    fireEvent.doubleClick(bubble);
+    const breadcrumb = radar.getByRole("navigation", {
+      name: "Goal breadcrumb",
+    });
+    fireEvent.click(
+      within(breadcrumb).getByRole("button", { name: "Back to All projects" }),
+    );
+    expect(scale()).toBe(1);
+    expect(children()).toBeNull();
+  });
+
+  function leaveGoal() {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Back to All projects" }),
+    );
+  }
+
+  it("returns to 1× from a parent opened right after fitting its cell", async () => {
+    const { svg, radar, scale, caption } = await open();
+    fireEvent.doubleClick(svg, empty);
+    expect(scale()).toBeGreaterThanOrEqual(2);
+    fireEvent.doubleClick(radar.getByRole("button", { name: longTitle }));
+    leaveGoal();
+    expect(scale()).toBe(1);
+    expect(caption()).toBeNull();
+  });
+
+  it("fits a cell for a command that closes an item view", async () => {
+    const { svg, radar, scale, caption } = await open();
+    fireEvent.doubleClick(svg, empty);
+    fireEvent.doubleClick(radar.getByRole("button", { name: longTitle }));
+    await sendCommand("zoom into zupaflow this week");
+    expect(
+      screen.queryByRole("button", { name: "Back to All projects" }),
+    ).toBeNull();
+    expect(scale()).toBeGreaterThanOrEqual(2);
+    expect(caption()!.textContent).toContain("Zupaflow · This week");
+  });
+
+  it("does not refit an old command's cell after another lens", async () => {
+    const { radar } = await open();
+    await sendCommand("zoom into zupaflow today");
+    fireEvent.doubleClick(radar.getByRole("button", { name: longTitle }));
+    expect(
+      screen.getByRole("button", { name: "Back to All projects" }),
+    ).toBeTruthy();
+    switchLens("List");
+    switchLens("Radar");
+    leaveGoal();
+    const svg = document.querySelector("svg.radar-svg")!;
+    expect(zoomTransform(svg).k).toBe(1);
+    expect(screen.queryByRole("group", { name: "Zoomed cell" })).toBeNull();
+  });
+
+  it.each(["zoom into zupaflow today", "zoom into backlog"])(
+    "does not replay “%s” on the overview after another lens",
+    async (command) => {
+      const { radar } = await open();
+      await sendCommand(command);
+      fireEvent.keyDown(window, { key: "0" });
+      expect(radar.getByText("Today in focus.")).toBeTruthy();
+      switchLens("List");
+      switchLens("Radar");
+      const svg = document.querySelector("svg.radar-svg")!;
+      expect(zoomTransform(svg).k).toBe(1);
+      expect(screen.queryByRole("group", { name: "Zoomed cell" })).toBeNull();
+      expect(screen.getByText("Today in focus.")).toBeTruthy();
+
+      // The same command again is a new request.
+      await sendCommand(command);
+      if (command.includes("backlog"))
+        expect(screen.getByText("Backlog in focus.")).toBeTruthy();
+      else expect(zoomTransform(svg).k).toBeGreaterThanOrEqual(2);
+    },
+  );
+
+  it("applies a command's zoom when it opens the radar", async () => {
+    await open();
+    switchLens("List");
+    await sendCommand("zoom into zupaflow this week");
+    const svg = document.querySelector("svg.radar-svg")!;
+    expect(zoomTransform(svg).k).toBeGreaterThanOrEqual(2);
+    switchLens("List");
+    switchLens("Radar");
+    expect(zoomTransform(document.querySelector("svg.radar-svg")!).k).toBe(1);
+  });
+
+  function drag(svg: Element, input: "mouse" | "touch", moves: boolean) {
+    const at = (x: number) => ({ ...empty, clientX: empty.clientX + x });
+    if (input === "touch") {
+      const touches = (x: number) =>
+        [{ identifier: 0, target: svg, ...at(x) }] as unknown as Touch[];
+      const fire = (
+        type: "touchStart" | "touchMove" | "touchEnd",
+        x: number,
+        time: number,
+      ) => {
+        const event = createEvent[type](svg, {
+          touches: type === "touchEnd" ? [] : touches(x),
+          changedTouches: touches(x),
+        });
+        Object.defineProperty(event, "timeStamp", { value: time });
+        fireEvent(svg, event);
+      };
+      fire("touchStart", 0, 0);
+      if (moves) fire("touchMove", -60, 200);
+      fire("touchEnd", moves ? -60 : 0, 600);
+      return;
+    }
+    const fire = (
+      type: "mouseDown" | "mouseMove" | "mouseUp",
+      target: Element | Window,
+      x: number,
+    ) => {
+      const event = createEvent[type](target, at(x));
+      // d3 listens for movement and release on the event's window.
+      Object.defineProperty(event, "view", { value: window });
+      fireEvent(target, event);
+    };
+    fire("mouseDown", svg, 0);
+    if (moves) fire("mouseMove", window, -60);
+    fire("mouseUp", window, moves ? -60 : 0);
+  }
+
+  it.each(["mouse", "touch"] as const)(
+    "keeps a %s pan of a fitted cell through a resize",
+    async (input) => {
+      const { svg, resize } = await open();
+      fireEvent.doubleClick(svg, empty);
+      const fitted = zoomTransform(svg);
+      drag(svg, input, true);
+      const panned = zoomTransform(svg);
+      expect(panned.k).toBe(fitted.k);
+      expect(panned.x).toBeLessThan(fitted.x);
+      resize(760, 700);
+      expect(zoomTransform(svg).toString()).toBe(panned.toString());
+    },
+  );
+
+  it.each(["mouse", "touch"] as const)(
+    "fits a cell again on a resize after a %s press without movement",
+    async (input) => {
+      const { svg, resize } = await open();
+      fireEvent.doubleClick(svg, empty);
+      const fitted = zoomTransform(svg);
+      drag(svg, input, false);
+      expect(zoomTransform(svg).toString()).toBe(fitted.toString());
+      resize(400, 700);
+      expect(zoomTransform(svg).toString()).not.toBe(fitted.toString());
+    },
+  );
+
+  it("lets a pan take over a cell still being fitted", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const { svg, resize } = await open();
+    vi.spyOn(performance, "now").mockReturnValue(100);
+    const frame = vi.spyOn(window, "requestAnimationFrame");
+    frame.mockReturnValue(1);
+    fireEvent.doubleClick(svg, empty);
+    act(() => frame.mock.calls.forEach(([run]) => run(150)));
+    expect(zoomTransform(svg).k).toBeGreaterThan(1);
+    drag(svg, "mouse", true);
+    const panned = zoomTransform(svg).toString();
+    frame.mockClear();
+    resize(760, 700);
+    act(() => frame.mock.calls.forEach(([run]) => run(1000)));
+    expect(zoomTransform(svg).toString()).toBe(panned);
+  });
+
+  it("zooms to a cell from the text line", async () => {
+    const { scale, caption, radar } = await open();
+    await sendCommand("zoom into zupaflow this week");
+    expect(scale()).toBeGreaterThanOrEqual(2);
+    expect(caption()!.textContent).toContain("Zupaflow · This week");
+    expect(radar.getByText("This week in focus.")).toBeTruthy();
+    // Back to 1× before the focus moves.
+    const out = radar.getByRole("button", { name: "Zoom out" });
+    while (scale() > 1) {
+      fireEvent.click(out);
+      expect(radar.getByText("This week in focus.")).toBeTruthy();
+    }
+    fireEvent.click(out);
+    expect(radar.getByText("Today in focus.")).toBeTruthy();
+  });
+});
 
 it("uses the keyboard and buttons to magnify the focused band and leave a goal", async () => {
   await openWorkspace();
@@ -4130,12 +4629,14 @@ it("uses the keyboard and buttons to magnify the focused band and leave a goal",
     CENTER.y,
   ]);
   expect(zoomTransform(svg).k).toBeCloseTo(1.5);
-  fireEvent.click(plus);
-  fireEvent.click(plus);
-  expect(zoomTransform(svg).k).toBe(3);
+  for (let press = 0; press < 6; press++) fireEvent.click(plus);
+  expect(zoomTransform(svg).k).toBe(16);
   expect(plus.disabled).toBe(true);
   fireEvent.click(out);
+  expect(zoomTransform(svg).k).toBeCloseTo(16 / 1.5);
+  for (let press = 0; press < 6; press++) fireEvent.click(out);
   expect(zoomTransform(svg).k).toBe(1);
+  expect(radar.getByText("Today in focus.")).toBeTruthy();
 
   const later = radar.getByRole("button", { name: "Later" });
   fireEvent.click(later);
