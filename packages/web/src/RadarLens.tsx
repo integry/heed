@@ -2640,24 +2640,15 @@ export function RadarLens({
           endRimPress(cancel);
         },
         step(id, step) {
-          const move = rimStep(savedProjects, id, step);
-          const name = savedProjects.find((project) => project.id === id)?.name;
-          if (!move) {
-            setRimAnnouncement(
-              `${name} is already ${step < 0 ? "first" : "last"}.`,
-            );
+          const stepped = rimStep(savedProjects, id, step);
+          if (!stepped) {
+            const name = savedProjects.find((p) => p.id === id)?.name;
+            setRimAnnouncement(`${name} has no other place.`);
             return;
           }
           refocusLabel.current = id;
-          const target = move.before ?? move.after;
-          const others = savedProjects.filter(
-            (project) => project.id !== INBOX_PROJECT_ID && project.id !== id,
-          );
-          const at = others.findIndex((project) => project.id === target);
-          saveProjectMove(id, move);
-          setRimAnnouncement(
-            `Moved ${name} to position ${at + (move.after ? 2 : 1)} of ${others.length + 1}.`,
-          );
+          saveProjectMove(id, stepped.move);
+          announcePlace(id, stepped.order);
         },
         consumeClick() {
           const suppressed = rimClick.current;

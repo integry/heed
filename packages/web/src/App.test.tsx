@@ -7764,11 +7764,8 @@ const rotationProjects = [
 ];
 
 describe("project order on the radar rim", () => {
-  async function openRim() {
-    const view = await openWorkspace(undefined, {
-      ...snapshot,
-      projects: rotationProjects,
-    });
+  async function openRim(projects = rotationProjects) {
+    const view = await openWorkspace(undefined, { ...snapshot, projects });
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
     );
@@ -7903,19 +7900,120 @@ describe("project order on the radar rim", () => {
     ).toBeDefined();
     expect(rim.rotation()).toBe(90);
 
-    const before = rim.sent();
+    // At the first sector, Alt+ArrowLeft passes Inbox around the wrap to the
+    // last sector. Operations moves away from the top; the globe turns so it
+    // stays there.
     fireEvent.keyDown(rim.label("Design"), { key: "ArrowLeft", altKey: true });
-    expect(rim.sent()).toBe(before);
-    expect(rim.radar.getByText("Design is already first.")).toBeDefined();
-
-    // Operations moves away from the top; the globe turns so it stays there.
-    fireEvent.keyDown(rim.label("Operations"), {
-      key: "ArrowLeft",
-      altKey: true,
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "MOVE_PROJECT",
+      input: { project_id: "design", after: "operations" },
     });
-    expect(rim.order()).toEqual(["inbox", "design", "operations", "delivery"]);
+    expect(rim.order()).toEqual(["inbox", "delivery", "operations", "design"]);
+    expect(
+      rim.radar.getByText("Moved Design to position 3 of 3."),
+    ).toBeDefined();
     expect(rim.rotation()).toBe(180);
     expect(localStorage.getItem("heed.radarRotationSteps")).toBe("2");
+  });
+
+  it("drops across the wrap without moving an untouched project past Inbox", async () => {
+    // The seeded workspace: Inbox sits in the middle of seven sectors.
+    const names = [
+      "Clients",
+      "Goforex",
+      "Heed",
+      "Inbox",
+      "Mcptest",
+      "Propr",
+      "Zupaflow",
+    ];
+    const rim = await openRim(
+      names.map((name, sort) =>
+        name === "Inbox"
+          ? { ...project, sort }
+          : { ...project, id: name.toLowerCase(), name, sort },
+      ),
+    );
+    const label = rim.label("Propr");
+    const before = rim.sent();
+    // Sectors are 360/7 degrees wide from the top, clockwise; Propr is the
+    // sixth. Drag it clockwise past Zupaflow and release just past the top,
+    // over Clients' sector.
+    fireEvent.pointerDown(label, rotationPointer("mouse", -167));
+    fireEvent.pointerMove(label, rotationPointer("mouse", -150));
+    fireEvent.pointerMove(label, rotationPointer("mouse", -115));
+    const previewed = rim.order();
+    expect(previewed).toEqual([
+      "clients",
+      "goforex",
+      "heed",
+      "inbox",
+      "mcptest",
+      "zupaflow",
+      "propr",
+    ]);
+    fireEvent.pointerMove(label, rotationPointer("mouse", -80));
+    expect(rim.order()).toEqual(previewed);
+    fireEvent.pointerUp(label, rotationPointer("mouse", -80));
+    expect(rim.sent()).toBe(before + 1);
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "MOVE_PROJECT",
+      input: { project_id: "propr", after: "zupaflow" },
+    });
+    // Heed keeps Goforex and Inbox as neighbours, and the globe doesn't turn.
+    expect(rim.order()).toEqual(previewed);
+    expect(rim.rotation()).toBe(0);
+    expect(
+      rim.radar.getByText("Moved Propr to position 6 of 6."),
+    ).toBeDefined();
+  });
+
+  it("steps around the wrap with Alt+Arrow without moving Inbox's neighbours", async () => {
+    const names = ["Clients", "Inbox", "Goforex", "Heed", "Zupaflow"];
+    const rim = await openRim(
+      names.map((name, sort) =>
+        name === "Inbox"
+          ? { ...project, sort }
+          : { ...project, id: name.toLowerCase(), name, sort },
+      ),
+    );
+    // One sector back from Goforex passes Inbox into the wrap gap before
+    // Clients. Placing it last keeps Clients beside Inbox.
+    fireEvent.keyDown(rim.label("Goforex"), { key: "ArrowLeft", altKey: true });
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "MOVE_PROJECT",
+      input: { project_id: "goforex", after: "zupaflow" },
+    });
+    expect(rim.order()).toEqual([
+      "clients",
+      "inbox",
+      "heed",
+      "zupaflow",
+      "goforex",
+    ]);
+    expect(document.activeElement).toBe(rim.label("Goforex"));
+    expect(
+      rim.radar.getByText("Moved Goforex to position 4 of 4."),
+    ).toBeDefined();
+    expect(rim.rotation()).toBe(0);
+
+    // From the last sector, Alt+ArrowRight crosses the wrap and Inbox back.
+    fireEvent.keyDown(rim.label("Goforex"), {
+      key: "ArrowRight",
+      altKey: true,
+    });
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "MOVE_PROJECT",
+      input: { project_id: "goforex", after: "clients" },
+    });
+    expect(rim.order()).toEqual([
+      "clients",
+      "inbox",
+      "goforex",
+      "heed",
+      "zupaflow",
+    ]);
+    expect(rim.rotation()).toBe(0);
   });
 
   it("disables label dragging while magnified", async () => {
