@@ -89,7 +89,7 @@ import {
   type Point,
   type Position,
 } from "./radar-geometry";
-import { useCanvasDrag } from "./use-canvas-drag";
+import { CANVAS_HOLD_MS, useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasZoom, useRadarZoom } from "./use-canvas-zoom";
 import {
   bubbleLimit,
@@ -128,10 +128,21 @@ import {
   saveRotationSteps,
   type RotationSample,
 } from "./radar-rotation";
+import {
+  previewProjectOrder,
+  RIM_DRAG_THRESHOLD,
+  rimDropSector,
+  rimMove,
+  rimPosition,
+  rimStep,
+  rotationStepsAfterReorder,
+} from "./radar-project-order";
 import { ITEM_DOUBLE_TAP_MS, useItemDoubleTap } from "./SelectedItem";
 import "./radar.css";
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+const sameOrder = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((id, index) => id === b[index]);
 const translate = ({ x, y }: Point) => `translate(${x},${y})`;
 
 function projectBubble(bubble: Bubble, edges: number[], focus: number): Bubble {
@@ -292,6 +303,7 @@ function goalDropTarget(point: Point) {
 function RadarField({
   projects,
   selectedProjectId,
+  liftedProjectId,
   highlight,
   edges,
   focus,
@@ -300,6 +312,8 @@ function RadarField({
 }: {
   projects: readonly Project[];
   selectedProjectId?: string;
+  /** The project whose rim label is being dragged. */
+  liftedProjectId?: string;
   highlight: Cell | null;
   edges: number[];
   focus: number;
@@ -333,6 +347,18 @@ function RadarField({
             {selectedProjectId === project.id && (
               <path
                 className="chat-project-sector"
+                data-project={projectIdentity(project)?.color}
+                d={pathForCell({
+                  band: "backlog",
+                  sector,
+                  sectors,
+                  radial: { inner: 0, outer: RADAR_RADIUS },
+                })}
+              />
+            )}
+            {liftedProjectId === project.id && (
+              <path
+                className="radar-sector-lifted"
                 data-project={projectIdentity(project)?.color}
                 d={pathForCell({
                   band: "backlog",
@@ -636,29 +662,59 @@ function RadarProjectEditor({
 type RadarRim = {
   rotate: (angle: number) => void;
   zoom: (zoom: ZoomTransform) => void;
+  /** The screen angle a dragged label follows, or null when none is dragged. */
+  dragAt: (angle: number | null) => void;
 };
+
+/** Reordering projects from their rim labels, while it is available. */
+type RimReorder = {
+  start: (event: PointerEvent<Element>, id: string) => void;
+  move: (event: PointerEvent<Element>) => void;
+  end: (event: PointerEvent<Element>, cancel: boolean) => void;
+  step: (id: string, step: -1 | 1) => void;
+  /** True once for the click that ends a label drag. */
+  consumeClick: () => boolean;
+};
+
+const RIM_SHIFT_MS = 200;
 
 function RadarProjectLabels({
   ref,
   initialAngle,
   initialZoom,
   projects,
+  domOrder,
   viewport,
   editingId,
   openEditor,
+  liftedId,
+  reorder,
 }: {
   ref: Ref<RadarRim>;
   initialAngle: number;
   initialZoom: ZoomTransform;
+  /** Projects in sector order, including a drag's preview. */
   projects: readonly Project[];
+  /**
+   * The saved order. Labels keep it in the DOM during a drag, so the pressed
+   * label keeps its pointer capture, and tab order follows the saved order.
+   */
+  domOrder: readonly string[];
   viewport: ReturnType<typeof radarViewport>;
   editingId?: string;
   openEditor?: (anchor: Element, id: string) => void;
+  liftedId?: string;
+  reorder?: RimReorder;
 }) {
   const labelId = useId();
   const [rotation, setRotation] = useState(initialAngle);
   const [zoom, setZoom] = useState(initialZoom);
-  useImperativeHandle(ref, () => ({ rotate: setRotation, zoom: setZoom }), []);
+  const [dragAngle, setDragAngle] = useState<number | null>(null);
+  useImperativeHandle(
+    ref,
+    () => ({ rotate: setRotation, zoom: setZoom, dragAt: setDragAngle }),
+    [],
+  );
   const scale = viewport.scale * zoom.k;
   const [x, y] = zoom.invert([viewport.x, viewport.y]);
   const font = 15 / scale;
@@ -676,29 +732,90 @@ function RadarProjectLabels({
         pixelScale,
   });
   const sectors = projects.length;
+  const sectorOf = new Map(projects.map(({ id }, sector) => [id, sector]));
+  const domIndex = new Map(domOrder.map((id, index) => [id, index]));
+  const rendered = [...projects].sort(
+    (a, b) =>
+      (domIndex.get(a.id) ?? Infinity) - (domIndex.get(b.id) ?? Infinity),
+  );
+
+  // While a label is dragged, the others ease into their new sectors.
+  const groups = useRef(new Map<string, SVGGElement>());
+  const shown = useRef(new Map<string, number>());
+  const frames = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    const previous = shown.current;
+    shown.current = new Map(sectorOf);
+    const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!liftedId || motion?.matches) return;
+    const span = 360 / Math.max(1, sectors);
+    for (const [id, sector] of sectorOf) {
+      const before = previous.get(id);
+      const element = groups.current.get(id);
+      if (id === liftedId || before === undefined || before === sector)
+        continue;
+      if (!element) continue;
+      const offset = (before - sector) * span;
+      const started = performance.now();
+      cancelAnimationFrame(frames.current.get(id) ?? 0);
+      const frame = (time: number) => {
+        const t = Math.min(1, Math.max(0, time - started) / RIM_SHIFT_MS);
+        const left = offset * (1 - t) ** 3;
+        if (t >= 1) {
+          element.removeAttribute("transform");
+          frames.current.delete(id);
+          return;
+        }
+        element.setAttribute("transform", `rotate(${left} ${cx} ${cy})`);
+        frames.current.set(id, requestAnimationFrame(frame));
+      };
+      element.setAttribute("transform", `rotate(${offset} ${cx} ${cy})`);
+      frames.current.set(id, requestAnimationFrame(frame));
+    }
+  });
+  useLayoutEffect(() => {
+    if (liftedId) return;
+    // A drop or cancel lands every label at once.
+    for (const [id, frame] of frames.current) {
+      cancelAnimationFrame(frame);
+      groups.current.get(id)?.removeAttribute("transform");
+    }
+    frames.current.clear();
+  }, [liftedId]);
+  useEffect(() => {
+    const running = frames.current;
+    return () => {
+      for (const frame of running.values()) cancelAnimationFrame(frame);
+    };
+  }, []);
 
   return (
     <g
       className="radar-project-labels"
       transform={zoom.k > 1 ? String(zoom) : undefined}
     >
-      {projects.map((project, sector) => {
+      {rendered.map((project) => {
+        const sector = sectorOf.get(project.id)!;
         if (sectors === 1 && project.id === INBOX_PROJECT_ID) return null;
         const { start, span } = cellBounds({
           band: "backlog",
           sector,
           sectors,
         });
+        const lifted = liftedId === project.id;
         const middle =
-          (sectors === 1 ? start : start + span / 2) +
-          ((rotation % 360) * Math.PI) / 180;
+          lifted && dragAngle !== null
+            ? dragAngle
+            : (sectors === 1 ? start : start + span / 2) +
+              ((rotation % 360) * Math.PI) / 180;
         const halfArc = Math.min(span * 0.45, Math.PI / 3);
         // Reverse the path below the centre so the letters stay upright.
         const reverse = Math.sin(middle) > 0;
         const from = at(middle + (reverse ? halfArc : -halfArc));
         const to = at(middle + (reverse ? -halfArc : halfArc));
-        const id = `${labelId}-${sector}`;
+        const id = `${labelId}-${project.id}`;
         const canEdit = openEditor && project.id !== INBOX_PROJECT_ID;
+        const movable = reorder && project.id !== INBOX_PROJECT_ID;
         const identity = projectIdentity(project);
         const badge = identity && { ...identity, logo: project.logo };
         const arcLength = 2 * halfArc * labelRadius;
@@ -719,8 +836,33 @@ function RadarProjectLabels({
             labelRadius;
         const badgePoint = at(badgeAngle);
         const badgeRotation = (badgeAngle * 180) / Math.PI + direction * 90;
+        const open = (element: Element) => {
+          if (canEdit) openEditor(element, project.id);
+        };
+        const pointer = movable
+          ? {
+              onPointerDown: (event: PointerEvent<Element>) =>
+                reorder.start(event, project.id),
+              onPointerMove: reorder.move,
+              onPointerUp: (event: PointerEvent<Element>) =>
+                reorder.end(event, false),
+              onPointerCancel: (event: PointerEvent<Element>) =>
+                reorder.end(event, true),
+              onLostPointerCapture: (event: PointerEvent<Element>) =>
+                reorder.end(event, true),
+            }
+          : undefined;
         return (
-          <g key={project.id}>
+          <g
+            key={project.id}
+            ref={(element) => {
+              if (element) groups.current.set(project.id, element);
+              else groups.current.delete(project.id);
+            }}
+            className="radar-project-rim"
+            data-sector={sector}
+            data-lifted={lifted || undefined}
+          >
             <path
               id={id}
               d={`M ${from.x} ${from.y} A ${labelRadius} ${labelRadius} 0 0 ${Number(!reverse)} ${to.x} ${to.y}`}
@@ -729,6 +871,22 @@ function RadarProjectLabels({
             {badge && (
               <g
                 transform={`${translate(badgePoint)} rotate(${badgeRotation})`}
+                data-canvas-drag={movable || undefined}
+                data-canvas-no-double-zoom={movable || undefined}
+                {...pointer}
+                onClick={
+                  movable
+                    ? (event) => {
+                        event.stopPropagation();
+                        if (!reorder.consumeClick())
+                          open(
+                            event.currentTarget.parentElement!.querySelector(
+                              "text",
+                            )!,
+                          );
+                      }
+                    : undefined
+                }
               >
                 <RadarProjectBadge
                   project={badge}
@@ -745,23 +903,50 @@ function RadarProjectLabels({
               role={canEdit ? "button" : undefined}
               tabIndex={canEdit ? 0 : undefined}
               aria-label={canEdit ? `Edit ${project.name}` : undefined}
+              aria-description={
+                movable
+                  ? "Drag or press Alt+Left or Alt+Right arrow to reorder."
+                  : undefined
+              }
               aria-expanded={canEdit ? editingId === project.id : undefined}
-              data-canvas-drag={canEdit || undefined}
+              data-project-label={project.id}
+              data-canvas-drag={canEdit || movable || undefined}
               data-canvas-no-double-zoom
+              {...pointer}
               onClick={
-                canEdit
+                canEdit || movable
                   ? (event) => {
                       event.stopPropagation();
-                      openEditor(event.currentTarget, project.id);
+                      if (movable && reorder.consumeClick()) return;
+                      open(event.currentTarget);
                     }
                   : undefined
               }
               onKeyDown={
-                canEdit
+                canEdit || movable
                   ? (event) => {
-                      if (event.key === "Enter" || event.key === " ") {
+                      if (
+                        movable &&
+                        event.altKey &&
+                        !event.ctrlKey &&
+                        !event.metaKey &&
+                        !event.shiftKey &&
+                        (event.key === "ArrowLeft" ||
+                          event.key === "ArrowRight")
+                      ) {
                         event.preventDefault();
-                        openEditor(event.currentTarget, project.id);
+                        reorder.step(
+                          project.id,
+                          event.key === "ArrowLeft" ? -1 : 1,
+                        );
+                        return;
+                      }
+                      if (
+                        canEdit &&
+                        (event.key === "Enter" || event.key === " ")
+                      ) {
+                        event.preventDefault();
+                        open(event.currentTarget);
                       }
                     }
                   : undefined
@@ -1060,9 +1245,42 @@ export function RadarLens({
     slot?: { cell: Cell; position: Position };
   } | null>(null);
   const arrowId = useId();
-  const projects = useMemo(
+  const savedProjects = useMemo(
     () => allProjects.filter(({ hidden }) => hidden === 0),
     [allProjects],
+  );
+  const savedIds = useMemo(
+    () => savedProjects.map(({ id }) => id),
+    [savedProjects],
+  );
+  // A project whose rim label is being dragged, and the sector it would take.
+  const [rimDrag, setRimDrag] = useState<{
+    id: string;
+    sector: number;
+  } | null>(null);
+  const rimPress = useRef<{
+    id: string;
+    pointerId: number;
+    x: number;
+    y: number;
+    touch: boolean;
+    active: boolean;
+    sector: number;
+    element: Element;
+    hold?: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const rimClick = useRef(false);
+  // The order a drag showed before it was saved, so saving it turns nothing.
+  const droppedOrder = useRef<readonly string[] | null>(null);
+  const refocusLabel = useRef<string | null>(null);
+  const [rimAnnouncement, setRimAnnouncement] = useState("");
+  // Sectors follow a drag's preview, so bubbles move with their sectors.
+  const projects = useMemo(
+    () =>
+      rimDrag
+        ? previewProjectOrder(savedProjects, rimDrag.id, rimDrag.sector)
+        : savedProjects,
+    [savedProjects, rimDrag],
   );
   const sectorAngle = 360 / Math.max(1, projects.length);
   const hiddenProjects = allProjects.filter(({ hidden }) => hidden === 1);
@@ -2258,6 +2476,206 @@ export function RadarLens({
     alignRotation();
   }, [projects.length, sectorAngle]);
 
+  // When the saved order changes, keep the project at the top of the globe
+  // there. A drop saves the order its drag already showed, which needs no turn.
+  const keepTopSector = useEffectEvent(
+    (before: readonly string[], after: readonly string[]) => {
+      const dropped = droppedOrder.current;
+      droppedOrder.current = null;
+      if (dropped && sameOrder(dropped, after)) return;
+      const base = rotationTarget.current ?? rotationSteps.current;
+      if (base === null) return;
+      const steps = rotationStepsAfterReorder(base, before, after);
+      if (steps === base) return;
+      endRotation(true);
+      stopRotationAnimation();
+      rotationSteps.current = steps;
+      saveRotationSteps(steps);
+      paintRotation(steps * sectorAngle);
+      canvas.settle();
+    },
+  );
+  const previousIds = useRef(savedIds);
+  useLayoutEffect(() => {
+    const before = previousIds.current;
+    previousIds.current = savedIds;
+    if (before.length === savedIds.length && !sameOrder(before, savedIds))
+      keepTopSector(before, savedIds);
+    const focusId = refocusLabel.current;
+    refocusLabel.current = null;
+    const label = focusId
+      ? [
+          ...(svg.current?.querySelectorAll<SVGElement>(
+            "[data-project-label]",
+          ) ?? []),
+        ].find((element) => element.dataset.projectLabel === focusId)
+      : undefined;
+    if (label && document.activeElement !== label)
+      label.focus({ preventScroll: true });
+  }, [savedIds]);
+
+  const canReorderProjects =
+    live &&
+    !goal &&
+    !picking &&
+    zoom.k <= 1 &&
+    savedIds.filter((id) => id !== INBOX_PROJECT_ID).length > 1;
+
+  function rimAngle(event: Pick<MouseEvent, "clientX" | "clientY">) {
+    const point = pointIn(svg.current, event);
+    return Math.atan2(point.y - CENTER.y, point.x - CENTER.x);
+  }
+
+  function announcePlace(id: string, order: readonly Project[]) {
+    const name = order.find((project) => project.id === id)?.name;
+    const { position, count } = rimPosition(order, id);
+    setRimAnnouncement(`Moved ${name} to position ${position} of ${count}.`);
+  }
+
+  function saveProjectMove(
+    id: string,
+    move: NonNullable<ReturnType<typeof rimMove>>,
+  ) {
+    void save(
+      { type: "MOVE_PROJECT", input: { project_id: id, ...move } },
+      { callerReportsError: true },
+    ).catch((error: Error) =>
+      toasts.show({ text: error.message, brief: true }),
+    );
+  }
+
+  function liftRimLabel(
+    press: NonNullable<typeof rimPress.current>,
+    event: Pick<MouseEvent, "clientX" | "clientY">,
+  ) {
+    press.active = true;
+    rimClick.current = true;
+    toasts.clear();
+    setProjectPopover(null);
+    const angle = rimAngle(event);
+    press.sector = rimDropSector(savedProjects, angle, rotation.current);
+    rim.current?.dragAt(angle);
+    setRimDrag({ id: press.id, sector: press.sector });
+  }
+
+  function endRimPress(cancel: boolean) {
+    const press = rimPress.current;
+    if (!press) return;
+    rimPress.current = null;
+    clearTimeout(press.hold);
+    if (press.element.hasPointerCapture?.(press.pointerId))
+      press.element.releasePointerCapture(press.pointerId);
+    if (!press.active) return;
+    rim.current?.dragAt(null);
+    setRimDrag(null);
+    if (cancel) return;
+    const after = previewProjectOrder(savedProjects, press.id, press.sector);
+    const move = rimMove(savedProjects, after, press.id);
+    if (!move) return;
+    droppedOrder.current = after.map(({ id }) => id);
+    saveProjectMove(press.id, move);
+    announcePlace(press.id, after);
+  }
+
+  const rimReorder: RimReorder | undefined = canReorderProjects
+    ? {
+        start(event, id) {
+          rimClick.current = false;
+          if (
+            !event.isPrimary ||
+            event.button !== 0 ||
+            rotating.current ||
+            isMagnified()
+          )
+            return;
+          endRimPress(true);
+          const element = event.currentTarget;
+          const press: NonNullable<typeof rimPress.current> = {
+            id,
+            pointerId: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            touch: event.pointerType === "touch",
+            active: false,
+            sector: savedIds.indexOf(id),
+            element,
+          };
+          rimPress.current = press;
+          try {
+            element.setPointerCapture?.(event.pointerId);
+          } catch {
+            // The pointer is no longer active.
+          }
+          // Touch holds like a bubble, so a swipe or pinch stays a swipe or pinch.
+          if (press.touch) {
+            const point = { clientX: event.clientX, clientY: event.clientY };
+            press.hold = setTimeout(() => {
+              if (rimPress.current === press) liftRimLabel(press, point);
+            }, CANVAS_HOLD_MS);
+          }
+        },
+        move(event) {
+          const press = rimPress.current;
+          if (press?.pointerId !== event.pointerId) return;
+          if (!press.active) {
+            const moved = distance(press, {
+              x: event.clientX,
+              y: event.clientY,
+            });
+            if (press.touch) {
+              if (moved >= RIM_DRAG_THRESHOLD) endRimPress(true);
+            } else if (moved >= RIM_DRAG_THRESHOLD) liftRimLabel(press, event);
+            return;
+          }
+          const angle = rimAngle(event);
+          rim.current?.dragAt(angle);
+          const sector = rimDropSector(savedProjects, angle, rotation.current);
+          if (sector === press.sector) return;
+          press.sector = sector;
+          setRimDrag({ id: press.id, sector });
+        },
+        end(event, cancel) {
+          if (rimPress.current?.pointerId !== event.pointerId) return;
+          if (!cancel) this.move(event);
+          endRimPress(cancel);
+        },
+        step(id, step) {
+          const stepped = rimStep(savedProjects, id, step);
+          if (!stepped) {
+            const name = savedProjects.find((p) => p.id === id)?.name;
+            setRimAnnouncement(`${name} has no other place.`);
+            return;
+          }
+          refocusLabel.current = id;
+          saveProjectMove(id, stepped.move);
+          announcePlace(id, stepped.order);
+        },
+        consumeClick() {
+          const suppressed = rimClick.current;
+          rimClick.current = false;
+          return suppressed;
+        },
+      }
+    : undefined;
+
+  const cancelRimPress = useEffectEvent(() => endRimPress(true));
+  const rimDragging = rimDrag !== null;
+  useEffect(() => {
+    if (!rimDragging) return;
+    function escape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      cancelRimPress();
+    }
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [rimDragging]);
+  useLayoutEffect(() => {
+    if (!canReorderProjects) cancelRimPress();
+  }, [canReorderProjects]);
+  useEffect(() => () => clearTimeout(rimPress.current?.hold), []);
+
   const cancelRotation = useEffectEvent(() => endRotation(true));
   useEffect(() => {
     function escape(event: KeyboardEvent) {
@@ -3152,6 +3570,7 @@ export function RadarLens({
           {...drag.handlers}
           onPointerDownCapture={(event) => {
             drag.handlers.onPointerDownCapture(event);
+            if (!event.isPrimary) cancelRimPress();
             clearTimeout(goalTimer.current);
             if (event.isPrimary) suppressRotationClick.current = false;
             else if (event.pointerType === "touch") {
@@ -3328,6 +3747,7 @@ export function RadarLens({
                 <RadarField
                   projects={projects}
                   selectedProjectId={editedProject?.id ?? selectedProjectId}
+                  liftedProjectId={rimDrag?.id}
                   highlight={highlight}
                   edges={edges}
                   focus={focus}
@@ -3553,6 +3973,9 @@ export function RadarLens({
               ref={rim}
               initialAngle={rotation.current}
               projects={projects}
+              domOrder={savedIds}
+              liftedId={rimDrag?.id}
+              reorder={rimReorder}
               viewport={viewport}
               initialZoom={zoom}
               editingId={editedProject?.id}
@@ -3669,6 +4092,9 @@ export function RadarLens({
         )}
         <div className="sr-only" aria-live="polite">
           {!goal && `${RADAR_LABELS[RADAR_BANDS[focus]]} in focus.`}
+        </div>
+        <div className="sr-only" aria-live="polite">
+          {rimAnnouncement}
         </div>
         {tooltip && !preview && !picking && (
           <p className="radar-tooltip">{tooltip.text}</p>

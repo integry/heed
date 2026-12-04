@@ -7763,6 +7763,270 @@ const rotationProjects = [
   { ...project, id: "operations", name: "Operations", sort: 3 },
 ];
 
+describe("project order on the radar rim", () => {
+  async function openRim(projects = rotationProjects) {
+    const view = await openWorkspace(undefined, { ...snapshot, projects });
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    const svg = view.container.querySelector(".radar-svg")!;
+    return {
+      ...view,
+      radar,
+      label: (name: string) =>
+        radar.getByRole("button", { name: `Edit ${name}` }),
+      // Labels by the sector they are drawn in, including a drag's preview.
+      order: () =>
+        [...view.container.querySelectorAll<SVGElement>("[data-sector]")]
+          .sort((a, b) => Number(a.dataset.sector) - Number(b.dataset.sector))
+          .map(
+            (element) =>
+              element.querySelector<SVGElement>("[data-project-label]")!.dataset
+                .projectLabel,
+          ),
+      lifted: () => view.container.querySelector("[data-lifted]"),
+      rotation: () =>
+        parseFloat(
+          svg.parentElement!.style.getPropertyValue("--radar-rotation"),
+        ),
+      sent: () => TestSocket.current.send.mock.calls.length,
+    };
+  }
+
+  it("lifts a label after a touch hold and drops it into a new sector with one move", async () => {
+    const rim = await openRim();
+    const label = rim.label("Operations");
+    const before = rim.sent();
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(label, rotationPointer("touch", 225));
+      expect(rim.lifted()).toBeNull();
+      act(() => vi.advanceTimersByTime(450));
+      expect(rim.lifted()?.contains(label)).toBe(true);
+      expect(
+        rim.container.querySelector(".radar-sector-lifted"),
+      ).not.toBeNull();
+      fireEvent.pointerMove(label, rotationPointer("touch", 60));
+      // The preview opens a gap: Operations takes Delivery's sector.
+      expect(rim.order()).toEqual([
+        "inbox",
+        "operations",
+        "delivery",
+        "design",
+      ]);
+      fireEvent.pointerUp(label, rotationPointer("touch", 60));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(rim.sent()).toBe(before + 1);
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "MOVE_PROJECT",
+      input: { project_id: "operations", before: "delivery" },
+    });
+    // Applied at once, before the server answers, without turning the globe.
+    expect(rim.order()).toEqual(["inbox", "operations", "delivery", "design"]);
+    expect(rim.lifted()).toBeNull();
+    expect(rim.rotation()).toBe(0);
+    expect(
+      rim.radar.getByText("Moved Operations to position 1 of 3."),
+    ).toBeDefined();
+    fireEvent.click(label, { detail: 1 });
+    expect(
+      rim.radar.queryByRole("textbox", { name: "Project name" }),
+    ).toBeNull();
+  });
+
+  it("starts a mouse drag past six pixels, keeps a click for the popover, and cancels on Escape", async () => {
+    const rim = await openRim();
+    const label = rim.label("Delivery");
+    const before = rim.sent();
+    const press = rotationPointer("mouse", 45);
+    fireEvent.pointerDown(label, press);
+    fireEvent.pointerMove(label, { ...press, clientX: press.clientX + 3 });
+    expect(rim.lifted()).toBeNull();
+    fireEvent.pointerUp(label, press);
+    fireEvent.click(label, { detail: 1 });
+    expect(
+      rim.radar.getByRole("textbox", { name: "Project name" }),
+    ).toBeDefined();
+    fireEvent.keyDown(
+      rim.radar.getByRole("textbox", { name: "Project name" }),
+      { key: "Escape" },
+    );
+
+    fireEvent.pointerDown(label, press);
+    fireEvent.pointerMove(label, rotationPointer("mouse", 200));
+    expect(rim.lifted()).not.toBeNull();
+    expect(rim.order()).toEqual(["inbox", "design", "operations", "delivery"]);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(rim.lifted()).toBeNull();
+    expect(rim.order()).toEqual(["inbox", "delivery", "design", "operations"]);
+    fireEvent.pointerUp(label, rotationPointer("mouse", 200));
+    expect(rim.sent()).toBe(before);
+
+    // Back over its own sector, a drop sends nothing.
+    fireEvent.pointerDown(label, press);
+    fireEvent.pointerMove(label, rotationPointer("mouse", 200));
+    fireEvent.pointerMove(label, rotationPointer("mouse", 50));
+    fireEvent.pointerUp(label, rotationPointer("mouse", 50));
+    expect(rim.sent()).toBe(before);
+    // Inbox is not a drop target: over it, the nearer neighbour wins.
+    fireEvent.pointerDown(label, press);
+    fireEvent.pointerMove(label, rotationPointer("mouse", -60));
+    expect(rim.order()).toEqual(["inbox", "design", "operations", "delivery"]);
+    fireEvent.pointerMove(label, rotationPointer("mouse", -20));
+    expect(rim.order()).toEqual(["inbox", "delivery", "design", "operations"]);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerUp(label, rotationPointer("mouse", -20));
+    expect(rim.sent()).toBe(before);
+  });
+
+  it("moves a focused label one place with Alt+Arrow and keeps the top project at the top", async () => {
+    localStorage.setItem("heed.radarRotationSteps", "1");
+    const rim = await openRim();
+    // One step clockwise puts Operations, the last sector, at the top.
+    expect(rim.rotation()).toBe(90);
+    const label = rim.label("Delivery");
+    label.focus();
+    fireEvent.keyDown(label, { key: "ArrowRight", altKey: true });
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "MOVE_PROJECT",
+      input: { project_id: "delivery", after: "design" },
+    });
+    expect(rim.order()).toEqual(["inbox", "design", "delivery", "operations"]);
+    expect(document.activeElement).toBe(rim.label("Delivery"));
+    expect(
+      rim.radar.getByText("Moved Delivery to position 2 of 3."),
+    ).toBeDefined();
+    expect(rim.rotation()).toBe(90);
+
+    // At the first sector, Alt+ArrowLeft passes Inbox around the wrap to the
+    // last sector. Operations moves away from the top; the globe turns so it
+    // stays there.
+    fireEvent.keyDown(rim.label("Design"), { key: "ArrowLeft", altKey: true });
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "MOVE_PROJECT",
+      input: { project_id: "design", after: "operations" },
+    });
+    expect(rim.order()).toEqual(["inbox", "delivery", "operations", "design"]);
+    expect(
+      rim.radar.getByText("Moved Design to position 3 of 3."),
+    ).toBeDefined();
+    expect(rim.rotation()).toBe(180);
+    expect(localStorage.getItem("heed.radarRotationSteps")).toBe("2");
+  });
+
+  it("drops across the wrap without moving an untouched project past Inbox", async () => {
+    // The seeded workspace: Inbox sits in the middle of seven sectors.
+    const names = [
+      "Clients",
+      "Goforex",
+      "Heed",
+      "Inbox",
+      "Mcptest",
+      "Propr",
+      "Zupaflow",
+    ];
+    const rim = await openRim(
+      names.map((name, sort) =>
+        name === "Inbox"
+          ? { ...project, sort }
+          : { ...project, id: name.toLowerCase(), name, sort },
+      ),
+    );
+    const label = rim.label("Propr");
+    const before = rim.sent();
+    // Sectors are 360/7 degrees wide from the top, clockwise; Propr is the
+    // sixth. Drag it clockwise past Zupaflow and release just past the top,
+    // over Clients' sector.
+    fireEvent.pointerDown(label, rotationPointer("mouse", -167));
+    fireEvent.pointerMove(label, rotationPointer("mouse", -150));
+    fireEvent.pointerMove(label, rotationPointer("mouse", -115));
+    const previewed = rim.order();
+    expect(previewed).toEqual([
+      "clients",
+      "goforex",
+      "heed",
+      "inbox",
+      "mcptest",
+      "zupaflow",
+      "propr",
+    ]);
+    fireEvent.pointerMove(label, rotationPointer("mouse", -80));
+    expect(rim.order()).toEqual(previewed);
+    fireEvent.pointerUp(label, rotationPointer("mouse", -80));
+    expect(rim.sent()).toBe(before + 1);
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "MOVE_PROJECT",
+      input: { project_id: "propr", after: "zupaflow" },
+    });
+    // Heed keeps Goforex and Inbox as neighbours, and the globe doesn't turn.
+    expect(rim.order()).toEqual(previewed);
+    expect(rim.rotation()).toBe(0);
+    expect(
+      rim.radar.getByText("Moved Propr to position 6 of 6."),
+    ).toBeDefined();
+  });
+
+  it("steps around the wrap with Alt+Arrow without moving Inbox's neighbours", async () => {
+    const names = ["Clients", "Inbox", "Goforex", "Heed", "Zupaflow"];
+    const rim = await openRim(
+      names.map((name, sort) =>
+        name === "Inbox"
+          ? { ...project, sort }
+          : { ...project, id: name.toLowerCase(), name, sort },
+      ),
+    );
+    // One sector back from Goforex passes Inbox into the wrap gap before
+    // Clients. Placing it last keeps Clients beside Inbox.
+    fireEvent.keyDown(rim.label("Goforex"), { key: "ArrowLeft", altKey: true });
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "MOVE_PROJECT",
+      input: { project_id: "goforex", after: "zupaflow" },
+    });
+    expect(rim.order()).toEqual([
+      "clients",
+      "inbox",
+      "heed",
+      "zupaflow",
+      "goforex",
+    ]);
+    expect(document.activeElement).toBe(rim.label("Goforex"));
+    expect(
+      rim.radar.getByText("Moved Goforex to position 4 of 4."),
+    ).toBeDefined();
+    expect(rim.rotation()).toBe(0);
+
+    // From the last sector, Alt+ArrowRight crosses the wrap and Inbox back.
+    fireEvent.keyDown(rim.label("Goforex"), {
+      key: "ArrowRight",
+      altKey: true,
+    });
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "MOVE_PROJECT",
+      input: { project_id: "goforex", after: "clients" },
+    });
+    expect(rim.order()).toEqual([
+      "clients",
+      "inbox",
+      "goforex",
+      "heed",
+      "zupaflow",
+    ]);
+    expect(rim.rotation()).toBe(0);
+  });
+
+  it("disables label dragging while magnified", async () => {
+    const rim = await openRim();
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    const label = rim.label("Delivery");
+    fireEvent.pointerDown(label, rotationPointer("mouse", 45));
+    fireEvent.pointerMove(label, rotationPointer("mouse", 200));
+    expect(rim.lifted()).toBeNull();
+    fireEvent.pointerUp(label, rotationPointer("mouse", 200));
+  });
+});
+
 it.each(["mouse", "touch"])(
   "snaps a %s drag, stores steps across a project count change, and cancels or resets",
   async (pointerType) => {

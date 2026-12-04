@@ -4,6 +4,7 @@ import type {
   WorkspaceMutation,
 } from "@heedwork/core";
 import type { Dependency, Project, Settings } from "@heedwork/core";
+import { moveProjectOrder } from "@heedwork/core";
 
 export type MutationInput = WorkspaceMutation;
 
@@ -232,6 +233,17 @@ export function workspaceView(state: WorkspaceState): WorkspaceData {
             : removeEntry(dependencies, key);
         break;
       }
+      case "MOVE_PROJECT":
+        try {
+          for (const project of moveProjectOrder(
+            projects.values(),
+            mutation.input,
+          ))
+            projects.set(project.id, project);
+        } catch {
+          // The server rejects the same move, and the error reports it.
+        }
+        break;
       case "UPDATE_PROJECT": {
         const project = projects.get(mutation.project_id);
         if (project)

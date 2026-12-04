@@ -760,6 +760,64 @@ it("broadcasts a bulk move and undoes all of it", async () => {
   }
 });
 
+it("places a project from the text line and undoes the move", async () => {
+  const atlas = await workspace.createProject({ name: "Atlas", sort: 1 });
+  const basil = await workspace.createProject({ name: "Basil", sort: 2 });
+  const cobalt = await workspace.createProject({ name: "Cobalt", sort: 3 });
+  const order = async () =>
+    (await workspace.listProjects())
+      .filter(({ id }) => [atlas.id, basil.id, cobalt.id].includes(id))
+      .map(({ name }) => name);
+  const response = await fetchOpen(
+    new Request(origin + "/ws", {
+      headers: { Cookie: cookie, Origin: origin, Upgrade: "websocket" },
+    }),
+    bindings,
+  );
+  const socket = response.webSocket!;
+  const reader = new ReadableStream<SocketMessage>({
+    start(controller) {
+      socket.addEventListener("message", (event) =>
+        controller.enqueue(JSON.parse(event.data as string)),
+      );
+    },
+  }).getReader();
+  socket.accept();
+  try {
+    expect((await reader.read()).value?.type).toBe("SNAPSHOT");
+    const next = vi
+      .fn()
+      .mockResolvedValueOnce(
+        turn("", call("move_project", { project: "cobalt", before: "Atlas" })),
+      )
+      .mockResolvedValueOnce(turn("Moved Cobalt before Atlas."));
+    const result = await runCommand(workspace, { next }, "cobalt first");
+    expect(await order()).toEqual(["Cobalt", "Atlas", "Basil"]);
+    expect(result.changes).toEqual(
+      expect.arrayContaining([{ type: "project", id: cobalt.id }]),
+    );
+    expect(result.undoId).toEqual(expect.any(String));
+    for (let i = 0; i < 3; i++)
+      expect((await reader.read()).value?.type).toBe("PROJECT_UPSERT");
+    socket.send(
+      JSON.stringify({
+        type: "UNDO_COMMAND",
+        input: { id: result.undoId },
+        requestId: "undo",
+      }),
+    );
+    for (let i = 0; i < 3; i++)
+      expect((await reader.read()).value?.type).toBe("PROJECT_UPSERT");
+    expect((await reader.read()).value).toMatchObject({
+      type: "ACK",
+      requestId: "undo",
+    });
+    expect(await order()).toEqual(["Atlas", "Basil", "Cobalt"]);
+  } finally {
+    socket.close();
+  }
+});
+
 it("runs twelve separate update_item calls in one turn within the budget", async () => {
   const ids = await propr(12);
   await workspace.createProject({ name: "ProPR" });

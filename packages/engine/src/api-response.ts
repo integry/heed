@@ -50,6 +50,7 @@ export function workspaceOperationError(error: unknown) {
   }
   if (
     message === "Default project not found" ||
+    message.startsWith("A project cannot be placed ") ||
     message.startsWith("Items cannot exceed depth ")
   ) {
     return { status: 400, code: "invalid_input", message };

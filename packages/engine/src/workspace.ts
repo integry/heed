@@ -76,6 +76,7 @@ import {
 } from "@heedwork/core";
 import {
   MoveProjectSchema,
+  moveProjectOrder,
   SocketRequestIdSchema,
   SocketRequestSchema,
   WORKSPACE_RESET_CLOSE_CODE,
@@ -246,6 +247,10 @@ type CommandUndo =
       id: string;
       before: Project["hidden"];
       after: Project["hidden"];
+    }
+  | {
+      type: "project-order";
+      rows: { id: string; before: number; after: number }[];
     }
   | { type: "guidance"; before: string; after: string }
   | ({ type: "dependency" } & SetDependencyInput);
@@ -872,6 +877,24 @@ export class Workspace<
           .toArray()[0];
         if (project?.hidden !== undo.after) throw new Error(UNDO_CONFLICT);
         this.updateProject(undo.id, { hidden: undo.before });
+        return;
+      }
+      case "project-order": {
+        const sorts = new Map(
+          this.listProjects().map(({ id, sort }) => [id, sort]),
+        );
+        if (undo.rows.some(({ id, after }) => sorts.get(id) !== after))
+          throw new Error(UNDO_CONFLICT);
+        for (const { id, before } of undo.rows) {
+          const project = this.#sql
+            .exec<Project>(
+              "UPDATE projects SET sort = ? WHERE id = ? RETURNING *",
+              before,
+              id,
+            )
+            .one();
+          this.#broadcast({ type: "PROJECT_UPSERT", project });
+        }
         return;
       }
       case "guidance":
@@ -1694,46 +1717,31 @@ export class Workspace<
     this.#broadcast({ type: "PROJECT_REMOVE", project_id: id });
   }
 
-  moveProject(input: z.input<typeof MoveProjectSchema>): void {
-    const { project_id, direction } = parseInput(MoveProjectSchema, input);
-    if (project_id === INBOX_PROJECT_ID)
-      throw new Error("Inbox cannot be reordered");
-    const projects = this.listProjects().sort(
-      (a, b) => a.sort - b.sort || a.name.localeCompare(b.name),
-    );
-    const index = projects.findIndex(({ id }) => id === project_id);
-    if (index < 0) throw new Error("Project not found");
-    const step = direction === "up" ? -1 : 1;
-    let destination = index + step;
-    if (projects[destination]?.id === INBOX_PROJECT_ID) destination += step;
-    if (!projects[destination]) return;
-
-    const previousOrder = projects.map(({ sort }) => sort);
-    const uniqueOrder = new Set(previousOrder).size === projects.length;
-    [projects[index], projects[destination]] = [
-      projects[destination],
-      projects[index],
-    ];
-    const inbox = projects.findIndex(({ id }) => id === INBOX_PROJECT_ID);
-    const inboxSort = projects[inbox].sort;
-    const changed = this.ctx.storage.transactionSync(() =>
-      projects.flatMap((project, position) => {
-        // Older projects can share a sort value. Give those positions distinct
-        // values while keeping Inbox in its existing slot.
-        const sort = uniqueOrder
-          ? previousOrder[position]
-          : inboxSort + position - inbox;
-        if (sort === project.sort) return [];
-        this.#sql.exec(
-          "UPDATE projects SET sort = ? WHERE id = ?",
-          sort,
-          project.id,
-        );
-        return [{ ...project, sort }];
-      }),
-    );
+  /** Places a project in the sector order. Returns the projects it renumbered. */
+  moveProject(input: z.input<typeof MoveProjectSchema>): Project[] {
+    const move = parseInput(MoveProjectSchema, input);
+    const current = this.listProjects();
+    const changed = moveProjectOrder(current, move);
+    if (!changed.length) return [];
+    const before = new Map(current.map(({ id, sort }) => [id, sort]));
+    this.ctx.storage.transactionSync(() => {
+      for (const { id, sort } of changed)
+        this.#sql.exec("UPDATE projects SET sort = ? WHERE id = ?", sort, id);
+    });
+    this.#commandEffects?.push({
+      changes: changed.map(({ id }) => ({ type: "project", id })),
+      undo: {
+        type: "project-order",
+        rows: changed.map(({ id, sort }) => ({
+          id,
+          before: before.get(id)!,
+          after: sort,
+        })),
+      },
+    });
     for (const project of changed)
       this.#broadcast({ type: "PROJECT_UPSERT", project });
+    return changed;
   }
 
   addItem(actor: Actor, input: AddItemInput): ItemOperationResult {

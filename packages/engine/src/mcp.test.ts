@@ -653,6 +653,66 @@ it("manages projects and deletes items with a steer token, and refuses report sc
   ).toMatchObject({ deleted_project_id: project.id });
 });
 
+it("places projects by name through move_project and refuses report scope", async () => {
+  const { token } = await workspace.createToken("Operator", "steer");
+  const { token: reporter } = await workspace.createToken("Reporter");
+  const mine = ["Heed", "Propr", "Clients"];
+  const data = async (caller: string, name: string, args: object = {}) => {
+    const result = await call(caller, name, args);
+    const content = result.structuredContent as Record<string, unknown>;
+    return {
+      ...content,
+      ...(Array.isArray(content?.order) && {
+        order: content.order.filter((name: string) => mine.includes(name)),
+      }),
+      isError: result.isError ?? false,
+    } as Record<string, unknown>;
+  };
+  for (const [name, sort] of [
+    ["Heed", 1],
+    ["Propr", 2],
+    ["Clients", 3],
+  ] as const)
+    await workspace.createProject({ name, sort });
+
+  expect(
+    await data(token, "move_project", { project: "heed", after: "Propr" }),
+  ).toMatchObject({
+    moved: true,
+    order: ["Propr", "Heed", "Clients"],
+  });
+  expect(
+    await data(token, "move_project", { project: "Clients", index: 0 }),
+  ).toMatchObject({ order: ["Clients", "Propr", "Heed"] });
+  expect(
+    await data(token, "move_project", { project: "Clients", index: 0 }),
+  ).toMatchObject({ moved: false });
+  expect(
+    await data(token, "move_project", { project: "Heed", direction: "up" }),
+  ).toMatchObject({ order: ["Clients", "Heed", "Propr"] });
+  expect(
+    await data(token, "move_project", {
+      project: "Heed",
+      index: 0,
+      after: "Propr",
+    }),
+  ).toMatchObject({ isError: true });
+  expect(
+    await data(token, "move_project", { project: "Inbox", index: 2 }),
+  ).toMatchObject({ isError: true, error: "Inbox cannot be reordered" });
+  expect(
+    await data(reporter, "move_project", { project: "Heed", index: 0 }),
+  ).toMatchObject({
+    isError: true,
+    error: expect.stringContaining("Report scope cannot reorder projects"),
+  });
+  expect(
+    (await workspace.listProjects())
+      .map(({ name }) => name)
+      .filter((name) => mine.includes(name)),
+  ).toEqual(["Clients", "Heed", "Propr"]);
+});
+
 it("counts API tokens and connected apps, but not the text line's assistant", async () => {
   const connected = () => workspace.countConnectedAgents();
   const before = await connected();
