@@ -35,10 +35,19 @@ export const SocketRequestIdSchema = z.string().min(1).max(128);
 export const WORKSPACE_RESET_CLOSE_CODE = 4000;
 const resourceId = z.string().min(1);
 
-export const MoveProjectSchema = z.strictObject({
-  project_id: resourceId,
-  direction: z.enum(["up", "down"]),
-});
+const projectIdField = { project_id: resourceId };
+/**
+ * Moves a project in the sector order: one place up or down, directly before
+ * or after another visible project, or to a 0-based index among the visible
+ * projects other than Inbox (an index past the end places it last).
+ */
+export const MoveProjectSchema = z.union([
+  z.strictObject({ ...projectIdField, direction: z.enum(["up", "down"]) }),
+  z.strictObject({ ...projectIdField, before: resourceId }),
+  z.strictObject({ ...projectIdField, after: resourceId }),
+  z.strictObject({ ...projectIdField, index: z.int().min(0) }),
+]);
+export type MoveProjectInput = z.infer<typeof MoveProjectSchema>;
 
 function mutation<Type extends string, Input extends z.ZodType>(
   type: Type,

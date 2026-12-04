@@ -319,6 +319,28 @@
   text-decoration: underline;
 }
 
+/* A rim label being dragged to another place in the sector order. */
+.radar-project-rim[data-lifted] .radar-project-label {
+  font-weight: 700;
+  cursor: grabbing;
+  text-decoration: none;
+  filter: drop-shadow(
+    0 1px 2px color-mix(in srgb, var(--text) 35%, transparent)
+  );
+}
+
+.radar-sector-lifted {
+  fill: color-mix(in srgb, var(--project, var(--muted)) 18%, transparent);
+  stroke: color-mix(in srgb, var(--project, var(--muted)) 55%, transparent);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.radar-chart:has(.radar-project-rim[data-lifted]) {
+  cursor: grabbing;
+}
+
 .radar-band-label {
   fill: var(--muted);
   cursor: pointer;

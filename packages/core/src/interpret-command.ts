@@ -398,6 +398,72 @@ function dependencyIntent(
   }
 }
 
+/**
+ * “put Heed next to Propr”, “move Clients before Goforex”, “move Clients
+ * after Goforex”, “put Zupaflow first” and “put Zupaflow last” place a project
+ * in the sector order. Returns nothing unless every name matches a project, so
+ * the same words about items still reach the other commands and the model.
+ */
+function projectPlacementIntent(
+  text: string,
+  context: CommandContext,
+): CommandIntent | undefined {
+  const projects = (context.projects ?? []).map(({ id, name }) => ({
+    id,
+    title: name,
+  }));
+  const named = (name: string) => matchCommandName(name, projects);
+  const ends = /^(?:put|move) (?:project )?(.+?) (first|last)\.?$/i.exec(text);
+  const next =
+    /^(?:put|move) (?:project )?(.+?) (next to|beside|before|after) (?:project )?(.+?)\.?$/i.exec(
+      text,
+    );
+  const subject = ends?.[1] ?? next?.[1];
+  if (!subject || !named(subject).length) return undefined;
+  if (next && !named(next[3]).length) return undefined;
+  const place = (project: Named) => {
+    if (project.id === INBOX_PROJECT_ID)
+      return {
+        type: "message" as const,
+        text: "Inbox keeps its place on the radar.",
+      };
+    if (ends) {
+      const first = ends[2].toLowerCase() === "first";
+      return mutate(
+        {
+          type: "MOVE_PROJECT",
+          input: { project_id: project.id, index: first ? 0 : projects.length },
+        },
+        `Moved ${project.title} to the ${first ? "start" : "end"}.`,
+      );
+    }
+    const relation = next![2].toLowerCase();
+    return withMatches(next![3], named(next![3]), (reference) => {
+      if (reference.id === project.id)
+        return {
+          type: "message",
+          text: "Choose another project to place it next to.",
+        };
+      if (reference.id === INBOX_PROJECT_ID)
+        return {
+          type: "message",
+          text: "Inbox keeps its place. Choose another project.",
+        };
+      const before = relation === "before";
+      return mutate(
+        {
+          type: "MOVE_PROJECT",
+          input: before
+            ? { project_id: project.id, before: reference.id }
+            : { project_id: project.id, after: reference.id },
+        },
+        `Moved ${project.title} ${relation === "beside" ? "next to" : relation} ${reference.title}.`,
+      );
+    });
+  };
+  return withMatches(subject, named(subject), place);
+}
+
 export function interpretCommand(
   raw: string,
   context: CommandContext,
@@ -741,6 +807,8 @@ export function interpretCommand(
       { type: "CREATE_PROJECT", input: { name: match[1] } },
       `Created project “${match[1]}”.`,
     );
+  const placement = projectPlacementIntent(text, context);
+  if (placement) return placement;
   if ((match = /^(?:move (?:(.+?) )?to project|project) (.+)$/i.exec(text))) {
     const [, target, name] = match;
     return project(name, (id) => patch(target, { project: id }));

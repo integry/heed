@@ -693,6 +693,153 @@ it("reorders projects with legacy tied positions while keeping Inbox fixed", asy
   });
 });
 
+it("places a project before, after or at an index, broadcasting only the changed rows", async () => {
+  const created: Record<string, string> = {};
+  for (const [name, sort] of [
+    ["Atlas", 1],
+    ["Basil", 2],
+    ["Cobalt", 3],
+    ["Delta", 4],
+  ] as const)
+    created[name] = (await workspace.createProject({ name, sort })).id;
+  // Hidden projects keep their place after the project they follow.
+  const hidden = (
+    await workspace.createProject({ name: "Hush", sort: 5, hidden: 1 })
+  ).id;
+  await workspace.moveProject({ project_id: hidden, after: created.Atlas });
+  const names = async () =>
+    (await workspace.listProjects()).map(({ name }) => name);
+  expect(await names()).toEqual([
+    "Inbox",
+    "Atlas",
+    "Hush",
+    "Basil",
+    "Cobalt",
+    "Delta",
+  ]);
+  const client = await connect();
+  await client.next();
+
+  client.send({
+    type: "MOVE_PROJECT",
+    requestId: "after",
+    input: { project_id: created.Basil, after: created.Cobalt },
+  });
+  expect(await client.next()).toMatchObject({
+    type: "PROJECT_UPSERT",
+    project: { id: created.Cobalt, sort: 3 },
+  });
+  expect(await client.next()).toMatchObject({
+    type: "PROJECT_UPSERT",
+    project: { id: created.Basil, sort: 4 },
+  });
+  expect(await client.next()).toMatchObject({
+    type: "ACK",
+    requestId: "after",
+  });
+
+  client.send({
+    type: "MOVE_PROJECT",
+    requestId: "before",
+    input: { project_id: created.Delta, before: created.Atlas },
+  });
+  for (let index = 0; index < 5; index += 1)
+    expect(await client.next()).toMatchObject({ type: "PROJECT_UPSERT" });
+  expect(await client.next()).toMatchObject({
+    type: "ACK",
+    requestId: "before",
+  });
+  expect(await names()).toEqual([
+    "Inbox",
+    "Delta",
+    "Atlas",
+    "Hush",
+    "Cobalt",
+    "Basil",
+  ]);
+
+  client.send({
+    type: "MOVE_PROJECT",
+    requestId: "index",
+    input: { project_id: created.Atlas, index: 3 },
+  });
+  for (let index = 0; index < 4; index += 1)
+    expect(await client.next()).toMatchObject({ type: "PROJECT_UPSERT" });
+  expect(await client.next()).toMatchObject({
+    type: "ACK",
+    requestId: "index",
+  });
+  expect(await names()).toEqual([
+    "Inbox",
+    "Delta",
+    "Cobalt",
+    "Basil",
+    "Atlas",
+    "Hush",
+  ]);
+
+  // The current place writes and broadcasts nothing.
+  const before = await workspace.listProjects();
+  client.send({
+    type: "MOVE_PROJECT",
+    requestId: "same",
+    input: { project_id: created.Cobalt, after: created.Delta },
+  });
+  expect(await client.next()).toMatchObject({ type: "ACK", requestId: "same" });
+  expect(await workspace.listProjects()).toEqual(before);
+
+  for (const [requestId, input, code] of [
+    [
+      "self",
+      { project_id: created.Atlas, before: created.Atlas },
+      "invalid_input",
+    ],
+    ["inbox", { project_id: "inbox", index: 0 }, "conflict"],
+    ["inbox-anchor", { project_id: created.Atlas, after: "inbox" }, "conflict"],
+    ["unknown", { project_id: created.Atlas, after: "missing" }, "not_found"],
+    ["hidden", { project_id: created.Atlas, after: hidden }, "invalid_input"],
+    [
+      "both",
+      { project_id: created.Atlas, index: 0, after: created.Delta },
+      "invalid_input",
+    ],
+  ] as const) {
+    client.send({
+      type: "MOVE_PROJECT",
+      requestId,
+      input,
+    } as SocketRequest);
+    expect(await client.next()).toMatchObject({
+      type: "ERROR",
+      requestId,
+      error: { code },
+    });
+  }
+  expect(await workspace.listProjects()).toEqual(before);
+});
+
+it("keeps Inbox in its sector when projects move around it", async () => {
+  await workspace.updateProject("inbox", { sort: 2 });
+  const atlas = await workspace.createProject({ name: "Atlas", sort: 1 });
+  const basil = await workspace.createProject({ name: "Basil", sort: 3 });
+  const cobalt = await workspace.createProject({ name: "Cobalt", sort: 4 });
+  await workspace.moveProject({ project_id: cobalt.id, index: 0 });
+  expect((await workspace.listProjects()).map(({ id }) => id)).toEqual([
+    cobalt.id,
+    "inbox",
+    atlas.id,
+    basil.id,
+  ]);
+});
+
+it("refuses project moves without a session", async () => {
+  const response = await request("/ws", "GET", undefined, {
+    Origin: origin,
+    Upgrade: "websocket",
+  });
+  expect(response.status).not.toBe(101);
+});
+
 it("reopens an older item through the shared operation and publishes it to the canvas", async () => {
   const item_id = await addItem("Investigate regression");
   await workspace.reportProgress(human, { item_id, status: "cancelled" });

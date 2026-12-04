@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, type PointerEvent } from "react";
 
-const holdTime = 420;
+/** How long a touch press is held before it becomes a drag. */
+export const CANVAS_HOLD_MS = 420;
+const holdTime = CANVAS_HOLD_MS;
 const moveThreshold = 5;
 
 /**

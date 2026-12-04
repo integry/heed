@@ -5,5 +5,6 @@ export * from "./item-operations.js";
 export * from "./interpret-command.js";
 export * from "./judge.js";
 export * from "./project-identity.js";
+export * from "./project-order.js";
 export * from "./workspace-socket.js";
 export * from "./workspace.js";

@@ -150,16 +150,45 @@ export const workspaceTools = [
   }),
   tool({
     name: "move_project",
-    description: "Move a project one place up or down in the display order.",
-    schema: z.strictObject({
-      project: projectRef,
-      direction: z.enum(["up", "down"]),
-    }),
+    description:
+      'Place a project in the radar\'s sector order. Pass exactly one of: direction (one place up or down), before or after (directly before or after that project), or index (0 is first among the visible projects other than Inbox; an index at or past their count puts it last). "Put X next to Y" is after: Y. Inbox keeps its place and cannot be moved or used as a position.',
+    schema: z
+      .strictObject({
+        project: projectRef,
+        direction: z.enum(["up", "down"]).optional(),
+        before: projectRef.optional(),
+        after: projectRef.optional(),
+        index: z.int().min(0).optional(),
+      })
+      .refine(
+        (input) =>
+          ["direction", "before", "after", "index"].filter(
+            (key) => input[key as keyof typeof input] !== undefined,
+          ).length === 1,
+        { message: "Pass exactly one of direction, before, after or index." },
+      ),
     steer: "reorder projects",
-    run: (workspace, { project, direction }) => {
+    run: (workspace, { project, direction, before, after, index }) => {
       const { id } = workspace.findProject(project);
-      workspace.moveProject({ project_id: id, direction });
-      return { project_id: id };
+      const reference = (name: string) => workspace.findProject(name).id;
+      const changed = workspace.moveProject(
+        direction !== undefined
+          ? { project_id: id, direction }
+          : before !== undefined
+            ? { project_id: id, before: reference(before) }
+            : after !== undefined
+              ? { project_id: id, after: reference(after) }
+              : { project_id: id, index: index! },
+      );
+      return {
+        project_id: id,
+        moved: changed.length > 0,
+        order: workspace
+          .listProjects()
+          .filter(({ hidden }) => !hidden)
+          .map(({ name }) => name)
+          .slice(0, 50),
+      };
     },
   }),
   tool({

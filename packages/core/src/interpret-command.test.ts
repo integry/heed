@@ -733,3 +733,83 @@ it.each([
     },
   });
 });
+
+describe("project placement", () => {
+  const placing: CommandContext = {
+    ...context,
+    projects: [
+      { id: "inbox", name: "Inbox" },
+      { id: "heed", name: "Heed" },
+      { id: "propr", name: "Propr" },
+      { id: "clients", name: "Clients" },
+      { id: "goforex", name: "Goforex" },
+      { id: "zupaflow", name: "Zupaflow" },
+    ],
+  };
+
+  it.each([
+    [
+      "put Heed next to Propr",
+      { project_id: "heed", after: "propr" },
+      "Moved Heed next to Propr.",
+    ],
+    [
+      "move heed next to propr",
+      { project_id: "heed", after: "propr" },
+      "Moved Heed next to Propr.",
+    ],
+    [
+      "move Clients before Goforex",
+      { project_id: "clients", before: "goforex" },
+      "Moved Clients before Goforex.",
+    ],
+    [
+      "move project clients after goforex",
+      { project_id: "clients", after: "goforex" },
+      "Moved Clients after Goforex.",
+    ],
+    [
+      "put Zupaflow first",
+      { project_id: "zupaflow", index: 0 },
+      "Moved Zupaflow to the start.",
+    ],
+    [
+      "Put zupaflow last",
+      { project_id: "zupaflow", index: 6 },
+      "Moved Zupaflow to the end.",
+    ],
+  ])("reads “%s”", (command, input, text) => {
+    expect(interpretCommand(command, placing)).toEqual({
+      type: "mutate",
+      mutation: { type: "MOVE_PROJECT", input },
+      text,
+    });
+  });
+
+  it("keeps Inbox in place and names the problem", () => {
+    expect(interpretCommand("put inbox first", placing)).toEqual({
+      type: "message",
+      text: "Inbox keeps its place on the radar.",
+    });
+    expect(interpretCommand("move Heed after Inbox", placing)).toMatchObject({
+      type: "message",
+      text: expect.stringContaining("Inbox keeps its place"),
+    });
+    expect(interpretCommand("move Heed after heed", placing)).toMatchObject({
+      type: "message",
+    });
+  });
+
+  it("leaves other words to the other commands", () => {
+    // Not a project: an item rescheduled by date still works.
+    expect(
+      interpretCommand("move SDK upgrade to friday", placing),
+    ).toMatchObject({ mutation: { type: "UPDATE_ITEM" } });
+    expect(interpretCommand("move SDK upgrade first", placing)).toEqual({
+      type: "unknown",
+    });
+    expect(interpretCommand("move Heed after lunch", placing)).toEqual({
+      type: "unknown",
+    });
+  });
+});
