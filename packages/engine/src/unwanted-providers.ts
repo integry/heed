@@ -92,6 +92,9 @@ export function jevUnwantedChecker({
         throw new Error(`Decision model failed (${response.status})`);
       }
       const data = decisionsResponse.parse(await response.json());
+      // A refusal is an answer; a missing question means a cut-short reply.
+      if (names.some((name) => !(name in data.answers)))
+        throw new Error("Decision model left rules unanswered");
       const verdicts = rules.flatMap(({ id }, index) => {
         const answer = data.answers[names[index]];
         return answer?.type === "noul"
@@ -110,8 +113,21 @@ const anthropicResponse = z.object({
       z.object({ type: z.string() }),
     ]),
   ),
+  stop_reason: z.string().nullish(),
   usage: z.object({ input_tokens: z.int().nonnegative() }).optional(),
 });
+
+/**
+ * Output allowance for one verdict per rule. An entry such as
+ * {"rule_id":"r50","probability":0.05}, is about 16 tokens; this leaves room
+ * for a code fence and spacing.
+ */
+const ANTHROPIC_TOKENS_PER_RULE = 24;
+const ANTHROPIC_BASE_TOKENS = 64;
+
+export function anthropicMaxTokens(ruleCount: number) {
+  return ANTHROPIC_BASE_TOKENS + ANTHROPIC_TOKENS_PER_RULE * ruleCount;
+}
 const verdictList = z.array(
   z.object({
     rule_id: z.string().min(1),
@@ -148,6 +164,8 @@ export function anthropicUnwantedChecker({
   return {
     model,
     async check({ item, rules }, signal) {
+      // Short names keep the reply small; they map back to rule IDs below.
+      const names = rules.map((_, index) => `r${index + 1}`);
       const response = await fetch(url, {
         method: "POST",
         headers: {
@@ -158,7 +176,7 @@ export function anthropicUnwantedChecker({
         signal,
         body: JSON.stringify({
           model,
-          max_tokens: 400,
+          max_tokens: anthropicMaxTokens(rules.length),
           temperature: 0,
           system: `You decide whether a work item belongs to kinds of items the user does not want. For every rule, give the probability (0 to 1) that the item is the kind of item the rule describes. ${ITEM_TEXT_NOTE} Reply with strict JSON only, no prose: {"verdicts":[{"rule_id":"<id>","probability":<number>}]} with one entry per rule.`,
           messages: [
@@ -166,7 +184,10 @@ export function anthropicUnwantedChecker({
               role: "user",
               content: JSON.stringify({
                 item,
-                rules: rules.map(({ id, text }) => ({ rule_id: id, text })),
+                rules: rules.map(({ text }, index) => ({
+                  rule_id: names[index],
+                  text,
+                })),
               }),
             },
           ],
@@ -180,8 +201,22 @@ export function anthropicUnwantedChecker({
       const text = data.content
         .flatMap((block) => ("text" in block ? [block.text] : []))
         .join("");
+      if (data.stop_reason === "max_tokens")
+        throw new Error("Decision model reply was cut short");
+      const probabilities = new Map(
+        parseVerdictJson(text).map(({ rule_id, probability }) => [
+          rule_id,
+          probability,
+        ]),
+      );
+      // Every rule needs a verdict; a partial reply would leave rules unchecked.
+      if (names.some((name) => !probabilities.has(name)))
+        throw new Error("Decision model left rules unanswered");
       return {
-        verdicts: parseVerdictJson(text),
+        verdicts: rules.map(({ id }, index) => ({
+          rule_id: id,
+          probability: probabilities.get(names[index])!,
+        })),
         inputTokens: data.usage?.input_tokens ?? null,
       };
     },

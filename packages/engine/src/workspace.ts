@@ -173,6 +173,9 @@ type CanvasRow = Pick<
   | "completed_at"
 > & { project: string; has_logo: 0 | 1 };
 
+/** A rule's block count is written at most once per this interval. */
+const UNWANTED_BLOCK_WRITE_MS = 60_000;
+
 export function getWorkspaceStub(
   env: { WORKSPACE: DurableObjectNamespace<Workspace> },
   workspaceId: string,
@@ -1046,6 +1049,8 @@ export class Workspace<
 
   /** Returns a streamed JSON export for trusted host callers. */
   exportWorkspace(): ReadableStream<Uint8Array> {
+    // Held block counts whose minute has passed go into the export.
+    if (this.#flushUnwantedBlocks()) this.#broadcastSettings();
     const generation = this.#resetGeneration;
     return streamWorkspaceExport(
       this.#sql,
@@ -2364,10 +2369,19 @@ export class Workspace<
     });
   }
 
-  /** Blocks not yet written because the rule was counted less than a minute ago. */
-  readonly #pendingBlocks = new Map<string, number>();
+  /**
+   * Blocks not yet written because the rule was counted less than a minute
+   * ago, with the agent of the latest one. Written by the next block or the
+   * next read of the rules once the minute has passed.
+   */
+  readonly #pendingBlocks = new Map<
+    string,
+    { count: number; agent: string | null }
+  >();
 
   listUnwantedRules(): UnwantedRule[] {
+    // The flush clears what it wrote first, so the broadcast's own read is a no-op.
+    if (this.#flushUnwantedBlocks()) this.#broadcastSettings();
     return this.#sql
       .exec<UnwantedRule>(
         "SELECT * FROM unwanted_rules ORDER BY created_at, rowid",
@@ -2513,30 +2527,50 @@ export class Workspace<
 
   /**
    * Counts an item a rule kept out. The count is written at most once per
-   * rule per minute; blocks in between are added to the next write.
+   * rule per minute; blocks in between are held and added to the next write.
    */
   recordUnwantedBlock(ruleId: string, agent: string | null): void {
-    const rule = this.#findUnwantedRule(ruleId);
-    if (!rule) return;
-    const pending = (this.#pendingBlocks.get(ruleId) ?? 0) + 1;
+    const held = this.#pendingBlocks.get(ruleId);
+    this.#pendingBlocks.set(ruleId, {
+      count: (held?.count ?? 0) + 1,
+      agent: agent?.slice(0, 200) ?? held?.agent ?? null,
+    });
+    if (this.#flushUnwantedBlocks()) this.#broadcastSettings();
+  }
+
+  /**
+   * Writes held blocks for rules whose last write is at least a minute old.
+   * Runs on every block and every read of the rules (get_canvas, export,
+   * settings, the next agent add), so a held count is not left behind while
+   * the object stays awake. Returns whether anything was written.
+   */
+  #flushUnwantedBlocks(): boolean {
+    if (!this.#pendingBlocks.size) return false;
     const now = Date.now();
-    if (
-      rule.last_blocked_at &&
-      now - Date.parse(rule.last_blocked_at) < 60_000
-    ) {
-      this.#pendingBlocks.set(ruleId, pending);
-      return;
+    let wrote = false;
+    for (const [ruleId, { count, agent }] of this.#pendingBlocks) {
+      const rule = this.#findUnwantedRule(ruleId);
+      if (!rule) {
+        this.#pendingBlocks.delete(ruleId);
+        continue;
+      }
+      if (
+        rule.last_blocked_at &&
+        now - Date.parse(rule.last_blocked_at) < UNWANTED_BLOCK_WRITE_MS
+      )
+        continue;
+      this.#pendingBlocks.delete(ruleId);
+      this.#sql.exec(
+        `UPDATE unwanted_rules SET blocked_count = blocked_count + ?,
+           last_blocked_at = ?, last_blocked_agent = ? WHERE id = ?`,
+        count,
+        new Date(now).toISOString(),
+        agent ?? rule.last_blocked_agent,
+        ruleId,
+      );
+      wrote = true;
     }
-    this.#pendingBlocks.delete(ruleId);
-    this.#sql.exec(
-      `UPDATE unwanted_rules SET blocked_count = blocked_count + ?,
-         last_blocked_at = ?, last_blocked_agent = ? WHERE id = ?`,
-      pending,
-      new Date(now).toISOString(),
-      agent?.slice(0, 200) ?? rule.last_blocked_agent,
-      ruleId,
-    );
-    this.#broadcastSettings();
+    return wrote;
   }
 
   /** "Keep": the user wants an item that was marked as possibly unwanted. */

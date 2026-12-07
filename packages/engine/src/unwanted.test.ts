@@ -184,6 +184,24 @@ it("refuses at 0.8 or more, marks from 0.5 and adds below that", async () => {
     }),
   });
 
+  // A marked add opens in the backlog even when the agent sent it finished.
+  for (const status of ["done", "cancelled", "blocked"] as const) {
+    const finished = await mcp(
+      token,
+      "add_item",
+      { title: `Tyre research ${status}`, status },
+      verdicts(0.6),
+    );
+    expect(finished.isError).toBeUndefined();
+    expect(
+      await workspace.getItem({ item_id: finished.structuredContent.item_id! }),
+    ).toMatchObject({
+      status: "queued",
+      priority: 5,
+      unwanted_mark: expect.stringContaining(rule.id),
+    });
+  }
+
   const added = await mcp(
     token,
     "add_item",
@@ -433,6 +451,59 @@ it("writes block counts at most once per rule per minute", async () => {
   expect(writes).toBe(1);
   expect(await rules()).toMatchObject([
     { blocked_count: 4, last_blocked_agent: "D" },
+  ]);
+});
+
+it("writes a held block on the next read once the minute has passed", async () => {
+  const { rule } = await workspace.addUnwantedRule(human, { text: "Spam" });
+  const writes = await runInDurableObject(
+    workspace,
+    async (instance: Workspace, state) => {
+      const count = () =>
+        Number(
+          state.storage.sql
+            .exec<{ n: number }>("SELECT total_changes() AS n")
+            .one().n,
+        );
+      const age = () =>
+        state.storage.sql.exec(
+          "UPDATE unwanted_rules SET last_blocked_at = ? WHERE id = ?",
+          new Date(Date.now() - 61_000).toISOString(),
+          rule.id,
+        );
+      instance.recordUnwantedBlock(rule.id, "A");
+      // The last refusal of a burst: held, with no later block to carry it.
+      instance.recordUnwantedBlock(rule.id, "B");
+      const before = count();
+      // Reads inside the minute leave the held block alone.
+      expect(instance.listUnwantedRules()).toMatchObject([
+        { blocked_count: 1, last_blocked_agent: "A" },
+      ]);
+      expect(count()).toBe(before);
+      age();
+      const aged = count();
+      // get_canvas and the settings read the rules and write the held block.
+      expect(instance.listUnwantedRules()).toMatchObject([
+        { blocked_count: 2, last_blocked_agent: "B" },
+      ]);
+      instance.listUnwantedRules();
+      const flushed = count() - aged;
+
+      // Export writes a held block before it streams the rules.
+      instance.recordUnwantedBlock(rule.id, "C");
+      age();
+      const exported = JSON.parse(
+        await new Response(instance.exportWorkspace()).text(),
+      ) as { unwanted_rules: UnwantedRule[] };
+      expect(exported.unwanted_rules).toMatchObject([
+        { blocked_count: 3, last_blocked_agent: "C" },
+      ]);
+      return flushed;
+    },
+  );
+  expect(writes).toBe(1);
+  expect(await rules()).toMatchObject([
+    { blocked_count: 3, last_blocked_agent: "C" },
   ]);
 });
 

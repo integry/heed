@@ -45,8 +45,9 @@ export function backlogged(input: AddItemInput): AddItemInput {
   delete placed.priority;
   delete placed.time_at;
   delete placed.time_type;
-  // An active item would show in Today; the user decides first.
-  if (placed.status === "active") delete placed.status;
+  // An open item in the backlog: not active in Today, and not already done or
+  // cancelled, so the user can review it before it counts as anything.
+  placed.status = "queued";
   return placed;
 }
 
