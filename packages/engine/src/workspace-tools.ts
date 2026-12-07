@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
+  AddUnwantedRuleSchema,
   ItemIdSchema,
+  UnwantedRuleIdSchema,
   ItemShapeSchema,
   PROJECT_COLORS,
   ProjectCodeSchema,
@@ -233,6 +235,28 @@ export const workspaceTools = [
     run: (workspace, { timezone }) => {
       workspace.setTimezone(timezone);
       return { timezone };
+    },
+  }),
+  tool({
+    name: "add_unwanted_rule",
+    description:
+      "Teach Heed a kind of item the user does not want agents to add, when the user says so (\"don't add vehicle research stuff again\"). text is one short, general description of the kind, not one title. Agents' later adds of that kind are refused. Pass example_title and external_key when the rule comes from a specific item.",
+    schema: AddUnwantedRuleSchema,
+    steer: "change not-wanted rules",
+    run: (workspace, input, actor) => {
+      const { rule, created } = workspace.addUnwantedRule(actor, input);
+      return { rule: { id: rule.id, text: rule.text }, created };
+    },
+  }),
+  tool({
+    name: "remove_unwanted_rule",
+    description:
+      "Remove a not-wanted rule by its ID (from not_wanted in get_canvas) when the user wants that kind of item again.",
+    schema: UnwantedRuleIdSchema,
+    steer: "change not-wanted rules",
+    run: (workspace, input, actor) => {
+      const rule = workspace.removeUnwantedRule(actor, input);
+      return { removed_rule: { id: rule.id, text: rule.text } };
     },
   }),
   tool({

@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   COMMAND_HELP,
+  INBOX_PROJECT_ID,
   RESET_WORKSPACE_CONFIRMATION,
   interpretCommand,
   effectiveSchedule,
@@ -31,6 +32,7 @@ import {
   type RadarBand,
   type Scope,
   type TokenMetadata,
+  type UnwantedRuleProposal,
 } from "@heedwork/core";
 import { CommandBar, commandChangeLabel, useCommandBar } from "./CommandBar";
 import { useToasts } from "./toasts";
@@ -39,6 +41,7 @@ import { SelectedItem } from "./SelectedItem";
 import type { DependencyPick } from "./DependencyPicker";
 import { isDescendant } from "./dependency-graph";
 import { Guidance } from "./Guidance";
+import { UnwantedProposal, type UnwantedTeaching } from "./NotWanted";
 import {
   ConfirmCommand,
   ShadowJudgeAgreement,
@@ -224,6 +227,8 @@ function Workspace({
     const id = new URLSearchParams(window.location.search).get("item");
     return id ? { id, fromNotification: true } : null;
   });
+  // "Delete · don't add things like this": the rule being proposed.
+  const [teaching, setTeaching] = useState<UnwantedTeaching | null>(null);
   const selectionRevision = useRef(0);
   function setSelectedItem(item: typeof selectedItem) {
     selectionRevision.current++;
@@ -698,6 +703,30 @@ function Workspace({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [panel, registry]);
 
+  /** Deletes an item and proposes a rule against items like it. */
+  async function teachUnwanted(item: Item) {
+    const project =
+      item.project_id === INBOX_PROJECT_ID
+        ? null
+        : (view.projects.get(item.project_id)?.name ?? null);
+    await connection.save(
+      { type: "DELETE_ITEM", input: { item_id: item.id } },
+      { callerReportsError: true },
+    );
+    setSelectedItem(null);
+    setRadarSelection(null);
+    setReplyId(undefined);
+    const pending = { title: item.title, external_key: item.external_key };
+    setTeaching(pending);
+    const proposal = await postJson<UnwantedRuleProposal>(
+      "/api/unwanted-rules/propose",
+      { title: item.title.slice(0, 200), note: item.note, project },
+    ).catch(() => ({ text: item.title, source: "title" as const }));
+    setTeaching((current) =>
+      current === pending ? { ...pending, text: proposal.text } : current,
+    );
+  }
+
   function updateItem(
     item_id: string,
     patch: Omit<
@@ -1029,6 +1058,7 @@ function Workspace({
       timezone,
       projects,
       lenses: registry,
+      unwantedRules: state.settings?.unwanted_rules ?? [],
     };
     const intent = interpretCommand(text, context);
     switch (intent.type) {
@@ -1039,6 +1069,12 @@ function Workspace({
         return capabilities.command ? undefined : COMMAND_HELP;
       case "message":
         return intent.text;
+      case "teach-unwanted": {
+        const item = view.items.get(intent.id) ?? selectedItem;
+        if (!item) return "That item is unavailable.";
+        await teachUnwanted(item);
+        return `Deleted “${intent.title}”. Edit the rule and save it.`;
+      }
       case "token-label":
         allowed("tokens");
         setActivePanel({
@@ -1187,6 +1223,13 @@ function Workspace({
             if (!matches.length)
               return needs ? "Nothing needs you." : "Nothing is blocked.";
             return `${needs ? "Needs you" : "Blocked"} · ${matches.map(({ title }) => title).join(", ")}`;
+          }
+          case "not wanted rules": {
+            const rules = state.settings?.unwanted_rules ?? [];
+            if (!rules.length)
+              return "No not-wanted rules yet. Say “don’t add … again” to add one.";
+            openGuidance();
+            return `Not wanted · ${rules.map(({ text }) => text).join("; ")}`;
           }
           case "edit guidance":
             if (!openGuidance())
@@ -1535,6 +1578,17 @@ function Workspace({
               ))}
             </div>
           )}
+          {teaching && !inspected && (
+            <UnwantedProposal
+              teaching={teaching}
+              live={live}
+              save={connection.save}
+              done={(message) => {
+                setTeaching(null);
+                if (message) notify(message);
+              }}
+            />
+          )}
           {inspected && (
             <SelectedItem
               key={inspected.id}
@@ -1577,6 +1631,53 @@ function Workspace({
                   : derived.notes.get(inspected.id)?.ready
                     ? "ready"
                     : undefined
+              }
+              keep={
+                canEdit
+                  ? () =>
+                      connection.mutate({
+                        type: "KEEP_ITEM",
+                        input: { item_id: inspected.id },
+                      })
+                  : undefined
+              }
+              deleteUnwanted={
+                canEdit
+                  ? () => {
+                      connection.mutate({
+                        type: "DELETE_UNWANTED_ITEM",
+                        input: { item_id: inspected.id },
+                      });
+                      setSelectedItem(null);
+                      setRadarSelection(null);
+                    }
+                  : undefined
+              }
+              remove={
+                canEdit
+                  ? () =>
+                      confirmMutation(
+                        {
+                          type: "DELETE_ITEM",
+                          input: { item_id: inspected.id },
+                        },
+                        `Deleted “${inspected.title}” and any children.`,
+                      )
+                  : undefined
+              }
+              teachUnwanted={
+                canEdit
+                  ? () =>
+                      void teachUnwanted(
+                        view.items.get(inspected.id) ?? inspected,
+                      ).catch((error: unknown) =>
+                        notify(
+                          error instanceof Error
+                            ? error.message
+                            : "Couldn’t delete the item.",
+                        ),
+                      )
+                  : undefined
               }
               close={() => {
                 setSelectedItem(null);
@@ -1694,6 +1795,7 @@ function Workspace({
       {panel === "guidance" && state.settings && (
         <Guidance
           settings={state.settings}
+          unwantedRules={view.settings?.unwanted_rules ?? []}
           live={live}
           save={connection.save}
           close={closePanel}

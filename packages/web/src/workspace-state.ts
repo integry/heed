@@ -300,6 +300,27 @@ export function workspaceView(state: WorkspaceState): WorkspaceData {
       case "SET_GUIDANCE":
         if (settings) settings = { ...settings, guidance: mutation.input.text };
         break;
+      case "KEEP_ITEM": {
+        const item = items.get(mutation.input.item_id);
+        if (item) items.set(item.id, { ...item, unwanted_mark: null });
+        break;
+      }
+      case "REMOVE_UNWANTED_RULE":
+      case "UPDATE_UNWANTED_RULE":
+        if (settings?.unwanted_rules) {
+          const { input } = mutation;
+          settings = {
+            ...settings,
+            unwanted_rules: settings.unwanted_rules.flatMap((rule) =>
+              rule.id !== input.rule_id
+                ? [rule]
+                : "text" in input
+                  ? [{ ...rule, text: input.text }]
+                  : [],
+            ),
+          };
+        }
+        break;
     }
   }
   return { settings, projects, items, dependencies };

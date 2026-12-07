@@ -8535,3 +8535,265 @@ it.each(["mouse", "touch"])(
     expect(TestSocket.current.send).toHaveBeenCalledTimes(sent);
   },
 );
+
+describe("not-wanted rules", () => {
+  const unwantedRule = {
+    id: "rule",
+    text: "Vehicle research write-ups",
+    example_title: null,
+    external_key: null,
+    created_at: "2024-04-03T10:00:00Z",
+    blocked_count: 3,
+    last_blocked_at: "2024-04-03T11:00:00Z",
+    last_blocked_agent: "Codex",
+  };
+
+  async function acknowledge(seq: number, extra: object = {}) {
+    const socket = TestSocket.current;
+    await act(async () =>
+      socket.receive({
+        type: "ACK",
+        seq,
+        requestId: socket.latestRequest().requestId,
+        ...extra,
+      }),
+    );
+  }
+
+  it("deletes an item and saves an edited rule proposed from it", async () => {
+    const item = {
+      ...goal,
+      title: "Fahrzeugrecherche dokumentieren",
+      note: "Modelle vergleichen",
+      external_key: "codex#vehicles",
+      agent_name: "Codex",
+      created_by: "agent" as const,
+    };
+    const proposals: unknown[] = [];
+    let propose!: (response: Response) => void;
+    await openWorkspace(undefined, { ...snapshot, items: [item] }, (path) => {
+      if (path !== "/api/unwanted-rules/propose") return Response.json([]);
+      return new Promise<Response>((resolve) => (propose = resolve));
+    });
+    fetchSession.mockImplementation(
+      async (path: string, options?: RequestInit) => {
+        if (path === "/api/unwanted-rules/propose") {
+          proposals.push(JSON.parse(String(options?.body)));
+          return new Promise<Response>((resolve) => (propose = resolve));
+        }
+        return Response.json([]);
+      },
+    );
+    const summary = selectItem(item.title);
+    const socket = TestSocket.current;
+    fireEvent.click(
+      summary.getByRole("button", {
+        name: "Delete · don’t add things like this",
+      }),
+    );
+    expect(socket.latestRequest()).toMatchObject({
+      type: "DELETE_ITEM",
+      input: { item_id: item.id },
+    });
+    await acknowledge(2);
+    socket.receive({ type: "ITEM_REMOVE", seq: 3, item_id: item.id });
+
+    const card = within(
+      await screen.findByRole("region", {
+        name: "Don't add things like this",
+      }),
+    );
+    expect(
+      card.getByText(/Deleted “Fahrzeugrecherche dokumentieren”/),
+    ).toBeTruthy();
+    const field = card.getByRole<HTMLInputElement>("textbox", { name: "Rule" });
+    expect(field.disabled).toBe(true);
+    expect(proposals).toEqual([
+      {
+        title: "Fahrzeugrecherche dokumentieren",
+        note: "Modelle vergleichen",
+        project: null,
+      },
+    ]);
+    await act(async () =>
+      propose(
+        Response.json({
+          text: "Vehicle research (Fahrzeugrecherche)",
+          source: "model",
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(field.value).toBe("Vehicle research (Fahrzeugrecherche)"),
+    );
+    expect(document.activeElement).toBe(field);
+    fireEvent.change(field, {
+      target: { value: "Vehicle research write-ups" },
+    });
+    fireEvent.click(card.getByRole("button", { name: "Save" }));
+    expect(socket.latestRequest()).toMatchObject({
+      type: "ADD_UNWANTED_RULE",
+      input: {
+        text: "Vehicle research write-ups",
+        example_title: "Fahrzeugrecherche dokumentieren",
+        external_key: "codex#vehicles",
+      },
+    });
+    await acknowledge(4, { rule_id: "rule" });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", { name: "Don't add things like this" }),
+      ).toBeNull(),
+    );
+    expect(
+      toastRegion().getByText(
+        "Agents won’t add items like “Vehicle research write-ups”.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("cancels a proposal and falls back to the title without a model", async () => {
+    await openWorkspace(undefined, { ...snapshot, items: [goal] }, () =>
+      Response.json({ error: { message: "nope" } }, { status: 503 }),
+    );
+    const summary = selectItem(goal.title);
+    fireEvent.click(
+      summary.getByRole("button", {
+        name: "Delete · don’t add things like this",
+      }),
+    );
+    await acknowledge(2);
+    const card = within(
+      await screen.findByRole("region", { name: "Don't add things like this" }),
+    );
+    const field = card.getByRole<HTMLInputElement>("textbox", { name: "Rule" });
+    await waitFor(() => expect(field.value).toBe(goal.title));
+    fireEvent.click(card.getByRole("button", { name: "Cancel" }));
+    expect(
+      screen.queryByRole("region", { name: "Don't add things like this" }),
+    ).toBeNull();
+    expect(TestSocket.current.latestRequest().type).toBe("DELETE_ITEM");
+  });
+
+  it("lists rules under the guidance with removal and in-place edits", async () => {
+    await openWorkspace();
+    await sendCommand("edit guidance");
+    let editor = within(screen.getByRole("dialog", { name: "Guidance" }));
+    expect(editor.queryByRole("heading", { name: "Not wanted" })).toBeNull();
+    const socket = TestSocket.current;
+    socket.receive({
+      type: "SETTINGS_UPDATE",
+      seq: 2,
+      settings: {
+        ...snapshot.settings,
+        unwanted_rules: [
+          unwantedRule,
+          {
+            ...unwantedRule,
+            id: "spam",
+            text: "Spam",
+            blocked_count: 0,
+            last_blocked_agent: null,
+          },
+        ],
+      },
+    });
+    editor = within(screen.getByRole("dialog", { name: "Guidance" }));
+    expect(editor.getByRole("heading", { name: "Not wanted" })).toBeTruthy();
+    expect(editor.getByText("Codex · 3 blocked")).toBeTruthy();
+    expect(editor.getByText("0 blocked")).toBeTruthy();
+
+    fireEvent.click(
+      editor.getByRole("button", { name: "Remove the rule “Spam”" }),
+    );
+    expect(socket.latestRequest()).toMatchObject({
+      type: "REMOVE_UNWANTED_RULE",
+      input: { rule_id: "spam" },
+    });
+    expect(editor.queryByText("Spam")).toBeNull();
+    await acknowledge(3);
+
+    fireEvent.click(
+      editor.getByRole("button", {
+        name: "Edit the rule “Vehicle research write-ups”",
+      }),
+    );
+    const input = editor.getByRole<HTMLInputElement>("textbox", {
+      name: "Rule text",
+    });
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: "Vehicle research" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(socket.latestRequest()).toMatchObject({
+      type: "UPDATE_UNWANTED_RULE",
+      input: { rule_id: "rule", text: "Vehicle research" },
+    });
+    expect(
+      editor.getByRole("button", { name: "Edit the rule “Vehicle research”" }),
+    ).toBeTruthy();
+  });
+
+  it("shows a possibly unwanted item's marker and keeps it", async () => {
+    const marked = {
+      ...goal,
+      agent_name: "Codex",
+      created_by: "agent" as const,
+      unwanted_mark: JSON.stringify({
+        rule_id: "rule",
+        text: "Vehicle research write-ups",
+      }),
+    };
+    await openWorkspace(undefined, { ...snapshot, items: [marked] });
+    const stream = within(
+      screen.getByRole("complementary", { name: "Day stream" }),
+    );
+    expect(stream.getByText(/might be unwanted/)).toBeTruthy();
+    const summary = selectItem(marked.title);
+    expect(
+      summary.getByText("might be unwanted: Vehicle research write-ups"),
+    ).toBeTruthy();
+    expect(
+      summary.getByRole("button", { name: "Delete · not wanted" }),
+    ).toBeTruthy();
+    fireEvent.click(summary.getByRole("button", { name: "Keep" }));
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "KEEP_ITEM",
+      input: { item_id: marked.id },
+    });
+    expect(summary.queryByText(/might be unwanted/)).toBeNull();
+  });
+
+  it("deletes a marked item as not wanted", async () => {
+    const marked = {
+      ...goal,
+      unwanted_mark: JSON.stringify({ rule_id: "rule", text: "Spam" }),
+    };
+    await openWorkspace(undefined, { ...snapshot, items: [marked] });
+    const summary = selectItem(marked.title);
+    fireEvent.click(
+      summary.getByRole("button", { name: "Delete · not wanted" }),
+    );
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "DELETE_UNWANTED_ITEM",
+      input: { item_id: marked.id },
+    });
+  });
+
+  it("answers the text line's not-wanted phrases", async () => {
+    await openWorkspace(undefined, {
+      ...snapshot,
+      settings: { ...snapshot.settings, unwanted_rules: [unwantedRule] },
+    });
+    await sendCommand("don't add newsletter drafts again");
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "ADD_UNWANTED_RULE",
+      input: { text: "Newsletter drafts" },
+    });
+    await acknowledge(2, { rule_id: "new" });
+    await sendCommand("show not-wanted rules");
+    expect(
+      await screen.findByText("Not wanted · Vehicle research write-ups"),
+    ).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Guidance" })).toBeTruthy();
+  });
+});

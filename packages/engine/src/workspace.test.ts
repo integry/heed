@@ -26,7 +26,7 @@ it("migrates a fresh object and seeds Inbox", async () => {
   const stub = newWorkspace();
   const settings = await stub.getSettings();
   expect(SettingsSchema.parse(settings)).toEqual({
-    schema_version: 14,
+    schema_version: 15,
     timezone: "UTC",
     guidance: "",
     guidance_updated_at: null,
@@ -69,6 +69,7 @@ it("migrates a fresh object and seeds Inbox", async () => {
     "push_subscriptions",
     "settings",
     "tokens",
+    "unwanted_rules",
   ]);
 });
 
@@ -187,7 +188,7 @@ it.each([
     await evictDurableObject(stub);
 
     expect(await stub.getSettings()).toEqual({
-      schema_version: 14,
+      schema_version: 15,
       timezone: "Europe/Tallinn",
       ...guidance,
     });

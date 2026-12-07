@@ -13,6 +13,11 @@ import {
 import type { ItemOperationResult } from "./item-operations.js";
 import { JudgeFeedbackDetailSchema } from "./judge.js";
 import {
+  AddUnwantedRuleSchema,
+  UnwantedRuleIdSchema,
+  UpdateUnwantedRuleSchema,
+} from "./unwanted.js";
+import {
   GuidanceBodySchema,
   ResetWorkspaceBodySchema,
   TimezoneBodySchema,
@@ -91,6 +96,13 @@ export const SocketRequestSchema = z.discriminatedUnion("type", [
   mutation("REVOKE_TOKEN", z.strictObject({ token_id: resourceId })),
   mutation("RESET_WORKSPACE", ResetWorkspaceBodySchema),
   mutation("REVOKE_CONNECTED_APP", z.strictObject({ grant_id: resourceId })),
+  mutation("ADD_UNWANTED_RULE", AddUnwantedRuleSchema),
+  mutation("UPDATE_UNWANTED_RULE", UpdateUnwantedRuleSchema),
+  mutation("REMOVE_UNWANTED_RULE", UnwantedRuleIdSchema),
+  // "Keep" on an item marked as possibly unwanted clears the marker.
+  mutation("KEEP_ITEM", ItemIdSchema),
+  // "Delete · not wanted" deletes the item and counts it towards its rule.
+  mutation("DELETE_UNWANTED_ITEM", ItemIdSchema),
   z.strictObject({
     type: z.literal("UPDATE_ITEM"),
     requestId: SocketRequestIdSchema,
@@ -162,6 +174,7 @@ export type WorkspaceMessage =
       createdToken?: CreatedToken;
       item_id?: string;
       project_id?: string;
+      rule_id?: string;
       ignored_fields?: ItemOperationResult["ignored_fields"];
       unblocked?: ItemOperationResult["unblocked"];
     }

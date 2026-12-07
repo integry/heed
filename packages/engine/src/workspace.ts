@@ -18,6 +18,21 @@ import {
   unblockedFields,
 } from "./workspace-dependencies.js";
 import { HistoryQuerySchema } from "@heedwork/core";
+import {
+  AddUnwantedRuleSchema,
+  exactUnwantedMatch,
+  MAX_UNWANTED_RULES,
+  readUnwantedMark,
+  UnwantedRuleIdSchema,
+  UNWANTED_RULES_IN_CONTEXT,
+  UpdateUnwantedRuleSchema,
+} from "@heedwork/core";
+import type {
+  AddUnwantedRuleInput,
+  UnwantedCheckRequest,
+  UnwantedMark,
+  UnwantedRule,
+} from "@heedwork/core";
 import type { HistoryItem, HistoryPage, HistoryQuery } from "@heedwork/core";
 import { JudgedDetailSchema } from "@heedwork/core";
 import {
@@ -131,6 +146,7 @@ import type {
 } from "./oauth-storage.js";
 import { handleMcp, mcpLimits } from "./mcp.js";
 import type { McpLimitCheck } from "./mcp.js";
+import type { UnwantedCheckCallback } from "./unwanted-check.js";
 import {
   checkLimit,
   LimitError,
@@ -157,6 +173,9 @@ type CanvasRow = Pick<
   | "completed_at"
 > & { project: string; has_logo: 0 | 1 };
 
+/** A rule's block count is written at most once per this interval. */
+const UNWANTED_BLOCK_WRITE_MS = 60_000;
+
 export function getWorkspaceStub(
   env: { WORKSPACE: DurableObjectNamespace<Workspace> },
   workspaceId: string,
@@ -173,11 +192,12 @@ export function addItemWithLimit(
   input: AddItemInput,
   limits: Limits,
   workspaceId: string,
+  unwanted?: UnwantedMark,
 ) {
   return withItemCreateLimit(
     limits,
     workspaceId,
-    () => workspace().addItem(actor, input),
+    () => workspace().addItem(actor, input, unwanted),
     input.external_key
       ? () => workspace().updateExistingItem(actor, input)
       : undefined,
@@ -253,6 +273,11 @@ type CommandUndo =
       rows: { id: string; before: number; after: number }[];
     }
   | { type: "guidance"; before: string; after: string }
+  | {
+      type: "unwanted-rule";
+      before: UnwantedRule | null;
+      after: UnwantedRule | null;
+    }
   | ({ type: "dependency" } & SetDependencyInput);
 
 type CommandEffect = { changes: CommandChange[]; undo?: CommandUndo };
@@ -448,6 +473,7 @@ export class Workspace<
     let createdToken: CreatedToken | undefined;
     let itemId: string | undefined;
     let projectId: string | undefined;
+    let ruleId: string | undefined;
     let ignoredFields: ItemOperationResult["ignored_fields"] | undefined;
     let unblocked: ItemOperationResult["unblocked"];
     try {
@@ -567,6 +593,21 @@ export class Workspace<
           if (!this.revokeConnectedApp(mutation.input.grant_id))
             throw new Error("Connected app not found");
           break;
+        case "ADD_UNWANTED_RULE":
+          ruleId = this.addUnwantedRule(actor, mutation.input).rule.id;
+          break;
+        case "UPDATE_UNWANTED_RULE":
+          ruleId = this.updateUnwantedRule(actor, mutation.input).id;
+          break;
+        case "REMOVE_UNWANTED_RULE":
+          this.removeUnwantedRule(actor, mutation.input);
+          break;
+        case "KEEP_ITEM":
+          this.keepItem(actor, mutation.input);
+          break;
+        case "DELETE_UNWANTED_ITEM":
+          this.deleteUnwantedItem(actor, mutation.input);
+          break;
       }
     } catch (cause) {
       const { code, message } =
@@ -587,6 +628,7 @@ export class Workspace<
       createdToken,
       ...(itemId && { item_id: itemId }),
       ...(projectId && { project_id: projectId }),
+      ...(ruleId && { rule_id: ruleId }),
       ...(ignoredFields?.length && { ignored_fields: ignoredFields }),
       ...(unblocked && { unblocked }),
     });
@@ -902,6 +944,35 @@ export class Workspace<
           throw new Error(UNDO_CONFLICT);
         this.setGuidance(actor, undo.before);
         return;
+      case "unwanted-rule": {
+        const id = (undo.after ?? undo.before)!.id;
+        const current = this.#findUnwantedRule(id);
+        if ((current?.text ?? null) !== (undo.after?.text ?? null))
+          throw new Error(UNDO_CONFLICT);
+        if (undo.before) {
+          const { before } = undo;
+          // Restoring a removed rule must respect the same cap as adding one.
+          if (
+            !current &&
+            this.#sql
+              .exec<{ count: number }>(
+                "SELECT COUNT(*) AS count FROM unwanted_rules",
+              )
+              .one().count >= MAX_UNWANTED_RULES
+          )
+            throw new Error(
+              `A workspace can have at most ${MAX_UNWANTED_RULES} not-wanted rules. Remove one before undoing.`,
+            );
+          const columns = Object.keys(before);
+          this.#sql.exec(
+            `INSERT OR REPLACE INTO unwanted_rules (${columns.join(", ")})
+             VALUES (${columns.map(() => "?").join(", ")})`,
+            ...Object.values(before),
+          );
+        } else this.#sql.exec("DELETE FROM unwanted_rules WHERE id = ?", id);
+        this.#broadcastSettings();
+        return;
+      }
       case "dependency": {
         const { item_id, blocked_by_id, action } = undo;
         const present =
@@ -990,6 +1061,8 @@ export class Workspace<
 
   /** Returns a streamed JSON export for trusted host callers. */
   exportWorkspace(): ReadableStream<Uint8Array> {
+    // Held block counts whose minute has passed go into the export.
+    if (this.#flushUnwantedBlocks()) this.#broadcastSettings();
     const generation = this.#resetGeneration;
     return streamWorkspaceExport(
       this.#sql,
@@ -1166,7 +1239,12 @@ export class Workspace<
     return revoked;
   }
 
-  async mcp(request: Request, secret: string, check: McpLimitCheck) {
+  async mcp(
+    request: Request,
+    secret: string,
+    check: McpLimitCheck,
+    checkUnwanted?: UnwantedCheckCallback,
+  ) {
     const resource = new URL("/mcp", request.url).href;
     const verified = await this.#verifyAgentToken(secret, resource);
     if (!verified)
@@ -1189,6 +1267,7 @@ export class Workspace<
       limits: mcpLimits(check),
       recordWrite: (operation) => writes.push(operation),
       recordJudgingInput: (input) => judgingInputs.push(input),
+      checkUnwanted,
       oauth: verified.oauth,
     });
     return { response, writes, judgingInputs };
@@ -1452,9 +1531,17 @@ export class Workspace<
       this.#sql,
       items.flatMap(({ id, status }) => (isTerminalStatus(status) ? [] : [id])),
     );
+    const unwanted = this.unwantedRulesForAgents();
     return {
       guidance,
       guidance_updated_at,
+      ...(unwanted.rules.length > 0 && {
+        not_wanted: {
+          note: "The user does not want items like these; never add them.",
+          rules: unwanted.rules,
+          ...(unwanted.more > 0 && { more: unwanted.more }),
+        },
+      }),
       items: items.map(
         ({
           id,
@@ -1528,6 +1615,7 @@ export class Workspace<
     return {
       ...this.getSettings(),
       agents_connected: this.countConnectedAgents(),
+      unwanted_rules: this.listUnwantedRules(),
     };
   }
 
@@ -1744,13 +1832,18 @@ export class Workspace<
     return changed;
   }
 
-  addItem(actor: Actor, input: AddItemInput): ItemOperationResult {
+  addItem(
+    actor: Actor,
+    input: AddItemInput,
+    /** Marks a new item as possibly one the user does not want. */
+    unwanted?: UnwantedMark,
+  ): ItemOperationResult {
     const data = parseInput(AddItemSchema, input);
     return this.#mutateItems(actor, (mutation) => {
       const existing = this.#findItemByExternalKey(data);
       return existing
         ? this.#editExternalKeyItem(mutation, existing, data)
-        : this.#addItem(mutation, data).id;
+        : this.#addItem(mutation, data, unwanted).id;
     });
   }
 
@@ -1777,7 +1870,11 @@ export class Workspace<
     return existing.id;
   }
 
-  #addItem(mutation: Mutation, data: AddItemInput): Item {
+  #addItem(
+    mutation: Mutation,
+    data: AddItemInput,
+    unwanted?: UnwantedMark,
+  ): Item {
     const placement = this.#placement(mutation, data);
     const patch = this.#editPatch(mutation, data);
     if (
@@ -1801,6 +1898,12 @@ export class Workspace<
           ? "agent"
           : "human",
       last_heartbeat_at: data.status === "active" ? now : null,
+      ...(unwanted && {
+        unwanted_mark: JSON.stringify({
+          rule_id: unwanted.rule_id,
+          text: unwanted.text,
+        }),
+      }),
       created_at: now,
       updated_at: now,
     };
@@ -2276,6 +2379,243 @@ export class Workspace<
       mutation.pruneEvents = true;
       return item.id;
     });
+  }
+
+  /**
+   * Blocks not yet written because the rule was counted less than a minute
+   * ago, with the agent of the latest one. Written by the next block or the
+   * next read of the rules once the minute has passed.
+   */
+  readonly #pendingBlocks = new Map<
+    string,
+    { count: number; agent: string | null }
+  >();
+
+  listUnwantedRules(): UnwantedRule[] {
+    // The flush clears what it wrote first, so the broadcast's own read is a no-op.
+    if (this.#flushUnwantedBlocks()) this.#broadcastSettings();
+    return this.#sql
+      .exec<UnwantedRule>(
+        "SELECT * FROM unwanted_rules ORDER BY created_at, rowid",
+      )
+      .toArray();
+  }
+
+  #findUnwantedRule(id: string): UnwantedRule | undefined {
+    return this.#sql
+      .exec<UnwantedRule>("SELECT * FROM unwanted_rules WHERE id = ?", id)
+      .toArray()[0];
+  }
+
+  /** Teaches Heed a kind of item agents must not add. Returns an existing rule with the same text. */
+  addUnwantedRule(
+    actor: Actor,
+    input: AddUnwantedRuleInput,
+  ): { rule: UnwantedRule; created: boolean } {
+    requireSteering(parseInput(ActorSchema, actor), "change not-wanted rules");
+    const data = parseInput(AddUnwantedRuleSchema, input);
+    const rules = this.listUnwantedRules();
+    const same = rules.find(
+      ({ text }) => text.toLowerCase() === data.text.toLowerCase(),
+    );
+    if (same) return { rule: same, created: false };
+    if (rules.length >= MAX_UNWANTED_RULES)
+      throw new Error(
+        `A workspace can have at most ${MAX_UNWANTED_RULES} not-wanted rules. Remove one first.`,
+      );
+    const rule = this.#sql
+      .exec<UnwantedRule>(
+        `INSERT INTO unwanted_rules (id, text, example_title, external_key, created_at)
+         VALUES (?, ?, ?, ?, ?) RETURNING *`,
+        crypto.randomUUID().replaceAll("-", "").slice(0, 16),
+        data.text,
+        data.example_title ?? null,
+        data.external_key ?? null,
+        new Date().toISOString(),
+      )
+      .one();
+    this.#commandEffects?.push({
+      changes: [{ type: "unwanted_rule", id: rule.id }],
+      undo: { type: "unwanted-rule", before: null, after: rule },
+    });
+    this.#broadcastSettings();
+    return { rule, created: true };
+  }
+
+  updateUnwantedRule(
+    actor: Actor,
+    input: z.input<typeof UpdateUnwantedRuleSchema>,
+  ): UnwantedRule {
+    requireSteering(parseInput(ActorSchema, actor), "change not-wanted rules");
+    const { rule_id, text } = parseInput(UpdateUnwantedRuleSchema, input);
+    const before = this.#findUnwantedRule(rule_id);
+    if (!before) throw new Error("Not-wanted rule not found");
+    if (before.text === text) return before;
+    const rule = this.#sql
+      .exec<UnwantedRule>(
+        "UPDATE unwanted_rules SET text = ? WHERE id = ? RETURNING *",
+        text,
+        rule_id,
+      )
+      .one();
+    this.#commandEffects?.push({
+      changes: [{ type: "unwanted_rule", id: rule.id }],
+      undo: { type: "unwanted-rule", before, after: rule },
+    });
+    this.#broadcastSettings();
+    return rule;
+  }
+
+  removeUnwantedRule(
+    actor: Actor,
+    input: z.input<typeof UnwantedRuleIdSchema>,
+  ): UnwantedRule {
+    requireSteering(parseInput(ActorSchema, actor), "change not-wanted rules");
+    const { rule_id } = parseInput(UnwantedRuleIdSchema, input);
+    const rule = this.#sql
+      .exec<UnwantedRule>(
+        "DELETE FROM unwanted_rules WHERE id = ? RETURNING *",
+        rule_id,
+      )
+      .toArray()[0];
+    if (!rule) throw new Error("Not-wanted rule not found");
+    this.#pendingBlocks.delete(rule_id);
+    this.#commandEffects?.push({
+      changes: [{ type: "unwanted_rule", id: rule.id }],
+      undo: { type: "unwanted-rule", before: rule, after: null },
+    });
+    this.#broadcastSettings();
+    return rule;
+  }
+
+  /**
+   * Decides what an agent's add needs before it is written: nothing (no rules,
+   * not an agent, or an external_key that updates an existing item), a refusal
+   * on an exact match, or a decision-model check with this input.
+   */
+  screenUnwantedAdd(
+    actor: Actor,
+    input: AddItemInput,
+  ):
+    | { kind: "none" }
+    | { kind: "exact"; rule: Pick<UnwantedRule, "id" | "text"> }
+    | { kind: "model"; request: UnwantedCheckRequest } {
+    if (actor.kind !== "agent") return { kind: "none" };
+    const data = parseInput(AddItemSchema, input);
+    if (this.#findItemByExternalKey(data)) return { kind: "none" };
+    const rules = this.listUnwantedRules();
+    if (!rules.length) return { kind: "none" };
+    const exact = exactUnwantedMatch(rules, data);
+    if (exact) return { kind: "exact", rule: exact };
+    const parent = data.parent_id
+      ? this.#findItem({ item_id: data.parent_id })
+      : undefined;
+    const projectId =
+      parent?.project_id ??
+      (data.project !== undefined
+        ? this.findProject(data.project, false)?.id
+        : (actor.default_project_id ?? INBOX_PROJECT_ID));
+    const project = projectId
+      ? this.#sql
+          .exec<Pick<Project, "name">>(
+            "SELECT name FROM projects WHERE id = ?",
+            projectId,
+          )
+          .toArray()[0]?.name
+      : data.project;
+    return {
+      kind: "model",
+      request: {
+        item: {
+          title: data.title,
+          note: data.note ?? null,
+          project: project ?? null,
+          parent_title: parent?.title ?? null,
+        },
+        rules: rules.map(({ id, text }) => ({ id, text })),
+      },
+    };
+  }
+
+  /**
+   * Counts an item a rule kept out. The count is written at most once per
+   * rule per minute; blocks in between are held and added to the next write.
+   */
+  recordUnwantedBlock(ruleId: string, agent: string | null): void {
+    const held = this.#pendingBlocks.get(ruleId);
+    this.#pendingBlocks.set(ruleId, {
+      count: (held?.count ?? 0) + 1,
+      agent: agent?.slice(0, 200) ?? held?.agent ?? null,
+    });
+    if (this.#flushUnwantedBlocks()) this.#broadcastSettings();
+  }
+
+  /**
+   * Writes held blocks for rules whose last write is at least a minute old.
+   * Runs on every block and every read of the rules (get_canvas, export,
+   * settings, the next agent add), so a held count is not left behind while
+   * the object stays awake. Returns whether anything was written.
+   */
+  #flushUnwantedBlocks(): boolean {
+    if (!this.#pendingBlocks.size) return false;
+    const now = Date.now();
+    let wrote = false;
+    for (const [ruleId, { count, agent }] of this.#pendingBlocks) {
+      const rule = this.#findUnwantedRule(ruleId);
+      if (!rule) {
+        this.#pendingBlocks.delete(ruleId);
+        continue;
+      }
+      if (
+        rule.last_blocked_at &&
+        now - Date.parse(rule.last_blocked_at) < UNWANTED_BLOCK_WRITE_MS
+      )
+        continue;
+      this.#pendingBlocks.delete(ruleId);
+      this.#sql.exec(
+        `UPDATE unwanted_rules SET blocked_count = blocked_count + ?,
+           last_blocked_at = ?, last_blocked_agent = ? WHERE id = ?`,
+        count,
+        new Date(now).toISOString(),
+        agent ?? rule.last_blocked_agent,
+        ruleId,
+      );
+      wrote = true;
+    }
+    return wrote;
+  }
+
+  /** "Keep": the user wants an item that was marked as possibly unwanted. */
+  keepItem(actor: Actor, input: ItemIdInput): ItemOperationResult {
+    const data = parseInput(ItemIdSchema, input);
+    return this.#mutateItems(actor, (mutation) => {
+      requireSteering(mutation.actor, "keep an item");
+      const item = this.#requireItem(data);
+      if (item.unwanted_mark)
+        this.#saveItem(mutation, item, { unwanted_mark: null });
+      return item.id;
+    });
+  }
+
+  /** "Delete · not wanted": deletes a marked item and counts it towards its rule. */
+  deleteUnwantedItem(actor: Actor, input: ItemIdInput): ItemOperationResult {
+    const data = parseInput(ItemIdSchema, input);
+    const item = this.#requireItem(data);
+    const result = this.deleteItem(actor, data);
+    const mark = readUnwantedMark(item.unwanted_mark);
+    if (mark) this.recordUnwantedBlock(mark.rule_id, item.agent_name);
+    return result;
+  }
+
+  /** The rules agents read next to the guidance, bounded. */
+  unwantedRulesForAgents() {
+    const rules = this.listUnwantedRules();
+    return {
+      rules: rules
+        .slice(0, UNWANTED_RULES_IN_CONTEXT)
+        .map(({ id, text }) => ({ id, text })),
+      more: Math.max(0, rules.length - UNWANTED_RULES_IN_CONTEXT),
+    };
   }
 
   listDependencies(): Dependency[] {

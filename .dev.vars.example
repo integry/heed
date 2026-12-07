@@ -39,6 +39,15 @@ ALLOWED_EMAILS=
 # SOLV_WIDGET_URL=https://chat.example.com/widget.js
 # SOLV_ASSISTANT_KEY=
 
+# Optional "not wanted" check before agent adds: jev, anthropic or off.
+# Defaults to jev when OPENROUTER_API_KEY is set, then anthropic when the
+# Anthropic command model above is configured, then off. Exact matches are
+# always refused. Keep the key in a Wrangler secret when deployed.
+# UNWANTED_CHECK=jev
+# OPENROUTER_API_KEY=
+# UNWANTED_CHECK_MODEL=typesafe/jev-1.14
+# UNWANTED_CHECK_URL=https://openrouter.ai/api/alpha/decisions
+
 # Optional shadow judge. Set all three and use a versioned model ID.
 # JUDGE_URL=https://api.typesafe.ai/v1/systemone
 # JUDGE_MODEL=jev-1.14.0

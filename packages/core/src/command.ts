@@ -31,7 +31,7 @@ export interface CommandCapabilities {
 }
 
 export interface CommandChange {
-  type: "item" | "project" | "dependency" | "guidance";
+  type: "item" | "project" | "dependency" | "guidance" | "unwanted_rule";
   id?: string;
   blockedById?: string;
   /** Set when the command created this project. */

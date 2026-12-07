@@ -1,6 +1,7 @@
 import {
   classifyJudgeProbability,
   JudgedDetailSchema,
+  readUnwantedMark,
   type Event,
   type Item,
 } from "@heedwork/core";
@@ -209,6 +210,10 @@ export function SelectedItem({
   startDependencyPick,
   unlink,
   state,
+  keep,
+  deleteUnwanted,
+  remove,
+  teachUnwanted,
 }: {
   hidden?: boolean;
   item: Item;
@@ -226,7 +231,15 @@ export function SelectedItem({
   unlink?: (edge: { item_id: string; blocked_by_id: string }) => void;
   /** "waiting" or "ready", shown after the agent, if there is one. */
   state?: string;
+  /** Clears the "might be unwanted" marker. */
+  keep?: () => void;
+  /** Deletes a marked item and counts it towards its rule. */
+  deleteUnwanted?: () => void;
+  remove?: () => void;
+  /** Deletes the item and proposes a rule against items like it. */
+  teachUnwanted?: () => void;
 }) {
+  const mark = readUnwantedMark(item.unwanted_mark);
   const criteria = JSON.parse(item.acceptance) as string[];
   const { data, loading } = activity;
   // The item and its activity arrive independently. Use the status event only
@@ -296,6 +309,29 @@ export function SelectedItem({
           )}
         </p>
       )}
+      {mark && (
+        <div className="selected-unwanted" role="note">
+          <p>might be unwanted: {mark.text}</p>
+          {(keep || deleteUnwanted) && (
+            <div className="selected-actions">
+              {keep && (
+                <button className="text-control" type="button" onClick={keep}>
+                  Keep
+                </button>
+              )}
+              {deleteUnwanted && (
+                <button
+                  className="text-control"
+                  type="button"
+                  onClick={deleteUnwanted}
+                >
+                  Delete · not wanted
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {item.note && <p className="selected-note">{item.note}</p>}
       {criteria.length > 0 && (
         <ul aria-label="Acceptance criteria">
@@ -358,6 +394,24 @@ export function SelectedItem({
           </button>
         )}
       </div>
+      {(remove || teachUnwanted) && (
+        <div className="selected-actions selected-delete-actions">
+          {remove && (
+            <button className="text-control" type="button" onClick={remove}>
+              Delete
+            </button>
+          )}
+          {teachUnwanted && (
+            <button
+              className="text-control"
+              type="button"
+              onClick={teachUnwanted}
+            >
+              Delete · don’t add things like this
+            </button>
+          )}
+        </div>
+      )}
       {history && (
         <details className="selected-history">
           <summary>History</summary>

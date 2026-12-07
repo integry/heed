@@ -2,15 +2,19 @@ import { useState } from "react";
 import { GuidanceTextSchema, MAX_GUIDANCE_LENGTH } from "@heedwork/core";
 import type { Settings } from "@heedwork/core";
 import { dateLabel, Panel, useAction } from "./workspace-controls";
+import { UnwantedRules } from "./NotWanted";
 import type { SaveMutation } from "./workspace-controls";
 
 export function Guidance({
   settings,
+  unwantedRules,
   live,
   save,
   close,
 }: {
   settings: Settings;
+  /** The not-wanted rules, with pending edits applied. */
+  unwantedRules?: Settings["unwanted_rules"];
   live: boolean;
   save: SaveMutation;
   close: () => void;
@@ -80,6 +84,11 @@ export function Guidance({
           </button>
         </div>
       </form>
+      <UnwantedRules
+        rules={unwantedRules ?? settings.unwanted_rules ?? []}
+        live={live}
+        save={save}
+      />
     </Panel>
   );
 }

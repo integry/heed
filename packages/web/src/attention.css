@@ -1386,3 +1386,46 @@ button.chat-chip:hover {
     max-height: 12rem;
   }
 }
+
+/* "Not wanted": the marker on a possibly unwanted item and the rule proposal. */
+.selected-unwanted {
+  margin-block: 6px;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--attention);
+}
+
+.selected-unwanted p {
+  margin: 0;
+  color: var(--attention);
+  font-size: 13px;
+}
+
+.selected-delete-actions {
+  flex-wrap: wrap;
+  margin-block-start: 4px;
+}
+
+.selected-delete-actions .text-control {
+  color: var(--muted);
+}
+
+.not-wanted-proposal form {
+  display: grid;
+  gap: 6px;
+}
+
+.not-wanted-input {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.not-wanted-input:focus-visible {
+  outline: none;
+  border-bottom-color: currentColor;
+}

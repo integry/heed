@@ -220,6 +220,7 @@ function Rows({
 
         const parts = [
           itemOwner(item),
+          item.unwanted_mark ? "might be unwanted" : null,
           detail,
           ...dependencyParts(notes.get(item.id)),
         ].filter(Boolean);

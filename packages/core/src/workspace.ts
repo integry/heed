@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ProjectCodeSchema, TagShapesSchema } from "./project-identity.js";
+import { UnwantedRuleSchema } from "./unwanted.js";
 
 export const StatusSchema = z.enum([
   "queued",
@@ -67,6 +68,8 @@ export const SettingsSchema = GuidanceSchema.extend({
   agents_connected: z.int().nonnegative().optional(),
   /** Bubble shapes by lower-case item tag. */
   tag_shapes: TagShapesSchema.optional(),
+  /** Kinds of items agents must not add, sent to browsers. */
+  unwanted_rules: z.array(UnwantedRuleSchema).optional(),
 });
 
 export const SettingSchema = z.object({
@@ -149,6 +152,8 @@ export const ItemSchema = z.object({
   last_heartbeat_at: nullableText,
   completed_at: nullableText,
   completed_band: RadarBandSchema.nullable(),
+  /** JSON {rule_id, text} when an agent's add might be one the user does not want. */
+  unwanted_mark: nullableText.optional(),
   created_at: z.string(),
   updated_at: z.string(),
 });

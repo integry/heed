@@ -3,6 +3,7 @@ import { apiError, limitResponse } from "./api-response.js";
 import { requireAgent, requireAgentToken } from "./agent-auth.js";
 import { handleHumanApi } from "./human-api.js";
 import { scheduleJudge } from "./judge.js";
+import { unwantedCheckCallback } from "./unwanted-check.js";
 import { handleOAuth, issueAssistantToken, mcpChallenge } from "./oauth.js";
 import { requireSession } from "./session.js";
 import { handleTokenBootstrap } from "./token-admin.js";
@@ -185,6 +186,7 @@ async function route<Bindings extends AppEnv>(
                 }
               : { ok: false, reason: decision.reason };
           },
+          unwantedCheckCallback(app, workspaceId),
         );
         for (const operation of writes)
           recordUsage(ctx, app.usage, workspaceId, {

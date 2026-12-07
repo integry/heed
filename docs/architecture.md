@@ -120,7 +120,8 @@ Heed is agent-first. Agents and the user's own words change things; the screen i
 * **Attention row facts.** The left column uses a shared width, right-aligned monospace text and at most six characters. In descending priority, open rows show a fixed time today in the workspace timezone, teal “now” for live work, overdue calendar days in `--attention` with an “Overdue since Mon” tooltip, muted “waits” for an open prerequisite, muted amber “blkd” for a reported blocker, the short scheduled weekday in This week, or completed/total child progress. Large child counts use a percentage with the exact counts in a tooltip. Rows without a fact leave the column empty. Ready rows show the elapsed time since the prerequisite finished when no higher-priority status applies, and Done rows show the completion time. The line under the title shows only what applies, joined with " · ": the agent that created or is working the item ("Agent" when unnamed), then last seen, the handoff note, the working note or "fixed time", then the dependency notes. Items the user created name no owner, and a row with nothing to say has no second line. Project badges on Done or cancelled rows are greyscale at reduced opacity and regain full colour and opacity on row hover or focus in both themes.
 * **Stream dependencies.** A **Ready** section sits right after Needs me, listing ready items with "ready: <prerequisite> is done" (or "was dropped") and how long ago; a ready item shows there instead of in its band. A waiting row says "after: <first open prerequisite>" (+N more) and, in `--attention`, "that is <band>" when that prerequisite is scheduled later. A prerequisite row says "N items wait on this". Waiting items never enter Needs me.
 * **Agents panel.** The header's agent count ("3 agents connected · 1 working", or "Connect an agent" when none are connected) opens the Agents panel. It lists API tokens and signed-in apps together as **Connected · N**: working agents first (an open active item carries the row's label as `agent_name`), then by most recent use, never-used last. Each row shows its scope, what it is working on or when it was last seen, and whether it is a token or a signed-in app, with an inline-confirmed **Disconnect**. The list is fetched when the panel opens and again when `agents_connected` changes; the assistant's grant is neither listed nor counted. Below it, **Connect an agent** has tabs for Claude Code, Cursor, Codex and Other, each a short numbered list with a copyable snippet filled with this workspace's `/mcp` address; the chosen tab is remembered per device. **Or ask** shows the text-line phrasing for a token ("create a token for my CI bot") for clients that can't sign in. A host that hides the tokens screen gets only the connection instructions. Text in the panel wraps rather than overflowing at any width.
-* **Guidance editor.** The guidance text is one click away from the header on desktop and from the voice dock on mobile, and can also be changed by voice ("from now on, only notify me about billing").
+* **Guidance editor.** The guidance text is one click away from the header on desktop and from the voice dock on mobile, and can also be changed by voice ("from now on, only notify me about billing"). A compact **Not wanted** list sits under the guidance text: each rule shows its text, "<agent> · N blocked" (the agent that last ran into it, then the count) and a small × that removes it. Clicking the text edits it in place (Enter saves, Escape cancels). The list is hidden while there are no rules.
+* **Not wanted (teaching Heed what agents must not add).** Guidance text alone does not stop agents, so the user can name kinds of items agents must never add (section 6, "Not-wanted rules"). The item card has **Delete** (with the usual confirmation) and **Delete · don't add things like this**, which deletes the item at once and shows a rule proposed by the command model from the item's title, note and project (`POST /api/unwanted-rules/propose`): short, general enough to cover the kind rather than one title. Without a command model, or when it fails, the title is proposed. The proposal appears in place of the card as editable text with **Save** and **Cancel**; Save sends `ADD_UNWANTED_RULE` with `example_title` set to the item's title and `external_key` to its key when it has one. The text line understands "don't add vehicle research stuff again", "stop adding X", "never add X", "no more X" (each adds a rule with X as its text), "never add things like this" or "don't add this again" with an item selected (the same delete-and-propose flow), "show not-wanted rules" (lists them and opens the guidance editor) and "remove the not-wanted rule about X" (matching part of a rule's text). An agent item that might be unwanted carries "might be unwanted: <rule>" on its card ("might be unwanted" in the Stream) with **Keep**, which clears the marker (`KEEP_ITEM`), and **Delete · not wanted**, which deletes it and counts it towards the rule (`DELETE_UNWANTED_ITEM`).
 
 ### 2.2 Lenses
 
@@ -311,6 +312,7 @@ CREATE TABLE items (
   last_heartbeat_at TEXT,
   completed_at TEXT,
   completed_band TEXT,                      -- radar ring at completion, retained for ghosts
+  unwanted_mark TEXT,                       -- JSON {rule_id, text}: an agent add that might be unwanted (section 6)
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -345,6 +347,17 @@ CREATE TABLE push_subscriptions (
   endpoint TEXT PRIMARY KEY,
   keys TEXT NOT NULL,                       -- JSON: p256dh, auth
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE unwanted_rules (               -- kinds of items agents must not add; at most 50
+  id TEXT PRIMARY KEY,
+  text TEXT NOT NULL,                       -- one short description, at most 200 characters
+  example_title TEXT,                       -- matched exactly after normalising case, accents, spacing and punctuation
+  external_key TEXT,                        -- matched exactly against a new item's external_key
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  blocked_count INTEGER NOT NULL DEFAULT 0, -- written at most once per rule per minute
+  last_blocked_at TEXT,
+  last_blocked_agent TEXT
 );
 
 CREATE INDEX idx_events_item ON events(item_id, at);
@@ -391,6 +404,7 @@ Rules enforced on write:
 * `set_dependency` rejects edges that would create a cycle.
 * Reopening sets `status = 'queued'`, clears `completed_at`, increments `reopen_count` and sets `scheduled_on` to today.
 * `report` agents cancel. Hard deletion is for the human and `steer` callers (the text line and the assistant included), and removes the item's children with it.
+* An agent's new item is checked against the not-wanted rules before it is written (section 6, "Not-wanted rules"). A refused add writes nothing to `items`.
 
 Out of scope for the MVP: calendar sync (fixed-time items such as meetings are entered by hand or by voice; a read-only calendar feed import is a later candidate) and recurring items.
 
@@ -402,8 +416,8 @@ Served at `/mcp` (Streamable HTTP). The same operations back `/api/command` and 
 
 | Tool | Parameters | Behaviour |
 | --- | --- | --- |
-| `get_canvas` | `project?`, `parent_id?`, `query?`, `include_done?`, `limit?` | Returns the user's current guidance plus a compact list of items (ID, title, short title when set, project, status, parent, link, and boolean `has_logo` for the item’s project) so an agent can find the item to report against and avoid creating duplicates. A waiting item carries `waiting_on: [{id, title}]` for its open prerequisites (at most 5, with `waiting_on_count` when there are more), and a ready item `ready: true`. It is not a work queue. |
-| `add_item` | `title`, `short_title?`, `project?`, `parent_id?`, `external_key?`, `tags?`, `priority?`, `scheduled_on?`, `time_type?`, `time_at?`, `ref_url?`, `note?`, `status?`, `agent_name?`, `acceptance?` | Creates an item or sub-item, placed according to the guidance. With an `external_key` that already exists, updates that item instead of creating a duplicate. |
+| `get_canvas` | `project?`, `parent_id?`, `query?`, `include_done?`, `limit?` | Returns the user's current guidance, the not-wanted rules when there are any (`not_wanted: { note, rules: [{id, text}], more? }`, at most 20 rules), plus a compact list of items (ID, title, short title when set, project, status, parent, link, and boolean `has_logo` for the item’s project) so an agent can find the item to report against and avoid creating duplicates. A waiting item carries `waiting_on: [{id, title}]` for its open prerequisites (at most 5, with `waiting_on_count` when there are more), and a ready item `ready: true`. It is not a work queue. |
+| `add_item` | `title`, `short_title?`, `project?`, `parent_id?`, `external_key?`, `tags?`, `priority?`, `scheduled_on?`, `time_type?`, `time_at?`, `ref_url?`, `note?`, `status?`, `agent_name?`, `acceptance?`, `user_requested?` | Creates an item or sub-item, placed according to the guidance. With an `external_key` that already exists, updates that item instead of creating a duplicate. A new item is first checked against the not-wanted rules and may be refused or marked (see "Not-wanted rules" below). |
 | `report_progress` | `item_id` or `external_key`, `status?`, `note?`, `ref_url?`, `agent_name?`, `evidence?` | Heartbeat plus optional status change (`active`, `blocked`, `done`, `cancelled`). Without `status` it only refreshes the heartbeat and note. `evidence` (at most 4,000 characters) is accepted with `status: "done"` and stored on that status event. Finishing an item (done or cancelled) returns `unblocked: [{id, title}]` for the items it made ready (at most 5, with `unblocked_count` when there are more); the text line's finish (`SET_STATUS`) acknowledges the same list. Heed never starts them. |
 | `update_item` | `item_id`, `title?`, `short_title?`, `tags?`, `ref_url?`, `parent_id?`, `priority?`, `scheduled_on?`, `time_type?`, `time_at?`, `acceptance?`; steer-only: `project?`, `hidden?`, `sort_key?`, position, unlock | Edits an item. Writes to human-locked fields from a `report` token are ignored and reported back. |
 | `update_items` | `item_ids` (1–50, unique), `changes: { project?, parent_id?, status?, priority?, scheduled_on?, tags?, hidden? }` | Applies the same change to every listed item in one transaction, with the `update_item` and `report_progress` rules: `project` and `hidden` are steer-only, locked fields are ignored and reported back, and children move with their parent. Returns per-item results (`ignored_fields`, `error`), `updated_count` and the `not_found` IDs. The text line uses it for bulk requests such as "move all Acme items to Acme". |
@@ -418,6 +432,8 @@ Served at `/mcp` (Streamable HTTP). The same operations back `/api/command` and 
 | `move_project` | `project`, and one of `direction: "up"｜"down"`, `before`, `after` (project name or ID) or `index` | Steer-only. Places a project in the sector order: one place, directly before or after another visible project, or at a 0-based index among the visible projects other than Inbox (past the end places it last). Inbox keeps its place. Returns `moved` and the visible order. |
 | `delete_project` | `project` | Steer-only. Deletes an empty project. |
 | `delete_item` | `item_id` | Steer-only. Permanently deletes an item and its children. |
+| `add_unwanted_rule` | `text`, `example_title?`, `external_key?` | Steer-only. Adds a not-wanted rule, or returns the existing rule with the same text (ignoring case). At most 50 rules. |
+| `remove_unwanted_rule` | `rule_id` | Steer-only. Removes a not-wanted rule (IDs are in `get_canvas`). |
 | `clear_handoff` | `item_id` | Steer-only. Withdraws an open question without answering it. |
 | `set_timezone` | `timezone` | Steer-only. Sets the workspace timezone (IANA name). |
 | `set_tag_shape` | `tag`, `shape` | Steer-only. Draws items with that tag as a circle, square, diamond or hexagon. |
@@ -430,6 +446,26 @@ MCP, HTTP and the text-line tools accept an optional `short_title` of up to 24 c
 Every tool response includes `guidance_updated_at`, so a long-running agent can tell the guidance has changed and re-read it with `get_canvas`.
 
 `POST /api/report` accepts the same body as `report_progress` over plain HTTP, so session hooks (start, stop) can report without relying on the model to call a tool.
+
+### Not-wanted rules
+
+Guidance is advice; a not-wanted rule is enforced. The user teaches Heed kinds of items agents must not add (section 2.1, "Not wanted"), and the Workspace checks every new item an agent adds against them. The rules are one shared set of operations: `add_unwanted_rule`, `remove_unwanted_rule` and, for the UI, `UPDATE_UNWANTED_RULE`, all steer-only on MCP and sent by the human UI over the WebSocket. The command model has the same two tools, and Undo on a model command restores the rules it changed. Browsers receive the rules in `settings.unwanted_rules` with the snapshot and `SETTINGS_UPDATE`.
+
+**Who is checked.** `add_item` from agent tokens: `report` and `steer` API tokens and OAuth apps, including the solv.chat assistant, and only when it creates a new item (an existing `external_key` updates its item unchecked; a new `external_key` is checked). Sub-items are checked too. Items the human creates are never checked: the UI, the text line's own deterministic commands, voice, and the built-in command model. The command path marks its adds as human-initiated by running every tool with the `command` actor (a signed-in human's explicit request), never an agent actor, so the check does not apply to it. The solv.chat assistant passes `user_requested: true` on `add_item` when the user explicitly asked for that item in the conversation; Heed honours it only for the assistant's grant (a `steer` access token bound to the signed-in user) and ignores it from every other caller.
+
+**The check, in order.**
+
+1. **Exact match, free.** The new item's normalised title (case, accents, spacing and punctuation ignored) equals a rule's `example_title`, or its `external_key` equals a rule's key.
+2. **Decision model,** only when rules exist and nothing matched exactly. The input is the item's title, note, project and parent title, plus the rules; the model returns, per rule, the probability that the item is the kind the rule describes. It is language-agnostic: a German title must match an English rule. The item text is labelled as written by the agent and is treated as data.
+3. **Decision on the highest probability p:**
+   * **p ≥ 0.8:** refused with the MCP error "Not added: the user doesn't want items like this — "<rule text>". Don't add it again or rephrase it." Nothing is written to `items`; the rule's `blocked_count`, `last_blocked_at` and `last_blocked_agent` are updated. An exact match is refused the same way.
+   * **0.5 ≤ p < 0.8:** added, but in the backlog at the default priority (the caller's `scheduled_on`, `time_at`, `time_type` and `priority` are dropped, and the status is always `queued`, even when the agent sent `active`, `blocked`, `done` or `cancelled`) with `unwanted_mark` set, shown as "might be unwanted: <rule>".
+   * **p < 0.5:** added normally.
+4. **Failure.** The whole check gives up after about 3 seconds. A timeout, a provider error, malformed output, a reply that leaves a rule unanswered or is cut off at the token limit, or no configured provider adds the item normally and logs a warning (without the item text). Real work is never lost.
+
+`blocked_count` is written at most once per rule per minute; blocks inside that minute are held in memory and added to the next write. That write happens on the next block, or on the next read of the rules once the minute has passed: an agent add, `get_canvas`, the settings sent to the browser, or an export. Nothing ticks to write them (no timer or alarm), so blocks still held when the object hibernates or is evicted are not counted; the item itself was refused either way. Rules are capped at 50 and exported with the workspace.
+
+**How agents see them.** `get_canvas` returns them next to the guidance, and the server `instructions` append "The user does not want items like these; never add them:" with up to 20 rules, so well-behaved agents skip them without a refused call.
 
 ### Acceptance criteria and the shadow judge
 
@@ -468,7 +504,7 @@ The guidance is one free-form text the user owns and can rewrite at any time, by
 
 How it reaches agents:
 
-* It is included in the MCP server `instructions` at connect, and returned by `get_canvas`.
+* It is included in the MCP server `instructions` at connect, and returned by `get_canvas`, each followed by the not-wanted rules ("The user does not want items like these; never add them: …", at most 20).
 * `guidance_updated_at` on every response lets a running agent notice a change.
 * The `/api/command` LLM receives it as part of its system prompt.
 
@@ -483,6 +519,8 @@ Agents only report if the tool text tells them when to. The server `instructions
 > Heed is the user's live view of everything they and their agents are working on. It only stays accurate if you report to it. Whenever you do work for the user: find or create the matching item, mark it active when you start, report after each meaningful step, and mark it done, blocked or flagged for handoff when you stop. Heed does not assign work — never pick up items from it on your own initiative. Don't start an item that is waiting on open prerequisites (waiting_on); when you finish one, check unblocked for the items it made ready. The user's current guidance follows; it decides where items go, how important they are and when the user may be interrupted. Follow it over your own judgement.
 >
 > *(current guidance text)*
+>
+> *(when there are rules)* The user does not want items like these; never add them: *(one rule per line, at most 20)*
 
 **`report_progress`**
 
@@ -490,7 +528,7 @@ Agents only report if the tool text tells them when to. The server `instructions
 
 **`add_item`**
 
-> Add work to the user's view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Call get_canvas first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements.
+> Add work to the user's view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Call get_canvas first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements. Never add the kinds of items listed in not_wanted; an add the user does not want is refused, and must not be retried or rephrased.
 
 **`flag_handoff`**
 
@@ -503,7 +541,7 @@ Agents only report if the tool text tells them when to. The server `instructions
 * **WebSocket (`/ws`)**
   * On connect the DO sends `{ type: "SNAPSHOT", settings, projects, items, dependencies }`. `items` contains every open item plus ghosts, and per-parent done/total counts; older history is not included.
   * On any change it broadcasts `ITEM_UPSERT`, `ITEM_REMOVE`, `PROJECT_UPSERT`, `DEPENDENCY_ADD` or `DEPENDENCY_REMOVE`.
-  * UI mutations are sent over the same socket (`ADD_ITEM`, `UPDATE_ITEM`, `SET_STATUS`, `REOPEN_ITEM`, and so on) and run the shared operations. `UNDO_FINISH {item_id}` is socket-only: it reverts a person's own done or cancelled change from the last 10 minutes to the previous status, clearing the completion without touching the reopen count or schedule.
+  * UI mutations are sent over the same socket (`ADD_ITEM`, `UPDATE_ITEM`, `SET_STATUS`, `REOPEN_ITEM`, `ADD_UNWANTED_RULE`, `UPDATE_UNWANTED_RULE`, `REMOVE_UNWANTED_RULE`, `KEEP_ITEM`, `DELETE_UNWANTED_ITEM`, and so on) and run the shared operations. The ACK of `ADD_UNWANTED_RULE` and `UPDATE_UNWANTED_RULE` carries `rule_id`. `UNDO_FINISH {item_id}` is socket-only: it reverts a person's own done or cancelled change from the last 10 minutes to the previous status, clearing the completion without touching the reopen count or schedule.
   * Uses the WebSocket Hibernation API so idle tabs do not keep the DO running.
   * History is fetched on demand: `GET /api/history?q=&project=&before=`. An item's timeline comes from `GET /api/items/:id/events`.
 * **First-run setup**
@@ -516,6 +554,7 @@ Agents only report if the tool text tells them when to. The server `instructions
   * The text goes to `/api/command`, where a tool-calling LLM maps it to the operations in section 6 with `steer` scope. Example: "Move the rate limiter into today and hide the Clients project."
   * The browser includes up to three completed exchanges from the last ten minutes as bounded context for follow-ups. The API accepts an array in chronological order or a single exchange from older clients. A clarification continues by resending the original request with its questions and answers. Chat history lives in the current browser session and is cleared on reload.
   * The response may include `suggestions: { label, text }[]` (at most 3, labels up to 48 characters, texts up to 200). They come from the command-only tool `suggest_replies`, which is not on MCP, is not a change, does not use the tool-call budget and must be the last tool call. Long labels are shortened and options with a long text or that repeat the request are dropped. When the model sends the summary text in the same turn, the command ends there without another model call. Commands that stop early, hit a limit or ask for clarification return no suggestions.
+  * `POST /api/unwanted-rules/propose` `{ title, note?, project? }` asks the command model for one short not-wanted rule describing the kind of a deleted item and returns `{ text, source: "model" }`, or `{ text: title, source: "title" }` when no model is configured or the call fails. It counts as a command for limits.
   * A command gets at most 8 model turns and 40 tool calls. The same change to several items is one `update_items` call. When a turn asks for more calls than remain, the ones that fit run in order and the command stops; the reply then says what was applied ("Created project Acme and moved 4 of 9 items before reaching the step limit. Ask again to finish.").
 
 ---
@@ -558,6 +597,12 @@ A host replaces these and nothing else. Every method is async so a host may cons
 * **`KeyProvider`** — `commandProvider(workspaceId)` returns the LLM and transcription configuration for the command bar, or nothing when it is unavailable, plus `managed` (the UI then hides bring-your-own-key hints). Open build: `envKeys` — Workers AI or Anthropic from vars and secrets.
 * **`JudgeProvider`** — `judge(workspaceId)` returns the shadow judge configuration (`url`, `apiKey`, `model`) or nothing when judging is off. Optional: a host that omits the seam has no judge. Open build: `envJudge` — `JUDGE_URL`, `JUDGE_MODEL` and the `JUDGE_API_KEY` secret; all three must be set, there is no default model. The request and response follow TypeSafe's System One format (`state` plus named typed `questions`), which TypeSafe and OpenRouter both serve.
 
+* **`UnwantedCheckProvider`** — `checker(workspaceId)` returns the decision model for not-wanted checks (`{ model, check(request, signal) }`, where `check` returns per-rule probabilities and input tokens) or nothing when checks are off. Optional: a host that omits the seam adds agent items without a model check (exact matches are still refused). The Worker runs the call and hands the Workspace a callback with each MCP request, so the provider and its keys never reach the Durable Object, and records an `unwanted.check` usage event per call. Open build: `envUnwantedCheck`, selected by `UNWANTED_CHECK`:
+  * `jev` — TypeSafe's Jev through OpenRouter's Decisions API (`POST https://openrouter.ai/api/alpha/decisions`, model `typesafe/jev-1.14` unless `UNWANTED_CHECK_MODEL` names another such as `~typesafe/jev-latest`), one `noul` (yes/no) question per rule answered with a probability; refused questions count as no answer. Needs the `OPENROUTER_API_KEY` secret. `UNWANTED_CHECK_URL` overrides the endpoint.
+  * `anthropic` — the existing command model (`ANTHROPIC_COMMAND_MODEL`, for example `claude-haiku-5-5`, or `UNWANTED_CHECK_MODEL`) with `ANTHROPIC_API_KEY` and `ANTHROPIC_MESSAGES_URL`, asked for strict JSON `{"verdicts":[{"rule_id","probability"}]}`. Rules are sent under short names (`r1`, `r2`, …) that map back to rule IDs, and `max_tokens` grows with the rule count (64 plus 24 per rule) so a reply covers all 50. A reply must cover every rule; anything else fails open.
+  * `off`.
+  The default is `jev` when an OpenRouter key is present, then `anthropic` when an Anthropic key and model are, then `off`. Self-hosters configure it in `.dev.vars` or Wrangler vars and secrets.
+
 `createApp(seams, options)` returns `{ fetch }`. `@heedwork/engine` also exports the `Workspace` Durable Object class, which the host must bind and re-export from its own Worker entry. When a host supplies limits for socket mutations or meters push delivery, it binds a subclass and exposes the same seams through the protected `socketLimits` and `pushUsage` getters. Hibernated sockets and background push deliveries run in the Durable Object isolate, outside the Worker request and its seam instances.
 
 Hosts use `Workspace.exportWorkspace()` and `Workspace.resetWorkspace()` for the workspace deletion flow. A host whose auth provider stores workspace OAuth grants outside the Durable Object supplies an idempotent `revokeWorkspaceGrants()` override on its Workspace subclass. The engine calls it during reset through every entry point. The hook must finish before the local wipe and must avoid calling back into the same Durable Object. See [the export format](export-format.md) for the host and browser contracts.
@@ -584,6 +629,7 @@ What is billed, and what Heed does about it:
 | **CPU time** | 10 ms per request on the free plan | API tokens are high-entropy and hashed with SHA-256, not a slow password hash. `get_canvas` is bounded. |
 | **LLM and speech** | The only cost that scales with use rather than with idle design | Speech is transcribed in the browser where possible; Whisper is the fallback. The command bar uses a small tool-calling model. Self-hosted brings its own key; hosted has a monthly allowance per plan. |
 | **Shadow judge** | About $0.0001 per judged report at Jev's listed price, plus one DO request and one row written | Off by default. Runs only on a `done` report for an item that has criteria, from the Worker in `waitUntil`, so the Durable Object is not kept awake during the model call. Never retried. |
+| **Not-wanted check** | One short decision-model call per agent add, about $0.00001 at Jev's listed input price, only when the workspace has rules and nothing matched exactly | Exact matches are free and checked first. The call runs from the Worker with a 3-second bound and fails open. A refusal writes no item; block counts are written at most once per rule per minute. Rules sent to agents are capped at 20 and 200 characters each. |
 | **Agent context** | Not our bill, but the user's | Guidance is capped at 2,000 characters, since it is injected into every connected agent's context. Tool responses are compact. |
 
 Rough load for one busy workspace — five agents reporting every five minutes for ten hours a day, plus normal UI use:

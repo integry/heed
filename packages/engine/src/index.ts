@@ -15,6 +15,12 @@ export type {
 } from "./command-provider.js";
 export type { ToolDefinition } from "./command-tools.js";
 export { envJudge, noUsage } from "./seams.js";
+export {
+  anthropicUnwantedChecker,
+  envUnwantedCheck,
+  jevUnwantedChecker,
+} from "./unwanted-providers.js";
+export type { UnwantedCheckEnv } from "./unwanted-providers.js";
 export type {
   AppSeams,
   AuthProvider,
@@ -27,6 +33,8 @@ export type {
   LimitDecision,
   Limits,
   UsageEvent,
+  UnwantedChecker,
+  UnwantedCheckProvider,
   UsageSink,
   WorkspaceSession,
 } from "./seams.js";
