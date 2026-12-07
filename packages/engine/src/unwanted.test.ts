@@ -632,6 +632,89 @@ it("sends rules to browsers and undoes command-model rule changes", async () => 
   socket.close();
 });
 
+it("refuses to undo a rule removal into a full workspace", async () => {
+  for (let index = 0; index < MAX_UNWANTED_RULES; index++)
+    await workspace.addUnwantedRule(human, { text: `Rule ${index}` });
+  const removed = (await rules())[0];
+  const result = await runCommand(
+    workspace,
+    {
+      next: vi
+        .fn()
+        .mockResolvedValueOnce({
+          text: "",
+          calls: [
+            {
+              id: "remove",
+              name: "remove_unwanted_rule",
+              input: { rule_id: removed.id },
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ text: "Removed.", calls: [] }),
+    },
+    "remove the not-wanted rule about rule 0",
+  );
+  expect(result.undoId).toEqual(expect.any(String));
+  await workspace.addUnwantedRule(human, { text: "Replacement" });
+  expect(await rules()).toHaveLength(MAX_UNWANTED_RULES);
+
+  const response = await workspace.fetch(
+    socketUpgrade(
+      new Request("https://heed.test/ws", {
+        headers: { Upgrade: "websocket" },
+      }),
+      user,
+      "owner",
+    ),
+  );
+  const socket = response.webSocket!;
+  const messages: SocketMessage[] = [];
+  socket.addEventListener("message", (event) =>
+    messages.push(JSON.parse(event.data as string)),
+  );
+  socket.accept();
+  const reply = async (requestId: string) => {
+    await vi.waitFor(() =>
+      expect(
+        messages.some(
+          (message) =>
+            "requestId" in message && message.requestId === requestId,
+        ),
+      ).toBe(true),
+    );
+    return messages.find(
+      (message) => "requestId" in message && message.requestId === requestId,
+    );
+  };
+  const undo = (requestId: string) =>
+    socket.send(
+      JSON.stringify({
+        type: "UNDO_COMMAND",
+        requestId,
+        input: { id: result.undoId },
+      }),
+    );
+
+  undo("full");
+  expect(await reply("full")).toMatchObject({
+    type: "ERROR",
+    error: { message: expect.stringContaining("at most") },
+  });
+  const after = await rules();
+  expect(after).toHaveLength(MAX_UNWANTED_RULES);
+  expect(after.some(({ id }) => id === removed.id)).toBe(false);
+
+  // With room again, the same undo still restores the rule.
+  await workspace.removeUnwantedRule(human, { rule_id: after[0].id });
+  undo("room");
+  expect(await reply("room")).toMatchObject({ type: "ACK" });
+  const restored = await rules();
+  expect(restored).toHaveLength(MAX_UNWANTED_RULES);
+  expect(restored.some(({ id }) => id === removed.id)).toBe(true);
+  socket.close();
+});
+
 it("exports the rules", async () => {
   await workspace.addUnwantedRule(human, {
     text: "Vehicle research",

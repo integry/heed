@@ -951,6 +951,18 @@ export class Workspace<
           throw new Error(UNDO_CONFLICT);
         if (undo.before) {
           const { before } = undo;
+          // Restoring a removed rule must respect the same cap as adding one.
+          if (
+            !current &&
+            this.#sql
+              .exec<{ count: number }>(
+                "SELECT COUNT(*) AS count FROM unwanted_rules",
+              )
+              .one().count >= MAX_UNWANTED_RULES
+          )
+            throw new Error(
+              `A workspace can have at most ${MAX_UNWANTED_RULES} not-wanted rules. Remove one before undoing.`,
+            );
           const columns = Object.keys(before);
           this.#sql.exec(
             `INSERT OR REPLACE INTO unwanted_rules (${columns.join(", ")})

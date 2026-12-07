@@ -37,6 +37,7 @@ export function workspaceOperationError(error: unknown) {
     message.includes("Undo is unavailable.") ||
     message === "This command is no longer available to undo." ||
     message.startsWith("This can no longer be undone.") ||
+    message.startsWith("A workspace can have at most ") ||
     message.startsWith("Inbox cannot ") ||
     message === "Project still has items" ||
     message === "Item has no open handoff to answer" ||
