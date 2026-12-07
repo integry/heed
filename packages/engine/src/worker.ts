@@ -8,11 +8,13 @@ import { envKeys } from "./command-provider.js";
 import type { EnvKeysEnv } from "./command-provider.js";
 import { envJudge, noUsage } from "./seams.js";
 import type { JudgeEnv } from "./seams.js";
+import { envUnwantedCheck } from "./unwanted-providers.js";
+import type { UnwantedCheckEnv } from "./unwanted-providers.js";
 
 export { Workspace } from "./workspace.js";
 
 export default createApp<
-  AppEnv & AuthEnv & BasicLimitsEnv & EnvKeysEnv & JudgeEnv
+  AppEnv & AuthEnv & BasicLimitsEnv & EnvKeysEnv & JudgeEnv & UnwantedCheckEnv
 >(
   (env, context) => ({
     auth: googleAllowlistAuth(env),
@@ -20,6 +22,7 @@ export default createApp<
     usage: noUsage,
     keys: envKeys(env),
     judge: envJudge(env),
+    unwanted: envUnwantedCheck(env),
   }),
   openAuthOptions,
 );

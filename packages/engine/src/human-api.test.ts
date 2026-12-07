@@ -256,6 +256,7 @@ it("exports workspace data and history without credentials or internal settings"
     events: expect.arrayContaining(
       await workspace.getItemEvents({ item_id: active.id }),
     ),
+    unwanted_rules: [],
   });
   expect(data.items).toHaveLength(3);
   expect(
@@ -328,7 +329,9 @@ it("streams a JSON export larger than the Worker memory budget in bounded chunks
     last = (last + text).slice(-100);
   }
   expect(first).toMatch(/^\{"format_version":1,"settings":/);
-  expect(last).toMatch(/\],"dependencies":\[\],"events":\[\]\}$/);
+  expect(last).toMatch(
+    /\],"dependencies":\[\],"events":\[\],"unwanted_rules":\[\]\}$/,
+  );
   expect(bytes).toBeGreaterThan(128 * 1024 * 1024);
   expect(itemCount).toBe(4400);
 }, 20_000);

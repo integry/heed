@@ -19,6 +19,7 @@ import {
   UpdateProjectSchema,
 } from "@heedwork/core";
 import { commandCapabilities, handleCommandApi } from "./command-api.js";
+import { proposeUnwantedRule } from "./unwanted-proposal.js";
 import type { AppContext, AppEnv } from "./app.js";
 import { checkLimit, LimitError } from "./seams.js";
 import { addItemWithLimit } from "./workspace.js";
@@ -77,6 +78,8 @@ export async function handleHumanApi(
     });
   }
 
+  if (method === "POST" && pathname === "/api/unwanted-rules/propose")
+    return proposeUnwantedRule(request, session, app);
   if (method === "POST" && pathname === "/api/command")
     return handleCommandApi(request, session, app, "command");
   if (method === "POST" && pathname === "/api/transcribe")

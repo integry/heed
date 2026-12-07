@@ -3,6 +3,9 @@ import type {
   JudgeConfiguration,
   JudgeLimitAction,
   JudgeUsage,
+  UnwantedCheckRequest,
+  UnwantedCheckUsage,
+  UnwantedVerdict,
   WorkspaceUser,
 } from "@heedwork/core";
 import type { CommandProvider } from "./command-provider.js";
@@ -52,6 +55,7 @@ export type UsageEvent =
     }
   | { type: "transcribe"; seconds: number }
   | JudgeUsage
+  | UnwantedCheckUsage
   | { type: "push"; count: number }
   | { type: "agent.write"; operation: string };
 
@@ -99,12 +103,36 @@ export function envJudge(env: JudgeEnv): JudgeProvider {
   };
 }
 
+/** A decision model that says how likely an item is each "not wanted" kind. */
+export interface UnwantedChecker {
+  /** Model identifier recorded with usage. */
+  model: string;
+  /**
+   * Returns, per rule, the probability that the item is the kind the rule
+   * describes. Throws on provider errors or malformed output; the caller
+   * then adds the item normally.
+   */
+  check(
+    request: UnwantedCheckRequest,
+    signal: AbortSignal,
+  ): Promise<{ verdicts: UnwantedVerdict[]; inputTokens: number | null }>;
+}
+
+/** Selects the decision model for "not wanted" checks, or none. */
+export interface UnwantedCheckProvider {
+  checker(
+    workspaceId: string,
+  ): UnwantedChecker | undefined | Promise<UnwantedChecker | undefined>;
+}
+
 export interface AppSeams {
   auth: AuthProvider;
   limits: Limits;
   usage: UsageSink;
   keys: KeyProvider;
   judge?: JudgeProvider;
+  /** Optional: a host that omits it adds agent items without a model check. */
+  unwanted?: UnwantedCheckProvider;
 }
 
 /** Self-hosted deployments do not meter usage. */

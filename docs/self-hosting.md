@@ -95,6 +95,19 @@ For TypeSafe, use `https://api.typesafe.ai/v1/systemone` with a model ID such as
 
 When an agent completes an item with acceptance criteria, Heed sends the item title, criteria, supplied evidence, report note, and workspace guidance to the configured endpoint. Signed-in users can review the shadow verdict in the inspector and see agreement with retained verdicts in Settings. See [judge costs](cost.md#optional-ai-usage).
 
+### Optional "not wanted" check
+
+Users can teach Heed kinds of items agents must not add ("don't add vehicle research stuff again", or **Delete · don't add things like this** on an item). A new agent item whose title or `external_key` matches a rule's example exactly is always refused. With a decision model configured, other new agent items are also checked against the rules: one short call per agent add, only while the workspace has rules. A failed or slow call (about 3 seconds) adds the item normally.
+
+| Name                   | Type          | Value                                                                                                                                 |
+| ---------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `UNWANTED_CHECK`       | Text variable | `jev`, `anthropic` or `off`. Defaults to `jev` with an OpenRouter key, then `anthropic` with the Anthropic command model, then `off`. |
+| `OPENROUTER_API_KEY`   | Secret        | Enables TypeSafe's Jev through OpenRouter's Decisions API.                                                                            |
+| `UNWANTED_CHECK_MODEL` | Text variable | Optional. Defaults to `typesafe/jev-1.14` for `jev` and to `ANTHROPIC_COMMAND_MODEL` for `anthropic`.                                 |
+| `UNWANTED_CHECK_URL`   | Text variable | Optional. Defaults to `https://openrouter.ai/api/alpha/decisions`.                                                                    |
+
+The `anthropic` mode reuses `ANTHROPIC_API_KEY` and `ANTHROPIC_MESSAGES_URL` from the command bar. Heed sends the new item's title, note, project and parent title and the rule texts to the selected provider.
+
 ## First sign-in and API token
 
 1. Open the deployed HTTPS origin, select **Sign in with Google**, and choose an account listed in `ALLOWED_EMAILS`. If Google reports `redirect_uri_mismatch`, check that the exact origin and `/auth/callback` path are registered.

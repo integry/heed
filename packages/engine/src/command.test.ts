@@ -1634,3 +1634,37 @@ it("keeps suggest_replies outside the tool-call budget", async () => {
   );
   expect(over.suggestions).toBeUndefined();
 }, 30_000);
+
+it("proposes a not-wanted rule with the command model, or the title without one", async () => {
+  run.mockResolvedValueOnce({
+    response: '"Vehicle research write-ups (Fahrzeugrecherche)."',
+  });
+  const body = JSON.stringify({
+    title: "Fahrzeugrecherche dokumentieren",
+    note: "Modelle vergleichen",
+    project: "Garage",
+  });
+  const proposed = await post("/api/unwanted-rules/propose", body);
+  expect(proposed.status).toBe(200);
+  expect(await proposed.json()).toEqual({
+    text: "Vehicle research write-ups (Fahrzeugrecherche)",
+    source: "model",
+  });
+  const [, input] = run.mock.calls[0];
+  expect(input.messages[0].content).toContain("general enough");
+  expect(input.messages[1].content).toContain(
+    "Fahrzeugrecherche dokumentieren",
+  );
+
+  const fallback = await post("/api/unwanted-rules/propose", body, {
+    ...bindings,
+    WORKERS_AI_COMMAND_MODEL: undefined,
+  } as unknown as typeof bindings);
+  expect(await fallback.json()).toEqual({
+    text: "Fahrzeugrecherche dokumentieren",
+    source: "title",
+  });
+  expect(
+    (await post("/api/unwanted-rules/propose", JSON.stringify({}))).status,
+  ).toBe(400);
+});

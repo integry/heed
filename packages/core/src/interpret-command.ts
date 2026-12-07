@@ -27,6 +27,8 @@ export interface CommandContext {
   replyTo?: CommandItem | null;
   projects?: readonly { id: string; name: string }[];
   lenses?: readonly { id: string; label: string }[];
+  /** The workspace's "not wanted" rules, for removing one by name. */
+  unwantedRules?: readonly { id: string; text: string }[];
 }
 
 const workspaceCommands = [
@@ -49,6 +51,7 @@ const workspaceCommands = [
   "shadow judge",
   "account",
   "model keys",
+  "not wanted rules",
 ] as const;
 type WorkspaceCommand = (typeof workspaceCommands)[number];
 
@@ -84,6 +87,8 @@ export type CommandIntent =
       time: string;
     }
   | { type: "reopen-history"; name: string; reason: string }
+  /** Delete the item and propose a rule against items like it. */
+  | { type: "teach-unwanted"; id: string; title: string }
   | { type: "revoke"; kind: "token" | "app"; name: string };
 
 const weekdays = [
@@ -464,6 +469,65 @@ function projectPlacementIntent(
   return withMatches(subject, named(subject), place);
 }
 
+const unwantedSubject =
+  /^(?:(?:please )?(?:don[’']?t|do not|never|stop|quit) (?:ever )?add(?:ing)?|no more) (.+?)(?: again| anymore| any more| ever again)?[.!]*$/i;
+const thisKind =
+  /^(?:(?:things|stuff|items|ones|anything|something) like (?:this|that|it)|this(?: kind| sort| type)?(?: of (?:thing|stuff|item))?|that|it)$/i;
+
+/**
+ * “don't add vehicle research stuff again”, “stop adding X” and “never add
+ * things like this” (with an item selected) teach Heed what agents must not
+ * add. “show not-wanted rules” lists them and “remove the not-wanted rule
+ * about X” drops one.
+ */
+function unwantedIntent(
+  text: string,
+  context: CommandContext,
+): CommandIntent | undefined {
+  if (
+    /^(?:show|list|what are)(?: me)?(?: the| my)? (?:not[- ]wanted|unwanted|don[’']?t[- ]add) (?:rules|list)$/i.test(
+      text.replace(/[?.!]+$/, ""),
+    )
+  )
+    return { type: "workspace", command: "not wanted rules" };
+  let match =
+    /^(?:remove|delete|drop|forget)(?: the)? (?:not[- ]wanted|unwanted) rule(?: (?:about|for|on|called))? (.+?)[.!]*$/i.exec(
+      text,
+    );
+  if (match) {
+    const rules = (context.unwantedRules ?? []).map(({ id, text }) => ({
+      id,
+      title: text,
+    }));
+    const name = match[1];
+    return withName(name, rules, ({ id, title }) =>
+      mutate(
+        { type: "REMOVE_UNWANTED_RULE", input: { rule_id: id } },
+        `Removed the not-wanted rule “${title}”.`,
+      ),
+    );
+  }
+  match = unwantedSubject.exec(text);
+  if (!match) return undefined;
+  const subject = match[1].trim().replace(/^(?:any|the|those|these) /i, "");
+  if (thisKind.test(subject)) {
+    const selected = context.selected;
+    return selected
+      ? { type: "teach-unwanted", id: selected.id, title: selected.title }
+      : {
+          type: "message",
+          text: "Select the item you don’t want, then say it again.",
+        };
+  }
+  const rule = subject.charAt(0).toUpperCase() + subject.slice(1);
+  if ([...rule].length > 200)
+    return { type: "message", text: "Describe it in at most 200 characters." };
+  return mutate(
+    { type: "ADD_UNWANTED_RULE", input: { text: rule } },
+    `Agents won’t add items like “${rule}”.`,
+  );
+}
+
 export function interpretCommand(
   raw: string,
   context: CommandContext,
@@ -478,6 +542,8 @@ export function interpretCommand(
   if (reply && selectedHandoff) return answer(selectedHandoff, reply[1]);
   const dependency = dependencyIntent(text, context);
   if (dependency) return dependency;
+  const unwanted = unwantedIntent(text, context);
+  if (unwanted) return unwanted;
 
   const command = text.replace(/\?$/, "").toLowerCase();
   const dates = () => workspaceCalendar(context.today, context.timezone);

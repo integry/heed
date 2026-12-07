@@ -64,6 +64,7 @@ export function commandChangeLabel(
   canvas: ChatCanvas,
 ): ChangeLabel | undefined {
   if (change.type === "guidance") return { name: "Guidance" };
+  if (change.type === "unwanted_rule") return { name: "Not wanted" };
   if (!change.id) return;
   if (change.type === "project") {
     const project = canvas.projects.get(change.id);

@@ -18,8 +18,11 @@ import {
   SetGuidanceSchema,
   UpdateItemSchema,
   UpdateItemsSchema,
+  unwantedRulesSentence,
 } from "@heedwork/core";
 import type { Actor, ItemOperationResult } from "@heedwork/core";
+import { backlogged, screenAgentAdd } from "./unwanted-check.js";
+import type { UnwantedCheckCallback } from "./unwanted-check.js";
 import { addItemWithLimit, SteerScopeError } from "./workspace.js";
 import type { Workspace } from "./workspace.js";
 import { checkLimit, LimitError, OpenPushAllowance } from "./seams.js";
@@ -52,6 +55,9 @@ type McpWorkspace = Pick<
   | "reopenItem"
   | "setGuidance"
   | "runWorkspaceTool"
+  | "screenUnwantedAdd"
+  | "recordUnwantedBlock"
+  | "listUnwantedRules"
 >;
 
 type McpContext = {
@@ -59,8 +65,19 @@ type McpContext = {
   limits: Limits;
   recordWrite: (operation: string) => void;
   recordJudgingInput: (input: JudgingInput) => void;
+  /** Asks the decision model about an agent's add; absent when the host has none. */
+  checkUnwanted?: UnwantedCheckCallback;
   oauth: boolean;
 };
+
+const McpAddItemSchema = AddItemSchema.extend({
+  user_requested: z
+    .boolean()
+    .optional()
+    .describe(
+      "Only for the user's in-app assistant: true when the user explicitly asked for this item in the conversation. Ignored for other callers.",
+    ),
+});
 
 export type McpLimitCheck = (
   action: LimitAction,
@@ -166,18 +183,34 @@ const tools = [
   ),
   defineTool(
     "add_item",
-    'Add work to the user\'s view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Call get_canvas first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. project takes a project name or ID; call create_project first if it does not exist. Supply a short_title of up to 24 characters for the radar when the title is longer than 24 characters. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements.',
-    AddItemSchema,
-    async (workspace, actor, input, { limits, workspaceId }) =>
-      itemResult(
+    'Add work to the user\'s view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Call get_canvas first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. project takes a project name or ID; call create_project first if it does not exist. Supply a short_title of up to 24 characters for the radar when the title is longer than 24 characters. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements. Never add the kinds of items listed in not_wanted; an add the user does not want is refused, and must not be retried or rephrased.',
+    McpAddItemSchema,
+    async (
+      workspace,
+      actor,
+      { user_requested, ...input },
+      { limits, workspaceId, checkUnwanted },
+    ) => {
+      // An existing external_key updates its item; only new items are checked.
+      const updated = input.external_key
+        ? workspace.updateExistingItem(actor, input)
+        : null;
+      if (updated) return itemResult(updated);
+      const mark = await screenAgentAdd(workspace, actor, input, {
+        userRequested: user_requested,
+        check: checkUnwanted,
+      });
+      return itemResult(
         await addItemWithLimit(
           () => workspace,
           actor,
-          input,
+          mark ? backlogged(input) : input,
           limits,
           workspaceId,
+          mark,
         ),
-      ),
+      );
+    },
   ),
   defineTool(
     "report_progress",
@@ -305,9 +338,12 @@ class HeedMcpServer extends Server {
     return async (...call: Parameters<typeof handle>) => {
       const result = await handle(...call);
       const { guidance } = await this.workspace.getGuidance();
+      const unwanted = unwantedRulesSentence(
+        await this.workspace.listUnwantedRules(),
+      );
       return {
         ...result,
-        instructions: `${instructions}\n\n${guidance || defaultGuidance}`,
+        instructions: `${instructions}\n\n${guidance || defaultGuidance}${unwanted ? `\n\n${unwanted}` : ""}`,
       };
     };
   }

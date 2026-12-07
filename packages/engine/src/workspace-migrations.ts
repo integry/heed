@@ -243,6 +243,27 @@ const migrations = [
       INBOX_PROJECT_ID,
     );
   },
+  (sql: SqlStorage) => {
+    // "Not wanted" rules checked before agents add items.
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS unwanted_rules (
+        id TEXT PRIMARY KEY,
+        text TEXT NOT NULL,
+        example_title TEXT,
+        external_key TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        blocked_count INTEGER NOT NULL DEFAULT 0,
+        last_blocked_at TEXT,
+        last_blocked_agent TEXT
+      )
+    `);
+    const hasMark = sql
+      .exec(
+        "SELECT 1 FROM pragma_table_info('items') WHERE name = 'unwanted_mark'",
+      )
+      .toArray().length;
+    if (!hasMark) sql.exec("ALTER TABLE items ADD COLUMN unwanted_mark TEXT");
+  },
 ];
 
 export function migrateWorkspace(storage: DurableObjectStorage): void {

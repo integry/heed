@@ -583,3 +583,48 @@ dialog {
   border-radius: 50%;
   background: var(--muted);
 }
+
+.not-wanted {
+  margin-top: 16px;
+}
+
+.not-wanted h3 {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font: 600 11px var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.not-wanted ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.not-wanted li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-block: 3px;
+  border-bottom: 1px solid var(--border);
+}
+
+.not-wanted-copy {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.not-wanted-text {
+  text-align: start;
+}
+
+.not-wanted small {
+  font-family: var(--mono);
+  font-size: 11px;
+}
