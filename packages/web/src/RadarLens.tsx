@@ -131,6 +131,7 @@ import {
 import {
   fitRadarLabel,
   itemLabelText,
+  highlightedLabelText,
   itemLabelVariants,
   RADAR_LINE,
   radarLabelFont,
@@ -2291,9 +2292,20 @@ export function RadarLens({
     const text = packed && texts[packed.variant];
     if (packed && text) return { text, side: packed.side };
     // A highlighted item whose label the slice had to hide shows it anyway,
-    // on top, cut to one narrow line.
-    if (item.id === highlightedId && texts.tight)
-      return { text: texts.tight, side: restingSide(bubble) };
+    // on top, cut to one narrow line; an outer title with no readable variant
+    // (see `itemLabelVariants`) gets the shortest readable cut instead.
+    if (item.id === highlightedId)
+      return {
+        text:
+          texts.tight ??
+          highlightedLabelText(
+            item.short_title ?? item.title,
+            today ? "today" : "outer",
+            today ? subLine(item) : undefined,
+            measureLabel ?? labelWidth,
+          ),
+        side: restingSide(bubble),
+      };
     return null;
   }
   /** The side an overview label takes for a bubble, as the packer chose it. */

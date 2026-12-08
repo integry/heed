@@ -8555,6 +8555,41 @@ it("dims the host's dimmed items and rings its highlighted one", async () => {
   expect(getComputedStyle(node("needs")).filter).toBe("opacity(0.5)");
 });
 
+it("labels a highlighted outer item whose title has no readable variant", async () => {
+  mockRadarSize(800, 655);
+  const radar = lensRegistry[0];
+  const Radar = radar.component;
+  const reviewing: Lens = {
+    ...radar,
+    component: (props) => <Radar {...props} highlightedId="stub" />,
+  };
+  const base = {
+    ...goal,
+    progress: { done: 0, total: 0 },
+    short_title: null,
+    scheduled_on: null,
+  };
+  const title = "Add reconciliation checks";
+  const { container } = await openWorkspace([reviewing], {
+    ...snapshot,
+    items: [
+      { ...base, id: "stub", title },
+      { ...base, id: "plain", title },
+    ],
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  // Both sit unscheduled in Backlog, where every packed cut would be a stub
+  // like "Add…": the ordinary one is hidden.
+  expect(svg.querySelector('[data-label-for="plain"]')).toBeNull();
+  // The highlighted one is labelled anyway, with a readable cut of its title.
+  const label = svg.querySelector('[data-label-for="stub"]');
+  expect(label?.getAttribute("data-kind")).toBe("outer");
+  const text = [...label!.querySelectorAll(".radar-item-title tspan")]
+    .map((line) => line.textContent)
+    .join(" ");
+  expect(text.startsWith("Add reconciliation")).toBe(true);
+});
+
 it("rolls a blocked or working descendant's badge up past a reopened one", async () => {
   mockRadarSize(800, 655);
   const parent = (id: string) => ({

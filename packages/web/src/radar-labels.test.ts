@@ -7,6 +7,7 @@ import {
   clipRimName,
   fitRadarLabel,
   fitRimNames,
+  highlightedLabelText,
   ITEM_LABEL,
   itemLabelText,
   itemLabelVariants,
@@ -244,6 +245,19 @@ it("keeps at least 12 characters in an outer label, or shows none", () => {
       ),
     ),
   ).toEqual(["full", "short", "tight"]);
+});
+
+it("gives a highlighted outer item with no variant a readable label", () => {
+  const title = "Add reconciliation checks";
+  expect(itemLabelVariants(title, "outer", undefined, measure)).toEqual({});
+  const text = highlightedLabelText(title, "outer", undefined, measure);
+  expect(text.kind).toBe("outer");
+  expect(text.lines).toEqual(["Add reconciliation…"]);
+  expect(isLabelStub(text.lines)).toBe(false);
+  // A title that fits keeps its narrowest whole line.
+  expect(
+    highlightedLabelText("Ship it", "outer", undefined, measure).lines,
+  ).toEqual(["Ship it"]);
 });
 
 it("measures the bold selected label wider than the plain one", () => {

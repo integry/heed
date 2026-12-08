@@ -415,6 +415,30 @@ export type ItemLabelVariants = Partial<
 >;
 
 /**
+ * The label for a `highlightedId` item that has no packed variant to show:
+ * the first readable cut of one line at its kind's width, then at the selected
+ * width, then wrapped to two lines there. It is drawn on top of its neighbours,
+ * so an outer title too long for any packed variant still names its bubble.
+ */
+export function highlightedLabelText(
+  title: string,
+  kind: Exclude<ItemLabelKind, "selected">,
+  sub: string | undefined,
+  measure: Measure = labelWidth,
+): ItemLabelText {
+  const wide = ITEM_LABEL.selected.width;
+  const candidates = [
+    itemLabelText(title, kind, sub, measure, 1),
+    itemLabelText(title, kind, sub, measure, 1, wide),
+    itemLabelText(title, kind, sub, measure, 2, wide),
+  ];
+  return (
+    candidates.find((text) => !isLabelStub(text.lines)) ??
+    candidates[candidates.length - 1]
+  );
+}
+
+/**
  * The overview label variants the packer chooses from, best first: as wrapped,
  * cut to one line, then cut to a narrow line. The cuts end in a word-boundary
  * ellipsis. In the outer rings, a cut that would be a stub (see `isLabelStub`)
