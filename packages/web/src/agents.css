@@ -1,6 +1,151 @@
-.agents-button {
+/* The agent status pill in the header and its popover. */
+.agent-status-menu {
+  position: relative;
+  z-index: 3;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(560px, 72vw);
+}
+
+.agent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 5px 12px 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font: 400 13.5px / 1.25 var(--body);
+  text-align: start;
+  cursor: pointer;
+}
+
+.agent-pill:hover {
+  border-color: var(--muted);
+}
+
+.agent-pill-dot,
+.agent-popover-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.agent-pill-dot[data-live],
+.agent-popover-dot[data-state="working"] {
+  background: var(--live);
+  animation: stream-pulse 2s ease-out infinite;
+}
+
+.agent-popover-dot[data-state="blocked"] {
+  background: var(--muted);
+}
+
+.agent-pill-text {
+  flex: 0 1 auto;
+  min-width: 4ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-pill-text b {
+  font-weight: 650;
+}
+
+.agent-pill-sep,
+.agent-pill-caret,
+.agent-pill-more {
+  color: var(--muted);
+}
+
+.agent-pill-caret {
+  flex: none;
+  font-size: 11px;
+}
+
+.agent-popover {
+  position: absolute;
+  inset: calc(100% + 8px) 0 auto auto;
+  width: min(340px, calc(100vw - 32px));
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font: 400 13.5px / 1.35 var(--body);
+}
+
+.agent-popover-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-popover-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
   font: inherit;
   text-align: start;
+}
+
+button.agent-popover-row {
+  cursor: pointer;
+}
+
+button.agent-popover-row:hover,
+button.agent-popover-row:focus-visible {
+  background: var(--ring-soft);
+}
+
+.agent-popover-row .agent-popover-dot {
+  margin-top: 5px;
+}
+
+.agent-popover-text {
+  display: grid;
+  min-width: 0;
+}
+
+.agent-popover-name {
+  font-weight: 650;
+}
+
+.agent-popover-what {
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.agent-popover-empty {
+  margin: 0;
+  padding: 8px;
+  color: var(--muted);
+}
+
+.agent-popover-manage {
+  margin: 2px 8px 4px;
+  font-size: 12.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-pill-dot[data-live],
+  .agent-popover-dot[data-state="working"] {
+    animation: none;
+  }
 }
 
 .agents-panel {

@@ -719,7 +719,21 @@ export function useCommandBar(
     dismiss,
     undo,
     microphone: voiceAvailable(transcription),
+    /** Whether a command model answers what the parser does not. */
+    model,
   };
+}
+
+/**
+ * The quick prompts above the line. "plan tomorrow" needs the command model,
+ * so it is offered only when one is configured.
+ */
+export function commandPrompts(model: boolean): string[] {
+  return [
+    ...(model ? ["plan tomorrow"] : []),
+    "zoom into today",
+    "edit guidance",
+  ];
 }
 
 function ChatMessage({ text }: { text: string }) {
@@ -1109,6 +1123,7 @@ export function CommandBar({
   replyName,
   exitReply,
   changeTarget,
+  compact = false,
 }: {
   command: Command;
   toasts: readonly Toast[];
@@ -1117,6 +1132,11 @@ export function CommandBar({
   replyName?: string;
   exitReply: () => void;
   changeTarget: (change: CommandChange) => ChangeTarget;
+  /**
+   * A single compact row without the prompt pills, used on a phone while the
+   * list scrolls or during review. Focusing the line brings the pills back.
+   */
+  compact?: boolean;
 }) {
   const input = command.line;
   const dock = useRef<HTMLDivElement>(null);
@@ -1137,6 +1157,10 @@ export function CommandBar({
   }, []);
   const hintId = useId();
   const [focused, setFocused] = useState(false);
+  // Focus on a revealed quick prompt keeps a compact line expanded, so the
+  // prompt is still there when its click lands.
+  const prompts = useRef<HTMLDivElement>(null);
+  const [promptFocused, setPromptFocused] = useState(false);
   const [lastActivity, setLastActivity] = useState(Date.now);
   const [collapsedId, setCollapsedId] = useState<number>();
 
@@ -1276,7 +1300,7 @@ export function CommandBar({
       event.preventDefault();
       input.current?.focus({ preventScroll: true });
     } else if (event.target === chips.at(-1) && !event.shiftKey) {
-      // The browser then moves on from the line, to Send or the examples.
+      // The browser then moves on from the line, to Send.
       input.current?.focus({ preventScroll: true });
     }
   }
@@ -1287,8 +1311,41 @@ export function CommandBar({
       : voice === "transcribing"
         ? "Transcribing…"
         : command.notice;
+  const promptsAllowed = !replyName && !command.clarification;
+  // A prompt that unmounts or turns disabled while focused fires no blur.
+  if (promptFocused && (!promptsAllowed || !live)) setPromptFocused(false);
+  const condensed = compact && !focused && !promptFocused && !command.draft;
+  const showPrompts = promptsAllowed && !condensed;
   return (
-    <div className="command-bar">
+    <div className="command-bar" data-compact={condensed || undefined}>
+      {showPrompts && (
+        <div
+          ref={prompts}
+          className="command-prompts"
+          role="group"
+          aria-label="Quick prompts"
+          // Pressing a prompt keeps focus in the line, so a compact line
+          // does not collapse before the click.
+          onMouseDown={(event) => event.preventDefault()}
+          onFocus={() => setPromptFocused(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget))
+              setPromptFocused(false);
+          }}
+        >
+          {commandPrompts(command.model).map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              className="prompt-pill"
+              disabled={!live}
+              onClick={() => submit(prompt)}
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
+      )}
       <div
         className="command-dock"
         ref={dock}
@@ -1432,9 +1489,11 @@ export function CommandBar({
                 setFocused(true);
               }}
               onClick={openHistory}
-              onBlur={() => {
+              onBlur={(event) => {
                 setLastActivity(Date.now());
                 setFocused(false);
+                if (prompts.current?.contains(event.relatedTarget))
+                  setPromptFocused(true);
               }}
               onChange={(event) => {
                 reopen();
@@ -1451,33 +1510,11 @@ export function CommandBar({
               }}
             />
           </div>
-          <button
-            className="text-control command-send"
-            disabled={!command.draft.trim()}
-          >
+          <button className="command-send" disabled={!command.draft.trim()}>
             Send
           </button>
         </form>
       </div>
-      {!replyName && !command.clarification && (
-        <div className="command-examples" aria-label="Example commands">
-          {[
-            "what needs me?",
-            "what is blocked?",
-            "zoom into today",
-            "edit guidance",
-          ].map((example) => (
-            <button
-              key={example}
-              type="button"
-              disabled={!live}
-              onClick={() => submit(example)}
-            >
-              {example}
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

@@ -623,7 +623,7 @@ it("types to find items in a hidden project, clears search with Escape, and link
   });
   expect(
     chip.querySelector("[data-project]")?.getAttribute("data-project"),
-  ).toBe(digvin.color);
+  ).toBe("green"); // Stored as "lime", from the earlier palette.
   fireEvent.click(chip);
   expect(latestRequest()).toMatchObject({
     type: "SET_DEPENDENCY",

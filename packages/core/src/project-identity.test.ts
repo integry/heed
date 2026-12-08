@@ -3,6 +3,8 @@ import {
   defaultProjectCode,
   itemShape,
   nextProjectColor,
+  normalizeProjectColor,
+  PROJECT_COLORS,
   ProjectCodeSchema,
   projectColor,
   projectIdentity,
@@ -19,9 +21,11 @@ it("derives a two-letter badge from the project name", () => {
 });
 
 it("gives new projects the least-used colour and Inbox no identity", () => {
-  expect(nextProjectColor([])).toBe("violet");
-  expect(nextProjectColor(["violet", "sky", null, "#123456"])).toBe("rose");
-  expect(projectColor({ id: "p1", name: "A", color: "lime" })).toBe("lime");
+  expect(nextProjectColor([])).toBe("blue");
+  expect(nextProjectColor(["blue", "violet", null, "#123456"])).toBe("rose");
+  // A stored name from the earlier palette counts as its new colour.
+  expect(nextProjectColor(["sky", "violet"])).toBe("rose");
+  expect(projectColor({ id: "p1", name: "A", color: "green" })).toBe("green");
   expect(projectColor({ id: "p1", name: "A", color: "#00ff00" })).toEqual(
     projectColor({ id: "p1", name: "B", color: null }),
   );
@@ -31,6 +35,31 @@ it("gives new projects the least-used colour and Inbox no identity", () => {
   expect(
     projectIdentity({ id: "p2", name: "Propr", color: "rose", code: "PX" }),
   ).toEqual({ color: "rose", code: "PX" });
+});
+
+it("maps the earlier palette's colour names to the nearest current one", () => {
+  expect(PROJECT_COLORS).toEqual([
+    "blue",
+    "violet",
+    "rose",
+    "green",
+    "clay",
+    "cyan",
+    "slate",
+  ]);
+  expect(normalizeProjectColor("sky")).toBe("blue");
+  expect(normalizeProjectColor("indigo")).toBe("blue");
+  expect(normalizeProjectColor("lime")).toBe("green");
+  expect(normalizeProjectColor("violet")).toBe("violet");
+  expect(normalizeProjectColor("rose")).toBe("rose");
+  expect(normalizeProjectColor("clay")).toBe("clay");
+  expect(normalizeProjectColor("toString")).toBe(null);
+  expect(normalizeProjectColor(null)).toBe(null);
+  expect(projectColor({ id: "p1", name: "A", color: "sky" })).toBe("blue");
+  expect(projectColor({ id: "p1", name: "A", color: "lime" })).toBe("green");
+  expect(
+    projectIdentity({ id: "p2", name: "Propr", color: "indigo", code: "PX" }),
+  ).toEqual({ color: "blue", code: "PX" });
 });
 
 it("picks a shape from the first shaped tag", () => {

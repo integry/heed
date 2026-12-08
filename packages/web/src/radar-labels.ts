@@ -77,6 +77,10 @@ export function rimLabelPlace(angle: number, width: number, scale: number) {
   return { right, leader: [start, elbow, end], x: left, y: elbow.y };
 }
 
+function frameMargin(width: number, height: number) {
+  return Math.min(FRAME_MARGIN, Math.min(width, height) / 20);
+}
+
 /** How far a drawing reaches from the globe's centre at a scale, in pixels. */
 function rimExtent(labels: readonly RimLabelBox[], scale: number) {
   const radius = RADAR_RADIUS * scale;
@@ -106,14 +110,8 @@ export function radarRimViewport(
   height: number,
   labels: readonly RimLabelBox[] = [],
 ) {
-  const margin = Math.min(FRAME_MARGIN, Math.min(width, height) / 20);
-  const fits = (scale: number) => {
-    const extent = rimExtent(labels, scale);
-    return (
-      extent.left + extent.right <= width - 2 * margin &&
-      extent.top + extent.bottom <= height - 2 * margin
-    );
-  };
+  const fits = (scale: number) => rimFits(width, height, labels, scale);
+  const margin = frameMargin(width, height);
   const side = Math.min(width, height);
   // The globe keeps at least this much of the view; on a narrow screen the
   // labels then run to its edges rather than shrinking the globe away.
@@ -142,6 +140,90 @@ export function radarRimViewport(
     width: sceneWidth,
     height: sceneHeight,
   };
+}
+
+/** Whether the globe and its labels fit the view at a scale. */
+function rimFits(
+  width: number,
+  height: number,
+  labels: readonly RimLabelBox[],
+  scale: number,
+) {
+  const margin = frameMargin(width, height);
+  const extent = rimExtent(labels, scale);
+  return (
+    extent.left + extent.right <= width - 2 * margin + 0.5 &&
+    extent.top + extent.bottom <= height - 2 * margin + 0.5
+  );
+}
+
+/** A project name cut at a character, with "…", to fit `room` pixels. */
+export function clipRimName(name: string, room: number, measure: Measure) {
+  if (measure(name, RIM_LABEL.font) <= room) return name;
+  let kept = name;
+  while (kept.length > 1 && measure(`${kept}…`, RIM_LABEL.font) > room)
+    kept = kept.slice(0, -1);
+  return `${kept.trimEnd()}…`;
+}
+
+/** A project label before fitting: its angle, name and the rest of its width. */
+export type RimLabelSpec = {
+  angle: number;
+  name: string;
+  /** The badge, the count and the spacing between them, in CSS pixels. */
+  fixed: number;
+};
+
+/** The narrowest a cut name gets, in CSS pixels. */
+const MIN_RIM_NAME = 40;
+
+/**
+ * Fits project names on the rim. Whole names come first: the globe shrinks,
+ * down to its smallest share of the view, to make room for them. Only when
+ * they still do not fit is a name cut, and each to the space its own angle
+ * leaves: labels near the top and bottom start near the middle and have
+ * more room than those level with the globe's centre.
+ */
+export function fitRimNames(
+  width: number,
+  height: number,
+  specs: readonly RimLabelSpec[],
+  measure: Measure,
+): string[] {
+  const whole = specs.map(({ name }) =>
+    clipRimName(name, RIM_LABEL.nameWidth, measure),
+  );
+  const boxes = (names: readonly string[]) =>
+    specs.map(({ angle, fixed }, index) => ({
+      angle,
+      width: Math.ceil(fixed + measure(names[index], RIM_LABEL.font)),
+    }));
+  const margin = frameMargin(width, height);
+  let names = whole;
+  // The view recentres on the cut labels, so settle over a few passes.
+  for (let pass = 0; pass < 4; pass++) {
+    const labels = boxes(names);
+    const view = radarRimViewport(width, height, labels);
+    if (rimFits(width, height, labels, view.scale)) return names;
+    const next = specs.map(({ angle, fixed }, index) => {
+      // With no width, a left label's box ends where it would start.
+      const place = rimLabelPlace(angle, 0, view.scale);
+      const room =
+        (place.right
+          ? (view.x + view.width - place.x) * view.scale
+          : (place.x - view.x) * view.scale) -
+        margin -
+        fixed;
+      return clipRimName(
+        whole[index],
+        Math.max(MIN_RIM_NAME, Math.min(RIM_LABEL.nameWidth, room)),
+        measure,
+      );
+    });
+    if (next.every((name, index) => name === names[index])) break;
+    names = next;
+  }
+  return names;
 }
 
 export function radarNodeTransform({ x, y }: Point, scale = 1) {

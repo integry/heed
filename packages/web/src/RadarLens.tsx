@@ -4,6 +4,7 @@ import { shapeContains, shapeReach } from "./radar-shapes";
 import {
   INBOX_PROJECT_ID,
   MAX_PROJECT_LOGO_LENGTH,
+  normalizeProjectColor,
   PROJECT_COLORS,
   itemShape,
   projectIdentity,
@@ -127,10 +128,11 @@ import {
   fitRadarLabel,
   itemLabelText,
   itemLabelVariants,
-  MIN_GLOBE_SHARE,
   RADAR_LINE,
   radarLabelFont,
   radarNodeTransform,
+  clipRimName,
+  fitRimNames,
   radarRimViewport,
   radarTimeBadge,
   RIM_LABEL,
@@ -625,7 +627,7 @@ function RadarProjectEditor({
             type="button"
             aria-label={color}
             title={color}
-            aria-pressed={project.color === color}
+            aria-pressed={normalizeProjectColor(project.color) === color}
             onClick={() => void update(project.id, { color })}
           />
         ))}
@@ -1225,6 +1227,9 @@ export function RadarLens({
   const [focusPaused, setFocusPaused] = useState(false);
   const shownFocus = useRef(0);
   const shadeId = useId();
+  // On a phone the key hides behind an ⓘ button.
+  const keyId = useId();
+  const [keyOpen, setKeyOpen] = useState(false);
   const chart = useRef<HTMLDivElement>(null);
   const scene = useRef<SVGGElement>(null);
   const ringLabels = useRef<SVGGElement>(null);
@@ -1414,65 +1419,97 @@ export function RadarLens({
       counts.set(item.project_id, (counts.get(item.project_id) ?? 0) + 1);
     return counts;
   }, [roots]);
-  const rimLabels = useMemo(() => {
-    const measure = measureLabel ?? labelWidth;
-    // Names give way before the globe shrinks below its smallest share.
-    const beside =
-      (width - MIN_GLOBE_SHARE * Math.min(width, height)) / 2 -
-      RIM_LABEL.leaderEnd -
-      RIM_LABEL.leaderFlat -
-      RIM_LABEL.gap -
-      14;
-    return new Map(
-      savedProjects.map((project): [string, RimLabel] => {
-        const identity = projectIdentity(project);
-        const badge =
-          project.id === INBOX_PROJECT_ID || !identity
-            ? { code: "IN" }
-            : {
-                code: identity.code,
-                color: identity.color,
-                logo: project.logo,
-              };
-        const badgeWidth = rimBadgeWidth(badge.code, Boolean(badge.logo));
-        const count = projectCounts.get(project.id) ?? 0;
-        const countWidth = `· ${count}`.length * RIM_LABEL.countFont * 0.6;
-        const room = Math.max(
-          40,
-          Math.min(
-            RIM_LABEL.nameWidth,
-            beside - badgeWidth - 2 * RIM_LABEL.spacing - countWidth,
-          ),
-        );
-        let name = project.name;
-        if (measure(name, RIM_LABEL.font) > room) {
-          while (name.length > 1 && measure(`${name}…`, RIM_LABEL.font) > room)
-            name = name.slice(0, -1);
-          name = `${name.trimEnd()}…`;
-        }
-        return [
-          project.id,
-          {
-            name,
-            count,
-            badge,
-            badgeWidth,
-            width: Math.ceil(
-              badgeWidth +
-                RIM_LABEL.spacing +
-                measure(name, RIM_LABEL.font) +
-                RIM_LABEL.spacing +
-                countWidth,
-            ),
-          },
-        ];
-      }),
-    );
-  }, [savedProjects, projectCounts, measureLabel, width, height]);
   const hasRimLabels =
     !goal &&
     (projects.length > 1 ||
       (projects[0] && projects[0].id !== INBOX_PROJECT_ID));
+  const rimLabels = useMemo(() => {
+    const measure = measureLabel ?? labelWidth;
+    const turn = (restAngle * Math.PI) / 180;
+    const parts = savedProjects.map((project, sector) => {
+      const identity = projectIdentity(project);
+      const badge =
+        project.id === INBOX_PROJECT_ID || !identity
+          ? { code: "IN" }
+          : {
+              code: identity.code,
+              color: identity.color,
+              logo: project.logo,
+            };
+      const badgeWidth = rimBadgeWidth(badge.code, Boolean(badge.logo));
+      const count = projectCounts.get(project.id) ?? 0;
+      const countWidth = `· ${count}`.length * RIM_LABEL.countFont * 0.6;
+      return {
+        project,
+        badge,
+        badgeWidth,
+        count,
+        countWidth,
+        angle: sliceMiddle(sector, savedProjects.length, savedWeights) + turn,
+        fixed: badgeWidth + 2 * RIM_LABEL.spacing + countWidth,
+      };
+    });
+    // Only drawn labels take room; a lone Inbox has none.
+    const drawn = parts.filter(
+      ({ project }) =>
+        !(savedProjects.length === 1 && project.id === INBOX_PROJECT_ID),
+    );
+    const names = hasRimLabels
+      ? fitRimNames(
+          width,
+          height,
+          drawn.map(({ angle, fixed, project }) => ({
+            angle,
+            fixed,
+            name: project.name,
+          })),
+          measure,
+        )
+      : [];
+    const fitted = new Map(
+      drawn.map(({ project }, index) => [project.id, names[index]]),
+    );
+    return new Map(
+      parts.map(
+        ({
+          project,
+          badge,
+          badgeWidth,
+          count,
+          countWidth,
+        }): [string, RimLabel] => {
+          const name =
+            fitted.get(project.id) ??
+            clipRimName(project.name, RIM_LABEL.nameWidth, measure);
+          return [
+            project.id,
+            {
+              name,
+              count,
+              badge,
+              badgeWidth,
+              width: Math.ceil(
+                badgeWidth +
+                  RIM_LABEL.spacing +
+                  measure(name, RIM_LABEL.font) +
+                  RIM_LABEL.spacing +
+                  countWidth,
+              ),
+            },
+          ];
+        },
+      ),
+    );
+  }, [
+    savedProjects,
+    savedWeights,
+    projectCounts,
+    measureLabel,
+    width,
+    height,
+    restAngle,
+    hasRimLabels,
+  ]);
   const viewport = useMemo(() => {
     if (!hasRimLabels) return radarViewport(width, height, inGoal);
     const turn = (restAngle * Math.PI) / 180;
@@ -4528,8 +4565,21 @@ export function RadarLens({
             <p className="radar-tooltip">{tooltip.text}</p>
           )}
         </div>
-        <div className="radar-footer">
-          <ul className="radar-key" aria-label="Key">
+        <div className="radar-footer" data-key-open={keyOpen || undefined}>
+          <button
+            type="button"
+            className="radar-key-toggle"
+            aria-label="Key"
+            aria-expanded={keyOpen}
+            aria-controls={keyId}
+            onClick={() => setKeyOpen(!keyOpen)}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx={8} cy={4.6} r={1.2} />
+              <rect x={7} y={7} width={2} height={6} rx={1} />
+            </svg>
+          </button>
+          <ul className="radar-key" id={keyId} aria-label="Key">
             {(["needs", "working", "blocked"] as const).map((state) => (
               <li key={state}>
                 <svg viewBox="-9 -9 18 18" aria-hidden="true">

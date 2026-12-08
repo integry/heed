@@ -1,16 +1,27 @@
 import { z } from "zod";
 
-/** Project colours. Amber and teal are kept for status, so they are not here. */
+/**
+ * Project colours: a categorical set whose hues stay clearly apart. Amber and
+ * teal are kept for status, so they are not here.
+ */
 export const PROJECT_COLORS = [
+  "blue",
   "violet",
-  "sky",
   "rose",
-  "lime",
-  "indigo",
+  "green",
   "clay",
+  "cyan",
+  "slate",
 ] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
 export const ProjectColorSchema = z.enum(PROJECT_COLORS);
+
+/** Colour names from the earlier palette, mapped to the nearest current one. */
+export const LEGACY_PROJECT_COLORS: Readonly<Record<string, ProjectColor>> = {
+  sky: "blue",
+  indigo: "blue",
+  lime: "green",
+};
 
 /** Bubble shapes for types of work, chosen by item tag. Circle is the default. */
 export const ITEM_SHAPES = ["circle", "square", "diamond", "hexagon"] as const;
@@ -54,11 +65,21 @@ export function isProjectColor(value: unknown): value is ProjectColor {
   return PROJECT_COLORS.includes(value as ProjectColor);
 }
 
+/** A stored colour name in the current palette, or null when it names none. */
+export function normalizeProjectColor(value: unknown): ProjectColor | null {
+  if (isProjectColor(value)) return value;
+  return typeof value === "string" &&
+    Object.hasOwn(LEGACY_PROJECT_COLORS, value)
+    ? LEGACY_PROJECT_COLORS[value]
+    : null;
+}
+
 /** The project's colour; projects without a valid one get a stable colour from their ID. */
 export function projectColor(project: ProjectLike): ProjectColor {
-  return isProjectColor(project.color)
-    ? project.color
-    : PROJECT_COLORS[hash(project.id) % PROJECT_COLORS.length];
+  return (
+    normalizeProjectColor(project.color) ??
+    PROJECT_COLORS[hash(project.id) % PROJECT_COLORS.length]
+  );
 }
 
 export function projectCode(project: CodedProject): string {
@@ -70,8 +91,10 @@ export function nextProjectColor(used: readonly (string | null)[]) {
   const counts = new Map<ProjectColor, number>(
     PROJECT_COLORS.map((color) => [color, 0]),
   );
-  for (const color of used)
-    if (isProjectColor(color)) counts.set(color, counts.get(color)! + 1);
+  for (const stored of used) {
+    const color = normalizeProjectColor(stored);
+    if (color) counts.set(color, counts.get(color)! + 1);
+  }
   return PROJECT_COLORS.reduce((best, color) =>
     counts.get(color)! < counts.get(best)! ? color : best,
   );

@@ -28,21 +28,27 @@
   --radar-shade: rgb(0 0 0 / 26%);
   --radar-gloss: rgb(255 255 255 / 3.5%);
   --text: #f1ece1;
-  --muted: #8e9ab3;
-  --faint: #79869f;
+  /* Secondary text stays at WCAG AA on the page, surface and soft ring. */
+  --muted: #a0aac0;
+  --faint: #8794ad;
   --attention: #ffb347;
   --attention-soft: #382818;
   --live: #5fd6c4;
   /* Destructive actions only, such as Delete in the item card's menu. */
   --danger: #ff8a80;
   --danger-soft: #3a1d1d;
-  /* Project colours. Amber and teal stay reserved for status. */
-  --project-violet: #a594ff;
-  --project-sky: #6fb6ff;
-  --project-rose: #f38bb8;
-  --project-lime: #b7dc72;
-  --project-indigo: #8792ff;
-  --project-clay: #d79a86;
+  /*
+   * Project colours: a categorical set with clearly distinct hues. Amber and
+   * teal stay reserved for status. Badge text (--project-ink) meets WCAG AA
+   * on every one.
+   */
+  --project-blue: #6fa8ff;
+  --project-violet: #b096ff;
+  --project-rose: #ff86bd;
+  --project-green: #8fd46a;
+  --project-clay: #e39a77;
+  --project-cyan: #5fd0ec;
+  --project-slate: #a7b0c4;
   --project-ink: #0d1422;
   --done: #79869f;
   --border: #2a3550;
@@ -55,6 +61,7 @@
   --accent-soft: var(--ring);
   --focus: var(--text);
   --radius: 10px;
+  --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 28px rgb(0 0 0 / 35%);
 }
 
 @media (prefers-color-scheme: light) {
@@ -67,21 +74,24 @@
     --radar-shade: rgb(60 45 20 / 13%);
     --radar-gloss: rgb(255 255 255 / 30%);
     --text: #151b2b;
-    --muted: #5d6679;
-    --faint: #636b7a;
+    --muted: #454e61;
+    --faint: #4f5769;
     --attention: #a65000;
     --attention-soft: #f0dfc9;
     --live: #0f7f72;
     --danger: #b3261e;
     --danger-soft: #f8e1df;
     --done: #696454;
-    --project-violet: #6a52d9;
-    --project-sky: #2a73c2;
-    --project-rose: #b8457a;
-    --project-lime: #5b7f1c;
-    --project-indigo: #4652c8;
-    --project-clay: #9b5a45;
-    --project-ink: #f3efe6;
+    /* Green and cyan are a shade darker than the mock-up for AA with white. */
+    --project-blue: #2a6fd6;
+    --project-violet: #7b4fe0;
+    --project-rose: #c33d7b;
+    --project-green: #367f22;
+    --project-clay: #a4552f;
+    --project-cyan: #0b7d98;
+    --project-slate: #5b6478;
+    --project-ink: #ffffff;
     --border: #cfc7b6;
+    --shadow: 0 1px 2px rgb(40 30 10 / 8%), 0 6px 24px rgb(40 30 10 / 10%);
   }
 }

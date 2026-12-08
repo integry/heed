@@ -1319,6 +1319,31 @@ const heedReply = {
   text: "Create project Heed and move “Create logo” there",
 };
 
+it("plans tomorrow as a proposal with a reply that schedules it", async () => {
+  const schedule = {
+    label: "Schedule them",
+    text: "schedule Menu draft and Invoice Acme for tomorrow",
+  };
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        "For tomorrow: Menu draft and Invoice Acme.",
+        call("suggest_replies", { options: [schedule] }),
+      ),
+    );
+  const result = await runCommand(workspace, { next }, "plan tomorrow");
+  const { system } = next.mock.calls[0][0];
+  expect(system).toContain("'plan tomorrow' asks for a proposal, not a change");
+  expect(system).toContain("Tomorrow is radar_dates.this_week");
+  expect(result).toEqual({
+    summary: "For tomorrow: Menu draft and Invoice Acme.",
+    needsClarification: false,
+    changes: [],
+    suggestions: [schedule],
+  });
+});
+
 it("returns suggested replies with the summary, without counting them as a change", async () => {
   const next = vi
     .fn()
