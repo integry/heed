@@ -417,6 +417,36 @@ it("sizes bubbles in three rigid tiers, larger in Today", () => {
 });
 
 /** Rebuilds what the packer placed, in scene units, as drawn at rest. */
+/** Every corner of a label box inside its band, never across into another. */
+function expectInBand(rect: Rect, band: (typeof RADAR_BANDS)[number]) {
+  const { inner, outer } = bandBounds(band);
+  const eps = 1e-6;
+  for (const x of [rect.left, rect.right])
+    for (const y of [rect.top, rect.bottom])
+      expect(Math.hypot(x - CENTER.x, y - CENTER.y)).toBeLessThanOrEqual(
+        outer + eps,
+      );
+  // The box's nearest point to the centre stays outside the band's inner edge.
+  const nearX = Math.min(Math.max(CENTER.x, rect.left), rect.right);
+  const nearY = Math.min(Math.max(CENTER.y, rect.top), rect.bottom);
+  expect(Math.hypot(nearX - CENTER.x, nearY - CENTER.y)).toBeGreaterThanOrEqual(
+    inner - eps,
+  );
+}
+
+/** An outer-ring label sits beside its bubble, on the side away from the axis. */
+function expectOutward(item: ReturnType<typeof drawn>[number]) {
+  for (const rect of item.rects) {
+    if (item.point.x >= CENTER.x) {
+      expect(item.placement.label!.side).toBe("right");
+      expect(rect.left).toBeGreaterThan(item.point.x + item.radius);
+    } else {
+      expect(item.placement.label!.side).toBe("left");
+      expect(rect.right).toBeLessThan(item.point.x - item.radius);
+    }
+  }
+}
+
 function drawn(
   items: readonly {
     id: string;
@@ -499,7 +529,9 @@ it("keeps labels clear of every other bubble and label in a crowded slice", () =
     );
     expect(distance + item.radius).toBeLessThanOrEqual(outer + eps);
     expect(distance - item.radius).toBeGreaterThanOrEqual(inner - eps);
-    for (const rect of item.rects)
+    for (const rect of item.rects) {
+      expect(item.placement.label!.side).toBe("below");
+      expectInBand(rect, "today");
       for (const [x, y] of [
         [rect.left, rect.top],
         [rect.right, rect.top],
@@ -515,6 +547,7 @@ it("keeps labels clear of every other bubble and label in a crowded slice", () =
           (2 * Math.PI);
         expect(angle).toBeLessThanOrEqual(span + eps);
       }
+    }
     for (const other of placed.slice(index + 1)) {
       for (const a of item.circles)
         for (const b of other.circles)
@@ -587,24 +620,14 @@ it("puts outer-ring labels beside their bubble on the outer side", () => {
   for (const item of placed) {
     const [rect] = item.rects;
     expect(rect).toBeTruthy();
-    if (item.point.x > CENTER.x) {
-      expect(item.placement.label!.side).toBe("right");
-      expect(rect.left).toBeGreaterThan(item.point.x + item.radius);
-    } else {
-      expect(item.placement.label!.side).toBe("left");
-      expect(rect.right).toBeLessThan(item.point.x - item.radius);
-    }
-    // One line, level with the bubble, inside the circle.
+    expectOutward(item);
+    // One line, level with the bubble, inside its own band.
     expect((rect.top + rect.bottom) / 2).toBeCloseTo(item.point.y);
-    for (const x of [rect.left, rect.right])
-      for (const y of [rect.top, rect.bottom])
-        expect(Math.hypot(x - CENTER.x, y - CENTER.y)).toBeLessThanOrEqual(
-          RADAR_RADIUS,
-        );
+    expectInBand(rect, "later");
   }
 
-  // At three o'clock the outer side has no room inside the circle, so the
-  // label turns inward rather than leaving it.
+  // At three o'clock the band is too thin for a line on the outer side. The
+  // label never turns inward or crosses into another band: it goes instead.
   const side = {
     id: "side",
     priority: 2,
@@ -618,8 +641,9 @@ it("puts outer-ring labels beside their bubble on the outer side", () => {
   };
   const [east] = drawn([side], layoutRadar([side], scale), scale);
   expect(east.point.x).toBeGreaterThan(CENTER.x);
-  expect(east.placement.label?.side).toBe("left");
-  expect(east.rects[0].right).toBeLessThan(east.point.x - east.radius);
+  expect(east.placement.label?.side).not.toBe("left");
+  expectOutward(east);
+  for (const rect of east.rects) expectInBand(rect, "backlog");
 
   // Today's labels hang under their bubble instead.
   const today = layoutRadar(
@@ -649,6 +673,10 @@ it("keeps labels in neighbouring cells clear of each other", () => {
     })),
   );
   const placed = drawn(items, layoutRadar(items, scale), scale);
+  for (const item of placed) {
+    expectOutward(item);
+    for (const rect of item.rects) expectInBand(rect, item.cell.band);
+  }
   for (const [index, item] of placed.entries())
     for (const other of placed.slice(index + 1)) {
       for (const rect of item.rects) {

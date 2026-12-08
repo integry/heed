@@ -617,14 +617,9 @@ function packCell(
     return pills.every((pill) => circleRectGap(circle, pill) >= gap.label);
   }
 
-  /**
-   * A label box stays in its band, its slice and the circle. A loose one only
-   * needs the slice and the circle: an outer band can be too thin for a
-   * horizontal line anywhere but near the top and bottom of the globe.
-   */
-  function rectFits(rect: Rect, loose: boolean) {
+  /** A label box stays in its band, its slice and the circle. */
+  function rectFits(rect: Rect) {
     const margin = LABEL_EDGE_MARGIN * unit;
-    const limit = loose ? RADAR_RADIUS : outer;
     const corners = [
       { x: rect.left, y: rect.top },
       { x: rect.right, y: rect.top },
@@ -632,11 +627,11 @@ function packCell(
       { x: rect.right, y: rect.bottom },
     ];
     for (const corner of corners) {
-      if (Math.hypot(corner.x - CENTER.x, corner.y - CENTER.y) > limit - margin)
+      if (Math.hypot(corner.x - CENTER.x, corner.y - CENTER.y) > outer - margin)
         return false;
       if (!whole && angleIn(corner) > span) return false;
     }
-    if (!loose && inner > 0 && pointRectDistance(CENTER, rect) < inner + margin)
+    if (inner > 0 && pointRectDistance(CENTER, rect) < inner + margin)
       return false;
     if (rays.some((end) => segmentRectGap(CENTER, end, rect) < margin))
       return false;
@@ -738,19 +733,8 @@ function packCell(
   const arrangements =
     automatic.length > 1 ? [arrange(false), arrange(true)] : [arrange(false)];
 
-  /**
-   * A label variant, `loose` when it may run across its band's edge, and
-   * `flip` when an outer label goes on the inner side for want of room.
-   */
-  type Try = { variant: LabelVariant | null; loose?: boolean; flip?: boolean };
-  const sideOf = (point: Point, flip?: boolean): LabelSide => {
-    const side = labelSide(point, cell.band);
-    return !flip || side === "below"
-      ? side
-      : side === "left"
-        ? "right"
-        : "left";
-  };
+  /** A label variant to try, or none. */
+  type Try = { variant: LabelVariant | null };
   // Only neighbours within a label's reach of this cell can collide with it.
   const around = (() => {
     let left = Infinity;
@@ -808,10 +792,11 @@ function packCell(
         bare.set(spot, print);
         return print;
       };
-      const place = (spot: Slot, { variant, loose = false, flip }: Try) => {
+      const place = (spot: Slot, { variant }: Try) => {
         const print = bubbleAt(spot);
         if (!print) return undefined;
-        const side = sideOf(spot.point, flip);
+        // Today hangs under its bubble; outer rings always face outward.
+        const side = labelSide(spot.point, cell.band);
         let rects: Rect[] = [];
         if (variant && item.label) {
           const rect = labelBox(
@@ -822,7 +807,7 @@ function packCell(
             unit,
           );
           if (
-            !rectFits(rect, loose) ||
+            !rectFits(rect) ||
             !clearOf({ circles: [], rects: [rect] }, placed)
           )
             return undefined;
@@ -877,23 +862,11 @@ function packCell(
     return best;
   }
 
-  // Each label as wrapped, then cut to one line; then either across its band
-  // edge if the band is too thin, keeping every clearance.
+  // Each label as wrapped, then cut to one line, then to a short line. Every
+  // variant stays inside its band, slice and circle, on its outer side.
   const labelled = (item: CellItem): Try[] =>
     item.label
-      ? [
-          { variant: "full" },
-          { variant: "short" },
-          { variant: "tight" },
-          { variant: "full", loose: true },
-          { variant: "short", loose: true },
-          { variant: "tight", loose: true },
-          // At the globe's left and right an outer label has no room on its
-          // outer side inside the circle.
-          ...(cell.band === "today"
-            ? []
-            : [{ variant: "tight" as const, loose: true, flip: true }]),
-        ]
+      ? [{ variant: "full" }, { variant: "short" }, { variant: "tight" }]
       : [{ variant: null }];
   for (const shrink of [1, 0.88, 0.77]) {
     const placed = attempt(shrink, labelled);
