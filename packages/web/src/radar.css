@@ -747,7 +747,9 @@
   stroke-width: 3.5px;
 }
 
-.radar-item-label[data-selected] .radar-item-title {
+/* Measured bold: see SELECTED_BOLD. A packed label kept for the selected item
+   stays at its measured weight. */
+.radar-item-label[data-kind="selected"] .radar-item-title {
   font-weight: 700;
 }
 
@@ -877,12 +879,14 @@
   }
 }
 
-/* While an item is selected, everything else dims. */
+/* While an item is selected, everything else dims, and so does what the host
+   asks to dim (the items a review skips). A highlighted item stays clear. */
 .radar-chart[data-selecting]
   :is(
-    .radar-node:not([data-selected]),
-    .radar-bubble-label:not([data-selected])
-  ) {
+    .radar-node:not([data-selected], [data-highlighted]),
+    .radar-bubble-label:not([data-selected], [data-highlighted])
+  ),
+.radar-chart :is(.radar-node, .radar-bubble-label)[data-dimmed] {
   filter: opacity(0.5);
 }
 

@@ -75,6 +75,7 @@ import {
   HEIGHT,
   layoutGoal,
   layoutRadar,
+  labelSideInLayout,
   labelWidth,
   polar,
   priorityForRadius,
@@ -122,8 +123,8 @@ import {
 } from "./radar-zoom";
 import {
   fitRadarLabel,
-  ITEM_LABEL,
   itemLabelText,
+  itemLabelVariants,
   MIN_GLOBE_SHARE,
   RADAR_LINE,
   radarLabelFont,
@@ -1114,6 +1115,8 @@ export function RadarLens({
   startingItem,
   toasts,
   headerSlot,
+  dimmedIds,
+  highlightedId = null,
 }: RadarLensProps) {
   // Keep the project tint even when the bubble has no badge.
   const identities = useMemo(
@@ -1550,29 +1553,7 @@ export function RadarLens({
           const sub = today ? subLine(item) : undefined;
           const texts = goal
             ? undefined
-            : {
-                full: itemLabelText(
-                  title,
-                  today ? "today" : "outer",
-                  sub,
-                  measure,
-                ),
-                short: itemLabelText(
-                  title,
-                  today ? "today" : "outer",
-                  sub,
-                  measure,
-                  1,
-                ),
-                tight: itemLabelText(
-                  title,
-                  today ? "today" : "outer",
-                  sub,
-                  measure,
-                  1,
-                  ITEM_LABEL.tight,
-                ),
-              };
+            : itemLabelVariants(title, today ? "today" : "outer", sub, measure);
           const rollup =
             item.progress.total > 0 ? rollUpBadge(item, allItems, now) : null;
           return [
@@ -2203,23 +2184,40 @@ export function RadarLens({
     const { item, slot } = bubble;
     if (!slot) return null;
     const today = slot.cell.band === "today";
-    if (item.id === selectedId)
-      return {
-        text: itemLabelText(
-          item.short_title ?? item.title,
-          "selected",
-          today ? subLine(item) : undefined,
-          measureLabel ?? labelWidth,
-        ),
-        side: "below" as const,
-      };
     const packed = layout.radar?.placements.get(item.id)?.label;
     const texts = labelTexts.get(item.id);
-    if (!packed || !texts) return null;
     // A band narrowed by another focus keeps its bubbles but not their labels.
     const base = slot.base ?? bandBounds(slot.cell.band, baseEdges);
-    if (radarBandScale(bandBounds(slot.cell.band, edges), base) < 0.85)
+    const narrowed =
+      radarBandScale(bandBounds(slot.cell.band, edges), base) < 0.85;
+    if (item.id === selectedId) {
+      const selected = itemLabelText(
+        item.short_title ?? item.title,
+        "selected",
+        today ? subLine(item) : undefined,
+        measureLabel ?? labelWidth,
+      );
+      if (narrowed || !layout.radar)
+        return { text: selected, side: "below" as const };
+      // The selected label grows where it has room, and never covers another
+      // item: otherwise it keeps the largest packed variant that fits.
+      for (const text of [
+        selected,
+        ...(texts ? [texts.full, texts.short, texts.tight] : []),
+      ]) {
+        const side = labelSideInLayout(
+          layout.radar,
+          item.id,
+          slot.cell,
+          text,
+          viewport.scale,
+          { edges: baseEdges, rotation: restAngle },
+        );
+        if (side) return { text, side };
+      }
       return null;
+    }
+    if (!packed || !texts || narrowed) return null;
     return { text: texts[packed.variant], side: packed.side };
   }
   const hoveredSlice = useRef<number | null>(null);
@@ -4139,6 +4137,8 @@ export function RadarLens({
                     showProjectBadge={showProjectBadges}
                     shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                     selected={selectedId === bubble.item.id}
+                    highlighted={highlightedId === bubble.item.id}
+                    dimmed={dimmedIds?.has(bubble.item.id)}
                     live={live && !pickSource}
                     disabled={isPickDisabled(bubble.item)}
                     now={now}
@@ -4173,6 +4173,8 @@ export function RadarLens({
                     project={identities.get(bubble.item.project_id)}
                     shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                     selected={selectedId === bubble.item.id}
+                    highlighted={highlightedId === bubble.item.id}
+                    dimmed={dimmedIds?.has(bubble.item.id)}
                     // Children are moved and resized in the item view.
                     live={false}
                     disabled={isPickDisabled(bubble.item)}
@@ -4218,6 +4220,8 @@ export function RadarLens({
                         text={label.text}
                         side={label.side}
                         selected={bubble.item.id === selectedId}
+                        highlighted={bubble.item.id === highlightedId}
+                        dimmed={dimmedIds?.has(bubble.item.id)}
                         far={
                           bubble.item.id !== selectedId &&
                           !gestureLabels.shows(bubble.item.id)
@@ -4242,6 +4246,8 @@ export function RadarLens({
                       shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                       measure={measureLabel}
                       selected={bubble.item.id === selectedId}
+                      highlighted={bubble.item.id === highlightedId}
+                      dimmed={dimmedIds?.has(bubble.item.id)}
                       far={
                         bubble.item.id !== selectedId &&
                         !gestureLabels.shows(bubble.item.id)
@@ -4268,6 +4274,8 @@ export function RadarLens({
                     measure={measureLabel}
                     placed={placed}
                     selected={bubble.item.id === selectedId}
+                    highlighted={bubble.item.id === highlightedId}
+                    dimmed={dimmedIds?.has(bubble.item.id)}
                     disabled={
                       bubble.item.id !== selectedId &&
                       isPickDisabled(bubble.item)

@@ -267,6 +267,9 @@ export const ITEM_LABEL = {
   sub: { font: 10.5, line: 13 },
 } as const;
 
+/** How much wider the selected label's bold face runs than the measured one. */
+const SELECTED_BOLD = 1.07;
+
 export type ItemLabelKind = "today" | "outer" | "selected";
 export type ItemLabelText = {
   kind: ItemLabelKind;
@@ -286,16 +289,39 @@ export function itemLabelText(
   width: number = ITEM_LABEL[kind].width,
 ): ItemLabelText {
   const style = ITEM_LABEL[kind];
-  const wrapped = wrapWords(title, width, lines, style.font, measure);
+  // The selected label is drawn bold, so it is measured wider.
+  const measured: Measure =
+    kind === "selected"
+      ? (text, size) => measure(text, size) * SELECTED_BOLD
+      : measure;
+  const wrapped = wrapWords(title, width, lines, style.font, measured);
   const subWidth = sub ? sub.length * ITEM_LABEL.sub.font * 0.6 : 0;
   return {
     kind,
     lines: wrapped,
     sub: sub || undefined,
     width: Math.ceil(
-      Math.max(subWidth, ...wrapped.map((line) => measure(line, style.font))),
+      Math.max(subWidth, ...wrapped.map((line) => measured(line, style.font))),
     ),
     height: wrapped.length * style.line + (sub ? ITEM_LABEL.sub.line : 0),
+  };
+}
+
+/**
+ * The overview label variants the packer chooses from, best first: as wrapped,
+ * cut to one line, then cut to a narrow line. The cuts end in a word-boundary
+ * ellipsis.
+ */
+export function itemLabelVariants(
+  title: string,
+  kind: Exclude<ItemLabelKind, "selected">,
+  sub: string | undefined,
+  measure: Measure = labelWidth,
+): Record<"full" | "short" | "tight", ItemLabelText> {
+  return {
+    full: itemLabelText(title, kind, sub, measure),
+    short: itemLabelText(title, kind, sub, measure, 1),
+    tight: itemLabelText(title, kind, sub, measure, 1, ITEM_LABEL.tight),
   };
 }
 

@@ -27,6 +27,8 @@ import {
   RADAR_CLEARANCE,
   RADAR_EMPTY_BAND_SHARE,
   ringLabel,
+  ringLabelRect,
+  labelSideInLayout,
   sliceEdges,
   sliceMiddle,
   sliceWeight,
@@ -43,6 +45,7 @@ import {
   type Circle,
   type Rect,
 } from "./radar-packing";
+import { itemLabelVariants } from "./radar-labels";
 import { goal, now } from "./workspace-fixtures";
 
 it("keeps stored fractions when an existing radar position has only one coordinate", () => {
@@ -482,9 +485,138 @@ function drawn(
   });
 }
 
+/** A bubble's distance to the ray from the centre at `angle` across from it. */
+function rayGap(distance: number, angle: number) {
+  return angle < Math.PI / 2 ? distance * Math.sin(angle) : distance;
+}
+
+/**
+ * Every clearance the packer promises, pair by pair, as drawn at rest:
+ * - a label box 6 px from every other bubble and badge,
+ * - a label box (sub-line included) 4 px from every other label box,
+ * - labels, bubbles and badges 4 px from every ring label pill shown,
+ * - each bubble and its label inside its band, its slice and the circle.
+ */
+function expectClearance(
+  placed: ReturnType<typeof drawn>,
+  layout: ReturnType<typeof layoutRadar>,
+  scale: number,
+  edges = radarBoundaries(0),
+) {
+  const unit = 1 / scale;
+  const eps = 1e-6;
+  const pills = layout.visibleBands.map((band) =>
+    ringLabelRect(ringLabel(band, edges, scale), scale),
+  );
+  expect(layout.pills).toEqual(pills);
+  for (const [index, item] of placed.entries()) {
+    const { inner, outer } = bandBounds(item.cell.band, edges);
+    const sliceStarts = sliceEdges(item.cell.sectors, item.cell.weights);
+    const start = sliceStarts[item.cell.sector];
+    const span = sliceStarts[item.cell.sector + 1] - start;
+    const across = (x: number, y: number) =>
+      (((Math.atan2(y - CENTER.y, x - CENTER.x) - start) % (2 * Math.PI)) +
+        2 * Math.PI) %
+      (2 * Math.PI);
+    // The bubble: in its band, its slice and the circle.
+    const distance = Math.hypot(
+      item.point.x - CENTER.x,
+      item.point.y - CENTER.y,
+    );
+    expect(distance + item.radius).toBeLessThanOrEqual(outer + eps);
+    expect(distance - item.radius).toBeGreaterThanOrEqual(inner - eps);
+    if (item.cell.sectors > 1) {
+      const angle = across(item.point.x, item.point.y);
+      expect(angle).toBeLessThanOrEqual(span + eps);
+      expect(rayGap(distance, angle)).toBeGreaterThanOrEqual(item.radius - eps);
+      expect(rayGap(distance, span - angle)).toBeGreaterThanOrEqual(
+        item.radius - eps,
+      );
+    }
+    // Its label: in its band, its slice and the circle.
+    for (const rect of item.rects) {
+      expectInBand(rect, item.cell.band);
+      for (const [x, y] of [
+        [rect.left, rect.top],
+        [rect.right, rect.top],
+        [rect.left, rect.bottom],
+        [rect.right, rect.bottom],
+      ]) {
+        expect(Math.hypot(x - CENTER.x, y - CENTER.y)).toBeLessThanOrEqual(
+          RADAR_RADIUS + eps,
+        );
+        if (item.cell.sectors > 1)
+          expect(across(x, y)).toBeLessThanOrEqual(span + eps);
+      }
+    }
+    // The ring label pills.
+    for (const pill of pills) {
+      for (const circle of item.circles)
+        expect(circleRectGap(circle, pill)).toBeGreaterThanOrEqual(
+          RADAR_CLEARANCE.pill * unit - eps,
+        );
+      for (const rect of item.rects)
+        expect(rectGap(rect, pill)).toBeGreaterThanOrEqual(
+          RADAR_CLEARANCE.pill * unit - eps,
+        );
+    }
+    // Every other item, both ways round.
+    for (const other of placed.slice(index + 1)) {
+      for (const a of item.circles)
+        for (const b of other.circles)
+          expect(circleGap(a, b)).toBeGreaterThanOrEqual(
+            RADAR_CLEARANCE.circle * unit - eps,
+          );
+      for (const [own, theirs] of [
+        [item, other],
+        [other, item],
+      ])
+        for (const rect of own.rects) {
+          for (const circle of theirs.circles)
+            expect(circleRectGap(circle, rect)).toBeGreaterThanOrEqual(
+              RADAR_CLEARANCE.labelCircle * unit - eps,
+            );
+          for (const box of theirs.rects)
+            expect(rectGap(rect, box)).toBeGreaterThanOrEqual(
+              RADAR_CLEARANCE.label * unit - eps,
+            );
+        }
+    }
+  }
+}
+
+/** An item with its label variants measured as the lens measures them. */
+function titled(
+  id: string,
+  title: string,
+  priority: number,
+  cell: Cell,
+  sub?: string,
+  position?: { angle: number; radius: number },
+) {
+  const texts = itemLabelVariants(
+    title,
+    cell.band === "today" ? "today" : "outer",
+    cell.band === "today" ? sub : undefined,
+  );
+  return {
+    id,
+    title,
+    priority,
+    cell,
+    ...(position && { position }),
+    texts,
+    label: {
+      full: { width: texts.full.width, height: texts.full.height },
+      short: { width: texts.short.width, height: texts.short.height },
+      tight: { width: texts.tight.width, height: texts.tight.height },
+    },
+    badge: priority % 3 === 0,
+  };
+}
+
 it("keeps labels clear of every other bubble and label in a crowded slice", () => {
   const scale = 0.8;
-  const unit = 1 / scale;
   // Fifteen Today items in one project, which widens its slice.
   const weights = [0, 15, 0].map(sliceWeight);
   const titles = [
@@ -512,65 +644,152 @@ it("keeps labels clear of every other bubble and label in a crowded slice", () =
   expect(layoutRadar([...items].reverse(), scale)).toEqual(layout);
   const placed = drawn(items, layout, scale);
   // The packer keeps labels: most items show one.
-  expect(placed.filter(({ rects }) => rects.length).length).toBeGreaterThan(10);
-  const eps = 1e-6;
-  for (const [index, item] of placed.entries()) {
-    // Every bubble stays in its band and slice; its label in the circle.
-    const { inner, outer, start, span } = {
-      ...bandBounds("today"),
-      ...(() => {
-        const edges = sliceEdges(3, weights);
-        return { start: edges[1], span: edges[2] - edges[1] };
-      })(),
-    };
-    const distance = Math.hypot(
-      item.point.x - CENTER.x,
-      item.point.y - CENTER.y,
-    );
-    expect(distance + item.radius).toBeLessThanOrEqual(outer + eps);
-    expect(distance - item.radius).toBeGreaterThanOrEqual(inner - eps);
-    for (const rect of item.rects) {
-      expect(item.placement.label!.side).toBe("below");
-      expectInBand(rect, "today");
-      for (const [x, y] of [
-        [rect.left, rect.top],
-        [rect.right, rect.top],
-        [rect.left, rect.bottom],
-        [rect.right, rect.bottom],
-      ]) {
-        expect(Math.hypot(x - CENTER.x, y - CENTER.y)).toBeLessThanOrEqual(
-          RADAR_RADIUS + eps,
-        );
-        const angle =
-          (((Math.atan2(y - CENTER.y, x - CENTER.x) - start) % (2 * Math.PI)) +
-            2 * Math.PI) %
-          (2 * Math.PI);
-        expect(angle).toBeLessThanOrEqual(span + eps);
-      }
-    }
-    for (const other of placed.slice(index + 1)) {
-      for (const a of item.circles)
-        for (const b of other.circles)
-          expect(circleGap(a, b)).toBeGreaterThanOrEqual(
-            RADAR_CLEARANCE.circle * unit - eps,
-          );
-      // Label box against the neighbour's circle, not only circle to circle.
-      for (const [own, theirs] of [
-        [item, other],
-        [other, item],
-      ])
-        for (const rect of own.rects) {
-          for (const circle of theirs.circles)
-            expect(circleRectGap(circle, rect)).toBeGreaterThanOrEqual(
-              RADAR_CLEARANCE.labelCircle * unit - eps,
-            );
-          for (const box of theirs.rects)
-            expect(rectGap(rect, box)).toBeGreaterThanOrEqual(
-              RADAR_CLEARANCE.label * unit - eps,
-            );
-        }
-    }
+  expect(placed.filter(({ rects }) => rects.length).length).toBeGreaterThan(8);
+  for (const item of placed)
+    if (item.placement.label) expect(item.placement.label.side).toBe("below");
+  expectClearance(placed, layout, scale);
+});
+
+it("keeps every pair clear with real titles, sub-lines and items at twelve o'clock", () => {
+  const scale = 0.8;
+  // A wide slice centred on twelve o'clock, then a busy project and a quiet one.
+  const weights = [6, 15, 1].map(sliceWeight);
+  const cell = (band: (typeof RADAR_BANDS)[number], sector: number): Cell => ({
+    band,
+    sector,
+    sectors: 3,
+    weights,
+  });
+  const crowded = [
+    "Prepare the quarterly investor update deck",
+    "Fix flaky login test",
+    "Call Marta",
+    "Review onboarding emails for the new pricing",
+    "Ship 1.4",
+    "Write the migration guide for self-hosters",
+    "Plan offsite",
+    "Renew the TLS certificates",
+    "Draft the hiring brief",
+    "Answer support backlog",
+    "Pair on the sync engine",
+    "Update the changelog",
+    "Book flights",
+    "Sketch the radar mock",
+    "Expense report",
+  ].map((title, index) =>
+    titled(
+      `crowded-${index}`,
+      title,
+      (index % 10) + 1,
+      cell("today", 1),
+      index % 3 === 0 ? "14:00" : index % 3 === 1 ? "1/3" : undefined,
+    ),
+  );
+  // At twelve o'clock, in every band, right where the ring tags sit: Today's
+  // near its outer edge, beside its tag, so a label below would run into it.
+  const noon = RADAR_BANDS.flatMap((band) =>
+    [0.3, 0.5, 0.7].map((angle, index) =>
+      titled(
+        `noon-${band}-${index}`,
+        index === 1 ? "Katja onboarding" : "Inbox zero for the week",
+        4 + index * 3,
+        cell(band, 0),
+        "14:00",
+        { angle, radius: band === "today" ? 0.88 : 0.5 },
+      ),
+    ),
+  );
+  const outer = (["this-week", "later", "backlog"] as const).flatMap((band) =>
+    ["Renew domain", "Refactor the billing module"].map((title, index) =>
+      titled(`${band}-${index}`, title, 5, cell(band, 2)),
+    ),
+  );
+  const items = [...crowded, ...noon, ...outer];
+  const layout = layoutRadar(items, scale);
+  const placed = drawn(items, layout, scale);
+  expectClearance(placed, layout, scale);
+  // A good share of the crowded slice keeps a label, and Today's tag stays.
+  expect(
+    placed.filter(({ id, rects }) => id.startsWith("crowded") && rects.length)
+      .length,
+  ).toBeGreaterThanOrEqual(5);
+  expect(layout.visibleBands).toContain("today");
+});
+
+it("fits a long title in the narrow Inbox slice beside the BACKLOG tag", () => {
+  const scale = 1;
+  // Inbox is a thin slice at twelve o'clock, where the ring tags sit.
+  const weights = [1, 6, 6, 6].map(sliceWeight);
+  const inbox = (band: (typeof RADAR_BANDS)[number]): Cell => ({
+    band,
+    sector: 0,
+    sectors: 4,
+    weights,
+  });
+  const items = [
+    titled("katja", "Katja onboarding", 5, inbox("backlog")),
+    titled("today", "Read the board notes before Monday", 8, inbox("today")),
+    titled("week", "Katja onboarding checklist", 2, inbox("this-week")),
+    titled("later", "Katja onboarding follow-up", 2, inbox("later")),
+  ];
+  const layout = layoutRadar(items, scale);
+  const placed = drawn(items, layout, scale);
+  expectClearance(placed, layout, scale);
+  // The long title keeps a label. Where it is cut, it is one line ending in
+  // "…" after a whole word.
+  expect(layout.placements.get("katja")?.label).toBeTruthy();
+  for (const item of items) {
+    const label = layout.placements.get(item.id)?.label;
+    if (!label) continue;
+    const { lines } = item.texts[label.variant];
+    if (label.variant !== "full") expect(lines).toHaveLength(1);
+    const shown = lines.join(" ");
+    if (shown.endsWith("…")) {
+      const kept = shown.slice(0, -1);
+      expect(`${item.title} `.startsWith(`${kept} `)).toBe(true);
+    } else expect(shown).toBe(item.title);
   }
+  // Where the BACKLOG tag has no room beside the label, the tag gives way
+  // rather than overlap; where it stays, expectClearance holds it 4 px clear.
+});
+
+it("grows the selected label only where it keeps every clearance", () => {
+  const scale = 1;
+  const weights = [1, 6, 6, 6].map(sliceWeight);
+  const roomy = titled(
+    "roomy",
+    "Katja onboarding",
+    5,
+    // At six o'clock, with Today's width below it.
+    { band: "today", sector: 2, sectors: 4, weights },
+    undefined,
+    { angle: 0.5, radius: 0.5 },
+  );
+  const tight = titled("tight", "Katja onboarding", 5, {
+    band: "backlog",
+    sector: 0,
+    sectors: 4,
+    weights,
+  });
+  const layout = layoutRadar([roomy, tight], scale);
+  const big = { width: 160, height: 42 };
+  expect(labelSideInLayout(layout, "roomy", roomy.cell, big, scale)).toBe(
+    "below",
+  );
+  // A thin Backlog band in a thin slice has no room for three lines.
+  expect(labelSideInLayout(layout, "tight", tight.cell, big, scale)).toBeNull();
+  // Whatever the packer kept there still fits.
+  const kept = layout.placements.get("tight")?.label;
+  if (kept)
+    expect(
+      labelSideInLayout(
+        layout,
+        "tight",
+        tight.cell,
+        tight.label[kept.variant],
+        scale,
+      ),
+    ).toBe(kept.side);
 });
 
 it("cuts a label to one line before giving up its place", () => {

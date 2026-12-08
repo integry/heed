@@ -243,6 +243,8 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
   placed,
   far,
   selected,
+  highlighted,
+  dimmed,
   disabled,
   onPointerDown,
 }: {
@@ -251,6 +253,10 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
   placed?: PlacedLabel;
   /** Keeps the label at full strength while the others dim. */
   selected?: boolean;
+  /** Ringed by the host, as if selected: it does not dim either. */
+  highlighted?: boolean;
+  /** Drawn at half strength at the host's request. */
+  dimmed?: boolean;
   /** Left out while a zoom is in progress, to keep it smooth. */
   far?: boolean;
   shape: ItemShape;
@@ -276,6 +282,8 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
       data-far={far || undefined}
       data-placed={Boolean(placed) || undefined}
       data-selected={selected || undefined}
+      data-highlighted={highlighted || undefined}
+      data-dimmed={(dimmed && !highlighted) || undefined}
       data-disabled={disabled || undefined}
       data-waiting={
         (bubble.waiting && bubble.item.status !== "done") || undefined
@@ -327,6 +335,8 @@ export const RadarItemLabel = memo(function RadarItemLabel({
   text,
   side,
   selected,
+  highlighted,
+  dimmed,
   far,
   disabled,
   onPointerDown,
@@ -337,6 +347,8 @@ export const RadarItemLabel = memo(function RadarItemLabel({
   text: ItemLabelText;
   side: LabelSide;
   selected?: boolean;
+  highlighted?: boolean;
+  dimmed?: boolean;
   far?: boolean;
   disabled?: boolean;
   onPointerDown?: (event: PointerEvent<SVGGElement>) => void;
@@ -360,6 +372,8 @@ export const RadarItemLabel = memo(function RadarItemLabel({
       data-band={bubble.slot?.cell.band}
       data-side={side}
       data-selected={selected || undefined}
+      data-highlighted={highlighted || undefined}
+      data-dimmed={(dimmed && !highlighted) || undefined}
       data-far={far || undefined}
       data-disabled={disabled || undefined}
       data-waiting={
@@ -499,6 +513,8 @@ export function RadarProjectBadge({
 export const RadarBubble = memo(function RadarBubble({
   bubble,
   selected,
+  highlighted,
+  dimmed,
   disabled,
   live,
   now,
@@ -520,6 +536,10 @@ export const RadarBubble = memo(function RadarBubble({
 }: {
   bubble: Bubble;
   selected: boolean;
+  /** Ringed as if selected, at the host's request (a review's current item). */
+  highlighted?: boolean;
+  /** Drawn at half strength at the host's request. */
+  dimmed?: boolean;
   disabled?: boolean;
   live: boolean;
   now: number;
@@ -559,6 +579,7 @@ export const RadarBubble = memo(function RadarBubble({
   const waiting = Boolean(bubble.waiting && !ghost && !finishing);
   const ready = Boolean(bubble.ready && !ghost && !finishing);
   const showResize = selected && live && !ghost;
+  const ringed = selected || Boolean(highlighted);
   const { detail, stamp, badge } = bubbleDetails(bubble, now, timeFormatter);
   const { done, total } = item.progress;
   const px = 1 / labelScale;
@@ -589,6 +610,8 @@ export const RadarBubble = memo(function RadarBubble({
     <g
       className="radar-node"
       data-selected={selected || undefined}
+      data-highlighted={highlighted || undefined}
+      data-dimmed={(dimmed && !highlighted) || undefined}
       opacity={finishing ? undefined : bubble.visibility}
       transform={`translate(${point.x},${point.y})`}
       style={{ transform: radarNodeTransform(point, 1 / magnification) }}
@@ -642,7 +665,7 @@ export const RadarBubble = memo(function RadarBubble({
         )}
         {/* The overview shows "ready" in the label's sub-line instead, and a
             selected bubble keeps only its selection ring. */}
-        {ready && !compact && !selected && (
+        {ready && !compact && !ringed && (
           <Outline
             shape={shape}
             className="radar-ready-ring"
@@ -650,7 +673,7 @@ export const RadarBubble = memo(function RadarBubble({
             r={readyRadius}
           />
         )}
-        {selected && (
+        {ringed && (
           // A crisp ring with a gap in the card colour, and nothing stacked.
           <>
             <Outline

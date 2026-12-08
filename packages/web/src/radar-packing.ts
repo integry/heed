@@ -16,8 +16,10 @@ export type Clearance = {
   circle: number;
   /** Between a label box and another item's bubble. */
   labelCircle: number;
-  /** Between two label boxes. */
+  /** Between two label boxes, sub-lines included. */
   label: number;
+  /** Between a ring label pill and a bubble, badge or label box. */
+  pill: number;
 };
 
 /** The gap between two boxes along the axis that separates them most. */

@@ -8385,6 +8385,58 @@ it("marks each item's state with one corner badge and dims the rest while one is
   expect(chart.hasAttribute("data-selecting")).toBe(false);
 });
 
+const reviewDimmed: ReadonlySet<string> = new Set(["needs", "blocked"]);
+
+it("dims the host's dimmed items and rings its highlighted one", async () => {
+  loadStyles("radar.css");
+  mockRadarSize(800, 655);
+  // A host in review mode passes these to the radar lens.
+  const radar = lensRegistry[0];
+  const Radar = radar.component;
+  const reviewing: Lens = {
+    ...radar,
+    component: (props) => (
+      <Radar {...props} dimmedIds={reviewDimmed} highlightedId="idle" />
+    ),
+  };
+  const base = { ...goal, progress: { done: 0, total: 0 } };
+  const items = [
+    { ...base, id: "needs", title: "Approve copy" },
+    { ...base, id: "blocked", title: "Article visual" },
+    { ...base, id: "idle", title: "Tweet notes" },
+    { ...base, id: "other", title: "Chart analyser" },
+  ];
+  const { container } = await openWorkspace([reviewing], {
+    ...snapshot,
+    items,
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  const node = (id: string) =>
+    svg.querySelector(`[data-radar-bubble="${id}"]`)!.closest(".radar-node")!;
+  const label = (id: string) => svg.querySelector(`[data-label-for="${id}"]`)!;
+  for (const id of ["needs", "blocked"]) {
+    expect(getComputedStyle(node(id)).filter).toBe("opacity(0.5)");
+    expect(getComputedStyle(label(id)).filter).toBe("opacity(0.5)");
+  }
+  for (const id of ["idle", "other"]) {
+    expect(getComputedStyle(node(id)).filter).not.toContain("opacity");
+    expect(getComputedStyle(label(id)).filter).not.toContain("opacity");
+  }
+  // The highlighted item carries the selection ring without being selected.
+  expect(node("idle").querySelectorAll(".radar-selection")).toHaveLength(1);
+  expect(svg.querySelectorAll(".radar-selection")).toHaveLength(1);
+  expect(
+    svg
+      .querySelector('[data-radar-bubble="idle"]')!
+      .getAttribute("aria-pressed"),
+  ).toBe("false");
+  // Selecting another item rings both; the highlighted one does not dim.
+  fireEvent.click(svg.querySelector('[data-radar-bubble="other"]')!);
+  expect(svg.querySelectorAll(".radar-selection")).toHaveLength(2);
+  expect(getComputedStyle(node("idle")).filter).not.toContain("opacity");
+  expect(getComputedStyle(node("needs")).filter).toBe("opacity(0.5)");
+});
+
 it("rolls a blocked or working descendant's badge up past a reopened one", async () => {
   mockRadarSize(800, 655);
   const parent = (id: string) => ({

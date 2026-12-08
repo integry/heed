@@ -406,7 +406,10 @@ export function ringLabelClearance(
   );
 }
 
-function ringLabelRect(label: ReturnType<typeof ringLabel>, scale: number) {
+export function ringLabelRect(
+  label: ReturnType<typeof ringLabel>,
+  scale: number,
+) {
   return {
     left: label.point.x - label.halfWidth / scale,
     right: label.point.x + label.halfWidth / scale,
@@ -477,7 +480,8 @@ type CellItem = LayoutItem & {
 export const RADAR_CLEARANCE: Clearance = {
   circle: 3,
   labelCircle: 6,
-  label: 3,
+  label: 4,
+  pill: 4,
 };
 /** Space between a bubble and the band, slice and circle edges. */
 const EDGE_MARGIN = 3;
@@ -564,6 +568,78 @@ type Placed = {
   footprint: Footprint;
 };
 
+/** Clearances in scene units, for `unit` scene units per CSS pixel. */
+function clearanceIn(unit: number): Clearance {
+  return {
+    circle: RADAR_CLEARANCE.circle * unit,
+    labelCircle: RADAR_CLEARANCE.labelCircle * unit,
+    label: RADAR_CLEARANCE.label * unit,
+    pill: RADAR_CLEARANCE.pill * unit,
+  };
+}
+
+/**
+ * The edge checks for one cell as drawn on screen: what keeps a bubble, its
+ * badge and its label box inside the band, the slice and the circle, and clear
+ * of the ring label pills.
+ */
+function cellGuards(
+  cell: Cell,
+  unit: number,
+  pills: readonly Rect[],
+  edges: readonly number[],
+  turn: number,
+) {
+  const screen = screenCell(cell, edges, turn);
+  const { inner, outer, start, span, whole, rays } = screen;
+  const gap = clearanceIn(unit);
+  const angleIn = (point: Point) =>
+    turnOf(Math.atan2(point.y - CENTER.y, point.x - CENTER.x) - start);
+
+  /** A bubble stays in its cell; a badge only inside its slice and circle. */
+  function circleFits(circle: Circle, inBand: boolean) {
+    const margin = EDGE_MARGIN * unit;
+    const distance = Math.hypot(circle.x - CENTER.x, circle.y - CENTER.y);
+    if (distance + circle.r > outer - (inBand ? margin : 0)) return false;
+    if (inBand && inner > 0 && distance - circle.r < inner + margin)
+      return false;
+    if (!whole) {
+      const angle = angleIn(circle);
+      if (angle > span) return false;
+      const room = circle.r + (inBand ? margin : 0);
+      if (
+        rayDistance(distance, angle) < room ||
+        rayDistance(distance, span - angle) < room
+      )
+        return false;
+    }
+    return pills.every((pill) => circleRectGap(circle, pill) >= gap.pill);
+  }
+
+  /** A label box stays in its band, its slice and the circle. */
+  function rectFits(rect: Rect) {
+    const margin = LABEL_EDGE_MARGIN * unit;
+    const corners = [
+      { x: rect.left, y: rect.top },
+      { x: rect.right, y: rect.top },
+      { x: rect.left, y: rect.bottom },
+      { x: rect.right, y: rect.bottom },
+    ];
+    for (const corner of corners) {
+      if (Math.hypot(corner.x - CENTER.x, corner.y - CENTER.y) > outer - margin)
+        return false;
+      if (!whole && angleIn(corner) > span) return false;
+    }
+    if (inner > 0 && pointRectDistance(CENTER, rect) < inner + margin)
+      return false;
+    if (rays.some((end) => segmentRectGap(CENTER, end, rect) < margin))
+      return false;
+    return pills.every((pill) => rectGap(rect, pill) >= gap.pill);
+  }
+
+  return { screen, gap, angleIn, circleFits, rectFits };
+}
+
 /**
  * Packs one cell. Bubbles, their state badges and labels keep the clearance
  * rule against each other, and every bubble with its whole label box stays in
@@ -587,56 +663,9 @@ function packCell(
   neighbours: readonly Footprint[] = [],
 ): Placed[] | undefined {
   const { cell } = group[0];
-  const screen = screenCell(cell, edges, turn);
-  const { inner, outer, start, span, whole, rays } = screen;
-  const gap: Clearance = {
-    circle: RADAR_CLEARANCE.circle * unit,
-    labelCircle: RADAR_CLEARANCE.labelCircle * unit,
-    label: RADAR_CLEARANCE.label * unit,
-  };
-  const angleIn = (point: Point) =>
-    turnOf(Math.atan2(point.y - CENTER.y, point.x - CENTER.x) - start);
-
-  /** A bubble stays in its cell; a badge only inside its slice and circle. */
-  function circleFits(circle: Circle, inBand: boolean) {
-    const margin = EDGE_MARGIN * unit;
-    const distance = Math.hypot(circle.x - CENTER.x, circle.y - CENTER.y);
-    if (distance + circle.r > outer - (inBand ? margin : 0)) return false;
-    if (inBand && inner > 0 && distance - circle.r < inner + margin)
-      return false;
-    if (!whole) {
-      const angle = angleIn(circle);
-      if (angle > span) return false;
-      const room = circle.r + (inBand ? margin : 0);
-      if (
-        rayDistance(distance, angle) < room ||
-        rayDistance(distance, span - angle) < room
-      )
-        return false;
-    }
-    return pills.every((pill) => circleRectGap(circle, pill) >= gap.label);
-  }
-
-  /** A label box stays in its band, its slice and the circle. */
-  function rectFits(rect: Rect) {
-    const margin = LABEL_EDGE_MARGIN * unit;
-    const corners = [
-      { x: rect.left, y: rect.top },
-      { x: rect.right, y: rect.top },
-      { x: rect.left, y: rect.bottom },
-      { x: rect.right, y: rect.bottom },
-    ];
-    for (const corner of corners) {
-      if (Math.hypot(corner.x - CENTER.x, corner.y - CENTER.y) > outer - margin)
-        return false;
-      if (!whole && angleIn(corner) > span) return false;
-    }
-    if (inner > 0 && pointRectDistance(CENTER, rect) < inner + margin)
-      return false;
-    if (rays.some((end) => segmentRectGap(CENTER, end, rect) < margin))
-      return false;
-    return pills.every((pill) => rectGap(rect, pill) >= gap.label);
-  }
+  const guards = cellGuards(cell, unit, pills, edges, turn);
+  const { screen, gap, angleIn, circleFits, rectFits } = guards;
+  const { inner, outer, start, span, whole } = screen;
 
   const area = ((outer ** 2 - inner ** 2) * span) / 2;
   const step = Math.min(5 * unit, Math.sqrt(area / (12 * group.length)));
@@ -664,7 +693,7 @@ function packCell(
     }
     space -= edgeMargin;
     for (const pill of pills)
-      space = Math.min(space, pointRectDistance(point, pill) - gap.label);
+      space = Math.min(space, pointRectDistance(point, pill) - gap.pill);
     return space;
   }
   const slot = (position: Position): Slot => {
@@ -966,6 +995,7 @@ export function layoutRadar(
   // Today first, then outward, so the busiest band places its labels first;
   // each cell keeps clear of what the cells before it placed.
   const neighbours: Footprint[] = [];
+  const footprints = new Map<string, Footprint>();
   const ordered = [...groups.values()].sort(
     (a, b) =>
       RADAR_BANDS.indexOf(a[0].cell.band) -
@@ -990,7 +1020,7 @@ export function layoutRadar(
         packCell(group, unit, [], edges, turn, "shrink", neighbours) ??
         packCellAlongMidline(group, edges, turn);
       // A label is shared across sectors. Remove it everywhere if it conflicts.
-      const clear = RADAR_CLEARANCE.label * unit;
+      const clear = RADAR_CLEARANCE.pill * unit;
       visibleBands = visibleBands.filter((band) => {
         const [pill] = pills([band]);
         return fallback.every(
@@ -1003,7 +1033,10 @@ export function layoutRadar(
       packed = fallback;
     }
     const labelled = group.some(({ label }) => label);
-    for (const { footprint } of packed) neighbours.push(footprint);
+    for (const { id, footprint } of packed) {
+      neighbours.push(footprint);
+      footprints.set(id, footprint);
+    }
     for (const { id, position, scale, label } of packed)
       placements.set(id, {
         position,
@@ -1011,7 +1044,37 @@ export function layoutRadar(
         ...(labelled && { label }),
       });
   }
-  return { placements, visibleBands };
+  return { placements, visibleBands, footprints, pills: pills(visibleBands) };
+}
+
+export type RadarLayout = ReturnType<typeof layoutRadar>;
+
+/**
+ * The side a bigger label for a packed item, such as the selected one's, takes
+ * where the packer put it, or null when it does not fit there. It must stay inside its band, slice and circle, and clear of every other bubble, badge,
+ * label and ring label pill. The arguments are the ones the layout was packed
+ * with.
+ */
+export function labelSideInLayout(
+  layout: RadarLayout,
+  id: string,
+  cell: Cell,
+  size: LabelSize,
+  fitScale = 1,
+  { edges = boundaries, rotation = 0 }: RadarLayoutOptions = {},
+) {
+  const own = layout.footprints.get(id)?.circles[0];
+  if (!own) return null;
+  const unit = 1 / fitScale;
+  const turn = (rotation * Math.PI) / 180;
+  const { gap, rectFits } = cellGuards(cell, unit, layout.pills, edges, turn);
+  const side = labelSide(own, cell.band);
+  const rect = labelBox(own, own.r, size, side, unit);
+  if (!rectFits(rect)) return null;
+  const print = { circles: [], rects: [rect] };
+  for (const [other, footprint] of layout.footprints)
+    if (other !== id && !footprintsClear(print, footprint, gap)) return null;
+  return side;
 }
 
 export function goalPosition(point: Point, radius: number): Position {

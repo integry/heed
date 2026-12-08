@@ -7,6 +7,7 @@ import {
   fitRadarLabel,
   ITEM_LABEL,
   itemLabelText,
+  itemLabelVariants,
   radarRimViewport,
   rimLabelPlace,
   wrapWords,
@@ -163,4 +164,40 @@ it("centres the view on the drawing's whole bounding box, labels included", () =
   const right = place.x + 200 / wide.scale;
   // Equal margins on both sides of the drawing.
   expect(left - wide.x).toBeCloseTo(wide.x + wide.width - right);
+});
+
+it("offers labels as wrapped, then on one line, then cut short at a word", () => {
+  const title = "Prepare the quarterly investor update deck";
+  const { full, short, tight } = itemLabelVariants(
+    title,
+    "today",
+    "14:00",
+    measure,
+  );
+  expect(full.lines).toHaveLength(2);
+  expect(short.lines).toHaveLength(1);
+  expect(tight.lines).toHaveLength(1);
+  for (const { lines, width } of [full, short, tight]) {
+    expect(lines[lines.length - 1].endsWith("…")).toBe(true);
+    // Every cut lands on a word boundary.
+    for (const line of lines)
+      expect(title.split(" ")).toEqual(
+        expect.arrayContaining(line.replace(/…$/, "").split(" ")),
+      );
+    expect(width).toBeLessThanOrEqual(ITEM_LABEL.today.width);
+  }
+  expect(tight.width).toBeLessThanOrEqual(ITEM_LABEL.tight);
+  // The sub-line counts toward the box both ways.
+  expect(full.height).toBe(2 * ITEM_LABEL.today.line + ITEM_LABEL.sub.line);
+  expect(short.height).toBe(ITEM_LABEL.today.line + ITEM_LABEL.sub.line);
+});
+
+it("measures the bold selected label wider than the plain one", () => {
+  const plain = itemLabelText("Ship it", "today", undefined, measure, 3, 160);
+  const selected = itemLabelText("Ship it", "selected", undefined, measure);
+  expect(selected.width).toBeGreaterThan(plain.width);
+  for (const line of selected.lines)
+    expect(measure(line, ITEM_LABEL.selected.font) * 1.07).toBeLessThanOrEqual(
+      ITEM_LABEL.selected.width,
+    );
 });
