@@ -38,6 +38,23 @@ describe("interpretCommand", () => {
     });
   });
 
+  it("keeps unblock on <prerequisite> as a dependency removal", () => {
+    expect(
+      interpretCommand("unblock on Build API", { ...context, selected: sdk }),
+    ).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "SET_DEPENDENCY",
+        input: { item_id: sdk.id, blocked_by_id: other.id, action: "remove" },
+      },
+    });
+    expect(
+      interpretCommand("unblock Build API", { ...context, selected: sdk }),
+    ).toMatchObject({
+      mutation: { type: "UNBLOCK_ITEM", input: { item_id: other.id } },
+    });
+  });
+
   it.each(["move the sdk to Friday", "make sdk high", "done SDK"])(
     "reports candidates for ambiguous names in %s",
     (command) => {

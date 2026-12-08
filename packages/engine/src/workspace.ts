@@ -2152,13 +2152,15 @@ export class Workspace<
 
   /**
    * Clears the blocks that were about an item that was just finished,
-   * cancelled, deleted or removed as a prerequisite, in the same write.
+   * cancelled or deleted, in the same write. When `only` is given, just that
+   * dependent is released: its edge was removed, the others still wait.
    */
   #releaseBlocks(
     mutation: Mutation,
     prerequisite: Item,
     outcome: string,
     skip?: ReadonlySet<string>,
+    only?: string,
   ): void {
     const dependents = this.#sql
       .exec<Item>(
@@ -2168,6 +2170,7 @@ export class Workspace<
       .toArray();
     for (const dependent of dependents) {
       if (skip?.has(dependent.id)) continue;
+      if (only !== undefined && dependent.id !== only) continue;
       const patch: ItemPatch = { blocked_by_reason_id: null };
       if (dependent.status === "blocked") {
         patch.note = `Unblocked: '${prerequisite.title}' ${outcome}.`;
@@ -2782,6 +2785,8 @@ export class Workspace<
             mutation,
             this.#requireItem({ item_id: blocked_by_id }),
             "is no longer a prerequisite",
+            undefined,
+            dependent.id,
           );
       }
       mutation.pruneEvents = changed;

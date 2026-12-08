@@ -219,6 +219,39 @@ it("clears a block when its edge is removed", async () => {
   });
 });
 
+it("keeps other dependents blocked when one edge to a shared prerequisite is removed", async () => {
+  const stub = newWorkspace();
+  const { prerequisite, chart } = await blockedOnPrerequisite(stub);
+  const { item_id: report } = await stub.addItem(agent, {
+    title: "Write the report",
+  });
+  await stub.reportProgress(agent, {
+    item_id: report,
+    status: "blocked",
+    blocked_by_id: prerequisite,
+  });
+  await stub.setDependency(human, {
+    item_id: chart,
+    blocked_by_id: prerequisite,
+    action: "remove",
+  });
+  expect(await item(stub, chart)).toMatchObject({
+    status: "active",
+    blocked_by_reason_id: null,
+  });
+  expect(await item(stub, report)).toMatchObject({
+    status: "blocked",
+    blocked_by_reason_id: prerequisite,
+  });
+  // The remaining dependent still clears when its prerequisite finishes.
+  await stub.reportProgress(human, { item_id: prerequisite, status: "done" });
+  expect(await item(stub, report)).toMatchObject({
+    status: "active",
+    blocked_by_reason_id: null,
+    note: "Unblocked: 'Fahrzeugrecherche dokumentieren' was finished.",
+  });
+});
+
 it("leaves a bare block alone when other items finish or are deleted", async () => {
   const stub = newWorkspace();
   const { item_id: other } = await stub.addItem(human, { title: "Other" });

@@ -673,6 +673,8 @@ export function interpretCommand(
     return item(match[1], ({ id }) => ({ type: "details", id }));
 
   if (
+    // "unblock on <prerequisite>" removes a dependency, handled further down.
+    !/^unblock on /i.test(text) &&
     (match =
       /^(done|mark done|reopen|cancel|show|unhide|hide|delete|clear handoff|unblock|unschedule)(?: (?!project )(.+))?$/i.exec(
         text,
