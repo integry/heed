@@ -116,6 +116,8 @@ export const UpdateItemSchema = z.strictObject({
   item_id: id,
   hidden: z.union([z.boolean(), z.literal(0), z.literal(1)]).optional(),
   sort_key: z.number().nullable().optional(),
+  /** "Keep today" in the rolled-over review; null clears it. */
+  kept_on: z.iso.date().nullable().optional(),
   layout_pos: z.record(z.string(), z.record(z.string(), z.number())).optional(),
   unlock: LockableFieldSchema.optional(),
 });

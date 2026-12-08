@@ -223,6 +223,7 @@ const STEER_FIELDS = [
   "sort_key",
   "layout_pos",
   "unlock",
+  "kept_on",
 ] as const;
 const MOVE_FIELDS = ["scheduled_on", "project_id", "parent_id"] as const;
 
@@ -3043,6 +3044,7 @@ export class Workspace<
       "time_type",
       "time_at",
       "note",
+      "kept_on",
     ] as const) {
       const value = input[field];
       if (value !== undefined) Object.assign(patch, { [field]: value });
@@ -3162,6 +3164,15 @@ export class Workspace<
       answered?: string;
     } = {},
   ): number | undefined {
+    // "Keep today" lasts until the item is rescheduled or finished.
+    if (
+      item.kept_on &&
+      patch.kept_on === undefined &&
+      ((patch.scheduled_on !== undefined &&
+        patch.scheduled_on !== item.scheduled_on) ||
+        (patch.status !== undefined && isTerminalStatus(patch.status)))
+    )
+      patch.kept_on = null;
     const changes = (Object.keys(patch) as (keyof ItemPatch)[]).filter(
       (field) => patch[field] !== item[field],
     );

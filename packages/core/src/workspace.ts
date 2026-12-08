@@ -130,6 +130,12 @@ export const ItemSchema = z.object({
   depth: z.int().min(1).max(3),
   priority: z.int().min(1).max(10),
   scheduled_on: z.iso.date().nullable(),
+  /**
+   * The day (in the workspace timezone) the user last chose "Keep today" in
+   * the rolled-over review. It hides the item from review for three days
+   * without resetting its age. Absent from older snapshots.
+   */
+  kept_on: z.iso.date().nullish(),
   sort_key: z.number().nullable(),
   layout_pos: z.string(),
   locked_fields: z.string(),

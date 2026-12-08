@@ -224,7 +224,7 @@ const tools = [
   ),
   defineTool(
     "update_item",
-    "Use when the details or placement of an existing item change. Pass only the fields you intend to edit and follow the user's guidance for placement. When renaming to a title longer than 24 characters, supply a short_title of up to 24 characters for the radar. Check ignored_fields for edits the user's locks prevented. project takes a project name or ID. Changing project, visibility, sort order, layout position or field locks requires a steer token.",
+    "Use when the details or placement of an existing item change. Pass only the fields you intend to edit and follow the user's guidance for placement. When renaming to a title longer than 24 characters, supply a short_title of up to 24 characters for the radar. Check ignored_fields for edits the user's locks prevented. project takes a project name or ID. kept_on (YYYY-MM-DD, or null) records the user's 'Keep today' in the rolled-over review and does not change the schedule. Changing project, visibility, sort order, layout position, field locks or kept_on requires a steer token.",
     UpdateItemSchema,
     async (workspace, actor, input) =>
       itemResult(await workspace.updateItem(actor, input)),

@@ -1105,7 +1105,6 @@ export function CommandBar({
   command,
   toasts,
   dismissToast,
-  finishRow,
   live,
   replyName,
   exitReply,
@@ -1114,8 +1113,6 @@ export function CommandBar({
   command: Command;
   toasts: readonly Toast[];
   dismissToast: Toasts["dismiss"];
-  /** Receives the element the radar draws its resting finish buttons in. */
-  finishRow: (element: HTMLElement | null) => void;
   live: boolean;
   replyName?: string;
   exitReply: () => void;
@@ -1175,11 +1172,7 @@ export function CommandBar({
     if (!historyOpen) return;
     function onClick(event: MouseEvent) {
       if (!(event.target instanceof Element)) return;
-      if (
-        !dock.current?.contains(event.target) ||
-        event.target.closest(".command-finish")
-      )
-        setHistoryOpen(false);
+      if (!dock.current?.contains(event.target)) setHistoryOpen(false);
     }
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape" && !event.isComposing) setHistoryOpen(false);
@@ -1315,17 +1308,6 @@ export function CommandBar({
           onClick={reopen}
         >
           <ToastRegion list={toasts} dismiss={dismissToast} />
-          {/*
-           * Focusable, so pressing a button in browsers that do not focus
-           * buttons keeps focus in the dock. Otherwise an open thread would
-           * fold and move the buttons before the click lands.
-           */}
-          <div
-            className="command-finish"
-            ref={finishRow}
-            tabIndex={-1}
-            onClick={(event) => event.stopPropagation()}
-          />
           {!closed && (
             <Conversation
               {...{ command, live, changeTarget, collapsed, close }}

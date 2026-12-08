@@ -66,10 +66,6 @@ export interface LensProps {
   undoFinish?: (id: string) => void;
   /** Reports whether the radar finish targets are shown for a drag. */
   finishTargetsShown?: (shown: boolean) => void;
-  /** Where the selected item's finish buttons go, above the chat card. */
-  finishRow?: HTMLElement | null;
-  /** Where in the page header a lens can show its own counts. */
-  headerSlot?: HTMLElement | null;
   /**
    * Starts a new item by putting a prefix such as "Acme backlog: " in the
    * text line; parentId makes it a child. Returns whether the line took it.

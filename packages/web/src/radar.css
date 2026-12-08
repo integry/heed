@@ -78,25 +78,9 @@
   stroke-width: 1.5;
 }
 
-.radar-hidden-count {
-  margin-left: 0.4em;
-  padding: 0;
-  border: 0;
-  border-bottom: 1px dashed var(--muted);
-  border-radius: 0;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
-}
-
-.radar-footer .radar-hidden-count,
-.radar-footer-action {
-  font-size: 0.82rem;
-}
-
 .radar-footer-action {
   padding: 5px 10px;
+  font-size: 0.82rem;
   border: 1px solid var(--border, var(--ring));
   border-radius: 9px;
   background: var(--radar-card);
@@ -278,11 +262,6 @@
 
 .radar-bubble[aria-disabled="true"] > :not(.radar-selection) {
   opacity: 0.35;
-}
-
-:root {
-  /* The finish targets' height at rest, while an open item is selected. */
-  --radar-finish-rest: 48px;
 }
 
 .radar-chart {
@@ -1200,34 +1179,6 @@
   height: 56px;
 }
 
-.radar-finish[data-resting="true"] .radar-finish-target {
-  height: var(--radar-finish-rest);
-}
-
-/*
- * At rest the targets sit in the text line's overlay (see attention.css). A
- * wide screen always reserves this row for them at the field's foot, so without
- * the chat card they cover no bubbles and selecting never resizes the radar.
- */
-.radar-finish-slot {
-  /* Below the toolbar, at the field's foot, where the overlay starts. */
-  order: 2;
-  flex: none;
-  box-sizing: border-box;
-  height: calc(var(--radar-finish-rest) + 8px);
-  padding-top: 8px;
-}
-
-@media (max-width: 760px) {
-  .radar-finish-slot {
-    display: none;
-  }
-}
-
-.radar-finish[data-resting="true"] .radar-finish-target:hover {
-  border-color: var(--muted);
-}
-
 .radar-finish-glyph {
   font-size: 1.25rem;
   color: var(--live);
@@ -1248,10 +1199,6 @@
 }
 
 @media (pointer: coarse) {
-  :root {
-    --radar-finish-rest: 56px;
-  }
-
   .radar-finish-target {
     min-height: 56px;
   }
