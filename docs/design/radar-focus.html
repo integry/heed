@@ -1,0 +1,1991 @@
+<title>Radar Focus</title>
+<meta name="claude:viewport-fit-sides" content="cover" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link
+  rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=Hanken+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+/>
+<style>
+  :root {
+    --page: #f3efe6;
+    --surface: #f8f5ee;
+    --card: #ffffff;
+    --ring-today: #ebe5d8;
+    --ring-band: #e1dbcc;
+    --line: #b3a991;
+    --text: #151b2b;
+    --muted: #454e61;
+    --faint: #5a6273;
+    --border: #d3cbb9;
+    --shadow: 0 1px 2px rgb(40 30 10 / 8%), 0 6px 24px rgb(40 30 10 / 10%);
+    --attention: #a65000;
+    --attention-soft: #f6e3cc;
+    --live: #0f7f72;
+    --blocked: #3c4356;
+    --danger: #b3261e;
+    --danger-soft: #f8e1df;
+    --ok: #2f7d32;
+    --p-blue: #2a6fd6;
+    --p-violet: #7b4fe0;
+    --p-rose: #c33d7b;
+    --p-green: #3c8a26;
+    --p-clay: #a4552f;
+    --p-cyan: #0e8aa8;
+    --p-slate: #5b6478;
+    --display: "Bricolage Grotesque", "Trebuchet MS", sans-serif;
+    --body: "Hanken Grotesk", "Segoe UI", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --page: #0d1422;
+      --surface: #121a2b;
+      --card: #18223a;
+      --ring-today: #1a2640;
+      --ring-band: #141e33;
+      --line: #3d4b6a;
+      --text: #f1ece1;
+      --muted: #c0c8d8;
+      --faint: #a9b2c6;
+      --border: #2f3b58;
+      --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 28px rgb(0 0 0 / 35%);
+      --attention: #ffb347;
+      --attention-soft: #3a2a17;
+      --live: #5fd6c4;
+      --blocked: #9aa4ba;
+      --danger: #ff8a80;
+      --danger-soft: #3a1d1d;
+      --ok: #8fd46a;
+      --p-blue: #6fa8ff;
+      --p-violet: #b096ff;
+      --p-rose: #ff86bd;
+      --p-green: #8fd46a;
+      --p-clay: #e39a77;
+      --p-cyan: #5fd0ec;
+      --p-slate: #a7b0c4;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --page: #0d1422;
+    --surface: #121a2b;
+    --card: #18223a;
+    --ring-today: #1a2640;
+    --ring-band: #141e33;
+    --line: #3d4b6a;
+    --text: #f1ece1;
+    --muted: #c0c8d8;
+    --faint: #a9b2c6;
+    --border: #2f3b58;
+    --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 28px rgb(0 0 0 / 35%);
+    --attention: #ffb347;
+    --attention-soft: #3a2a17;
+    --live: #5fd6c4;
+    --blocked: #9aa4ba;
+    --danger: #ff8a80;
+    --danger-soft: #3a1d1d;
+    --ok: #8fd46a;
+    --p-blue: #6fa8ff;
+    --p-violet: #b096ff;
+    --p-rose: #ff86bd;
+    --p-green: #8fd46a;
+    --p-clay: #e39a77;
+    --p-cyan: #5fd0ec;
+    --p-slate: #a7b0c4;
+    color-scheme: dark;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    background: var(--page);
+    color: var(--text);
+    font: 14px/1.45 var(--body);
+    margin: 0;
+  }
+  button {
+    font: inherit;
+    color: inherit;
+  }
+  .app {
+    max-width: 1520px;
+    margin: 0 auto;
+    padding-block: 16px 14px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    height: 100dvh;
+    min-height: 680px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 392px;
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+    gap: 10px 24px;
+  }
+  header {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    font: 700 18px var(--display);
+  }
+  h1 {
+    font: 700 clamp(26px, 3vw, 36px)/1.05 var(--display);
+    color: var(--attention);
+    margin: 4px 0 4px;
+    letter-spacing: -0.02em;
+  }
+  .count {
+    color: var(--muted);
+    font-size: 13.5px;
+  }
+  .count button {
+    background: none;
+    border: 0;
+    border-bottom: 1px dashed var(--line);
+    padding: 0;
+    cursor: pointer;
+    color: var(--text);
+  }
+  .agentwrap {
+    position: relative;
+  }
+  .agents {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 7px 14px 7px 11px;
+    box-shadow: var(--shadow);
+    font-size: 13.5px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .agents .sep {
+    color: var(--faint);
+  }
+  .pop {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    width: 340px;
+    padding: 6px 14px;
+    z-index: 5;
+  }
+  .pulse {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--live);
+    flex: none;
+    animation: pulse 1.8s infinite;
+  }
+  @keyframes pulse {
+    0% {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--live) 55%, transparent);
+    }
+    70%,
+    100% {
+      box-shadow: 0 0 0 7px transparent;
+    }
+  }
+  .tabs {
+    display: none;
+  }
+  .stage {
+    grid-row: 2 / 4;
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .canvas {
+    flex: 1;
+    min-height: 300px;
+    position: relative;
+  }
+  .toolbar {
+    flex: none;
+  }
+  @media (max-height: 820px) {
+    h1 {
+      font-size: 26px;
+      margin: 2px 0;
+    }
+    .app {
+      gap: 8px 20px;
+      padding-block: 10px;
+    }
+    .brand {
+      font-size: 16px;
+    }
+  }
+  svg.radar {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--card);
+  }
+  .legend {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    color: var(--muted);
+    align-items: center;
+  }
+  .legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .controls {
+    display: flex;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    overflow: hidden;
+  }
+  .controls button {
+    font-weight: 500;
+    font-size: 13px;
+    background: var(--card);
+    border: 0;
+    padding: 6px 12px;
+    cursor: pointer;
+  }
+  .controls button + button {
+    border-left: 1px solid var(--border);
+  }
+  aside {
+    grid-row: 2 / 4;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow: auto;
+    padding: 2px 10px 4px 2px;
+    margin-right: -6px;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+  }
+  .sec {
+    padding: 13px 16px;
+  }
+  h3 {
+    font: 600 11px var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  h3 .act {
+    font: 600 12.5px var(--body);
+    letter-spacing: 0;
+    text-transform: none;
+    background: none;
+    border: 0;
+    color: var(--attention);
+    cursor: pointer;
+    padding: 0;
+  }
+  .needs {
+    border: 1.5px solid var(--attention);
+    background: color-mix(in srgb, var(--attention-soft) 55%, var(--card));
+  }
+  .needs h3 {
+    color: var(--attention);
+  }
+  .row {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 8px 0;
+    border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+    cursor: pointer;
+  }
+  .row:first-of-type {
+    border-top: 0;
+  }
+  .row .t {
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .row .s {
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+  .row .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .qa {
+    display: flex;
+    gap: 6px;
+    margin-top: 7px;
+    flex-wrap: wrap;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font: 600 10px var(--mono);
+    min-width: 22px;
+    padding: 2px 4px;
+    border-radius: 4px;
+    color: #fff;
+    flex: none;
+    margin-top: 2px;
+  }
+  .age {
+    font: 500 11.5px var(--mono);
+    color: var(--attention);
+    flex: none;
+    margin-top: 2px;
+    white-space: nowrap;
+  }
+  .grip {
+    color: var(--faint);
+    cursor: grab;
+    flex: none;
+    font-size: 13px;
+    margin-top: 1px;
+    user-select: none;
+  }
+  .row.dragging {
+    opacity: 0.4;
+  }
+  .row.over {
+    box-shadow: 0 -2px 0 var(--text) inset;
+  }
+  .row.stale-review {
+    background: var(--attention-soft);
+    box-shadow: inset 3px 0 0 var(--attention);
+    margin: 0 -8px 4px;
+    padding: 8px 8px 8px 11px;
+    border-radius: 8px;
+    border-top-color: transparent;
+  }
+  .tribar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed color-mix(in srgb, var(--attention) 45%, transparent);
+  }
+  .tribar .lab {
+    font: 600 11px var(--mono);
+    color: var(--attention);
+    margin-right: 4px;
+  }
+  .left {
+    font: 600 12.5px var(--body);
+    color: var(--attention);
+  }
+  .reviewbar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 14px;
+    background: var(--text);
+    color: var(--page);
+    border-radius: 10px;
+    font-size: 13.5px;
+    box-shadow: var(--shadow);
+  }
+  .reviewbar .left {
+    color: var(--attention-soft);
+  }
+  .reviewbar button {
+    margin-left: auto;
+    background: var(--page);
+    color: var(--text);
+    border: 0;
+    border-radius: 7px;
+    padding: 5px 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .pill {
+    font-size: 12.5px;
+    font-weight: 500;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 4px 11px;
+    cursor: pointer;
+  }
+  .pill.on {
+    background: var(--text);
+    color: var(--page);
+    border-color: var(--text);
+  }
+  .banner {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 8px;
+    padding: 8px 10px;
+    background: color-mix(in srgb, var(--attention-soft) 50%, var(--card));
+    border-radius: 8px;
+    color: var(--text);
+    font-size: 13px;
+  }
+  .banner button {
+    margin-left: auto;
+    background: none;
+    border: 0;
+    font-weight: 600;
+    color: var(--attention);
+    cursor: pointer;
+    padding: 0;
+  }
+  /* item card: body scrolls, footer stays put */
+  .insp {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 0 1 auto;
+    max-height: 100%;
+  }
+  .insp .body {
+    overflow: auto;
+    padding: 13px 16px;
+    min-height: 0;
+    scrollbar-width: thin;
+    background:
+      linear-gradient(var(--card) 30%, transparent) center top / 100% 24px
+        no-repeat local,
+      linear-gradient(transparent, var(--card) 70%) center bottom / 100% 24px
+        no-repeat local,
+      radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 12%), transparent)
+        center top / 100% 10px no-repeat scroll,
+      radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / 16%), transparent)
+        center bottom / 100% 12px no-repeat scroll;
+    background-color: var(--card);
+  }
+  .insp h2 {
+    font: 700 20px/1.2 var(--display);
+    margin: 0 0 6px;
+    text-wrap: balance;
+  }
+  .meta {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .note {
+    margin: 12px 0 0;
+    padding: 10px 12px;
+    background: var(--surface);
+    border-radius: 8px;
+  }
+  .desc {
+    margin: 12px 0 0;
+    max-width: 65ch;
+  }
+  .check {
+    list-style: none;
+    padding: 0;
+    margin: 4px 0 0;
+  }
+  .check li {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 5px 0;
+    border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  }
+  .check li:first-child {
+    border-top: 0;
+  }
+  .box {
+    width: 15px;
+    height: 15px;
+    border: 1.5px solid var(--line);
+    border-radius: 4px;
+    flex: none;
+  }
+  .box.done {
+    background: var(--ok);
+    border-color: var(--ok);
+  }
+  .pass {
+    color: var(--ok);
+    font-weight: 700;
+    width: 15px;
+    text-align: center;
+    flex: none;
+  }
+  .open {
+    color: var(--faint);
+    width: 15px;
+    text-align: center;
+    flex: none;
+  }
+  .verdict {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--ok);
+    white-space: nowrap;
+  }
+  .progress {
+    height: 6px;
+    background: var(--ring-band);
+    border-radius: 3px;
+    overflow: hidden;
+    margin: 6px 0 2px;
+  }
+  .progress i {
+    display: block;
+    height: 100%;
+    background: var(--p-violet);
+  }
+  .log {
+    list-style: none;
+    padding: 0;
+    margin: 4px 0 0;
+    font-size: 13px;
+  }
+  .log li {
+    display: grid;
+    grid-template-columns: 52px 1fr;
+    gap: 8px;
+    padding: 4px 0;
+    color: var(--muted);
+  }
+  .log b {
+    color: var(--text);
+    font-weight: 500;
+  }
+  .links {
+    display: flex;
+    gap: 8px;
+    margin-top: 4px;
+    flex-wrap: wrap;
+  }
+  .link {
+    font-size: 13px;
+    font-weight: 500;
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 5px 10px;
+    cursor: pointer;
+  }
+  .foot {
+    flex: none;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: 0 0 12px 12px;
+    position: relative;
+  }
+  .btn {
+    font-size: 14px;
+    font-weight: 600;
+    border-radius: 9px;
+    padding: 9px 16px;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--card);
+  }
+  .btn.primary {
+    background: var(--text);
+    color: var(--page);
+    border-color: var(--text);
+  }
+  .btn.sm {
+    font-size: 13px;
+    padding: 5px 11px;
+  }
+  .btn:disabled {
+    background: var(--surface);
+    color: var(--faint);
+    border-color: var(--border);
+    cursor: default;
+  }
+  .more {
+    margin-left: auto;
+    width: 40px;
+    padding: 9px 0;
+    text-align: center;
+  }
+  .menu {
+    position: absolute;
+    right: 12px;
+    bottom: 56px;
+    min-width: 260px;
+    padding: 6px;
+    z-index: 3;
+  }
+  .menu button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    font-size: 13.5px;
+    font-weight: 500;
+    background: none;
+    border: 0;
+    border-radius: 7px;
+    padding: 8px 10px;
+    cursor: pointer;
+  }
+  .menu button:hover {
+    background: var(--surface);
+  }
+  .menu .danger {
+    color: var(--danger);
+  }
+  .menu .danger:hover {
+    background: var(--danger-soft);
+  }
+  .menu hr {
+    border: 0;
+    border-top: 1px solid var(--border);
+    margin: 4px 0;
+  }
+  .close {
+    background: none;
+    border: 0;
+    font-size: 18px;
+    color: var(--muted);
+    cursor: pointer;
+    padding: 0 2px;
+    line-height: 1;
+  }
+  .strip {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 13px;
+    flex: none;
+  }
+  .strip .chips {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .strip .lab {
+    font: 600 11px var(--mono);
+    letter-spacing: 0.08em;
+    color: var(--attention);
+    text-transform: uppercase;
+  }
+  .strip button {
+    background: var(--card);
+    border: 1px solid color-mix(in srgb, var(--attention) 40%, var(--border));
+    border-radius: 999px;
+    padding: 3px 10px;
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  details summary {
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 13px;
+    margin-top: 14px;
+  }
+  .cmd {
+    grid-column: 1 / -1;
+    justify-self: center;
+    width: min(700px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .prompts {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+    padding: 6px 6px 6px 16px;
+  }
+  .bar input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: none;
+    font: 15px var(--body);
+    color: var(--text);
+    padding: 8px 0;
+    outline: none;
+  }
+  .bar .btn {
+    padding: 8px 14px;
+  }
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 120px;
+    transform: translateX(-50%);
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    background: var(--text);
+    color: var(--page);
+    border-radius: 10px;
+    padding: 10px 14px;
+    box-shadow: var(--shadow);
+    font-size: 13.5px;
+    z-index: 9;
+    overflow: hidden;
+  }
+  .toast button {
+    background: none;
+    border: 0;
+    color: var(--page);
+    font-weight: 700;
+    text-decoration: underline;
+    cursor: pointer;
+    padding: 0;
+  }
+  .toast .bar2 {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    background: var(--attention);
+    animation: drain 5s linear forwards;
+  }
+  @keyframes drain {
+    from {
+      width: 100%;
+    }
+    to {
+      width: 0;
+    }
+  }
+  .ver {
+    position: fixed;
+    right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: max(6px, env(safe-area-inset-bottom, 0px));
+    font-size: 11px;
+    color: var(--faint);
+  }
+  .state {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 6px;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  svg text {
+    font-family: var(--body);
+  }
+  .blabel {
+    font-size: 12px;
+    font-weight: 600;
+    fill: var(--text);
+    paint-order: stroke;
+    stroke: var(--ring-today);
+    stroke-width: 4px;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+  .olabel {
+    font-size: 11px;
+    font-weight: 500;
+    fill: var(--muted);
+    paint-order: stroke;
+    stroke: var(--ring-band);
+    stroke-width: 3.5px;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+  .bsub {
+    font: 500 10.5px var(--mono);
+    fill: var(--muted);
+    paint-order: stroke;
+    stroke: var(--ring-today);
+    stroke-width: 3px;
+    pointer-events: none;
+  }
+  .ringlbl {
+    font: 600 10.5px var(--mono);
+    letter-spacing: 0.1em;
+    fill: var(--muted);
+  }
+  .ringbg {
+    fill: var(--surface);
+    stroke: var(--border);
+  }
+  .plabel {
+    font-size: 14.5px;
+    font-weight: 600;
+    fill: var(--text);
+  }
+  .pcount {
+    font: 500 12px var(--mono);
+    fill: var(--muted);
+  }
+  .wedge {
+    fill: transparent;
+    transition: fill 0.15s;
+  }
+  .wedge.hot {
+    fill: color-mix(in srgb, var(--wc) 10%, transparent);
+  }
+  .bub {
+    cursor: pointer;
+  }
+  .bub .d {
+    transition: transform 0.15s;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .bub:hover .d {
+    stroke-width: 3;
+  }
+  .radar.has-sel .bub:not(.sel) {
+    opacity: 0.5;
+  }
+  .bub .selring {
+    fill: none;
+    stroke: var(--text);
+    stroke-width: 2.5;
+  }
+  .bub .selgap {
+    fill: none;
+    stroke: var(--card);
+    stroke-width: 3;
+  }
+  .bub.sel .blabel {
+    font-weight: 700;
+  }
+  .bub .ring-pulse {
+    animation: rp 1.8s infinite;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  @keyframes rp {
+    0% {
+      opacity: 0.7;
+      transform: scale(1);
+    }
+    80%,
+    100% {
+      opacity: 0;
+      transform: scale(1.35);
+    }
+  }
+  /* phone: list first, radar behind a tab */
+  @media (max-width: 760px) {
+    .app {
+      grid-template-columns: 1fr;
+      height: 100dvh;
+      min-height: 0;
+    }
+    .tabs {
+      display: flex;
+      gap: 6px;
+    }
+    .stage,
+    aside {
+      grid-row: 3;
+    }
+    body:not(.show-radar) .stage {
+      display: none;
+    }
+    body.show-radar aside {
+      display: none;
+    }
+    .agents .what {
+      display: none;
+    }
+    .state {
+      display: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pulse,
+    .bub .ring-pulse,
+    .toast .bar2 {
+      animation: none;
+    }
+    .bub .d {
+      transition: none;
+    }
+  }
+</style>
+
+<div class="app">
+  <header>
+    <div>
+      <div class="brand">heed</div>
+      <h1>Two things need you.</h1>
+      <div class="count" id="count"></div>
+    </div>
+    <div class="agentwrap">
+      <button class="agents" id="agentsBtn" aria-expanded="false">
+        <span class="pulse"></span
+        ><span
+          ><b>Codex</b>
+          <span class="what">working on Goforex chart analyser</span></span
+        ><span class="sep">·</span>2 agents ▾
+      </button>
+      <div class="card pop" id="agentsPop" hidden>
+        <div class="row">
+          <span class="pulse" style="margin-top: 5px"></span>
+          <div class="grow">
+            <div class="t">Codex</div>
+            <div class="s">
+              Implement the Goforex chart analyser · working now
+            </div>
+          </div>
+        </div>
+        <div class="row">
+          <span
+            style="
+              width: 10px;
+              height: 10px;
+              border-radius: 50%;
+              background: var(--faint);
+              flex: none;
+              margin-top: 5px;
+            "
+          ></span>
+          <div class="grow">
+            <div class="t">OpenAI Dot</div>
+            <div class="s">
+              Idle · its item mcptest article visualisation is blocked
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+  <div class="tabs" role="tablist">
+    <button class="pill on" data-tab="list" role="tab">List</button
+    ><button class="pill" data-tab="radar" role="tab">Radar</button>
+  </div>
+
+  <div class="stage">
+    <div class="canvas">
+      <svg
+        class="radar"
+        id="radar"
+        viewBox="0 0 980 660"
+        preserveAspectRatio="xMidYMid meet"
+        role="img"
+        aria-label="Radar"
+      ></svg>
+    </div>
+    <div class="toolbar">
+      <div class="legend">
+        <span
+          ><svg width="18" height="18">
+            <circle cx="9" cy="9" r="8" fill="var(--attention)" />
+            <text
+              x="9"
+              y="13"
+              text-anchor="middle"
+              style="font: 700 11px var(--body); fill: #fff"
+            >
+              !
+            </text></svg
+          >needs you</span
+        >
+        <span
+          ><svg width="18" height="18">
+            <circle cx="9" cy="9" r="8" fill="var(--live)" />
+            <path d="M7 5.5 L12 9 L7 12.5 Z" fill="#fff" /></svg
+          >agent working</span
+        >
+        <span
+          ><svg width="18" height="18">
+            <circle cx="9" cy="9" r="8" fill="var(--blocked)" />
+            <rect x="5.3" y="8.2" width="7.4" height="5.3" rx="1" fill="#fff" />
+            <path
+              d="M6.7 8.4 V6.9 a2.3 2.3 0 0 1 4.6 0 V8.4"
+              fill="none"
+              stroke="#fff"
+              stroke-width="1.4"
+            /></svg
+          >blocked</span
+        >
+        <span
+          ><svg width="44" height="18">
+            <circle
+              cx="5"
+              cy="9"
+              r="4"
+              fill="none"
+              stroke="var(--muted)"
+              stroke-width="1.5"
+            />
+            <circle
+              cx="17"
+              cy="9"
+              r="6"
+              fill="none"
+              stroke="var(--muted)"
+              stroke-width="1.5"
+            />
+            <circle
+              cx="34"
+              cy="9"
+              r="8.5"
+              fill="none"
+              stroke="var(--muted)"
+              stroke-width="1.5"
+            /></svg
+          >low · mid · high priority</span
+        >
+      </div>
+      <div class="controls" role="group" aria-label="Zoom">
+        <button aria-label="Zoom out">−</button><button>Reset</button
+        ><button aria-label="Zoom in">+</button>
+      </div>
+    </div>
+  </div>
+
+  <aside id="side"></aside>
+
+  <div class="cmd">
+    <div class="prompts">
+      <button class="pill">plan tomorrow</button
+      ><button class="pill">zoom into today</button
+      ><button class="pill">edit guidance</button>
+    </div>
+    <div class="bar">
+      <span style="color: var(--faint)">›</span
+      ><input
+        id="cmdIn"
+        placeholder="Tell Heed what to change…"
+        aria-label="Command"
+      /><button class="btn primary" id="send" disabled>Send</button>
+    </div>
+  </div>
+  <div class="state">
+    Mock state: <button class="pill" data-state="list">Nothing selected</button
+    ><button class="pill" data-state="card">Item open (rich)</button
+    ><button class="pill" data-state="question">Item open (question)</button
+    ><button class="pill" data-state="review">Reviewing rolled over</button>
+  </div>
+</div>
+<div class="ver">Heed 0.4.32</div>
+
+<script>
+  const P = {
+    Inbox: "--p-slate",
+    Goforex: "--p-blue",
+    Zupaflow: "--p-violet",
+    Propr: "--p-rose",
+    "dig.vin": "--p-green",
+    "solv.chat": "--p-clay",
+    mcptest: "--p-cyan",
+  };
+  const projects = Object.keys(P);
+  const code = {
+    Goforex: "GO",
+    Zupaflow: "ZU",
+    Propr: "PR",
+    "dig.vin": "DV",
+    "solv.chat": "SC",
+    mcptest: "MC",
+    Inbox: "IN",
+  };
+  let items = [
+    {
+      id: 8,
+      t: "Client call 14:00",
+      p: "Zupaflow",
+      b: 0,
+      pr: 6,
+      s: "needs",
+      time: "14:00",
+      age: 0,
+      by: "claude-code",
+      q: "Can you join the client call at 14:00?",
+      opts: ["Yes, I'll join", "No, go without me"],
+    },
+    {
+      id: 1,
+      t: "Fahrzeugrecherche dokumentieren",
+      p: "dig.vin",
+      b: 0,
+      pr: 5,
+      s: "needs",
+      age: 7,
+      by: "Codex",
+      agent: "Codex · last seen 14h ago",
+      q: "Which format should the vehicle research write-up use?",
+      opts: ["Markdown in the repo", "Notion page", "Skip it"],
+    },
+    {
+      id: 2,
+      t: "Implement the Goforex chart analyser",
+      p: "Goforex",
+      b: 0,
+      pr: 8,
+      s: "active",
+      age: 1,
+      agent: "Codex · working now",
+      note: "Candles render; indicators next.",
+    },
+    {
+      id: 4,
+      t: "Trading game + zupaflow",
+      p: "Zupaflow",
+      b: 0,
+      pr: 9,
+      kids: "1/3",
+      age: 7,
+      agent: "claude-code · last seen 2h ago",
+    },
+    { id: 5, t: "Add Google Analytics", p: "Propr", b: 0, pr: 7, age: 6 },
+    {
+      id: 3,
+      t: "Complete Russian language pack",
+      p: "Goforex",
+      b: 0,
+      pr: 5,
+      age: 6,
+      agent: "claude-code",
+    },
+    {
+      id: 7,
+      t: "mcptest article visualisation",
+      p: "mcptest",
+      b: 0,
+      pr: 5,
+      s: "blocked",
+      age: 6,
+      agent: "OpenAI Dot",
+    },
+    {
+      id: 6,
+      t: "Twitter: publish release notes",
+      p: "Propr",
+      b: 0,
+      pr: 2,
+      age: 7,
+    },
+    { id: 9, t: "Reddit launch", p: "Propr", b: 1, pr: 5 },
+    { id: 10, t: "Broker research", p: "Goforex", b: 1, pr: 6 },
+    { id: 11, t: "Chat widget theming", p: "solv.chat", b: 2, pr: 4 },
+    { id: 12, t: "Katja onboarding", p: "Inbox", b: 3, pr: 4 },
+    { id: 13, t: "VIN decoder v2", p: "dig.vin", b: 3, pr: 3 },
+    { id: 14, t: "Pricing page", p: "solv.chat", b: 3, pr: 4 },
+  ];
+  const hiddenCount = 1;
+  const bands = ["TODAY", "THIS WEEK", "LATER", "BACKLOG"];
+  const C = { x: 490, y: 330 },
+    R = 282;
+  const tier = (pr) => (pr >= 7 ? 2 : pr >= 4 ? 1 : 0);
+  const SIZE = [
+    [11, 16, 23],
+    [8, 10, 13],
+  ];
+  function radii() {
+    const used = bands.map((_, i) => items.some((it) => it.b === i));
+    const w = [
+      0.6,
+      used[1] ? 0.15 : 0.05,
+      used[2] ? 0.12 : 0.05,
+      used[3] ? 0.13 : 0.05,
+    ];
+    const k = 1 / w.reduce((a, b) => a + b, 0);
+    let acc = 0;
+    return w.map((x) => {
+      const a = acc;
+      acc += x * k;
+      return [a * R, acc * R];
+    });
+  }
+  const col = (p) => `var(${P[p]})`;
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (n, a = {}, parent) => {
+    const e = document.createElementNS(NS, n);
+    for (const k in a) e.setAttribute(k, a[k]);
+    parent && parent.appendChild(e);
+    return e;
+  };
+  const svg = document.getElementById("radar");
+  let selected = null,
+    hot = null,
+    review = false,
+    menuOpen = false;
+  // Wrap on word boundaries; if it still doesn't fit, drop whole words and end with an ellipsis.
+  function wrap(s, n, lines) {
+    const out = [];
+    let cur = "";
+    for (const w of s.split(" ")) {
+      if (!cur) cur = w;
+      else if ((cur + " " + w).length <= n) cur += " " + w;
+      else {
+        out.push(cur);
+        cur = w;
+      }
+    }
+    if (cur) out.push(cur);
+    if (out.length <= lines)
+      return out.map((l) => (l.length > n ? l.slice(0, n - 1) + "…" : l));
+    const keep = out.slice(0, lines);
+    let last = keep[lines - 1];
+    while ((last + "…").length > n && last.includes(" "))
+      last = last.slice(0, last.lastIndexOf(" "));
+    keep[lines - 1] = last + "…";
+    return keep;
+  }
+
+  function draw() {
+    svg.textContent = "";
+    svg.setAttribute("viewBox", "0 0 980 660");
+    const rr = radii();
+    const wt = projects.map(
+      (p) => 1 + 0.9 * items.filter((it) => it.p === p && it.b === 0).length,
+    );
+    const tot = wt.reduce((a, b) => a + b, 0);
+    const start = -Math.PI / 2 - (wt[0] / tot) * Math.PI;
+    let accA = start;
+    const A = wt.map((w) => {
+      const a0 = accA;
+      accA += (w / tot) * Math.PI * 2;
+      return [a0, accA];
+    });
+    for (let i = 3; i >= 0; i--)
+      el(
+        "circle",
+        {
+          cx: C.x,
+          cy: C.y,
+          r: rr[i][1],
+          fill: i === 0 ? "var(--ring-today)" : "var(--ring-band)",
+          stroke: "var(--line)",
+          "stroke-width": 1.2,
+        },
+        svg,
+      );
+    projects.forEach((p, i) => {
+      const [a0, a1] = A[i];
+      const d = `M${C.x},${C.y} L${C.x + R * Math.cos(a0)},${C.y + R * Math.sin(a0)} A${R},${R} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${C.x + R * Math.cos(a1)},${C.y + R * Math.sin(a1)} Z`;
+      const w = el(
+        "path",
+        {
+          d,
+          class: "wedge" + (hot === p ? " hot" : ""),
+          style: `--wc:${col(p)}`,
+        },
+        svg,
+      );
+      w.addEventListener("mouseenter", () => {
+        if (hot !== p) {
+          hot = p;
+          draw();
+        }
+      });
+      el(
+        "line",
+        {
+          x1: C.x,
+          y1: C.y,
+          x2: C.x + R * Math.cos(a0),
+          y2: C.y + R * Math.sin(a0),
+          stroke: "var(--line)",
+          "stroke-width": 1.4,
+        },
+        svg,
+      );
+    });
+    const fixed = [];
+    bands.forEach((b, i) => {
+      if (rr[i][1] - rr[i][0] < 20) return;
+      const w = b.length * 7.4 + 14;
+      const y = C.y - (i === 0 ? rr[0][1] - 18 : (rr[i][0] + rr[i][1]) / 2);
+      el(
+        "rect",
+        {
+          x: C.x - w / 2,
+          y: y - 10,
+          width: w,
+          height: 19,
+          rx: 9.5,
+          class: "ringbg",
+        },
+        svg,
+      );
+      const t = el(
+        "text",
+        { x: C.x, y: y + 4, class: "ringlbl", "text-anchor": "middle" },
+        svg,
+      );
+      t.textContent = b;
+      fixed.push({ l: C.x - w / 2, r: C.x + w / 2, t: y - 10, b: y + 9 });
+    });
+    // project labels sit fully outside the circle, so nothing inside can touch a leader line
+    projects.forEach((p, i) => {
+      const a = (A[i][0] + A[i][1]) / 2,
+        cos = Math.cos(a),
+        sin = Math.sin(a);
+      const x1 = C.x + (R + 3) * cos,
+        y1 = C.y + (R + 3) * sin,
+        x2 = C.x + (R + 22) * cos,
+        y2 = C.y + (R + 22) * sin;
+      const right = cos >= -0.05,
+        x3 = x2 + (right ? 10 : -10);
+      el(
+        "polyline",
+        {
+          points: `${x1},${y1} ${x2},${y2} ${x3},${y2}`,
+          fill: "none",
+          stroke: col(p),
+          "stroke-width": 1.8,
+        },
+        svg,
+      );
+      const g = el("g", { style: "cursor:pointer" }, svg);
+      const open = items.filter((it) => it.p === p).length;
+      const tw = 26 + 6 + p.length * 8 + 30;
+      const x0 = right ? x3 + 6 : x3 - 6 - tw;
+      el(
+        "rect",
+        { x: x0, y: y2 - 9, width: 26, height: 18, rx: 4, fill: col(p) },
+        g,
+      );
+      const c = el(
+        "text",
+        {
+          x: x0 + 13,
+          y: y2 + 4,
+          "text-anchor": "middle",
+          style: "font:600 10px var(--mono);fill:#fff",
+        },
+        g,
+      );
+      c.textContent = code[p];
+      const t = el("text", { x: x0 + 32, y: y2 + 5, class: "plabel" }, g);
+      t.textContent = p;
+      const n = el("tspan", { class: "pcount", dx: 6 }, t);
+      n.textContent = "· " + open;
+      g.addEventListener("mouseenter", () => {
+        if (hot !== p) {
+          hot = p;
+          draw();
+        }
+      });
+    });
+    // bubbles. Outer-ring labels in the lower half sit above their bubble, so every label stays inside the circle.
+    const nodes = [],
+      cells = {};
+    items.forEach((it) => (cells[it.p + it.b] ??= []).push(it));
+    Object.values(cells).forEach((list) => {
+      const i = projects.indexOf(list[0].p),
+        [r0, r1] = rr[list[0].b],
+        [a0, a1] = A[i];
+      list.forEach((it, k) => {
+        const m = list.length,
+          f = (k + 1) / (m + 1),
+          today = it.b === 0;
+        const lo = today ? r0 + (r1 - r0) * 0.3 : r0,
+          hi = r1;
+        const rad = today
+          ? lo + (hi - lo) * (m > 1 ? (k % 2 ? 0.3 : 0.75) : 0.55)
+          : (r0 + r1) / 2;
+        const a = a0 + (a1 - a0) * (0.12 + 0.76 * f);
+        const size = SIZE[today ? 0 : 1][tier(it.pr)];
+        const lines =
+          selected === it.id
+            ? wrap(it.t, 24, 3)
+            : today
+              ? wrap(it.t, 19, 2)
+              : wrap(it.t, 15, 1);
+        const sub = today ? [it.kids, it.time].filter(Boolean).join(" · ") : "";
+        nodes.push({
+          it,
+          x: C.x + rad * Math.cos(a),
+          y: C.y + rad * Math.sin(a),
+          size,
+          lines,
+          sub,
+          lw: Math.max(...lines.map((l) => l.length)) * (today ? 7.3 : 6.4),
+          lh: lines.length * (today ? 14 : 13) + (sub ? 13 : 0),
+          lo,
+          hi,
+          a0,
+          a1,
+          today,
+        });
+      });
+    });
+    // outer rings are narrow, so their one-line labels sit beside the bubble and never cross into another band
+    const side = (n) => (n.x >= C.x ? 1 : -1);
+    const box = (n) => {
+      if (!n.today && selected !== n.it.id)
+        return side(n) > 0
+          ? {
+              l: n.x - n.size - 2,
+              r: n.x + n.size + 6 + n.lw,
+              t: n.y - n.size - 2,
+              b: n.y + n.size + 2,
+            }
+          : {
+              l: n.x - n.size - 6 - n.lw,
+              r: n.x + n.size + 2,
+              t: n.y - n.size - 2,
+              b: n.y + n.size + 2,
+            };
+      const half = Math.max(n.size + 10, n.lw / 2);
+      return {
+        l: n.x - half,
+        r: n.x + half,
+        t: n.y - n.size - 10,
+        b: n.y + n.size + 14 + n.lh,
+      };
+    };
+    const inside = (n) => {
+      // bubble inside its band and slice, and its whole label box inside the circle
+      for (let pass = 0; pass < 3; pass++) {
+        let dx = n.x - C.x,
+          dy = n.y - C.y,
+          r = Math.hypot(dx, dy),
+          a = Math.atan2(dy, dx);
+        while (a < n.a0) a += Math.PI * 2;
+        while (a > n.a0 + Math.PI * 2) a -= Math.PI * 2;
+        const pad = (n.size + 6) / Math.max(r, 1);
+        if (a > n.a1 - pad)
+          a = a - n.a1 > n.a0 + Math.PI * 2 - a ? n.a0 + pad : n.a1 - pad;
+        if (a < n.a0 + pad) a = n.a0 + pad;
+        r = Math.min(n.hi - n.size - 3, Math.max(n.lo + n.size + 3, r));
+        n.x = C.x + r * Math.cos(a);
+        n.y = C.y + r * Math.sin(a);
+        const b = box(n),
+          far = Math.max(
+            ...[
+              [b.l, b.t],
+              [b.r, b.t],
+              [b.l, b.b],
+              [b.r, b.b],
+            ].map(([x, y]) => Math.hypot(x - C.x, y - C.y)),
+          );
+        if (far > R - 4) {
+          const k = (far - (R - 4)) / far;
+          n.x -= (n.x - C.x) * k;
+          n.y -= (n.y - C.y) * k;
+        }
+      }
+    };
+    for (let step = 0; step < 600; step++) {
+      for (let i = 0; i < nodes.length; i++)
+        for (let j = i + 1; j < nodes.length; j++) {
+          const p = box(nodes[i]),
+            q = box(nodes[j]);
+          const ox = Math.min(p.r, q.r) - Math.max(p.l, q.l) + 3,
+            oy = Math.min(p.b, q.b) - Math.max(p.t, q.t) + 3;
+          if (ox <= 0 || oy <= 0) continue;
+          const dx = nodes[j].x - nodes[i].x || 0.01,
+            dy = nodes[j].y - nodes[i].y || 0.01;
+          const push =
+            ox < oy
+              ? [(Math.sign(dx) * ox) / 2, 0]
+              : [0, (Math.sign(dy) * oy) / 2];
+          nodes[i].x -= push[0] * 0.5;
+          nodes[i].y -= push[1] * 0.5;
+          nodes[j].x += push[0] * 0.5;
+          nodes[j].y += push[1] * 0.5;
+        }
+      for (const n of nodes) {
+        inside(n);
+        for (const f of fixed) {
+          const p = box(n),
+            ox = Math.min(p.r, f.r) - Math.max(p.l, f.l) + 3,
+            oy = Math.min(p.b, f.b) - Math.max(p.t, f.t) + 3;
+          if (ox <= 0 || oy <= 0) continue;
+          n.x += n.x < (f.l + f.r) / 2 ? -ox : ox; // sideways only, so the bubble stays in its band
+        }
+      }
+    }
+    nodes.forEach((n) => inside(n));
+    nodes.forEach((n) => {
+      const { it, x, y, size, lines, sub, today } = n;
+      const g = el(
+        "g",
+        {
+          class: "bub" + (selected === it.id ? " sel" : ""),
+          tabindex: 0,
+          role: "button",
+          "aria-label": it.t,
+        },
+        svg,
+      );
+      if (selected === it.id) {
+        el("circle", { class: "selgap", cx: x, cy: y, r: size + 2.5 }, g);
+        el("circle", { class: "selring", cx: x, cy: y, r: size + 5 }, g);
+      }
+      el(
+        "circle",
+        {
+          class: "d",
+          cx: x,
+          cy: y,
+          r: size,
+          fill: `color-mix(in srgb, ${col(it.p)} ${today ? 24 : 16}%, var(--card))`,
+          stroke: col(it.p),
+          "stroke-width": 2,
+        },
+        g,
+      );
+      const bx = x + size * 0.78 + 2,
+        by = y - size * 0.78 - 2;
+      if (it.s === "needs") {
+        el(
+          "circle",
+          {
+            cx: bx,
+            cy: by,
+            r: 9,
+            fill: "var(--attention)",
+            stroke: "var(--card)",
+            "stroke-width": 2,
+          },
+          g,
+        );
+        const e = el(
+          "text",
+          {
+            x: bx,
+            y: by + 4.5,
+            "text-anchor": "middle",
+            style: "font:700 12px var(--body);fill:#fff",
+          },
+          g,
+        );
+        e.textContent = "!";
+      }
+      if (it.s === "active") {
+        el(
+          "circle",
+          {
+            class: "ring-pulse",
+            cx: bx,
+            cy: by,
+            r: 9,
+            fill: "none",
+            stroke: "var(--live)",
+            "stroke-width": 2,
+          },
+          g,
+        );
+        el(
+          "circle",
+          {
+            cx: bx,
+            cy: by,
+            r: 9,
+            fill: "var(--live)",
+            stroke: "var(--card)",
+            "stroke-width": 2,
+          },
+          g,
+        );
+        el(
+          "path",
+          {
+            d: `M${bx - 2.5} ${by - 4} L${bx + 4} ${by} L${bx - 2.5} ${by + 4} Z`,
+            fill: "#fff",
+          },
+          g,
+        );
+      }
+      if (it.s === "blocked") {
+        el(
+          "circle",
+          {
+            cx: bx,
+            cy: by,
+            r: 9,
+            fill: "var(--blocked)",
+            stroke: "var(--card)",
+            "stroke-width": 2,
+          },
+          g,
+        );
+        el(
+          "rect",
+          {
+            x: bx - 3.7,
+            y: by - 0.8,
+            width: 7.4,
+            height: 5.3,
+            rx: 1,
+            fill: "#fff",
+          },
+          g,
+        );
+        el(
+          "path",
+          {
+            d: `M${bx - 2.3} ${by - 0.6} V${by - 2.1} a2.3 2.3 0 0 1 4.6 0 V${by - 0.6}`,
+            fill: "none",
+            stroke: "#fff",
+            "stroke-width": 1.4,
+          },
+          g,
+        );
+      }
+      const lh = today || selected === it.id ? 14 : 13;
+      if (!today && selected !== it.id) {
+        const sd = side(n),
+          t = el(
+            "text",
+            {
+              x: x + sd * (size + 5),
+              y: y + 4,
+              "text-anchor": sd > 0 ? "start" : "end",
+              class: "olabel",
+            },
+            g,
+          );
+        t.textContent = lines[0];
+      } else
+        lines.forEach((l, k) => {
+          const t = el(
+            "text",
+            {
+              x,
+              y: y + size + 15 + k * lh,
+              "text-anchor": "middle",
+              class: "blabel",
+            },
+            g,
+          );
+          t.textContent = l;
+        });
+      if (sub) {
+        const s = el(
+          "text",
+          {
+            x,
+            y: y + size + 15 + lines.length * 14,
+            "text-anchor": "middle",
+            class: "bsub",
+          },
+          g,
+        );
+        s.textContent = sub;
+      }
+      g.addEventListener("click", (e) => {
+        e.stopPropagation();
+        selected = it.id;
+        menuOpen = false;
+        render();
+      });
+    });
+    svg.classList.toggle(
+      "has-sel",
+      nodes.some((n) => n.it.id === selected),
+    );
+    // centre the drawing in the canvas, whatever the label widths
+    const bb = svg.getBBox(),
+      m = 14;
+    if (bb.width)
+      svg.setAttribute(
+        "viewBox",
+        `${bb.x - m} ${bb.y - m} ${bb.width + 2 * m} ${bb.height + 2 * m}`,
+      );
+  }
+  svg.addEventListener("click", () => {
+    selected = null;
+    render();
+  });
+  svg.addEventListener("mouseleave", () => {
+    hot = null;
+    draw();
+  });
+
+  const side = document.getElementById("side");
+  const chip = (p) =>
+    `<span class="chip" style="background:${col(p)}">${code[p]}</span>`;
+  const today = () => items.filter((i) => i.b === 0);
+  const needs = () => today().filter((i) => i.s === "needs");
+  const upNext = () => today().filter((i) => i.s !== "needs");
+  const stale = () => today().filter((i) => (i.age ?? 0) >= 3); // every Today item 3+ days old, Needs you included
+  const triage = (i) =>
+    review && (i.age ?? 0) >= 3
+      ? `<div class="tribar"><button class="pill" data-tri="${i.id}" data-v="keep">Keep today</button><button class="pill" data-tri="${i.id}" data-v="later">This week</button><button class="pill" data-tri="${i.id}" data-v="drop">Drop</button></div>`
+      : "";
+  const ageTag = (i) =>
+    (i.age ?? 0) >= 3
+      ? `<span class="age" title="In Today for ${i.age} days">${i.age}d</span>`
+      : "";
+  function needsCard(compact) {
+    const n = needs();
+    if (!n.length) return "";
+    if (compact) {
+      const others = n.filter((i) => i.id !== selected);
+      if (!others.length) return "";
+      const lab =
+        others.length === n.length
+          ? `Needs you · ${n.length}`
+          : `${others.length} more ${others.length === 1 ? "needs" : "need"} you`;
+      return `<div class="card sec needs strip"><span class="lab">${lab}</span><div class="chips">${others.map((i) => `<button data-id="${i.id}">${i.t}</button>`).join("")}</div></div>`;
+    }
+    return `<div class="card sec needs"><h3>Needs you · ${n.length}</h3>
+    ${n
+      .map(
+        (
+          i,
+        ) => `<div class="row${review && i.age >= 3 ? " stale-review" : ""}" data-id="${i.id}">${chip(i.p)}<div class="grow"><div class="t">${i.t}</div>${review && i.age >= 3 ? `<div class="s">Question from ${i.by} waiting · answer it after the review</div>` : `<div class="s">${i.by} asks: ${i.q}</div>`}
+      ${review && i.age >= 3 ? "" : ""}${review && i.age >= 3 ? triage(i) : `<div class="qa">${i.opts.map((o, k) => `<button class="btn sm" data-answer="${i.id}" data-opt="${k}">${o}</button>`).join("")}<button class="btn sm">Reply…</button></div>`}</div>${ageTag(i)}</div>`,
+      )
+      .join("")}</div>`;
+  }
+  function upNextCard() {
+    const list = upNext(),
+      s = stale().length;
+    return `<div class="card sec"><h3>Up next today · ${list.length}${review ? `<span></span>` : `<span style="font-weight:500;letter-spacing:0;text-transform:none">drag ⠿ to reorder</span>`}</h3>
+    ${!review && s ? `<div class="banner"><span aria-hidden="true">↻</span><span><b>${s} rolled over</b>: in Today for 3+ days</span><button id="reviewBtn">Review</button></div>` : ""}
+    
+    <div style="margin-top:6px">${list.map((i) => `<div class="row${review && i.age >= 3 ? " stale-review" : ""}" ${review ? "" : 'draggable="true"'} data-id="${i.id}" data-drag="${i.id}">${review ? "" : '<span class="grip" aria-hidden="true">⠿</span>'}${chip(i.p)}<div class="grow"><div class="t">${i.t}</div>${i.agent || i.kids ? `<div class="s">${[i.agent, i.kids ? i.kids + " done" : ""].filter(Boolean).join(" · ")}</div>` : ""}${triage(i)}</div>${ageTag(i)}</div>`).join("")}</div></div>`;
+  }
+  function inspector(it) {
+    const rich = it.id === 4;
+    return `<div class="card insp">
+    <div class="body">
+      <h3><span class="meta" style="font:13px var(--body);letter-spacing:0;text-transform:none">${chip(it.p)} ${it.p} · ${bands[it.b][0] + bands[it.b].slice(1).toLowerCase()}${it.age >= 3 ? ` · <span class="age" style="margin:0">${it.age}d in Today</span>` : ""}</span><button class="close" id="back" aria-label="Close">×</button></h3>
+      <h2>${it.t}</h2>
+      ${it.agent ? `<div class="meta">${it.s === "active" ? '<span class="pulse"></span>' : ""}${it.agent}</div>` : ""}
+      ${it.q ? `<div class="note"><b>${it.by} asks</b><br>${it.q}<div class="qa">${it.opts.map((o, k) => `<button class="btn sm" data-answer="${it.id}" data-opt="${k}">${o}</button>`).join("")}<button class="btn sm">Reply…</button></div></div>` : it.note ? `<div class="note">${it.note}</div>` : ""}
+      ${
+        rich
+          ? `
+      <p class="desc">Wire the trading game into Zupaflow so a finished round posts its score to the user's Zupaflow timeline. Needs a Cloudflare Worker for the webhook and docs for partners.</p>
+      <h3 style="margin-top:16px">Sub-items · 1 of 3 done</h3>
+      <div class="progress"><i style="width:33%"></i></div>
+      <ul class="check"><li><span class="box done"></span><s style="color:var(--muted)">Cloudflare setup</s></li><li><span class="box"></span>Webhooks<span style="margin-left:auto;color:var(--muted);font-size:12.5px">assigned to claude-code · idle 2h</span></li><li><span class="box"></span>Partner docs</li></ul>
+      <h3 style="margin-top:16px">Latest from claude-code</h3>
+      <ul class="log"><li><span>2h ago</span><span><b>Webhook route deployed to staging;</b> signing secret still to rotate.</span></li><li><span>1d ago</span><span>Cloudflare Worker created, DNS verified.</span></li><li><span>3d ago</span><span>Split into three sub-items.</span></li></ul>
+      <h3 style="margin-top:16px">Acceptance</h3>
+      <ul class="check"><li><span class="pass">✓</span>A finished round appears on the timeline within 5 s<span class="verdict">met</span></li><li><span class="open">○</span>Webhook rejects unsigned requests<span class="verdict" style="color:var(--faint)">not yet shown</span></li></ul>`
+          : ""
+      }
+      <h3 style="margin-top:16px">Dependencies</h3>
+      <div class="links"><button class="link">＋ Needs first</button><button class="link">＋ Unblocks</button><button class="link">Open graph</button></div>
+      <details><summary>History</summary><p style="color:var(--muted);margin:6px 0 0;font-size:13px">Added 9 days ago · moved to Today 7 days ago · priority raised to high 5 days ago</p></details>
+    </div>
+    <div class="foot">
+      <button class="btn primary">✓ Done</button><button class="btn">Won't do</button>
+      <button class="btn more" aria-label="More actions" id="more">⋯</button>
+      ${menuOpen ? `<div class="card menu" role="menu"><button>Move to This week</button><button>Hide from radar</button><button>Flag for handoff</button><hr><button class="danger">Delete</button><button class="danger">Delete · don't add things like this</button></div>` : ""}
+    </div>
+  </div>`;
+  }
+  let toastTimer;
+  function toast(msg) {
+    document.querySelector(".toast")?.remove();
+    clearTimeout(toastTimer);
+    const t = document.createElement("div");
+    t.className = "toast";
+    t.setAttribute("role", "status");
+    t.innerHTML = `<span>${msg}</span><button>Undo</button><span class="bar2"></span>`;
+    t.querySelector("button").onclick = () => {
+      t.remove();
+      clearTimeout(toastTimer);
+    };
+    document.body.appendChild(t);
+    toastTimer = setTimeout(() => t.remove(), 5000);
+  }
+  function render() {
+    draw();
+    const it = items.find((i) => i.id === selected);
+    const rbar =
+      review && !it
+        ? `<div class="reviewbar"><span>↻ <b>Reviewing rolled over</b> · <span class="left">${stale().length} left</span></span><button id="reviewDone">Done reviewing</button></div>`
+        : "";
+    side.innerHTML = it
+      ? inspector(it) + needsCard(true)
+      : rbar + needsCard(false) + upNextCard();
+    side.querySelectorAll("[data-id]").forEach((r) =>
+      r.addEventListener("click", (e) => {
+        if (e.target.closest(".btn,.pill")) return;
+        selected = +r.dataset.id;
+        menuOpen = false;
+        render();
+      }),
+    );
+    side.querySelectorAll("[data-answer]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const i = items.find((x) => x.id == b.dataset.answer);
+        toast(`Sending “${b.textContent}” to ${i.by} in 5 s`);
+      }),
+    );
+    side.querySelectorAll("[data-tri]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const t = items.find((i) => i.id == b.dataset.tri);
+        if (b.dataset.v === "later") t.b = 1;
+        if (b.dataset.v === "drop") items = items.filter((i) => i !== t);
+        if (b.dataset.v === "keep") t.age = 0;
+        if (!stale().length) review = false;
+        render();
+      }),
+    );
+    const rb = document.getElementById("reviewBtn");
+    rb &&
+      rb.addEventListener("click", () => {
+        review = true;
+        render();
+      });
+    const rd = document.getElementById("reviewDone");
+    rd &&
+      rd.addEventListener("click", () => {
+        review = false;
+        render();
+      });
+    const more = document.getElementById("more");
+    more &&
+      more.addEventListener("click", () => {
+        menuOpen = !menuOpen;
+        render();
+      });
+    const back = document.getElementById("back");
+    back &&
+      back.addEventListener("click", () => {
+        selected = null;
+        menuOpen = false;
+        render();
+      });
+    let dragId = null;
+    side.querySelectorAll("[draggable]").forEach((r) => {
+      r.addEventListener("dragstart", () => {
+        dragId = +r.dataset.drag;
+        r.classList.add("dragging");
+      });
+      r.addEventListener("dragend", () => r.classList.remove("dragging"));
+      r.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        r.classList.add("over");
+      });
+      r.addEventListener("dragleave", () => r.classList.remove("over"));
+      r.addEventListener("drop", (e) => {
+        e.preventDefault();
+        const to = +r.dataset.drag;
+        if (dragId === to) return;
+        const from = items.findIndex((i) => i.id === dragId),
+          moved = items.splice(from, 1)[0];
+        items.splice(
+          items.findIndex((i) => i.id === to),
+          0,
+          moved,
+        );
+        render();
+      });
+    });
+    const s = stale().length;
+    document.getElementById("count").innerHTML =
+      `${today().length} today: ${needs().length} need you, ${upNext().length} up next · <button>${hiddenCount} hidden</button>${s ? ` · ${s} rolled over` : ""}`;
+    document.querySelectorAll("[data-state]").forEach((b) =>
+      b.classList.toggle(
+        "on",
+        {
+          list: !it && !review,
+          card: it?.id === 4,
+          question: it?.id === 1,
+          review: !it && review,
+        }[b.dataset.state],
+      ),
+    );
+  }
+  document.querySelectorAll("[data-state]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const v = b.dataset.state;
+      selected = v === "card" ? 4 : v === "question" ? 1 : null;
+      review = v === "review";
+      menuOpen = false;
+      render();
+    }),
+  );
+  document.querySelectorAll("[data-tab]").forEach((b) =>
+    b.addEventListener("click", () => {
+      document.body.classList.toggle("show-radar", b.dataset.tab === "radar");
+      document
+        .querySelectorAll("[data-tab]")
+        .forEach((x) => x.classList.toggle("on", x === b));
+      render();
+    }),
+  );
+  const ab = document.getElementById("agentsBtn"),
+    ap = document.getElementById("agentsPop");
+  ab.addEventListener("click", () => {
+    ap.hidden = !ap.hidden;
+    ab.setAttribute("aria-expanded", String(!ap.hidden));
+  });
+  const cin = document.getElementById("cmdIn"),
+    send = document.getElementById("send");
+  cin.addEventListener("input", () => {
+    send.disabled = !cin.value.trim();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      selected = null;
+      menuOpen = false;
+      review = false;
+      ap.hidden = true;
+      render();
+    }
+  });
+  const h = location.hash.slice(1);
+  if (h === "card") selected = 4;
+  if (h === "card-menu") {
+    selected = 4;
+    menuOpen = true;
+  }
+  if (h === "question") selected = 1;
+  if (h === "review") review = true;
+  render();
+</script>
