@@ -389,14 +389,24 @@ export function daysInToday(
 
 /**
  * The one rolled-over predicate: a Today item, Needs you included, that has
- * been in Today for three days or more. The age tag and every count use it.
+ * been in Today for three days or more and was not kept in the last three
+ * days. "Keep today" records `kept_on` and leaves the schedule, so the age
+ * stays true while the item waits another three days before coming back to
+ * review. The age tag highlight, every count, the banner and review use it.
  */
 export function isRolledOver(
-  item: ScheduledItem,
+  item: ScheduledItem & { kept_on?: string | null },
   ancestors: ReadonlyMap<string, Schedule>,
   dates: ReturnType<typeof workspaceCalendar>,
 ): boolean {
-  return (daysInToday(item, ancestors, dates) ?? 0) >= ROLLED_OVER_DAYS;
+  if ((daysInToday(item, ancestors, dates) ?? 0) < ROLLED_OVER_DAYS)
+    return false;
+  const kept = item.kept_on;
+  return (
+    !kept ||
+    Math.round((Date.parse(dates.today) - Date.parse(kept)) / DAY) >=
+      ROLLED_OVER_DAYS
+  );
 }
 
 export function isLive(

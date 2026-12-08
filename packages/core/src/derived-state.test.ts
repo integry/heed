@@ -981,6 +981,30 @@ describe("dependencies", () => {
     ).toBe(true);
   });
 
+  it("keeps a kept item out of review for three days without changing its age", () => {
+    const dates = workspaceCalendar(now, utc);
+    const old = { scheduled_on: "2024-03-27" };
+    for (const [kept_on, rolled] of [
+      [null, true],
+      ["2024-04-03", false],
+      ["2024-04-01", false],
+      ["2024-03-31", true],
+    ] as const) {
+      const subject = item("kept", { ...old, kept_on });
+      // The age counts from the schedule, whatever the keep.
+      expect(daysInToday(subject, index([]), dates)).toBe(7);
+      expect(isRolledOver(subject, index([]), dates)).toBe(rolled);
+    }
+    // A young item is not rolled over, kept or not.
+    expect(
+      isRolledOver(
+        item("young", { scheduled_on: "2024-04-02", kept_on: null }),
+        index([]),
+        dates,
+      ),
+    ).toBe(false);
+  });
+
   it("keeps only what needs you in the headline", () => {
     const base = { attention: 0, agents: 0, remaining: 1, scheduled: true };
     expect(daySentence(base)).toEqual({

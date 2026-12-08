@@ -10,6 +10,7 @@ import {
   type ProjectColor,
 } from "@heedwork/core";
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -413,11 +414,43 @@ function AcceptanceMarks({
   );
 }
 
+/**
+ * Whether a scrolling element has more content below its visible part, kept
+ * up to date as it scrolls or resizes. Drives the shadow over a pinned footer.
+ */
+export function useMoreBelow<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [more, setMore] = useState(false);
+  const measure = useCallback(() => {
+    const node = ref.current;
+    if (node)
+      setMore(node.scrollHeight - node.clientHeight - node.scrollTop > 1);
+  }, []);
+  // Content changes with every render: activity, sub-items, a long title.
+  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    node.addEventListener("scroll", measure, { passive: true });
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(measure);
+    observer?.observe(node);
+    return () => {
+      node.removeEventListener("scroll", measure);
+      observer?.disconnect();
+    };
+  }, [measure]);
+  return [ref, more] as const;
+}
+
 export function SelectedItem({
   item,
   project,
   band,
   age,
+  rolledOver = false,
   agent,
   question,
   subItems = [],
@@ -450,8 +483,10 @@ export function SelectedItem({
   };
   /** "Today", "This week", "Later", "Backlog" or "Done". */
   band?: string;
-  /** Days in Today, when the item is rolled over. */
+  /** Days in Today, once three or more: the true age, kept or not. */
   age?: number | null;
+  /** The rolled-over predicate: highlights the age tag. */
+  rolledOver?: boolean;
   agent?: AgentStateText | null;
   question?: CardQuestion;
   subItems?: SubItem[];
@@ -510,9 +545,14 @@ export function SelectedItem({
   const hasLinks = Boolean(
     links && (links.needs.length || links.unblocks.length),
   );
+  const [body, moreBelow] = useMoreBelow<HTMLDivElement>();
   return (
-    <section className="item-card" aria-label="Selected item">
-      <div className="item-card-body">
+    <section
+      className="item-card"
+      aria-label="Selected item"
+      data-scroll-shadow={moreBelow || undefined}
+    >
+      <div className="item-card-body" ref={body}>
         <div className="item-card-head">
           <span className="item-card-meta">
             {project && (
@@ -531,6 +571,7 @@ export function SelectedItem({
             {age !== null && age !== undefined && (
               <span
                 className="attention-age"
+                data-rolled-over={rolledOver || undefined}
                 title={`In Today for ${age} days`}
                 aria-label={`In Today for ${age} days`}
               >

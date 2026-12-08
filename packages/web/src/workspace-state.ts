@@ -260,9 +260,12 @@ export function workspaceView(state: WorkspaceState): WorkspaceData {
           sort_key,
           priority,
           layout_pos,
+          kept_on,
         } = mutation.input;
         const item = items.get(item_id);
         if (!item) break;
+        const rescheduled =
+          scheduled_on !== undefined && scheduled_on !== item.scheduled_on;
         const nextProject = item.parent_id === null ? project : undefined;
         items.set(item_id, {
           ...item,
@@ -279,6 +282,9 @@ export function workspaceView(state: WorkspaceState): WorkspaceData {
           sort_key: sort_key === undefined ? item.sort_key : sort_key,
           priority: priority ?? item.priority,
           layout_pos: layout_pos ? JSON.stringify(layout_pos) : item.layout_pos,
+          // Like the server: a new schedule ends "Keep today".
+          kept_on:
+            kept_on !== undefined ? kept_on : rescheduled ? null : item.kept_on,
         });
         if (nextProject) {
           for (const child of items.values()) {

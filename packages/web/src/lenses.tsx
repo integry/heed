@@ -80,6 +80,10 @@ export interface LensProps {
   startingItem?: boolean;
   /** Shows confirmations in the shared toast region above the text line. */
   toasts: Toasts;
+  /** Items drawn faded, such as those not under review while reviewing. */
+  dimmedIds?: ReadonlySet<string>;
+  /** The item linked to a hovered or focused Stream row. */
+  highlightedId?: string | null;
 }
 
 export interface Lens {

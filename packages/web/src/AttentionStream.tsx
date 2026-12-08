@@ -5,6 +5,7 @@ import {
   isBlocked,
   projectCode,
   projectColor,
+  ROLLED_OVER_DAYS,
   workspaceCalendar,
   workspaceInstant,
   type CanvasItem,
@@ -88,6 +89,10 @@ type RowProps = {
   reviewing: boolean;
   triage?: (item: CanvasItem, action: TriageAction) => void;
   answers?: HandoffAnswers;
+  /** The row linked to a hovered radar bubble, or to this row's own hover. */
+  highlightedId?: string | null;
+  /** Reports the hovered or focused review row, so its bubble lights up. */
+  highlight?: (id: string | null) => void;
 };
 
 function scrollPane(stream: HTMLElement) {
@@ -275,6 +280,7 @@ function Rows({
     reviewing,
     triage,
     answers,
+    highlightedId,
   } = props;
   const prefix = useId();
   const doubleTap = useItemDoubleTap();
@@ -297,7 +303,10 @@ function Rows({
         const reorderable = index >= 0 && movable.length > 1;
         const drag = ordering?.drag;
         const rolled = rolledOver.has(item.id);
-        const days = rolled ? daysInToday(item, items, calendar) : null;
+        // The tag shows the true age from the day the item entered Today;
+        // it is highlighted only while the item is rolled over (not kept).
+        const age = daysInToday(item, items, calendar);
+        const days = age !== null && age >= ROLLED_OVER_DAYS ? age : null;
         const inReview = rolled && reviewing;
         const pending = answers?.pending.get(item.id);
         const question = group === "needs";
@@ -319,6 +328,9 @@ function Rows({
             data-reordering={drag?.id === item.id || undefined}
             data-rolled-over={rolled || undefined}
             data-review={inReview || undefined}
+            data-highlighted={
+              (reviewing && highlightedId === item.id) || undefined
+            }
             data-insert={
               drag?.slot?.anchor === item.id ? drag.slot.side : undefined
             }
@@ -442,6 +454,7 @@ function Rows({
                 <span
                   id={`${id}-age`}
                   className="attention-age"
+                  data-rolled-over={rolled || undefined}
                   title={`In Today for ${days} days`}
                   aria-label={`In Today for ${days} days`}
                 >
@@ -549,6 +562,10 @@ export function AttentionStream({
   triage,
   answers,
   card,
+  reviewing,
+  setReviewing,
+  highlightedId,
+  highlight,
 }: Pick<
   RowProps,
   | "items"
@@ -561,12 +578,20 @@ export function AttentionStream({
   | "rolledOver"
   | "triage"
   | "answers"
+  | "reviewing"
+  | "highlightedId"
+  | "highlight"
 > & {
   groups: AttentionGroups;
   timezone: string;
   reorder?: (mutation: StreamMove) => boolean;
   /** The item card, or the not-wanted proposal, shown in place of the lists. */
   card?: ReactNode;
+  /**
+   * Enters or leaves review mode. The app owns it, so an item card opened
+   * from the radar during review returns to the review when it closes.
+   */
+  setReviewing: (reviewing: boolean) => void;
 }) {
   const calendar = useMemo(
     () => workspaceCalendar(now, timezone),
@@ -585,12 +610,6 @@ export function AttentionStream({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [reviewRequested, setReviewing] = useState(false);
-  // Review mode ends by itself once nothing is left to review.
-  const reviewing = reviewRequested && rolledOver.size > 0;
-  useEffect(() => {
-    if (reviewRequested && rolledOver.size === 0) setReviewing(false);
-  }, [reviewRequested, rolledOver.size]);
   useEffect(() => {
     if (!reviewing || card) return;
     function onKeyDown(event: KeyboardEvent) {
@@ -609,7 +628,17 @@ export function AttentionStream({
     // Before the workspace's own Escape handling, which leaves item views.
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [reviewing, card]);
+  }, [reviewing, card, setReviewing]);
+
+  /** The review row under the pointer or holding focus lights its bubble. */
+  function highlightFrom(target: EventTarget | null) {
+    if (!highlight || !reviewing || card) return;
+    const row =
+      target instanceof Element
+        ? target.closest<HTMLElement>("li[data-review]")
+        : null;
+    highlight(row?.dataset.attentionItem ?? null);
+  }
 
   const keyboardRow = useRef<HTMLButtonElement>(null);
   const peers = useMemo(() => {
@@ -729,6 +758,7 @@ export function AttentionStream({
     reviewing,
     triage,
     answers,
+    highlightedId,
   };
   const sections = (Object.keys(labels) as AttentionGroup[]).filter(
     (group) =>
@@ -742,6 +772,13 @@ export function AttentionStream({
       aria-label="Day stream"
       data-card={card ? true : undefined}
       data-review={reviewing || undefined}
+      onPointerOver={(event) => highlightFrom(event.target)}
+      onPointerLeave={() => highlightFrom(null)}
+      onFocus={(event) => highlightFrom(event.target)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget))
+          highlightFrom(null);
+      }}
     >
       {card ? (
         <>

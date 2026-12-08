@@ -19,6 +19,7 @@ import {
   effectiveSchedule,
   firstDayOfBand,
   isRolledOver,
+  ROLLED_OVER_DAYS,
   projectCode,
   projectColor,
   streamOrder,
@@ -399,6 +400,27 @@ function Workspace({
     return { ...selectWorkspace(view, now), now };
   }, [view, clock]);
   const { projects, tree, filtered, liveCount, timezone, now } = derived;
+  // Rolled-over review lives here, not in the Stream, so an item card opened
+  // during review (from a row or a radar bubble) returns to it when closed.
+  const [reviewRequested, setReviewing] = useState(false);
+  // Review mode ends by itself once nothing is left to review.
+  const reviewing = reviewRequested && derived.rolledOver.size > 0;
+  useEffect(() => {
+    if (reviewRequested && derived.rolledOver.size === 0) setReviewing(false);
+  }, [reviewRequested, derived.rolledOver.size]);
+  // While reviewing, a hovered or focused review row and its bubble light up
+  // together.
+  const [reviewLinkId, setLinkedId] = useState<string | null>(null);
+  const highlightedId = reviewing ? reviewLinkId : null;
+  const reviewDimmed = useMemo(
+    () =>
+      reviewing
+        ? new Set(
+            [...view.items.keys()].filter((id) => !derived.rolledOver.has(id)),
+          )
+        : undefined,
+    [reviewing, view.items, derived.rolledOver],
+  );
   // One connection can report under several agent names.
   const connected = state.settings?.agents_connected;
   const connectedCount =
@@ -690,7 +712,11 @@ function Workspace({
       document.querySelector("dialog[open]") !== null,
   );
   const goUp = useEffectEvent(() => {
-    if (inGraph) closeGraph();
+    // A card opened during review closes back to the review first.
+    if (reviewing && inspected) {
+      setSelectedItem(null);
+      setReplyId(undefined);
+    } else if (inGraph) closeGraph();
     else if (radarViews.length)
       leaveItemView(radarViews.at(-2)?.item.id ?? null);
     else return false;
@@ -972,9 +998,11 @@ function Workspace({
             : placed && placed !== "done-today"
               ? bandName(placed)
               : undefined,
-      age: isRolledOver(item, view.items, dates)
-        ? daysInToday(item, view.items, dates)
-        : null,
+      age: (() => {
+        const days = daysInToday(item, view.items, dates);
+        return days !== null && days >= ROLLED_OVER_DAYS ? days : null;
+      })(),
+      rolledOver: isRolledOver(item, view.items, dates),
       agent: agentState(item, now),
       now,
       question: hasOpenHandoff(item)
@@ -1213,9 +1241,12 @@ function Workspace({
       });
       return;
     }
+    // Keep today records the day and leaves the schedule, so the age stays
+    // true; the item comes back to review after another three days. This
+    // week and Drop clear it on the server.
     const patch =
       action === "keep"
-        ? { scheduled_on: workspaceCalendar(now, timezone).today }
+        ? { kept_on: workspaceCalendar(now, timezone).today }
         : deferral(item);
     if (!patch) {
       notify(
@@ -1762,7 +1793,21 @@ function Workspace({
               {counts.rolledOver && ` · ${counts.rolledOver}`}
             </p>
           </div>
-          <div className="attention-lens">
+          <div
+            className="attention-lens"
+            onPointerOver={(event) => {
+              if (!reviewing || !(event.target instanceof Element)) return;
+              const bubble = event.target.closest(
+                "[data-radar-bubble], [data-label-for]",
+              );
+              setLinkedId(
+                bubble?.getAttribute("data-radar-bubble") ??
+                  bubble?.getAttribute("data-label-for") ??
+                  null,
+              );
+            }}
+            onPointerLeave={() => reviewing && setLinkedId(null)}
+          >
             <LensComponent
               tree={tree}
               projects={projects}
@@ -1839,6 +1884,8 @@ function Workspace({
               }
               startingItem={command.drafting}
               toasts={toasts.actions}
+              dimmedIds={reviewDimmed}
+              highlightedId={highlightedId}
             />
           </div>
           {dependencyError && showDependencyErrorInline && (
@@ -1862,6 +1909,10 @@ function Workspace({
           }
           reorder={canEdit ? connection.mutate : undefined}
           triage={canEdit ? triage : undefined}
+          reviewing={reviewing}
+          setReviewing={setReviewing}
+          highlightedId={highlightedId}
+          highlight={setLinkedId}
           answers={{
             pending: pendingAnswers,
             answer: answerLater,

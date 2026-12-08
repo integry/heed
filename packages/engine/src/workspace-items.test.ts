@@ -1694,3 +1694,52 @@ it.each(["done", "cancelled"] as const)(
     });
   },
 );
+
+it("records Keep today without touching the schedule, steer-only for agents, and clears it on a new schedule or a finish", async () => {
+  const stub = newWorkspace();
+  const { item_id } = await stub.addItem(human, {
+    title: "Old work",
+    scheduled_on: "2024-03-27",
+  });
+  const before = await stub.getItem({ item_id });
+  expect(before.kept_on).toBeNull();
+
+  await stub.updateItem(human, { item_id, kept_on: "2024-04-03" });
+  const kept = await stub.getItem({ item_id });
+  expect(kept).toMatchObject({
+    kept_on: "2024-04-03",
+    scheduled_on: "2024-03-27",
+    locked_fields: before.locked_fields,
+  });
+
+  // A report token can't set it; a steer token can.
+  await runInDurableObject(stub, (workspace) => {
+    expect(() =>
+      workspace.updateItem(reporter, { item_id, kept_on: null }),
+    ).toThrow("Report scope cannot change kept_on");
+  });
+  await stub.updateItem(steer, { item_id, kept_on: "2024-04-02" });
+  expect((await stub.getItem({ item_id })).kept_on).toBe("2024-04-02");
+
+  // Export carries it.
+  const exported = await new Response(await stub.exportWorkspace()).json<{
+    items: Item[];
+  }>();
+  expect(exported.items).toEqual([
+    expect.objectContaining({ id: item_id, kept_on: "2024-04-02" }),
+  ]);
+
+  // An edit that leaves the schedule keeps it; This week (a new schedule) clears it.
+  await stub.updateItem(human, { item_id, priority: 3 });
+  expect((await stub.getItem({ item_id })).kept_on).toBe("2024-04-02");
+  await stub.updateItem(human, { item_id, scheduled_on: "2024-04-05" });
+  expect((await stub.getItem({ item_id })).kept_on).toBeNull();
+
+  // Drop (Won't do) clears it too.
+  await stub.updateItem(human, { item_id, kept_on: "2024-04-03" });
+  await stub.reportProgress(human, { item_id, status: "cancelled" });
+  expect(await stub.getItem({ item_id })).toMatchObject({
+    status: "cancelled",
+    kept_on: null,
+  });
+});

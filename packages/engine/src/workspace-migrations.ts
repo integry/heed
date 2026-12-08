@@ -264,6 +264,13 @@ const migrations = [
       .toArray().length;
     if (!hasMark) sql.exec("ALTER TABLE items ADD COLUMN unwanted_mark TEXT");
   },
+  (sql: SqlStorage) => {
+    // "Keep today" in the rolled-over review: a workspace-local date. No index.
+    const hasKept = sql
+      .exec("SELECT 1 FROM pragma_table_info('items') WHERE name = 'kept_on'")
+      .toArray().length;
+    if (!hasKept) sql.exec("ALTER TABLE items ADD COLUMN kept_on TEXT");
+  },
 ];
 
 export function migrateWorkspace(storage: DurableObjectStorage): void {

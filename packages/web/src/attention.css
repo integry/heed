@@ -357,9 +357,14 @@
 .attention-age {
   flex: none;
   padding-top: 8px;
-  color: var(--attention);
+  color: var(--muted);
   font: 500 11.5px var(--mono);
   white-space: nowrap;
+}
+
+/* Kept items keep their true age, but only rolled-over ones are highlighted. */
+.attention-age[data-rolled-over] {
+  color: var(--attention);
 }
 
 .attention-expand,
@@ -425,6 +430,22 @@
 
 .attention-rows > li[data-review] + li {
   border-top-color: transparent;
+}
+
+/* The row linked to a hovered radar bubble, or to its own hover or focus. */
+.attention-rows > li[data-highlighted] {
+  box-shadow:
+    inset 3px 0 0 var(--attention),
+    0 0 0 1px var(--attention);
+}
+
+/*
+ * Review emphasis on the radar: bubbles not under review fade (the opacity
+ * is set on the element), and the linked bubble gets an outline.
+ */
+.radar-emphasis[data-highlighted] .radar-bubble {
+  outline: 2px solid var(--attention);
+  outline-offset: 3px;
 }
 
 .attention-triage,
@@ -914,6 +935,7 @@
 .item-card-foot {
   position: relative;
   flex: none;
+  transition: box-shadow 120ms ease;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -921,6 +943,12 @@
   border-top: 1px solid var(--border);
   border-radius: 0 0 12px 12px;
   background: var(--page);
+}
+
+/* More of the body below: a shadow over the pinned footer says so. */
+.item-card[data-scroll-shadow] .item-card-foot {
+  box-shadow: 0 -10px 14px -10px
+    color-mix(in srgb, var(--text) 38%, transparent);
 }
 
 .item-card-button {

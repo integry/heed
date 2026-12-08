@@ -1093,6 +1093,8 @@ export function RadarLens({
   startItem,
   startingItem,
   toasts,
+  dimmedIds,
+  highlightedId,
 }: RadarLensProps) {
   // Keep the project tint even when the bubble has no badge.
   const identities = useMemo(
@@ -3166,6 +3168,15 @@ export function RadarLens({
     cancelGesture();
   }, [goalId, cancelGesture]);
 
+  /** Review emphasis: faded bubbles, and the one linked to a Stream row. */
+  function emphasis(id: string) {
+    return {
+      opacity: dimmedIds?.has(id) ? 0.5 : undefined,
+      "data-dimmed": dimmedIds?.has(id) || undefined,
+      "data-highlighted": highlightedId === id || undefined,
+    };
+  }
+
   function openBubbleDetails(bubble: Bubble, event?: MouseEvent<SVGElement>) {
     clearTimeout(goalTimer.current);
     const isCurrentSelection = select(bubble.item.id);
@@ -3801,60 +3812,70 @@ export function RadarLens({
                   ]
                 : displayed
               ).map((bubble) => (
-                <RadarBubble
+                <g
                   key={bubble.item.id}
-                  bubble={bubble}
-                  project={identities.get(bubble.item.project_id)}
-                  showProjectBadge={showProjectBadges}
-                  shape={itemShape(readTags(bubble.item.tags), tagShapes)}
-                  selected={selectedId === bubble.item.id}
-                  live={live && !pickSource}
-                  disabled={isPickDisabled(bubble.item)}
-                  now={now}
-                  labelScale={labelScale}
-                  magnification={magnification}
-                  detailed={detailed && cellLayout!.items.has(bubble.item.id)}
-                  timeFormatter={timeFormatter}
-                  onActivate={
-                    pickSource
-                      ? ({ item }) => pickDependency(item)
-                      : openBubbleDetails
-                  }
-                  onGesture={onGesture}
-                  onPriority={setPriority}
-                  onTooltip={showTooltip}
-                  pulse={freshReady.has(bubble.item.id)}
-                  finishing={
-                    bubble.item.id === preview?.id
-                      ? (finishing ?? undefined)
-                      : undefined
-                  }
-                />
+                  className="radar-emphasis"
+                  {...emphasis(bubble.item.id)}
+                >
+                  <RadarBubble
+                    bubble={bubble}
+                    project={identities.get(bubble.item.project_id)}
+                    showProjectBadge={showProjectBadges}
+                    shape={itemShape(readTags(bubble.item.tags), tagShapes)}
+                    selected={selectedId === bubble.item.id}
+                    live={live && !pickSource}
+                    disabled={isPickDisabled(bubble.item)}
+                    now={now}
+                    labelScale={labelScale}
+                    magnification={magnification}
+                    detailed={detailed && cellLayout!.items.has(bubble.item.id)}
+                    timeFormatter={timeFormatter}
+                    onActivate={
+                      pickSource
+                        ? ({ item }) => pickDependency(item)
+                        : openBubbleDetails
+                    }
+                    onGesture={onGesture}
+                    onPriority={setPriority}
+                    onTooltip={showTooltip}
+                    pulse={freshReady.has(bubble.item.id)}
+                    finishing={
+                      bubble.item.id === preview?.id
+                        ? (finishing ?? undefined)
+                        : undefined
+                    }
+                  />
+                </g>
               ))}
               {childBubbles.map(({ bubble }) => (
-                <RadarBubble
+                <g
                   key={bubble.item.id}
-                  bubble={bubble}
-                  project={identities.get(bubble.item.project_id)}
-                  shape={itemShape(readTags(bubble.item.tags), tagShapes)}
-                  selected={selectedId === bubble.item.id}
-                  // Children are moved and resized in the item view.
-                  live={false}
-                  disabled={isPickDisabled(bubble.item)}
-                  now={now}
-                  labelScale={labelScale}
-                  magnification={magnification}
-                  detailed
-                  timeFormatter={timeFormatter}
-                  onActivate={
-                    pickSource
-                      ? ({ item }) => pickDependency(item)
-                      : openBubbleDetails
-                  }
-                  onGesture={ignore}
-                  onPriority={ignore}
-                  onTooltip={showTooltip}
-                />
+                  className="radar-emphasis"
+                  {...emphasis(bubble.item.id)}
+                >
+                  <RadarBubble
+                    bubble={bubble}
+                    project={identities.get(bubble.item.project_id)}
+                    shape={itemShape(readTags(bubble.item.tags), tagShapes)}
+                    selected={selectedId === bubble.item.id}
+                    // Children are moved and resized in the item view.
+                    live={false}
+                    disabled={isPickDisabled(bubble.item)}
+                    now={now}
+                    labelScale={labelScale}
+                    magnification={magnification}
+                    detailed
+                    timeFormatter={timeFormatter}
+                    onActivate={
+                      pickSource
+                        ? ({ item }) => pickDependency(item)
+                        : openBubbleDetails
+                    }
+                    onGesture={ignore}
+                    onPriority={ignore}
+                    onTooltip={showTooltip}
+                  />
+                </g>
               ))}
               {origin && (
                 // Where the moved bubble came from: dropping it back cancels.
