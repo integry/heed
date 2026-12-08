@@ -4241,6 +4241,7 @@ export function RadarLens({
                       scale={labelScale}
                       shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                       measure={measureLabel}
+                      selected={bubble.item.id === selectedId}
                       far={
                         bubble.item.id !== selectedId &&
                         !gestureLabels.shows(bubble.item.id)
@@ -4266,6 +4267,7 @@ export function RadarLens({
                     shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                     measure={measureLabel}
                     placed={placed}
+                    selected={bubble.item.id === selectedId}
                     disabled={
                       bubble.item.id !== selectedId &&
                       isPickDisabled(bubble.item)

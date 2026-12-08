@@ -85,11 +85,22 @@ it("wraps titles on word boundaries and ends a cut title with an ellipsis", () =
       expect(words.has(word)).toBe(true);
   // Dropping words makes room for the ellipsis on the last line.
   expect(wrap("Broker comparison tables", 1)).toEqual(["Broker…"]);
-  // One word longer than the line keeps its own line rather than breaking.
-  expect(wrap("Internationalisation", 1)).toEqual(["Internationalisation"]);
-  expect(wrap("Internationalisation of everything", 1)).toEqual([
-    "Internationalisation…",
-  ]);
+  // A word wider than the line is dropped whole, never cut, so every line
+  // stays within the width; a title that starts with one shows only "…".
+  expect(wrap("Internationalisation", 1)).toEqual(["…"]);
+  expect(wrap("Internationalisation of everything", 1)).toEqual(["…"]);
+  expect(wrap("Internationalisation of everything", 2)).toEqual(["…"]);
+  expect(wrap("Fix Internationalisation of everything", 2)).toEqual(["Fix…"]);
+  expect(wrap("Ship the Internationalisation", 1)).toEqual(["Ship the…"]);
+  for (const title of [
+    "Internationalisation",
+    "Internationalisation of everything",
+    "Fix Internationalisation of everything",
+    "Ship the Internationalisation",
+  ])
+    for (const lines of [1, 2, 3])
+      for (const line of wrap(title, lines))
+        expect(measure(line, 10)).toBeLessThanOrEqual(100);
 });
 
 it("sizes Today labels for two lines and a mono sub-line, and outer ones for one", () => {

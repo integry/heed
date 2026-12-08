@@ -4321,6 +4321,36 @@ describe("deep zoom", () => {
     expect(bubbleLabel(goal.id)!.hasAttribute("data-placed")).toBe(true);
   });
 
+  it("keeps the selected item's detailed label at full strength while the rest dim", async () => {
+    loadStyles("radar.css");
+    const { radar, scale, svg, chart } = await open();
+    const plus = radar.getByRole("button", { name: "Zoom in" });
+    fireEvent.click(plus);
+    fireEvent.click(plus);
+    expect(scale()).toBeGreaterThanOrEqual(2);
+    const label = bubbleLabel(own.id)!;
+    // The detailed renderer, not the overview's item label.
+    expect(label.hasAttribute("data-placed")).toBe(true);
+    expect(label.classList.contains("radar-item-label")).toBe(false);
+    fireEvent.click(
+      svg.querySelector<SVGGElement>(`[data-radar-bubble="${own.id}"]`)!,
+    );
+    expect(chart.hasAttribute("data-selecting")).toBe(true);
+    expect(bubbleLabel(own.id)!.hasAttribute("data-selected")).toBe(true);
+    expect(getComputedStyle(bubbleLabel(own.id)!).filter).not.toContain(
+      "opacity",
+    );
+    const others = [
+      ...svg.querySelectorAll<SVGGElement>(
+        ".radar-bubble-label:not(.radar-item-label)",
+      ),
+    ].filter((other) => other.dataset.labelFor !== own.id);
+    for (const other of others) {
+      expect(other.hasAttribute("data-selected")).toBe(false);
+      expect(getComputedStyle(other).filter).toBe("opacity(0.5)");
+    }
+  });
+
   it("fits a cell on double-click, captions it, and zooms out on the next", async () => {
     const { svg, scale, caption, chart } = await open();
     expect(caption()).toBeNull();

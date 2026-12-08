@@ -221,8 +221,9 @@ export const RADAR_LINE = LINE_HEIGHT;
 /**
  * Wraps a title on word boundaries into at most `maxLines` lines. When it
  * still does not fit, whole words are dropped from the last line and it ends
- * with "…"; a word is never cut. A single word wider than the line keeps its
- * own line.
+ * with "…"; a word is never cut. A word wider than the line ends the label
+ * there, so every line, the ellipsis included, stays within `width`; a title
+ * whose first word is too wide shows only "…".
  */
 export function wrapWords(
   title: string,
@@ -239,13 +240,19 @@ export function wrapWords(
       line.push(word);
     else lines.push([word]);
   }
-  if (lines.length <= maxLines) return lines.map((line) => line.join(" "));
-  const kept = lines.slice(0, maxLines);
-  const last = kept[maxLines - 1];
-  while (last.length > 1 && measure(`${last.join(" ")}…`, fontSize) > width)
+  // Only a line holding one word can be too wide: the label stops before it.
+  const wide = lines.findIndex(
+    (line) => measure(line.join(" "), fontSize) > width,
+  );
+  const end = Math.min(maxLines, wide < 0 ? lines.length : wide);
+  if (end === lines.length) return lines.map((line) => line.join(" "));
+  const kept = lines.slice(0, Math.max(1, end));
+  if (end === 0) kept[0] = [];
+  const last = kept[kept.length - 1];
+  while (last.length > 0 && measure(`${last.join(" ")}…`, fontSize) > width)
     last.pop();
   return kept.map((line, index) =>
-    index === maxLines - 1 ? `${line.join(" ")}…` : line.join(" "),
+    index === kept.length - 1 ? `${line.join(" ")}…` : line.join(" "),
   );
 }
 

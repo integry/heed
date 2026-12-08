@@ -242,12 +242,15 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
   measure,
   placed,
   far,
+  selected,
   disabled,
   onPointerDown,
 }: {
   bubble: Bubble;
   scale: number;
   placed?: PlacedLabel;
+  /** Keeps the label at full strength while the others dim. */
+  selected?: boolean;
   /** Left out while a zoom is in progress, to keep it smooth. */
   far?: boolean;
   shape: ItemShape;
@@ -272,6 +275,7 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
       data-backed={(placed ? !placed.inside : measure && !fit) || undefined}
       data-far={far || undefined}
       data-placed={Boolean(placed) || undefined}
+      data-selected={selected || undefined}
       data-disabled={disabled || undefined}
       data-waiting={
         (bubble.waiting && bubble.item.status !== "done") || undefined
