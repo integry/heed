@@ -34,6 +34,7 @@ import {
   CENTER,
   GOAL_CHIP_Y,
   bandBounds,
+  labelWidth,
   cellPoint as pointInCell,
   radarBoundaries,
   radarVisibility,
@@ -43,17 +44,28 @@ import {
   RADAR_BANDS,
   RADAR_LABELS,
   RADAR_RADIUS,
-  radarViewport,
+  sliceEdges,
+  sliceMiddle,
   type Cell,
   type Position,
 } from "./radar-geometry";
-import { radarRimViewport } from "./radar-labels";
+import { rotationGrid } from "./radar-rotation";
 import { ITEM_DOUBLE_TAP_MS } from "./SelectedItem";
 import { child, goal, project, snapshot, tomorrow } from "./workspace-fixtures";
 
+/** The band edges the radar on screen uses: empty bands are thin strips. */
+function radarEdges(focus = 0) {
+  const key =
+    document.querySelector<HTMLElement>(".radar-chart")?.dataset.bands;
+  return radarBoundaries(
+    focus,
+    key ? [...key].map((flag) => flag === "1") : undefined,
+  );
+}
+
 function cellPoint(cell: Cell, position: Position, focus = 0) {
   return pointInCell(
-    { ...cell, radial: bandBounds(cell.band, radarBoundaries(focus)) },
+    { ...cell, radial: bandBounds(cell.band, radarEdges(focus)) },
     position,
   );
 }
@@ -2417,15 +2429,15 @@ function mockRadarSize(width: number, height: number) {
 }
 
 it.each([
-  [1440, 800, 655, 10, true],
-  [390, 365, 320, 1, false],
+  [1440, 800, 655],
+  [390, 365, 320],
 ])(
-  "draws the child count below roomy bubbles at %ipx",
-  async (_width, chartWidth, chartHeight, priority, roomy) => {
+  "shows child progress in a mono sub-line under a Today label at %ipx",
+  async (_width, chartWidth, chartHeight) => {
     mockRadarSize(chartWidth, chartHeight);
     const parent = {
       ...goal,
-      priority,
+      priority: 10,
       tags: '["ops"]',
       progress: { done: 2, total: 5 },
     };
@@ -2437,29 +2449,22 @@ it.each([
     const bubble = within(
       screen.getByRole("region", { name: "Attention field" }),
     ).getByRole("button", { name: parent.title });
-    const badge = bubble.querySelector(".radar-child-count");
-    expect(bubble.querySelector(".radar-progress")).not.toBeNull();
-    if (!roomy) {
-      expect(badge).toBeNull();
-      return;
-    }
-    expect(badge?.querySelector("text")?.textContent).toBe("2/5");
-    expect(badge?.parentElement).toBe(bubble);
-    expect(badge?.querySelector("rect")).not.toBeNull();
-    const [, y] = badge!.getAttribute("transform")!.slice(10, -1).split(",");
-    const badgeTop =
-      Number(y) + Number(badge!.querySelector("rect")!.getAttribute("y"));
-    const discTop = Number(
-      bubble.querySelector(".radar-disc")!.getAttribute("d")!.split(" ")[2],
+    // The overview carries progress in the label, not around the bubble.
+    expect(bubble.querySelector(".radar-child-count")).toBeNull();
+    expect(bubble.querySelector(".radar-progress")).toBeNull();
+    const label = document.querySelector(`[data-label-for="${parent.id}"]`)!;
+    expect(label.getAttribute("data-kind")).toBe("today");
+    expect(label.querySelector(".radar-item-sub")?.textContent).toBe("2/5");
+    // The sub-line sits under the title lines, which sit under the bubble.
+    const titleY = Math.max(
+      ...[...label.querySelectorAll(".radar-item-title tspan")].map((line) =>
+        Number(line.getAttribute("y")),
+      ),
     );
-    expect(badgeTop).toBeGreaterThan(-discTop);
-    const labelBox = document.querySelector(
-      `[data-label-for="${parent.id}"] foreignObject`,
-    )!;
-    expect(badgeTop).toBeGreaterThan(
-      Number(labelBox.getAttribute("height")) /
-        (2 * radarViewport(chartWidth, chartHeight, false).scale),
+    const subY = Number(
+      label.querySelector(".radar-item-sub")!.getAttribute("y"),
     );
+    expect(subY).toBeGreaterThan(titleY);
   },
 );
 
@@ -2470,7 +2475,7 @@ it.each([
   [768, 410, 655],
   [1440, 800, 655],
 ])(
-  "fits the radar and keeps label sizes readable through zoom at %ipx",
+  "fits the radar and its outside labels and keeps label sizes through zoom at %ipx",
   async (width, chartWidth, chartHeight) => {
     mockViewport(width >= 768);
     mockRadarSize(chartWidth, chartHeight);
@@ -2489,43 +2494,48 @@ it.each([
       ],
     });
     const svg = container.querySelector(".radar-svg")!;
-    const viewBox = svg.getAttribute("viewBox");
-    const viewport = radarRimViewport(chartWidth, chartHeight);
-    expect(viewBox).toBe(
-      `${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`,
-    );
+    const viewBox = svg.getAttribute("viewBox")!;
+    const [, , viewWidth, viewHeight] = viewBox.split(" ").map(Number);
+    const scale = chartWidth / viewWidth;
+    expect(viewHeight * scale).toBeCloseTo(chartHeight);
     const outer = svg.querySelector('.radar-band[data-band="backlog"]')!;
-    expect(Number(outer.getAttribute("r")) * 2 * viewport.scale).toBeCloseTo(
-      Math.min(chartWidth, chartHeight) - 70,
+    const diameter = Number(outer.getAttribute("r")) * 2 * scale;
+    // The globe and its labels share the view, the globe at least half of it.
+    expect(diameter).toBeLessThan(Math.min(chartWidth, chartHeight));
+    expect(diameter).toBeGreaterThanOrEqual(
+      0.55 * Math.min(chartWidth, chartHeight) - 1e-6,
     );
     function expectLabels() {
       const projectLabels = svg.querySelectorAll(".radar-project-label");
       expect(projectLabels).toHaveLength(2);
-      if (width === 320)
-        expect(projectLabels[1].querySelector("textPath")?.textContent).toMatch(
-          /…$/,
-        );
+      expect(
+        projectLabels[1].querySelector(".radar-project-name")?.textContent,
+      ).toMatch(/…$/);
       for (const label of projectLabels) {
         expect(label.closest(".radar-project-labels")?.parentElement).toBe(svg);
-        expect(
-          Number(label.getAttribute("font-size")) * viewport.scale,
-        ).toBeCloseTo(15);
+        expect(Number(label.getAttribute("font-size")) * scale).toBeCloseTo(
+          14.5,
+        );
       }
-      const label = svg.querySelector<HTMLElement>(".radar-label-box")!;
-      expect(label.textContent).toBe("Review payment reconciliation");
-      expect(parseFloat(label.style.fontSize)).toBeGreaterThanOrEqual(9);
-      const labelBox = label.closest("foreignObject")!;
+      const label = svg.querySelector(`[data-label-for="${goal.id}"]`);
+      // A small radar has less room in Today: the title keeps whole words.
+      if (width === 320) return;
+      const lines = [...label!.querySelectorAll(".radar-item-title tspan")].map(
+        (line) => line.textContent,
+      );
+      if (width === 1440)
+        expect(lines.join(" ")).toBe("Review payment reconciliation");
+      else
+        expect(lines.join(" ")).toMatch(
+          /^Review( payment( reconciliation)?)?…?$/,
+        );
+      const title = label!.querySelector(".radar-item-title")!;
+      expect(Number(title.getAttribute("font-size"))).toBe(12);
+      // The label is drawn in CSS pixels, counter-scaled from the scene.
       const counterScale = Number(
-        labelBox.getAttribute("transform")!.slice(6, -1),
+        title.parentElement!.getAttribute("transform")!.slice(6, -1),
       );
-      expect(counterScale * viewport.scale).toBeCloseTo(1);
-      expect(Number(labelBox.getAttribute("width"))).toBeCloseTo(132);
-      expect(Number(labelBox.getAttribute("x"))).toBe(
-        -Number(labelBox.getAttribute("width")) / 2,
-      );
-      expect(Number(labelBox.getAttribute("y"))).toBe(
-        -Number(labelBox.getAttribute("height")) / 2,
-      );
+      expect(counterScale * scale).toBeCloseTo(1);
     }
 
     expectLabels();
@@ -2701,7 +2711,15 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
     [...container.querySelectorAll(".radar-band-label")].map(
       (label) => label.textContent,
     );
-  expect(labels()).toEqual(["Today · You", "Later", "Backlog"]);
+  // On a small phone the empty bands are strips without labels, and This
+  // week's label gives way to its crowded cell.
+  expect(labels()).toEqual([]);
+  expect(
+    within(radar.getByRole("group", { name: "Time bands" })).getByRole(
+      "button",
+      { name: "This week" },
+    ).hidden,
+  ).toBe(false);
   const [a, b] = titles.map((name) => {
     const geometry = radarBubbleGeometry(radar.getByRole("button", { name }));
     expect(geometry.radius).toBeGreaterThan(0);
@@ -2711,8 +2729,10 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
     a.radius + b.radius,
   );
 
+  // On a desktop every band is wide enough for its label, but This week's
+  // still gives way: both items sit on the top spoke in a narrow slice.
   resize(800, 655);
-  expect(labels()).toEqual(["Today · You", "This week", "Later", "Backlog"]);
+  expect(labels()).toEqual(["TODAY", "LATER", "BACKLOG"]);
 });
 
 it.each(RADAR_BANDS)(
@@ -2866,13 +2886,13 @@ it("keeps packed bubbles separated in their original slots as another band takes
   const [before] = geometry();
   expect(before.radius).toBeGreaterThan(0);
   const oldRadius = Math.hypot(before.x - CENTER.x, before.y - CENTER.y);
-  const oldBand = bandBounds("this-week", radarBoundaries(0));
+  const oldBand = bandBounds("this-week", radarEdges(0));
   const fraction =
     (oldRadius - oldBand.inner) / (oldBand.outer - oldBand.inner);
 
   fireEvent.click(radar.getByRole("button", { name: "Backlog" }));
   const [a, b] = geometry();
-  const newBand = bandBounds("this-week", radarBoundaries(3));
+  const newBand = bandBounds("this-week", radarEdges(3));
   expect(Math.hypot(a.x - CENTER.x, a.y - CENTER.y)).toBeCloseTo(
     newBand.inner + fraction * (newBand.outer - newBand.inner),
   );
@@ -3141,7 +3161,11 @@ it.each(["overview", "goal"])(
         item_id: task.id,
         scheduled_on: null,
         ...(overview
-          ? { layout_pos: { radar: { angle: 0.5, radius: 0.5 } } }
+          ? {
+              layout_pos: {
+                radar: { angle: 0.5, radius: expect.closeTo(0.5) },
+              },
+            }
           : {}),
       },
     });
@@ -4271,9 +4295,13 @@ describe("deep zoom", () => {
   const bubbleLabel = (id: string) =>
     document.querySelector(`[data-label-for="${id}"]`);
   const text = (element: Element | null) =>
-    element
-      ?.querySelector(".radar-bubble-title")
-      ?.textContent.replace(/\n/g, " ");
+    element?.querySelector(".radar-item-title")
+      ? [...element.querySelectorAll(".radar-item-title tspan")]
+          .map((line) => line.textContent)
+          .join(" ")
+      : element
+          ?.querySelector(".radar-bubble-title")
+          ?.textContent.replace(/\n/g, " ");
 
   it("shows whole titles from 2×, short ones before", async () => {
     const { radar, scale } = await open();
@@ -4321,12 +4349,14 @@ describe("deep zoom", () => {
     async (steps) => {
       localStorage.setItem("heed.radarRotationSteps", String(steps));
       const { svg, chart, scale, caption } = await open();
-      expect(chart.style.getPropertyValue("--radar-rotation")).toBe(
-        `${steps * 120}deg`,
-      );
+      const turn = radarGrid().angleOf(steps);
+      expect(
+        parseFloat(chart.style.getPropertyValue("--radar-rotation")),
+      ).toBeCloseTo(turn);
       expect(svg.hasAttribute("data-edge-fade")).toBe(false);
       // Zupaflow is the second of three sectors, clockwise from the top.
-      const at = polar(-Math.PI / 2 + ((1.5 + steps) * 2 * Math.PI) / 3, 60);
+      const weights = radarWeights();
+      const at = polar(sliceMiddle(1, 3, weights) + (turn * Math.PI) / 180, 60);
       for (let notch = 0; notch < 4; notch++)
         fireEvent.wheel(svg, { clientX: at.x, clientY: at.y, deltaY: -100 });
       expect(scale()).toBeGreaterThan(2);
@@ -4350,7 +4380,7 @@ describe("deep zoom", () => {
     drag(svg, "mouse", true);
     expect(zoomTransform(svg).x).toBeLessThan(anchored.x);
     const [x, y] = zoomTransform(svg).invert([CENTER.x, CENTER.y]);
-    const { band, sector } = targetCell({ x, y }, 3, radarBoundaries(0))!;
+    const { band, sector } = targetCell({ x, y }, 3, radarEdges(0))!;
     expect(caption()!.textContent).toContain(
       `${["Attention", "Zupaflow", "Design"][sector]} · ${RADAR_LABELS[band]}`,
     );
@@ -4693,7 +4723,7 @@ it("pans at magnification and restores rotation drag at 1×", async () => {
   rotationEvent(svg, "pointerDown", "mouse", 0, 0);
   rotationEvent(svg, "pointerMove", "mouse", 30, 200);
   rotationEvent(svg, "pointerUp", "mouse", 30, 350);
-  expect(angle()).toBe("90deg");
+  expect(parseFloat(angle())).toBeCloseTo(radarGrid().angleOf(1));
 });
 
 it("projects the rings and mounted bubbles at fractional focus during an animated turn", async () => {
@@ -4712,7 +4742,7 @@ it("projects the rings and mounted bubbles at fractional focus during an animate
   act(() => frame.mock.lastCall![0](260));
   const halfway = 1 - 0.5 ** 3;
   expect(parseFloat(today.style.getPropertyValue("r"))).toBeCloseTo(
-    radarBoundaries(halfway)[1],
+    radarEdges(halfway)[1],
   );
   expect(Number(bubble.parentElement!.style.opacity)).toBeCloseTo(
     radarVisibility(0, halfway),
@@ -4721,7 +4751,7 @@ it("projects the rings and mounted bubbles at fractional focus during an animate
 
   act(() => frame.mock.lastCall![0](420));
   expect(today.style.getPropertyValue("r")).toBe("");
-  expect(Number(today.getAttribute("r"))).toBeCloseTo(radarBoundaries(1)[1]);
+  expect(Number(today.getAttribute("r"))).toBeCloseTo(radarEdges(1)[1]);
   expect(bubble.parentElement!.getAttribute("transform")).not.toBe(initial);
   expect(within(field).getByRole("button", { name: goal.title })).toBe(bubble);
 });
@@ -4731,7 +4761,8 @@ it.each([false, true])(
   async (animated) => {
     if (animated) mockViewport(true);
     mockRadarSize(800, 700);
-    const position = { angle: 0.25, radius: 80 / 103 };
+    // At the top, just inside the Today label once Today is compressed.
+    const position = { angle: 0.5, radius: 0.78 };
     const item = {
       ...goal,
       priority: 1,
@@ -4745,8 +4776,9 @@ it.each([false, true])(
     const today = radar.getByRole("button", { name: "Today" });
     const bubble = radar.getByRole("button", { name: item.title });
     const initial = radarBubbleGeometry(bubble);
-    expect(initial.x).toBeCloseTo(
-      CENTER.x + position.radius * radarBoundaries(0)[1],
+    expect(initial.x).toBeCloseTo(CENTER.x);
+    expect(initial.y).toBeCloseTo(
+      CENTER.y - position.radius * radarEdges(0)[1],
     );
     today.focus();
 
@@ -4761,8 +4793,8 @@ it.each([false, true])(
     }
 
     const compressed = radarBubbleGeometry(bubble);
-    expect(compressed.x).toBeCloseTo(
-      CENTER.x + position.radius * radarBoundaries(3)[1],
+    expect(compressed.y).toBeCloseTo(
+      CENTER.y - position.radius * radarEdges(3)[1],
     );
     expect(compressed.radius).toBeLessThan(initial.radius);
     expect(today.style.display).toBe("none");
@@ -4790,12 +4822,13 @@ it("checks a spoke label at its projected position during a turn", async () => {
     priority: 1,
     progress: { done: 0, total: 0 },
     scheduled_on: tomorrow.scheduled_on,
-    layout_pos: '{"radar":{"angle":0.085,"radius":0.5}}',
+    // Just clockwise of the top, where the slice is centred.
+    layout_pos: '{"radar":{"angle":0.585,"radius":0.5}}',
   };
   await openWorkspace(undefined, { ...snapshot, items: [item] });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
   const label = radar.getByRole("button", { name: "This week" });
-  expect(label.tagName).toBe("text");
+  expect(label.tagName).toBe("g");
   vi.spyOn(performance, "now").mockReturnValue(100);
   const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
   fireEvent.click(radar.getByRole("button", { name: "Backlog" }));
@@ -7202,7 +7235,7 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
     const { x, y, r } = centre();
     expect(x).toBeCloseTo(point.x);
     expect(y).toBeCloseTo(point.y);
-    const cell = targetCell(point, 3, radarBoundaries(0))!;
+    const cell = targetCell(point, 3, radarEdges(0))!;
     expect(r).toBeCloseTo(snapStart(point, cell).radius);
   };
   const bubbleCount = () => container.querySelectorAll(".radar-node").length;
@@ -7610,7 +7643,7 @@ it.each([
     const target =
       source === "label"
         ? container.querySelector(
-            `[data-label-for="${goal.id}"] .radar-bubble-title`,
+            `[data-label-for="${goal.id}"] .radar-item-title`,
           )!
         : radar.getByRole("button", { name: goal.title });
     const breadcrumb = () =>
@@ -7656,7 +7689,7 @@ it.each(["bubble", "label", "attention row"] as const)(
         ? radar.getByRole("button", { name: goal.title })
         : source === "label"
           ? container.querySelector(
-              `[data-label-for="${goal.id}"] .radar-bubble-title`,
+              `[data-label-for="${goal.id}"] .radar-item-title`,
             )!
           : within(
               screen.getByRole("complementary", { name: "Day stream" }),
@@ -7756,6 +7789,56 @@ function rotationEvent(
   fireEvent(svg, event);
 }
 
+/** Each slice's share of the turn, read from the radar's divider lines. */
+function radarWeights() {
+  const turn = 2 * Math.PI;
+  const starts = [
+    ...document.querySelectorAll<SVGLineElement>(".radar-sector-line"),
+  ].map((line) =>
+    Math.atan2(
+      Number(line.getAttribute("y2")) - CENTER.y,
+      Number(line.getAttribute("x2")) - CENTER.x,
+    ),
+  );
+  if (starts.length < 2) return [1];
+  return starts.map(
+    (start, index) =>
+      (((starts[(index + 1) % starts.length] - start) % turn) + turn) % turn,
+  );
+}
+
+/** The globe's resting angles for the slices on screen. */
+const radarGrid = () => rotationGrid(radarWeights());
+
+/**
+ * A pointer over a slice, `fraction` of the way across it clockwise, with the
+ * globe at rest `steps` turns from the start.
+ */
+function slicePointer(
+  pointerType: string,
+  sector: number,
+  fraction = 0.5,
+  steps = 0,
+) {
+  const weights = radarWeights();
+  const edges = sliceEdges(weights.length, weights);
+  const angle =
+    edges[sector] +
+    fraction * (edges[sector + 1] - edges[sector]) +
+    (radarGrid().angleOf(steps) * Math.PI) / 180;
+  return rotationPointer(pointerType, (angle * 180) / Math.PI);
+}
+
+/** The snapshot with nothing in Today, so every slice is as wide. */
+const evenSnapshot = {
+  ...snapshot,
+  items: snapshot.items.map((item) =>
+    item.id === goal.id
+      ? { ...item, scheduled_on: tomorrow.scheduled_on }
+      : item,
+  ),
+};
+
 const rotationProjects = [
   project,
   { ...project, id: "delivery", name: "Delivery", sort: 1 },
@@ -7765,7 +7848,7 @@ const rotationProjects = [
 
 describe("project order on the radar rim", () => {
   async function openRim(projects = rotationProjects) {
-    const view = await openWorkspace(undefined, { ...snapshot, projects });
+    const view = await openWorkspace(undefined, { ...evenSnapshot, projects });
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
     );
@@ -7777,7 +7860,11 @@ describe("project order on the radar rim", () => {
         radar.getByRole("button", { name: `Edit ${name}` }),
       // Labels by the sector they are drawn in, including a drag's preview.
       order: () =>
-        [...view.container.querySelectorAll<SVGElement>("[data-sector]")]
+        [
+          ...view.container.querySelectorAll<SVGElement>(
+            ".radar-project-rim[data-sector]",
+          ),
+        ]
           .sort((a, b) => Number(a.dataset.sector) - Number(b.dataset.sector))
           .map(
             (element) =>
@@ -7797,16 +7884,17 @@ describe("project order on the radar rim", () => {
     const rim = await openRim();
     const label = rim.label("Operations");
     const before = rim.sent();
+    const over = slicePointer("touch", 1, 0.67);
     vi.useFakeTimers();
     try {
-      fireEvent.pointerDown(label, rotationPointer("touch", 225));
+      fireEvent.pointerDown(label, slicePointer("touch", 3));
       expect(rim.lifted()).toBeNull();
       act(() => vi.advanceTimersByTime(450));
       expect(rim.lifted()?.contains(label)).toBe(true);
       expect(
         rim.container.querySelector(".radar-sector-lifted"),
       ).not.toBeNull();
-      fireEvent.pointerMove(label, rotationPointer("touch", 60));
+      fireEvent.pointerMove(label, over);
       // The preview opens a gap: Operations takes Delivery's sector.
       expect(rim.order()).toEqual([
         "inbox",
@@ -7814,7 +7902,7 @@ describe("project order on the radar rim", () => {
         "delivery",
         "design",
       ]);
-      fireEvent.pointerUp(label, rotationPointer("touch", 60));
+      fireEvent.pointerUp(label, over);
     } finally {
       vi.useRealTimers();
     }
@@ -7840,7 +7928,11 @@ describe("project order on the radar rim", () => {
     const rim = await openRim();
     const label = rim.label("Delivery");
     const before = rim.sent();
-    const press = rotationPointer("mouse", 45);
+    const press = slicePointer("mouse", 1);
+    const far = slicePointer("mouse", 3, 0.22);
+    const home = slicePointer("mouse", 1, 0.55);
+    const inboxStart = slicePointer("mouse", 0, 0.33);
+    const inboxEnd = slicePointer("mouse", 0, 0.78);
     fireEvent.pointerDown(label, press);
     fireEvent.pointerMove(label, { ...press, clientX: press.clientX + 3 });
     expect(rim.lifted()).toBeNull();
@@ -7855,29 +7947,29 @@ describe("project order on the radar rim", () => {
     );
 
     fireEvent.pointerDown(label, press);
-    fireEvent.pointerMove(label, rotationPointer("mouse", 200));
+    fireEvent.pointerMove(label, far);
     expect(rim.lifted()).not.toBeNull();
     expect(rim.order()).toEqual(["inbox", "design", "operations", "delivery"]);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(rim.lifted()).toBeNull();
     expect(rim.order()).toEqual(["inbox", "delivery", "design", "operations"]);
-    fireEvent.pointerUp(label, rotationPointer("mouse", 200));
+    fireEvent.pointerUp(label, far);
     expect(rim.sent()).toBe(before);
 
     // Back over its own sector, a drop sends nothing.
     fireEvent.pointerDown(label, press);
-    fireEvent.pointerMove(label, rotationPointer("mouse", 200));
-    fireEvent.pointerMove(label, rotationPointer("mouse", 50));
-    fireEvent.pointerUp(label, rotationPointer("mouse", 50));
+    fireEvent.pointerMove(label, far);
+    fireEvent.pointerMove(label, home);
+    fireEvent.pointerUp(label, home);
     expect(rim.sent()).toBe(before);
     // Inbox is not a drop target: over it, the nearer neighbour wins.
     fireEvent.pointerDown(label, press);
-    fireEvent.pointerMove(label, rotationPointer("mouse", -60));
+    fireEvent.pointerMove(label, inboxStart);
     expect(rim.order()).toEqual(["inbox", "design", "operations", "delivery"]);
-    fireEvent.pointerMove(label, rotationPointer("mouse", -20));
+    fireEvent.pointerMove(label, inboxEnd);
     expect(rim.order()).toEqual(["inbox", "delivery", "design", "operations"]);
     fireEvent.keyDown(window, { key: "Escape" });
-    fireEvent.pointerUp(label, rotationPointer("mouse", -20));
+    fireEvent.pointerUp(label, inboxEnd);
     expect(rim.sent()).toBe(before);
   });
 
@@ -7936,12 +8028,13 @@ describe("project order on the radar rim", () => {
     );
     const label = rim.label("Propr");
     const before = rim.sent();
-    // Sectors are 360/7 degrees wide from the top, clockwise; Propr is the
-    // sixth. Drag it clockwise past Zupaflow and release just past the top,
-    // over Clients' sector.
-    fireEvent.pointerDown(label, rotationPointer("mouse", -167));
-    fireEvent.pointerMove(label, rotationPointer("mouse", -150));
-    fireEvent.pointerMove(label, rotationPointer("mouse", -115));
+    const release = slicePointer("mouse", 0, 0.69);
+    // Seven equal sectors run clockwise from the one centred at the top;
+    // Propr is the sixth. Drag it clockwise past Zupaflow and release just
+    // past the wrap, over Clients' sector.
+    fireEvent.pointerDown(label, slicePointer("mouse", 5));
+    fireEvent.pointerMove(label, slicePointer("mouse", 5, 0.83));
+    fireEvent.pointerMove(label, slicePointer("mouse", 6));
     const previewed = rim.order();
     expect(previewed).toEqual([
       "clients",
@@ -7952,9 +8045,9 @@ describe("project order on the radar rim", () => {
       "zupaflow",
       "propr",
     ]);
-    fireEvent.pointerMove(label, rotationPointer("mouse", -80));
+    fireEvent.pointerMove(label, release);
     expect(rim.order()).toEqual(previewed);
-    fireEvent.pointerUp(label, rotationPointer("mouse", -80));
+    fireEvent.pointerUp(label, release);
     expect(rim.sent()).toBe(before + 1);
     expect(TestSocket.current.latestRequest()).toMatchObject({
       type: "MOVE_PROJECT",
@@ -8033,7 +8126,7 @@ it.each(["mouse", "touch"])(
     mockViewport(true, true);
     localStorage.setItem("heed.radarRotation", "75");
     const { container } = await openWorkspace(undefined, {
-      ...snapshot,
+      ...evenSnapshot,
       projects: rotationProjects,
     });
     const svg = container.querySelector(".radar-svg")!;
@@ -8095,7 +8188,7 @@ it.each([
   async (pointerType, releaseAngle, releaseTime, expectedSteps) => {
     mockViewport(true, true);
     const { container } = await openWorkspace(undefined, {
-      ...snapshot,
+      ...evenSnapshot,
       projects: rotationProjects,
     });
     const svg = container.querySelector(".radar-svg")!;
@@ -8116,7 +8209,7 @@ it.each([
 
 it("coasts after a fast touch release and interrupts motion at the current angle", async () => {
   const { container } = await openWorkspace(undefined, {
-    ...snapshot,
+    ...evenSnapshot,
     projects: rotationProjects,
   });
   const svg = container.querySelector(".radar-svg")!;
@@ -8183,6 +8276,176 @@ function loadStyles(file: string) {
   onTestFinished(() => style.remove());
 }
 
+it("marks each item's state with one corner badge and dims the rest while one is selected", async () => {
+  loadStyles("radar.css");
+  mockRadarSize(800, 655);
+  const base = { ...goal, progress: { done: 0, total: 0 } };
+  const items = [
+    {
+      ...base,
+      id: "needs",
+      title: "Approve copy",
+      handoff: 1 as const,
+      handoff_note: "Which headline?",
+    },
+    {
+      ...base,
+      id: "working",
+      title: "Chart analyser",
+      status: "active" as const,
+      last_heartbeat_at: "2024-04-03T11:58:00Z",
+    },
+    {
+      ...base,
+      id: "blocked",
+      title: "Article visual",
+      status: "blocked" as const,
+    },
+    { ...base, id: "idle", title: "Tweet notes" },
+  ];
+  const { container } = await openWorkspace(undefined, { ...snapshot, items });
+  const svg = container.querySelector(".radar-svg")!;
+  const chart = svg.parentElement!;
+  const bubble = (id: string) =>
+    svg.querySelector<SVGGElement>(`[data-radar-bubble="${id}"]`)!;
+  const badges = (id: string) =>
+    [...bubble(id).querySelectorAll<SVGGElement>(".radar-state-badge")].map(
+      (badge) => badge.dataset.state,
+    );
+  expect(badges("needs")).toEqual(["needs"]);
+  expect(badges("working")).toEqual(["working"]);
+  expect(badges("blocked")).toEqual(["blocked"]);
+  expect(badges("idle")).toEqual([]);
+  // Each carries a glyph, so it reads without its colour.
+  expect(
+    bubble("needs").querySelector(".radar-state-badge text")?.textContent,
+  ).toBe("!");
+  expect(
+    bubble("working").querySelector(".radar-state-badge path"),
+  ).toBeTruthy();
+  expect(bubble("working").querySelector(".radar-badge-pulse")).toBeTruthy();
+  expect(
+    bubble("blocked").querySelector(".radar-state-badge .radar-badge-shackle"),
+  ).toBeTruthy();
+  // No other state strokes: no dashed, double or orbiting rings.
+  expect(
+    svg.querySelector(".radar-state, .radar-rollup, .radar-pulse"),
+  ).toBeNull();
+  expect(svg.querySelector(".radar-selection")).toBeNull();
+  expect(chart.hasAttribute("data-selecting")).toBe(false);
+  fireEvent.click(bubble("idle"));
+  expect(chart.hasAttribute("data-selecting")).toBe(true);
+  const node = (id: string) => bubble(id).closest(".radar-node")!;
+  const label = (id: string) => svg.querySelector(`[data-label-for="${id}"]`)!;
+  expect(node("idle").querySelectorAll(".radar-selection")).toHaveLength(1);
+  expect(node("idle").querySelectorAll(".radar-selection-gap")).toHaveLength(1);
+  expect(label("idle").getAttribute("data-kind")).toBe("selected");
+  expect(getComputedStyle(node("idle")).filter).not.toContain("opacity");
+  expect(getComputedStyle(label("idle")).filter).not.toContain("opacity");
+  for (const id of ["needs", "working", "blocked"]) {
+    expect(getComputedStyle(node(id)).filter).toBe("opacity(0.5)");
+    expect(getComputedStyle(label(id)).filter).toBe("opacity(0.5)");
+  }
+  fireEvent.click(svg);
+  expect(chart.hasAttribute("data-selecting")).toBe(false);
+});
+
+it("labels projects outside the circle as badge, name and count, Inbox with IN", async () => {
+  const zupaflow = {
+    ...project,
+    id: "zupaflow",
+    name: "Zupaflow",
+    color: "lime" as const,
+    sort: 1,
+  };
+  const design = { ...project, id: "design", name: "Design", sort: 2 };
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    projects: [project, zupaflow, design],
+    items: [
+      goal,
+      { ...goal, id: "z1", title: "Plan it", project_id: zupaflow.id },
+      { ...goal, id: "z2", title: "Ship it", project_id: zupaflow.id },
+    ],
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  const rims = [...svg.querySelectorAll<SVGGElement>(".radar-project-rim")];
+  const read = (rim: Element) => ({
+    badge: rim.querySelector(".radar-project-badge")!.textContent,
+    name: rim.querySelector(".radar-project-name")!.textContent,
+    count: rim.querySelector(".radar-project-count")!.textContent,
+  });
+  const byName = new Map(rims.map((rim) => [read(rim).name, rim]));
+  expect(read(byName.get("Inbox")!)).toEqual({
+    badge: "IN",
+    name: "Inbox",
+    count: "· 1",
+  });
+  expect(read(byName.get("Zupaflow")!)).toEqual({
+    badge: "ZU",
+    name: "Zupaflow",
+    count: "· 2",
+  });
+  expect(read(byName.get("Design")!).count).toBe("· 0");
+  // The same format on every side, the leader in the project's colour.
+  const zupa = byName.get("Zupaflow")!;
+  expect(zupa.dataset.project).toBe("lime");
+  expect(zupa.querySelector(".radar-project-leader")).toBeTruthy();
+  expect(
+    byName
+      .get("Inbox")!
+      .querySelector(".radar-project-badge")!
+      .hasAttribute("data-project"),
+  ).toBe(false);
+  // Zupaflow has two Today items, so its slice is the widest.
+  const spans = radarWeights();
+  expect(spans[1]).toBeGreaterThan(spans[0]);
+  expect(spans[1]).toBeGreaterThan(spans[2]);
+  // Hovering a label tints its whole slice.
+  fireEvent.pointerEnter(zupa);
+  const slice = (sector: number) =>
+    svg.querySelector(`.radar-slice[data-sector="${sector}"]`)!;
+  expect(slice(1).hasAttribute("data-hover")).toBe(true);
+  expect(slice(0).hasAttribute("data-hover")).toBe(false);
+  fireEvent.pointerLeave(zupa);
+  expect(slice(1).hasAttribute("data-hover")).toBe(false);
+});
+
+it("frames the radar with its key and zoom group, and counts hidden projects in the header", async () => {
+  const hidden = {
+    ...project,
+    id: "old",
+    name: "Old",
+    sort: 1,
+    hidden: 1 as const,
+  };
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    projects: [project, hidden],
+  });
+  const frame = container.querySelector(".radar-frame")!;
+  const footer = within(frame.querySelector<HTMLElement>(".radar-footer")!);
+  const key = within(footer.getByRole("list", { name: "Key" }));
+  expect(key.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "!needs you",
+    "agent working",
+    "blocked",
+    "low · mid · high priority",
+  ]);
+  const zoom = footer.getByRole("group", { name: "Radar zoom" });
+  expect(
+    within(zoom)
+      .getAllByRole("button")
+      .map((button) => button.textContent),
+  ).toEqual(["−", "Reset", "+"]);
+  // The hidden count sits in the header, beside the day's outlook.
+  const count = screen.getByRole("button", { name: "1 hidden" });
+  expect(count.closest(".day-outlook")).toBeTruthy();
+  expect(frame.contains(count)).toBe(false);
+  fireEvent.click(count);
+  expect(screen.getByRole("button", { name: "Show Old" })).toBeTruthy();
+});
+
 it("lets pointer events through the globe shading", async () => {
   loadStyles("radar.css");
   const { container } = await openWorkspace();
@@ -8215,9 +8478,10 @@ it.each([false, true])(
       parent.querySelector(".radar-disc")?.hasAttribute("data-project"),
     ).toBe(true);
     expect(parent.querySelector(".radar-project-badge")).toBeNull();
+    // Every project label has its badge; Inbox's reads IN.
     expect(
       radar.querySelectorAll(".radar-project-labels .radar-project-badge"),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
 
     fireEvent.click(parent);
     expect(
@@ -8262,104 +8526,76 @@ it("counter-rotates the bubble, badges and title after a two-step drag", async (
   rotationEvent(svg, "pointerUp", "mouse", 100, 450);
 
   expect(localStorage.getItem("heed.radarRotationSteps")).toBe("2");
-  expect(chart.style.getPropertyValue("--radar-rotation")).toBe("144deg");
+  const turn = chart.style.getPropertyValue("--radar-rotation");
+  expect(parseFloat(turn)).toBeCloseTo(radarGrid().angleOf(2));
   expect(scene.style.transform).toContain("rotate(var(--radar-rotation))");
   expect(node.getAttribute("transform")).toBe(position);
   expect(bubble.querySelector("path.radar-disc")).toBeTruthy();
-  expect(bubble.querySelector(".radar-child-count")?.textContent).toBe("0/2");
-  expect(bubble.querySelector(".radar-time-badge")?.textContent).toBe(
-    "Fixed 14:00",
+  // Progress and the fixed time read under the title, which stays upright.
+  expect(title.querySelector(".radar-item-sub")?.textContent).toBe(
+    "0/2 · 14:00",
   );
-  expect(getComputedStyle(node).transform).toContain("rotate(-144deg)");
-  expect(getComputedStyle(title).transform).toContain("rotate(-144deg)");
+  const counterTurn = (element: Element) =>
+    Number(
+      getComputedStyle(element).transform.match(/rotate\((-?[\d.]+)deg\)/)![1],
+    );
+  expect(counterTurn(node)).toBeCloseTo(-parseFloat(turn), 2);
+  expect(counterTurn(title)).toBeCloseTo(-parseFloat(turn), 2);
 });
 
-it.each([
-  [272, 245],
-  [390, 560],
-  [800, 655],
-])(
-  "keeps rim labels and logo corners inside the viewBox at %i × %i",
-  async (width, height) => {
-    mockViewport(width >= 768, true);
-    mockRadarSize(width, height);
-    const { container } = await openWorkspace(undefined, {
-      ...snapshot,
-      projects: rotationProjects.map((entry) => ({
-        ...entry,
-        logo: entry.id === "inbox" ? undefined : "data:image/png;base64,AA==",
-      })),
-    });
-    const svg = container.querySelector(".radar-svg")!;
+it("keeps project labels and logos inside the viewBox at every resting angle", async () => {
+  mockViewport(true, true);
+  mockRadarSize(800, 655);
+  const { container } = await openWorkspace(undefined, {
+    ...evenSnapshot,
+    projects: rotationProjects.map((entry) => ({
+      ...entry,
+      logo: entry.id === "inbox" ? undefined : "data:image/png;base64,AA==",
+    })),
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  function expectRimInside() {
     const [left, top, sceneWidth, sceneHeight] = svg
       .getAttribute("viewBox")!
       .split(" ")
       .map(Number);
-    const right = left + sceneWidth;
-    const bottom = top + sceneHeight;
-    function expectInside(x: number, y: number) {
+    const scale = 800 / sceneWidth;
+    for (const rim of svg.querySelectorAll(".radar-project-rim")) {
+      const [x, y] = rim
+        .querySelector(":scope > g")!
+        .getAttribute("transform")!
+        .slice("translate(".length, -1)
+        .split(",")
+        .map(Number);
+      const text = rim.querySelector(".radar-project-label")!;
+      const name = text.querySelector(".radar-project-name")!.textContent;
+      const count = text.querySelector(".radar-project-count")!.textContent;
+      // The label's right end: the name and count after the badge.
+      const right =
+        x +
+        Number(text.getAttribute("x")) +
+        (labelWidth(name, 14.5) + 6 + count.length * 12 * 0.6) / scale;
       expect(x).toBeGreaterThanOrEqual(left);
-      expect(x).toBeLessThanOrEqual(right);
-      expect(y).toBeGreaterThanOrEqual(top);
-      expect(y).toBeLessThanOrEqual(bottom);
+      expect(right).toBeLessThanOrEqual(left + sceneWidth + 1e-6);
+      expect(y - 9 / scale).toBeGreaterThanOrEqual(top);
+      expect(y + 9 / scale).toBeLessThanOrEqual(top + sceneHeight);
     }
-    function expectRimInside() {
-      for (const name of svg.querySelectorAll(".radar-project-label")) {
-        const path = name.parentElement!.querySelector("path")!;
-        const [, , , , radius] = path.getAttribute("d")!.split(" ");
-        // Allow a full font height beyond the baseline at any point on the arc.
-        const reach = Number(radius) + Number(name.getAttribute("font-size"));
-        expectInside(CENTER.x - reach, CENTER.y - reach);
-        expectInside(CENTER.x + reach, CENTER.y + reach);
-      }
-      for (const image of svg.querySelectorAll(".radar-project-labels image")) {
-        const badge = image.parentElement!;
-        const [, x, y, angle] = badge
-          .parentElement!.getAttribute("transform")!
-          .match(/^translate\(([^,]+),([^)]+)\) rotate\(([^)]+)\)$/)!;
-        const offset = Number(badge.getAttribute("transform")!.slice(12, -1));
-        const theta = (Number(angle) * Math.PI) / 180;
-        const localX = Number(image.getAttribute("x"));
-        const localY = Number(image.getAttribute("y")) + offset;
-        for (const dx of [localX, -localX]) {
-          for (const dy of [
-            localY,
-            localY + Number(image.getAttribute("height")),
-          ]) {
-            expectInside(
-              Number(x) + dx * Math.cos(theta) - dy * Math.sin(theta),
-              Number(y) + dx * Math.sin(theta) + dy * Math.cos(theta),
-            );
-          }
-        }
-      }
-    }
+  }
 
-    const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+  expectRimInside();
+  for (let step = 1; step <= rotationProjects.length; step++) {
+    rotationEvent(svg, "pointerDown", "mouse", 0, 0);
+    rotationEvent(svg, "pointerMove", "mouse", 45, 300);
+    rotationEvent(svg, "pointerUp", "mouse", 45, 450);
+    expect(localStorage.getItem("heed.radarRotationSteps")).toBe(String(step));
     expectRimInside();
-    for (let step = 1; step <= rotationProjects.length; step++) {
-      rotationEvent(svg, "pointerDown", "mouse", 0, 0);
-      rotationEvent(svg, "pointerMove", "mouse", 45, 300);
-      act(() => frame.mock.lastCall![0](300));
-      expect(
-        parseFloat(
-          svg.parentElement!.style.getPropertyValue("--radar-rotation"),
-        ),
-      ).toBeCloseTo((step - 1) * 90 + 45);
-      expectRimInside();
-      rotationEvent(svg, "pointerUp", "mouse", 45, 450);
-      expect(localStorage.getItem("heed.radarRotationSteps")).toBe(
-        String(step),
-      );
-      expectRimInside();
-    }
-  },
-);
+  }
+});
 
-it("flips project names and badges during a drag and keeps band labels on the top spoke", async () => {
+it("keeps project labels horizontal outside the circle during a drag and band labels on the top spoke", async () => {
   mockViewport(true, true);
   const { container } = await openWorkspace(undefined, {
-    ...snapshot,
+    ...evenSnapshot,
     projects: [
       project,
       {
@@ -8380,48 +8616,52 @@ it("flips project names and badges during a drag and keeps band labels on the to
   expect(projectLabels.parentElement).toBe(svg);
   const bands = [...svg.querySelectorAll(".radar-band-label")];
   const bandPositions = () =>
-    bands.map((band) => [band.getAttribute("x"), band.getAttribute("y")]);
-  const positions = bandPositions();
-  expect(positions).toHaveLength(4);
-  expect(
-    positions.every(
-      ([x, y]) => Number(x) === CENTER.x && Number(y) <= CENTER.y,
-    ),
-  ).toBe(true);
-  expect(bands.every((band) => !band.closest(".radar-scene"))).toBe(true);
-  const names = projectLabels.querySelectorAll(".radar-project-label");
-  expect(names).toHaveLength(3);
-  for (const name of names) {
-    if (name.querySelector("textPath")?.textContent === project.name) continue;
-    const group = name.parentElement!;
-    const badge = group.querySelector(".radar-project-badge")!;
-    expect(badge.closest(".radar-project-labels")).toBe(projectLabels);
-    const [, x, y, angle] = badge
-      .parentElement!.getAttribute("transform")!
-      .match(/^translate\(([^,]+),([^)]+)\) rotate\(([^)]+)\)$/)!;
-    const radialAngle = Math.atan2(Number(y) - CENTER.y, Number(x) - CENTER.x);
-    const tangent = (Number(angle) * Math.PI) / 180 - radialAngle;
-    const sweep = Number(
-      group.querySelector("path")!.getAttribute("d")!.split(" ")[8],
+    bands.map((band) =>
+      band.getAttribute("transform")!.slice("translate(".length, -1),
     );
-    expect(Math.sin(tangent)).toBeCloseTo(sweep === 1 ? 1 : -1);
+  const positions = bandPositions();
+  expect(positions.length).toBeGreaterThan(0);
+  for (const position of positions) {
+    const [x, y] = position.split(",").map(Number);
+    expect(x).toBe(CENTER.x);
+    expect(y).toBeLessThanOrEqual(CENTER.y);
   }
-
-  const delivery = svg.querySelector(
-    '[aria-label="Edit Delivery"]',
-  )!.parentElement!;
-  const sweep = () =>
-    Number(delivery.querySelector("path")!.getAttribute("d")!.split(" ")[8]);
-  const logo = delivery
-    .querySelector("image")!
-    .closest(".radar-project-badge")!;
-  const badgeDirection = () => {
-    const transform = logo.parentElement!.getAttribute("transform")!;
-    const match = transform.match(/rotate\(([^)]+)\)/)!;
-    return Math.cos((Number(match[1]) * Math.PI) / 180);
-  };
-  expect(sweep()).toBe(0);
-  expect(badgeDirection()).toBeGreaterThan(0);
+  expect(bands.every((band) => !band.closest(".radar-scene"))).toBe(true);
+  const placement = () =>
+    [...projectLabels.querySelectorAll(".radar-project-rim")].map((rim) => {
+      // Nothing in a label turns: it reads horizontally on every side.
+      expect(rim.innerHTML).not.toContain("rotate(");
+      const leader = rim
+        .querySelector(".radar-project-leader")!
+        .getAttribute("points")!
+        .split(" ")
+        .map((point) => point.split(",").map(Number));
+      const [startX, startY] = leader[0];
+      // The leader starts just outside the circle and ends level.
+      expect(Math.hypot(startX - CENTER.x, startY - CENTER.y)).toBeGreaterThan(
+        RADAR_RADIUS,
+      );
+      expect(leader[1][1]).toBeCloseTo(leader[2][1]);
+      const [x, y] = rim
+        .querySelector(":scope > g")!
+        .getAttribute("transform")!
+        .slice("translate(".length, -1)
+        .split(",")
+        .map(Number);
+      // The label starts beyond the leader's end, outside the circle.
+      expect(Math.hypot(x - CENTER.x, y - CENTER.y)).toBeGreaterThan(
+        RADAR_RADIUS,
+      );
+      return `${x},${y}`;
+    });
+  const before = placement();
+  expect(before).toHaveLength(3);
+  const logo = svg
+    .querySelector('[aria-label="Edit Delivery"]')!
+    .parentElement!.querySelector("image")!;
+  expect(logo.closest(".radar-project-badge")?.hasAttribute("data-rim")).toBe(
+    true,
+  );
 
   const animationFrame = vi
     .spyOn(window, "requestAnimationFrame")
@@ -8431,22 +8671,29 @@ it("flips project names and badges during a drag and keeps band labels on the to
   rotationEvent(svg, "pointerMove", "mouse", 180, 400);
   act(() => animationFrame.mock.lastCall![0](400));
   expect(chart.style.getPropertyValue("--radar-rotation")).toBe("180deg");
-  expect(sweep()).toBe(1);
-  expect(badgeDirection()).toBeGreaterThan(0);
+  expect(placement()).not.toEqual(before);
   expect(bandPositions()).toEqual(positions);
   rotationEvent(svg, "pointerUp", "mouse", 180, 550);
   expect(chart.style.getPropertyValue("--radar-rotation")).toBe("240deg");
-  expect(bandPositions()).toEqual(positions);
+  // At rest the frame refits the labels, and the band labels stay on the spoke.
+  for (const position of bandPositions()) {
+    const [x, y] = position.split(",").map(Number);
+    expect(x).toBe(CENTER.x);
+    expect(y).toBeLessThanOrEqual(CENTER.y);
+  }
 
-  fireEvent.click(bands[1]);
-  expect(bands[1].getAttribute("aria-pressed")).toBe("true");
+  const week = svg.querySelector<SVGGElement>(
+    '.radar-band-label[data-band="this-week"]',
+  )!;
+  const rested = bandPositions();
+  fireEvent.click(week);
+  expect(week.getAttribute("aria-pressed")).toBe("true");
   expect(
     svg
       .querySelector('.radar-band[data-band="this-week"]')
       ?.getAttribute("data-focused"),
   ).toBe("true");
-  expect(Number(bands[1].getAttribute("x"))).toBe(CENTER.x);
-  expect(bandPositions()).not.toEqual(positions);
+  expect(bandPositions()).not.toEqual(rested);
 });
 
 it.each(["mouse", "touch"])(
@@ -8501,12 +8748,9 @@ it.each(["mouse", "touch"])(
     };
     const up = { ...down, clientX: CENTER.x, clientY: CENTER.y + 200 };
     expect(svg.querySelector(".radar-bubble .radar-project-badge")).toBeNull();
-    for (const selector of [
-      ".radar-child-count",
-      ".radar-time-badge",
-      ".radar-ready-chip",
-      ".radar-waiting-mark",
-    ]) {
+    // The overview's bubbles carry their progress and time in the label;
+    // the waiting mark is what remains on the bubble itself.
+    for (const selector of [".radar-waiting-mark"]) {
       const label = svg.querySelector(`.radar-bubble ${selector}`)!;
       expect(label, selector).toBeTruthy();
       const bubble = label.closest(".radar-bubble")!;

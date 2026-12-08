@@ -219,6 +219,8 @@ function Workspace({
   const [dependencyPick, setDependencyPick] = useState<DependencyPick>();
   const [finishTargetsShown, setFinishTargetsShown] = useState(false);
   const [finishRow, setFinishRow] = useState<HTMLElement | null>(null);
+  // Where the radar shows how many projects are hidden, beside the outlook.
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   const [selectedItem, updateSelectedItem] = useState<{
     id: string;
     fromNotification?: boolean;
@@ -1460,7 +1462,10 @@ function Workspace({
             <h1 data-needs={derived.groups.needs.length > 0}>
               {derived.sentence.attention}
             </h1>
-            <p className="day-outlook">{derived.sentence.outlook}</p>
+            <p className="day-outlook">
+              {derived.sentence.outlook}
+              <span className="day-outlook-extra" ref={setHeaderSlot} />
+            </p>
           </div>
           <div className="attention-lens">
             <LensComponent
@@ -1536,6 +1541,7 @@ function Workspace({
               }
               finishTargetsShown={setFinishTargetsShown}
               finishRow={finishRow}
+              headerSlot={headerSlot}
               tagShapes={state.settings?.tag_shapes}
               startItem={(prefix, parentId) =>
                 live && command.prefill(prefix, parentId)

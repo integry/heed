@@ -8,9 +8,99 @@
 }
 
 .radar-toolbar {
-  order: 1;
-  padding-top: 4px;
+  padding-bottom: 4px;
   gap: 8px 14px;
+}
+
+.radar-toolbar:not(:has(:not([hidden]))) {
+  display: none;
+}
+
+/* The radar's panel: the drawing above its key and zoom controls. */
+.radar-frame {
+  --radar-card: var(--card, var(--surface));
+  --radar-line: var(--line, color-mix(in srgb, var(--muted) 45%, var(--ring)));
+  --radar-blocked: var(--blocked, var(--muted));
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border, var(--ring));
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.radar-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border, var(--ring));
+  background: var(--radar-card);
+}
+
+.radar-key {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  list-style: none;
+}
+
+.radar-key li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.radar-key svg {
+  width: 18px;
+  height: 18px;
+  overflow: visible;
+}
+
+.radar-key .radar-key-sizes {
+  width: 40px;
+}
+
+.radar-key-sizes circle {
+  fill: color-mix(in srgb, var(--muted) 16%, var(--radar-card));
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+
+.radar-hidden-count {
+  margin-left: 0.4em;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px dashed var(--muted);
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.radar-footer .radar-hidden-count,
+.radar-footer-action {
+  font-size: 0.82rem;
+}
+
+.radar-footer-action {
+  padding: 5px 10px;
+  border: 1px solid var(--border, var(--ring));
+  border-radius: 9px;
+  background: var(--radar-card);
+  color: var(--text);
 }
 
 .radar-breadcrumb {
@@ -70,12 +160,34 @@
   margin-left: auto;
 }
 
+/* One bordered group: − Reset +. */
 .radar-zoom-controls {
+  flex-wrap: nowrap;
+  gap: 0;
   margin-left: auto;
+  overflow: hidden;
+  border: 1px solid var(--border, var(--ring));
+  border-radius: 9px;
 }
 
 .radar-zoom-controls button {
   min-width: 36px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--radar-card);
+  color: var(--text);
+  font-family: var(--body);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.radar-zoom-controls button + button {
+  border-left: 1px solid var(--border, var(--ring));
+}
+
+.radar-zoom-controls button:disabled {
+  color: var(--muted);
 }
 
 .radar {
@@ -285,18 +397,58 @@
 
 .radar-sector-line {
   vector-effect: non-scaling-stroke;
-  stroke: var(--ring);
-  stroke-width: 0.8;
-  stroke-opacity: 0.58;
+  stroke: var(--radar-line);
+  stroke-width: 1.4;
+}
+
+/* A project's slice, tinted while its label or the slice is hovered. */
+.radar-slice {
+  fill: transparent;
+  transition: fill 150ms;
+}
+
+.radar-slice[data-hover] {
+  fill: color-mix(in srgb, var(--project, var(--muted)) 10%, transparent);
+}
+
+.radar-band-pill {
+  fill: var(--surface);
+  stroke: var(--border, var(--ring));
+  vector-effect: non-scaling-stroke;
+}
+
+/* Project labels sit outside the circle, each on a short leader. */
+.radar-project-leader {
+  fill: none;
+  stroke: var(--project, var(--muted));
+  stroke-width: 1.8;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.radar-project-name {
+  font-weight: 600;
+}
+
+.radar-project-count {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-weight: 500;
+}
+
+.radar-project-badge[data-rim] text {
+  fill: #fff;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.radar-project-badge:not([data-project]) rect {
+  fill: var(--muted);
 }
 
 .radar-band-label {
-  paint-order: stroke;
-  stroke: var(--page);
-  stroke-width: 3px;
-  vector-effect: non-scaling-stroke;
-  stroke-linejoin: round;
-  font-weight: 650;
+  outline: none;
+  font-weight: 600;
 }
 
 .radar-project-label {
@@ -342,16 +494,19 @@
 }
 
 .radar-band-label {
-  fill: var(--muted);
   cursor: pointer;
 }
 
-.radar-band-label:is(:hover, :focus-visible, [aria-pressed="true"]) {
+.radar-band-label text {
+  fill: var(--muted);
+}
+
+.radar-band-label:is(:hover, :focus-visible, [aria-pressed="true"]) text {
   fill: var(--text);
 }
 
-.radar-band-label:is(:hover, :focus-visible) {
-  text-decoration: underline;
+.radar-band-label:is(:hover, :focus-visible) .radar-band-pill {
+  stroke: var(--muted);
 }
 
 .radar-band-controls {
@@ -433,14 +588,13 @@
 
 .radar-disc {
   stroke: var(--muted);
-  fill: color-mix(in srgb, var(--text) 10%, var(--surface));
-  stroke-width: 1.5;
+  fill: color-mix(in srgb, var(--muted) 24%, var(--radar-card, var(--surface)));
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
 }
 
-.radar-bubble:hover .radar-disc,
-.radar-bubble[aria-pressed="true"] .radar-disc {
-  stroke: var(--muted);
-  fill: var(--ring);
+.radar-bubble[data-outer] .radar-disc {
+  fill: color-mix(in srgb, var(--muted) 16%, var(--radar-card, var(--surface)));
 }
 
 .radar-bubble-label {
@@ -564,10 +718,53 @@
   color: var(--muted);
 }
 
+/* Overview labels: a halo in the band's colour, no box. */
+.radar-item-label text {
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-linejoin: round;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.radar-item-label[data-band="this-week"] text,
+.radar-item-label[data-band="backlog"] text {
+  stroke: var(--ring-soft);
+}
+
+.radar-item-title {
+  fill: var(--text);
+  font-family: var(--body);
+  font-weight: 600;
+  stroke-width: 4px;
+}
+
+.radar-item-label:not([data-kind="today"], [data-kind="selected"])
+  .radar-item-title {
+  fill: var(--muted);
+  font-weight: 500;
+  stroke-width: 3.5px;
+}
+
+.radar-item-label[data-selected] .radar-item-title {
+  font-weight: 700;
+}
+
+.radar-item-label[data-waiting] .radar-item-title {
+  fill: var(--muted);
+}
+
+.radar-item-sub {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-weight: 500;
+  stroke-width: 3px;
+}
+
 .radar-node text,
-.radar-state,
-.radar-pulse,
 .radar-selection,
+.radar-selection-gap,
 .radar-progress,
 .radar-progress-track,
 .radar-child-count,
@@ -575,78 +772,118 @@
   pointer-events: none;
 }
 
-.radar-state,
+/* The badge is part of its bubble: pressing it presses the bubble. */
+.radar-state-badge,
+.radar-state-badge * {
+  pointer-events: auto;
+}
+
 .radar-selection,
-.radar-pulse,
+.radar-selection-gap,
 .radar-progress-track,
 .radar-progress {
   fill: none;
   stroke-width: 2;
+  vector-effect: non-scaling-stroke;
 }
 
-[data-ring="handoff"] {
-  --ring-color: var(--attention);
+/* The selected bubble: a crisp dark ring with a gap in the card colour. */
+.radar-selection {
+  stroke: var(--text);
+  stroke-width: 2.5;
 }
 
+.radar-selection-gap {
+  stroke: var(--radar-card, var(--surface));
+  stroke-width: 3;
+}
+
+.radar-bubble:focus-visible .radar-disc {
+  stroke: var(--text);
+}
+
+/* Status colours, shared with the treemap's tiles. */
+[data-ring="handoff"],
 [data-ring="stale"] {
   --ring-color: var(--attention);
 }
 
-[data-ring="reopened"] {
-  --ring-color: var(--muted);
-}
-
+[data-ring="reopened"],
 [data-ring="blocked"] {
   --ring-color: var(--muted);
 }
 
-[data-ring="live"],
-.radar-pulse {
+[data-ring="live"] {
   --ring-color: var(--live);
 }
 
-.radar-state,
-.radar-pulse {
-  stroke: var(--ring-color);
+/* One corner badge per item, with a white glyph so it reads without colour. */
+.radar-badge-disc {
+  stroke: var(--radar-card, var(--surface));
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
 }
 
-.radar-state[data-ring="stale"] {
-  stroke-dasharray: 3 4;
-  opacity: 0.75;
+.radar-state-badge[data-state="needs"] .radar-badge-disc {
+  fill: var(--attention);
 }
 
-.radar-state[data-ring="blocked"] {
-  stroke-dasharray: 5 2;
+.radar-state-badge[data-state="working"] .radar-badge-disc {
+  fill: var(--live);
 }
 
-.radar-rollup {
-  stroke-dasharray: 2 3;
+.radar-state-badge[data-state="blocked"] .radar-badge-disc {
+  fill: var(--radar-blocked, var(--muted));
 }
 
-.radar-pulse {
-  animation: radar-pulse 2.6s ease-out infinite;
+.radar-state-badge text,
+.radar-state-badge path,
+.radar-state-badge rect {
+  fill: #fff;
+  font-family: var(--body);
+  font-weight: 700;
 }
 
-@keyframes radar-pulse {
+.radar-state-badge .radar-badge-shackle {
+  fill: none;
+  stroke: #fff;
+}
+
+.radar-badge-pulse {
+  fill: none;
+  stroke: var(--live);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: radar-badge-pulse 1.8s ease-out infinite;
+}
+
+@keyframes radar-badge-pulse {
   from {
     transform: scale(1);
-    opacity: 0.8;
+    opacity: 0.7;
   }
   to {
-    transform: scale(1.38);
+    transform: scale(1.9);
     opacity: 0;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .radar-pulse {
+  .radar-badge-pulse {
     animation: none;
+    opacity: 0;
   }
 }
 
-.radar-selection,
-.radar-bubble:focus-visible .radar-disc {
-  stroke: var(--text);
+/* While an item is selected, everything else dims. */
+.radar-chart[data-selecting]
+  :is(
+    .radar-node:not([data-selected]),
+    .radar-bubble-label:not([data-selected])
+  ) {
+  filter: opacity(0.5);
 }
 
 .radar-progress-track {
@@ -739,9 +976,7 @@
 }
 
 .radar-band-label {
-  font-weight: 400;
   letter-spacing: 0.1em;
-  text-transform: uppercase;
 }
 
 .radar-bubble[data-ghost="true"] .radar-disc {
@@ -749,40 +984,28 @@
   stroke: var(--done);
 }
 
-.radar-state:is([data-ring="live"], [data-ring="handoff"]) {
-  stroke-width: 2;
-}
-
-.radar-bubble:has(.radar-state[data-ring="handoff"]:not(.radar-rollup))
-  .radar-disc {
-  fill: color-mix(in srgb, var(--attention) 46%, var(--surface));
-  stroke: var(--attention);
-}
-
-.radar-bubble:has(.radar-state[data-ring="live"]:not(.radar-rollup))
-  .radar-disc {
-  fill: color-mix(in srgb, var(--live) 46%, var(--surface));
-  stroke: var(--live);
-}
-
-/* A project's items are tinted with its colour; status shows in the ring. */
+/* A project's items are its colour mixed into the card, with a project stroke. */
 .radar-disc[data-project] {
-  fill: color-mix(in srgb, var(--project) 24%, var(--surface));
+  fill: color-mix(
+    in srgb,
+    var(--project) 24%,
+    var(--radar-card, var(--surface))
+  );
+  stroke: var(--project);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
 }
 
-.radar-bubble:hover .radar-disc[data-project],
-.radar-bubble[aria-pressed="true"] .radar-disc[data-project] {
-  fill: color-mix(in srgb, var(--project) 36%, var(--surface));
+.radar-bubble[data-outer] .radar-disc[data-project] {
+  fill: color-mix(
+    in srgb,
+    var(--project) 16%,
+    var(--radar-card, var(--surface))
+  );
 }
 
-.radar-bubble:has(.radar-state[data-ring="handoff"]:not(.radar-rollup))
-  .radar-disc[data-project] {
-  fill: color-mix(in srgb, var(--project) 24%, var(--surface));
-}
-
-.radar-bubble:has(.radar-state[data-ring="live"]:not(.radar-rollup))
-  .radar-disc[data-project] {
-  fill: color-mix(in srgb, var(--project) 24%, var(--surface));
+.radar-bubble:hover .radar-disc[data-project] {
+  stroke-width: 3;
 }
 
 .radar-bubble[data-ghost="true"] .radar-disc[data-project] {
@@ -1034,8 +1257,7 @@
 }
 
 .radar-bubble[data-finishing] .radar-progress,
-.radar-bubble[data-finishing] .radar-progress-track,
-.radar-bubble[data-finishing] .radar-pulse {
+.radar-bubble[data-finishing] .radar-progress-track {
   display: none;
 }
 

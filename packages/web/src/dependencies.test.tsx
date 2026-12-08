@@ -161,7 +161,7 @@ it("counts ready and waiting work in the status line, not the headline", async (
   expect(outlook).toMatch(/ · 3 waiting$/);
 });
 
-it("draws waiting bubbles faded with ⧗ and ready ones with a ring and READY", async () => {
+it("draws waiting bubbles faded with ⧗ and ready ones with a ring and a ready sub-line", async () => {
   await openWorkspace();
   for (const title of [trading.title, ios.title]) {
     const node = bubble(title);
@@ -175,7 +175,11 @@ it("draws waiting bubbles faded with ⧗ and ready ones with a ring and READY", 
   const ready = bubble(analytics.title);
   expect(ready.dataset.ready).toBe("true");
   expect(ready.querySelector(".radar-ready-ring")).toBeTruthy();
-  expect(ready.querySelector(".radar-ready-chip")?.textContent).toBe("READY");
+  // In the overview, "ready" leads the Today label's sub-line.
+  expect(
+    field().querySelector(`[data-label-for="${analytics.id}"] .radar-item-sub`)
+      ?.textContent,
+  ).toBe("ready");
 });
 
 it("draws arrows only for the selected item, across projects, with conflicts dashed", async () => {

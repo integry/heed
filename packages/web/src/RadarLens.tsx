@@ -36,7 +36,13 @@ import {
   type StreamRow,
 } from "@heedwork/core";
 import type { CanvasItem } from "@heedwork/core";
-import type { Dependency, Project, RadarBand } from "@heedwork/core";
+import type {
+  Dependency,
+  Project,
+  ProjectColor,
+  RadarBand,
+} from "@heedwork/core";
+import { workspaceInstant } from "@heedwork/core";
 import type { LensProps } from "./lenses";
 import { DependencyPicker, dependencyPickExclusions } from "./DependencyPicker";
 import {
@@ -44,10 +50,13 @@ import {
   PROJECT_LOGO_MAX_ASPECT,
   RadarBubble,
   RadarBubbleLabel,
+  RadarItemLabel,
   RadarProjectBadge,
-  radarProjectBadgeWidth,
+  StateGlyph,
+  stateBadge,
   type Bubble,
   type PlacedLabel,
+  type StateBadge,
 } from "./RadarBubble";
 import { sizedSvg } from "./project-logo";
 import { itemRing, ringLabels as ringNames } from "./workspace-view";
@@ -82,8 +91,9 @@ import {
   ringLabel,
   ringLabelClearance,
   scheduleForRing,
+  sliceMiddle,
+  sliceWeight,
   targetCell,
-  truncateLabel,
   WIDTH,
   type Cell,
   type Point,
@@ -92,7 +102,6 @@ import {
 import { CANVAS_HOLD_MS, useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasZoom, useRadarZoom } from "./use-canvas-zoom";
 import {
-  bubbleLimit,
   cellKey,
   cellLevelScale,
   CHILD_LABEL_WIDTH,
@@ -101,6 +110,7 @@ import {
   fitCell,
   layoutCell,
   placeLabels,
+  RADAR_BUBBLE_GROWTH,
   RADAR_MAX_SCALE,
   RADAR_TITLE_SCALE,
   rotatePoint,
@@ -111,11 +121,17 @@ import {
 } from "./radar-zoom";
 import {
   fitRadarLabel,
+  ITEM_LABEL,
+  itemLabelText,
+  MIN_GLOBE_SHARE,
   RADAR_LINE,
   radarLabelFont,
   radarNodeTransform,
   radarRimViewport,
   radarTimeBadge,
+  RIM_LABEL,
+  rimBadgeWidth,
+  rimLabelPlace,
   useRadarLabelMeasure,
   wrapRadarLabel,
 } from "./radar-labels";
@@ -123,6 +139,7 @@ import {
   readRotationSteps,
   recordRotationSample,
   rotationAnimation,
+  rotationGrid,
   rotationRelease,
   rotationVelocity,
   saveRotationSteps,
@@ -154,7 +171,9 @@ function projectBubble(bubble: Bubble, edges: number[], focus: number): Bubble {
     bubble.slot!.radius ??
     Math.min(
       bubble.slot!.limit ?? Infinity,
-      size * baseScale * radarBandScale(cell.band, radial, visibility),
+      size *
+        baseScale *
+        radarBandScale(radial, bubble.slot!.base ?? bandBounds(cell.band)),
     );
   return {
     ...bubble,
@@ -261,6 +280,11 @@ const RADAR_MOUSE_DOUBLE_CLICK_MS = 1000;
 const GOAL_CHIP_HALF_HEIGHT = 18;
 
 const ignore = () => {};
+const KEY_NAMES: Record<StateBadge, string> = {
+  needs: "needs you",
+  working: "agent working",
+  blocked: "blocked",
+};
 const isOpen = (item: CanvasItem) =>
   item.status !== "done" && item.status !== "cancelled";
 
@@ -302,6 +326,7 @@ function goalDropTarget(point: Point) {
 
 function RadarField({
   projects,
+  weights,
   selectedProjectId,
   liftedProjectId,
   highlight,
@@ -311,6 +336,8 @@ function RadarField({
   shadeId,
 }: {
   projects: readonly Project[];
+  /** Each slice's share of the turn. */
+  weights: readonly number[];
   selectedProjectId?: string;
   /** The project whose rim label is being dragged. */
   liftedProjectId?: string;
@@ -321,6 +348,14 @@ function RadarField({
   shadeId: string;
 }) {
   const sectors = projects.length || 1;
+  const slice = (sector: number) =>
+    pathForCell({
+      band: "backlog",
+      sector,
+      sectors,
+      weights,
+      radial: { inner: 0, outer: RADAR_RADIUS },
+    });
   return (
     <g aria-hidden="true" className="radar-field">
       {[...RADAR_BANDS].reverse().map((band) => {
@@ -340,32 +375,35 @@ function RadarField({
         );
       })}
       {projects.map((project, sector) => {
-        const { start } = cellBounds({ band: "backlog", sector, sectors });
+        const { start } = cellBounds({
+          band: "backlog",
+          sector,
+          sectors,
+          weights,
+        });
         const edge = polar(start, RADAR_RADIUS);
+        const color = projectIdentity(project)?.color;
         return (
           <g key={project.id}>
+            {/* Tinted while its label or the slice is hovered. */}
+            <path
+              className="radar-slice"
+              data-sector={sector}
+              data-project={color}
+              d={slice(sector)}
+            />
             {selectedProjectId === project.id && (
               <path
                 className="chat-project-sector"
-                data-project={projectIdentity(project)?.color}
-                d={pathForCell({
-                  band: "backlog",
-                  sector,
-                  sectors,
-                  radial: { inner: 0, outer: RADAR_RADIUS },
-                })}
+                data-project={color}
+                d={slice(sector)}
               />
             )}
             {liftedProjectId === project.id && (
               <path
                 className="radar-sector-lifted"
-                data-project={projectIdentity(project)?.color}
-                d={pathForCell({
-                  band: "backlog",
-                  sector,
-                  sectors,
-                  radial: { inner: 0, outer: RADAR_RADIUS },
-                })}
+                data-project={color}
+                d={slice(sector)}
               />
             )}
             {sectors > 1 && (
@@ -678,23 +716,42 @@ type RimReorder = {
 
 const RIM_SHIFT_MS = 200;
 
+/** A project's label outside the circle: [badge] Name · count. */
+export type RimLabel = {
+  name: string;
+  count: number;
+  badge: { code: string; color?: ProjectColor; logo?: string | null };
+  badgeWidth: number;
+  /** The whole label, in CSS pixels. */
+  width: number;
+};
+
+const angleDelta = (angle: number) =>
+  Math.atan2(Math.sin(angle), Math.cos(angle));
+
 function RadarProjectLabels({
   ref,
   initialAngle,
   initialZoom,
   projects,
+  weights,
+  labels,
   domOrder,
   viewport,
   editingId,
   openEditor,
   liftedId,
   reorder,
+  hover,
 }: {
   ref: Ref<RadarRim>;
   initialAngle: number;
   initialZoom: ZoomTransform;
   /** Projects in sector order, including a drag's preview. */
   projects: readonly Project[];
+  /** Each slice's share of the turn, in sector order. */
+  weights: readonly number[];
+  labels: ReadonlyMap<string, RimLabel>;
   /**
    * The saved order. Labels keep it in the DOM during a drag, so the pressed
    * label keeps its pointer capture, and tab order follows the saved order.
@@ -705,8 +762,9 @@ function RadarProjectLabels({
   openEditor?: (anchor: Element, id: string) => void;
   liftedId?: string;
   reorder?: RimReorder;
+  /** Tints a slice while its label is hovered. */
+  hover?: (sector: number | null) => void;
 }) {
-  const labelId = useId();
   const [rotation, setRotation] = useState(initialAngle);
   const [zoom, setZoom] = useState(initialZoom);
   const [dragAngle, setDragAngle] = useState<number | null>(null);
@@ -716,78 +774,61 @@ function RadarProjectLabels({
     [],
   );
   const scale = viewport.scale * zoom.k;
-  const [x, y] = zoom.invert([viewport.x, viewport.y]);
-  const font = 15 / scale;
-  const labelRadius = RADAR_RADIUS + 16 / scale;
-  const { x: cx, y: cy } = CENTER;
-  const pixelScale = scale * window.devicePixelRatio;
-  const at = (angle: number): Point => ({
-    x:
-      x +
-      Math.round((cx + labelRadius * Math.cos(angle) - x) * pixelScale) /
-        pixelScale,
-    y:
-      y +
-      Math.round((cy + labelRadius * Math.sin(angle) - y) * pixelScale) /
-        pixelScale,
-  });
   const sectors = projects.length;
   const sectorOf = new Map(projects.map(({ id }, sector) => [id, sector]));
+  const middles = new Map(
+    projects.map(({ id }, sector) => [
+      id,
+      sliceMiddle(sector, sectors, weights),
+    ]),
+  );
   const domIndex = new Map(domOrder.map((id, index) => [id, index]));
   const rendered = [...projects].sort(
     (a, b) =>
       (domIndex.get(a.id) ?? Infinity) - (domIndex.get(b.id) ?? Infinity),
   );
 
-  // While a label is dragged, the others ease into their new sectors.
-  const groups = useRef(new Map<string, SVGGElement>());
+  // While a label is dragged, the others ease into their new slices.
   const shown = useRef(new Map<string, number>());
-  const frames = useRef(new Map<string, number>());
+  const shifts = useRef(
+    new Map<string, { from: number; started: number; offset: number }>(),
+  );
+  const frame = useRef(0);
+  const [, setTick] = useState(0);
   useLayoutEffect(() => {
     const previous = shown.current;
-    shown.current = new Map(sectorOf);
+    shown.current = middles;
     const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     if (!liftedId || motion?.matches) return;
-    const span = 360 / Math.max(1, sectors);
-    for (const [id, sector] of sectorOf) {
+    const started = performance.now();
+    for (const [id, middle] of middles) {
       const before = previous.get(id);
-      const element = groups.current.get(id);
-      if (id === liftedId || before === undefined || before === sector)
-        continue;
-      if (!element) continue;
-      const offset = (before - sector) * span;
-      const started = performance.now();
-      cancelAnimationFrame(frames.current.get(id) ?? 0);
-      const frame = (time: number) => {
-        const t = Math.min(1, Math.max(0, time - started) / RIM_SHIFT_MS);
-        const left = offset * (1 - t) ** 3;
-        if (t >= 1) {
-          element.removeAttribute("transform");
-          frames.current.delete(id);
-          return;
-        }
-        element.setAttribute("transform", `rotate(${left} ${cx} ${cy})`);
-        frames.current.set(id, requestAnimationFrame(frame));
-      };
-      element.setAttribute("transform", `rotate(${offset} ${cx} ${cy})`);
-      frames.current.set(id, requestAnimationFrame(frame));
+      if (id === liftedId || before === undefined) continue;
+      const from =
+        angleDelta(before - middle) + (shifts.current.get(id)?.offset ?? 0);
+      if (Math.abs(from) < 1e-6) continue;
+      shifts.current.set(id, { from, started, offset: from });
     }
+    if (!shifts.current.size || frame.current) return;
+    const step = (time: number) => {
+      for (const [id, shift] of shifts.current) {
+        const t = Math.min(1, Math.max(0, time - shift.started) / RIM_SHIFT_MS);
+        if (t >= 1) shifts.current.delete(id);
+        else shift.offset = shift.from * (1 - t) ** 3;
+      }
+      setTick((tick) => tick + 1);
+      frame.current = shifts.current.size ? requestAnimationFrame(step) : 0;
+    };
+    frame.current = requestAnimationFrame(step);
   });
   useLayoutEffect(() => {
     if (liftedId) return;
     // A drop or cancel lands every label at once.
-    for (const [id, frame] of frames.current) {
-      cancelAnimationFrame(frame);
-      groups.current.get(id)?.removeAttribute("transform");
-    }
-    frames.current.clear();
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    shifts.current.clear();
   }, [liftedId]);
-  useEffect(() => {
-    const running = frames.current;
-    return () => {
-      for (const frame of running.values()) cancelAnimationFrame(frame);
-    };
-  }, []);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   return (
     <g
@@ -796,46 +837,20 @@ function RadarProjectLabels({
     >
       {rendered.map((project) => {
         const sector = sectorOf.get(project.id)!;
-        if (sectors === 1 && project.id === INBOX_PROJECT_ID) return null;
-        const { start, span } = cellBounds({
-          band: "backlog",
-          sector,
-          sectors,
-        });
+        const label = labels.get(project.id);
+        if (!label || (sectors === 1 && project.id === INBOX_PROJECT_ID))
+          return null;
         const lifted = liftedId === project.id;
         const middle =
           lifted && dragAngle !== null
             ? dragAngle
-            : (sectors === 1 ? start : start + span / 2) +
+            : middles.get(project.id)! +
+              (shifts.current.get(project.id)?.offset ?? 0) +
               ((rotation % 360) * Math.PI) / 180;
-        const halfArc = Math.min(span * 0.45, Math.PI / 3);
-        // Reverse the path below the centre so the letters stay upright.
-        const reverse = Math.sin(middle) > 0;
-        const from = at(middle + (reverse ? halfArc : -halfArc));
-        const to = at(middle + (reverse ? -halfArc : halfArc));
-        const id = `${labelId}-${project.id}`;
+        const place = rimLabelPlace(middle, label.width, scale);
         const canEdit = openEditor && project.id !== INBOX_PROJECT_ID;
         const movable = reorder && project.id !== INBOX_PROJECT_ID;
-        const identity = projectIdentity(project);
-        const badge = identity && { ...identity, logo: project.logo };
-        const arcLength = 2 * halfArc * labelRadius;
-        const badgeWidth = badge ? radarProjectBadgeWidth(badge, scale) : 0;
-        const badgeGap = badge ? 5 / scale : 0;
-        const label = truncateLabel(
-          project.name,
-          arcLength - badgeWidth - badgeGap - 4 / scale,
-          font,
-        );
-        const labelStart =
-          (arcLength + badgeWidth + badgeGap - labelWidth(label, font)) / 2;
-        // Centre the badge on the arc just before the name.
-        const direction = reverse ? -1 : 1;
-        const badgeAngle =
-          middle +
-          (direction * (labelStart - badgeGap - (arcLength + badgeWidth) / 2)) /
-            labelRadius;
-        const badgePoint = at(badgeAngle);
-        const badgeRotation = (badgeAngle * 180) / Math.PI + direction * 90;
+        const px = 1 / scale;
         const open = (element: Element) => {
           if (canEdit) openEditor(element, project.id);
         };
@@ -855,22 +870,20 @@ function RadarProjectLabels({
         return (
           <g
             key={project.id}
-            ref={(element) => {
-              if (element) groups.current.set(project.id, element);
-              else groups.current.delete(project.id);
-            }}
             className="radar-project-rim"
             data-sector={sector}
+            data-project={label.badge.color}
             data-lifted={lifted || undefined}
+            onPointerEnter={() => hover?.(sector)}
+            onPointerLeave={() => hover?.(null)}
           >
-            <path
-              id={id}
-              d={`M ${from.x} ${from.y} A ${labelRadius} ${labelRadius} 0 0 ${Number(!reverse)} ${to.x} ${to.y}`}
-              fill="none"
+            <polyline
+              className="radar-project-leader"
+              points={place.leader.map(({ x, y }) => `${x},${y}`).join(" ")}
             />
-            {badge && (
+            <g transform={translate({ x: place.x, y: place.y })}>
               <g
-                transform={`${translate(badgePoint)} rotate(${badgeRotation})`}
+                transform={translate({ x: (label.badgeWidth / 2) * px, y: 0 })}
                 data-canvas-drag={movable || undefined}
                 data-canvas-no-double-zoom={movable || undefined}
                 {...pointer}
@@ -889,74 +902,80 @@ function RadarProjectLabels({
                 }
               >
                 <RadarProjectBadge
-                  project={badge}
-                  y={-font / 3}
+                  project={label.badge}
                   scale={scale}
-                  alignLogoEnd
+                  rim
+                  alignLogoEnd={!place.right}
                 />
               </g>
-            )}
-            <text
-              textAnchor="start"
-              fontSize={font}
-              className="radar-project-label"
-              role={canEdit ? "button" : undefined}
-              tabIndex={canEdit ? 0 : undefined}
-              aria-label={canEdit ? `Edit ${project.name}` : undefined}
-              aria-description={
-                movable
-                  ? "Drag or press Alt+Left or Alt+Right arrow to reorder."
-                  : undefined
-              }
-              aria-expanded={canEdit ? editingId === project.id : undefined}
-              data-project-label={project.id}
-              data-canvas-drag={canEdit || movable || undefined}
-              data-canvas-no-double-zoom
-              {...pointer}
-              onClick={
-                canEdit || movable
-                  ? (event) => {
-                      event.stopPropagation();
-                      if (movable && reorder.consumeClick()) return;
-                      open(event.currentTarget);
-                    }
-                  : undefined
-              }
-              onKeyDown={
-                canEdit || movable
-                  ? (event) => {
-                      if (
-                        movable &&
-                        event.altKey &&
-                        !event.ctrlKey &&
-                        !event.metaKey &&
-                        !event.shiftKey &&
-                        (event.key === "ArrowLeft" ||
-                          event.key === "ArrowRight")
-                      ) {
-                        event.preventDefault();
-                        reorder.step(
-                          project.id,
-                          event.key === "ArrowLeft" ? -1 : 1,
-                        );
-                        return;
-                      }
-                      if (
-                        canEdit &&
-                        (event.key === "Enter" || event.key === " ")
-                      ) {
-                        event.preventDefault();
+              <text
+                x={(label.badgeWidth + RIM_LABEL.spacing) * px}
+                dy="0.35em"
+                fontSize={RIM_LABEL.font * px}
+                className="radar-project-label"
+                role={canEdit ? "button" : undefined}
+                tabIndex={canEdit ? 0 : undefined}
+                aria-label={canEdit ? `Edit ${project.name}` : undefined}
+                aria-description={
+                  movable
+                    ? "Drag or press Alt+Left or Alt+Right arrow to reorder."
+                    : undefined
+                }
+                aria-expanded={canEdit ? editingId === project.id : undefined}
+                data-project-label={project.id}
+                data-canvas-drag={canEdit || movable || undefined}
+                data-canvas-no-double-zoom
+                {...pointer}
+                onClick={
+                  canEdit || movable
+                    ? (event) => {
+                        event.stopPropagation();
+                        if (movable && reorder.consumeClick()) return;
                         open(event.currentTarget);
                       }
-                    }
-                  : undefined
-              }
-            >
-              <textPath href={`#${id}`} startOffset={labelStart}>
-                {label}
-              </textPath>
-              <title>{project.name}</title>
-            </text>
+                    : undefined
+                }
+                onKeyDown={
+                  canEdit || movable
+                    ? (event) => {
+                        if (
+                          movable &&
+                          event.altKey &&
+                          !event.ctrlKey &&
+                          !event.metaKey &&
+                          !event.shiftKey &&
+                          (event.key === "ArrowLeft" ||
+                            event.key === "ArrowRight")
+                        ) {
+                          event.preventDefault();
+                          reorder.step(
+                            project.id,
+                            event.key === "ArrowLeft" ? -1 : 1,
+                          );
+                          return;
+                        }
+                        if (
+                          canEdit &&
+                          (event.key === "Enter" || event.key === " ")
+                        ) {
+                          event.preventDefault();
+                          open(event.currentTarget);
+                        }
+                      }
+                    : undefined
+                }
+              >
+                <tspan className="radar-project-name">{label.name}</tspan>
+                <tspan
+                  className="radar-project-count"
+                  dx={RIM_LABEL.spacing * px}
+                  fontSize={RIM_LABEL.countFont * px}
+                >
+                  {`· ${label.count}`}
+                </tspan>
+                <title>{project.name}</title>
+              </text>
+            </g>
           </g>
         );
       })}
@@ -1093,6 +1112,7 @@ export function RadarLens({
   startItem,
   startingItem,
   toasts,
+  headerSlot,
 }: RadarLensProps) {
   // Keep the project tint even when the bubble has no badge.
   const identities = useMemo(
@@ -1282,7 +1302,6 @@ export function RadarLens({
         : savedProjects,
     [savedProjects, rimDrag],
   );
-  const sectorAngle = 360 / Math.max(1, projects.length);
   const hiddenProjects = allProjects.filter(({ hidden }) => hidden === 1);
   const editedProject = projects.find(
     ({ id }) => id === projectPopover?.projectId,
@@ -1304,16 +1323,7 @@ export function RadarLens({
       setProjectPopover(null);
   }, [projectPopover, editedProject, goal, live, hiddenProjects.length]);
   const inGoal = Boolean(goal);
-  const edges = useMemo(() => radarBoundaries(layoutFocus), [layoutFocus]);
   const entries = goal?.children ?? roots;
-  const hasRimLabels =
-    !goal &&
-    (projects.length > 1 ||
-      (projects[0] && projects[0].id !== INBOX_PROJECT_ID));
-  const viewport = hasRimLabels
-    ? radarRimViewport(width, height)
-    : radarViewport(width, height, Boolean(goal));
-  const labelScale = viewport.scale * zoom.k;
   const layoutKey = goal ? `radar-goal:${goal.item.id}` : "radar";
   const bandById = useMemo(
     () =>
@@ -1335,61 +1345,161 @@ export function RadarLens({
       }),
     [timezone],
   );
+  const measureLabel = useRadarLabelMeasure();
 
-  const setup = useMemo(
-    () =>
-      entries
-        .flatMap(({ item }) => {
-          const sector = projectIds.indexOf(item.project_id);
-          if (sector === -1) return [];
-          return [
-            {
-              item,
-              id: item.id,
-              priority: item.priority,
-              position: readRadarPosition(item.layout_pos, item.id, layoutKey),
-              cell: {
-                band: bandById.get(item.id)!,
-                sector,
-                sectors: projects.length,
-              },
-            },
-          ];
-        })
-        .sort((a, b) => a.id.localeCompare(b.id)),
-    [entries, projectIds, layoutKey, bandById, projects.length],
+  // The overview's shape: bands without items shrink to a strip, and each
+  // project's slice widens with its Today load.
+  const usedKey = useMemo(() => {
+    const used = RADAR_BANDS.map(() => false);
+    for (const { item } of roots) {
+      const band = bandById.get(item.id);
+      if (band && projectIds.includes(item.project_id))
+        used[RADAR_BANDS.indexOf(band)] = true;
+    }
+    return used.map(Number).join("");
+  }, [roots, bandById, projectIds]);
+  const usedBands = useMemo(
+    () => usedKey.split("").map((flag) => flag === "1"),
+    [usedKey],
   );
-  const showProjectBadges =
-    goal && new Set(setup.map(({ item }) => item.project_id)).size > 1;
-  const signature = useMemo(
-    () =>
-      JSON.stringify([
-        layoutKey,
-        projectIds,
-        goal
-          ? setup.map(({ id }) => id)
-          : [
-              viewport.scale,
-              setup.map(({ id, cell, priority, position }) => [
-                id,
-                cell.band,
-                cell.sector,
-                priority,
-                position,
-              ]),
-            ],
-      ]),
-    [layoutKey, projectIds, goal, setup, viewport.scale],
+  const boundsFor = useCallback(
+    (value: number) => radarBoundaries(value, usedBands),
+    [usedBands],
   );
-  const buildLayout = () => ({
-    signature,
-    radar: goal ? undefined : layoutRadar(setup, viewport.scale),
-    packed: goal ? layoutGoal(setup) : undefined,
-  });
-  const [layout, setLayout] = useState(buildLayout);
-  if (layout.signature !== signature) setLayout(buildLayout());
+  const baseEdges = useMemo(() => boundsFor(0), [boundsFor]);
+  const edges = useMemo(() => boundsFor(layoutFocus), [boundsFor, layoutFocus]);
+  const loadKey = (order: readonly Project[]) =>
+    order
+      .map(
+        ({ id }) =>
+          roots.filter(
+            ({ item }) =>
+              item.project_id === id && bandById.get(item.id) === "today",
+          ).length,
+      )
+      .join(",");
+  const weightsFrom = (key: string) =>
+    key ? key.split(",").map((count) => sliceWeight(Number(count))) : [];
+  const weightsKey = loadKey(projects);
+  const savedWeightsKey = loadKey(savedProjects);
+  const weights = useMemo(() => weightsFrom(weightsKey), [weightsKey]);
+  const savedWeights = useMemo(
+    () => weightsFrom(savedWeightsKey),
+    [savedWeightsKey],
+  );
+  // Rotation steps rest on the saved order's slices, so a label drag's
+  // preview never turns the globe.
+  const grid = useMemo(() => rotationGrid(savedWeights), [savedWeights]);
+  /** A cell of the overview's slices. */
+  const sliceCell = useCallback(
+    (cell: Omit<Cell, "sectors" | "weights">): Cell => ({
+      ...cell,
+      sectors: projects.length,
+      weights,
+    }),
+    [projects.length, weights],
+  );
+  const cellAt = (point: Point, bounds: readonly number[]) =>
+    targetCell(point, projects.length, bounds, weights);
+  // The resting angle, which labels and the frame are laid out for.
+  const [restAngle, setRestAngle] = useState(0);
 
-  const visibleBands = layout.radar?.visibleBands ?? [];
+  const projectCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { item } of roots)
+      counts.set(item.project_id, (counts.get(item.project_id) ?? 0) + 1);
+    return counts;
+  }, [roots]);
+  const rimLabels = useMemo(() => {
+    const measure = measureLabel ?? labelWidth;
+    // Names give way before the globe shrinks below its smallest share.
+    const beside =
+      (width - MIN_GLOBE_SHARE * Math.min(width, height)) / 2 -
+      RIM_LABEL.leaderEnd -
+      RIM_LABEL.leaderFlat -
+      RIM_LABEL.gap -
+      14;
+    return new Map(
+      savedProjects.map((project): [string, RimLabel] => {
+        const identity = projectIdentity(project);
+        const badge =
+          project.id === INBOX_PROJECT_ID || !identity
+            ? { code: "IN" }
+            : {
+                code: identity.code,
+                color: identity.color,
+                logo: project.logo,
+              };
+        const badgeWidth = rimBadgeWidth(badge.code, Boolean(badge.logo));
+        const count = projectCounts.get(project.id) ?? 0;
+        const countWidth = `· ${count}`.length * RIM_LABEL.countFont * 0.6;
+        const room = Math.max(
+          40,
+          Math.min(
+            RIM_LABEL.nameWidth,
+            beside - badgeWidth - 2 * RIM_LABEL.spacing - countWidth,
+          ),
+        );
+        let name = project.name;
+        if (measure(name, RIM_LABEL.font) > room) {
+          while (name.length > 1 && measure(`${name}…`, RIM_LABEL.font) > room)
+            name = name.slice(0, -1);
+          name = `${name.trimEnd()}…`;
+        }
+        return [
+          project.id,
+          {
+            name,
+            count,
+            badge,
+            badgeWidth,
+            width: Math.ceil(
+              badgeWidth +
+                RIM_LABEL.spacing +
+                measure(name, RIM_LABEL.font) +
+                RIM_LABEL.spacing +
+                countWidth,
+            ),
+          },
+        ];
+      }),
+    );
+  }, [savedProjects, projectCounts, measureLabel, width, height]);
+  const hasRimLabels =
+    !goal &&
+    (projects.length > 1 ||
+      (projects[0] && projects[0].id !== INBOX_PROJECT_ID));
+  const viewport = useMemo(() => {
+    if (!hasRimLabels) return radarViewport(width, height, inGoal);
+    const turn = (restAngle * Math.PI) / 180;
+    return radarRimViewport(
+      width,
+      height,
+      savedProjects.flatMap(({ id }, sector) => {
+        const label = rimLabels.get(id);
+        if (!label || (savedProjects.length === 1 && id === INBOX_PROJECT_ID))
+          return [];
+        return [
+          {
+            angle:
+              sliceMiddle(sector, savedProjects.length, savedWeights) + turn,
+            width: label.width,
+          },
+        ];
+      }),
+    );
+  }, [
+    hasRimLabels,
+    width,
+    height,
+    inGoal,
+    restAngle,
+    savedProjects,
+    savedWeights,
+    rimLabels,
+  ]);
+  const labelScale = viewport.scale * zoom.k;
+
   const allItems = useMemo(() => [...items.values()], [items]);
   // Ready items, as a stable key so the set only changes when they do.
   const readyKey = useMemo(
@@ -1405,6 +1515,156 @@ export function RadarLens({
     () => new Set(readyKey ? readyKey.split("\n") : []),
     [readyKey],
   );
+  /** What a Today label shows under the title: progress, time, ready. */
+  const subLine = useCallback(
+    (item: CanvasItem) => {
+      const { done, total } = item.progress;
+      const time = workspaceInstant(item.time_at);
+      const timed = item.time_type !== "flexible" && Number.isFinite(time);
+      return (
+        [
+          readyIds.has(item.id) && item.status !== "done" && "ready",
+          total > 0 && `${done}/${total}`,
+          timed &&
+            (item.time_type === "fixed"
+              ? timeFormatter.format(time)
+              : `due ${timeFormatter.format(time)}`),
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined
+      );
+    },
+    [timeFormatter, readyIds],
+  );
+  const setup = useMemo(
+    () =>
+      entries
+        .flatMap(({ item }) => {
+          const sector = projectIds.indexOf(item.project_id);
+          if (sector === -1) return [];
+          const band = bandById.get(item.id)!;
+          const measure = measureLabel ?? labelWidth;
+          const title = item.short_title ?? item.title;
+          const today = band === "today";
+          const sub = today ? subLine(item) : undefined;
+          const texts = goal
+            ? undefined
+            : {
+                full: itemLabelText(
+                  title,
+                  today ? "today" : "outer",
+                  sub,
+                  measure,
+                ),
+                short: itemLabelText(
+                  title,
+                  today ? "today" : "outer",
+                  sub,
+                  measure,
+                  1,
+                ),
+                tight: itemLabelText(
+                  title,
+                  today ? "today" : "outer",
+                  sub,
+                  measure,
+                  1,
+                  ITEM_LABEL.tight,
+                ),
+              };
+          const rollup =
+            item.progress.total > 0
+              ? rollUpRing(item, allItems, dependencies, now)
+              : null;
+          return [
+            {
+              item,
+              id: item.id,
+              priority: item.priority,
+              position: readRadarPosition(item.layout_pos, item.id, layoutKey),
+              cell: sliceCell({ band, sector }),
+              texts,
+              label: texts && {
+                full: { width: texts.full.width, height: texts.full.height },
+                short: {
+                  width: texts.short.width,
+                  height: texts.short.height,
+                },
+                tight: {
+                  width: texts.tight.width,
+                  height: texts.tight.height,
+                },
+              },
+              badge:
+                stateBadge(item, itemRing(item, now), rollup, now) !== null,
+            },
+          ];
+        })
+        .sort((a, b) => a.id.localeCompare(b.id)),
+    [
+      entries,
+      projectIds,
+      layoutKey,
+      bandById,
+      sliceCell,
+      goal,
+      measureLabel,
+      subLine,
+      allItems,
+      dependencies,
+      now,
+    ],
+  );
+  const showProjectBadges =
+    goal && new Set(setup.map(({ item }) => item.project_id)).size > 1;
+  const signature = useMemo(
+    () =>
+      JSON.stringify([
+        layoutKey,
+        projectIds,
+        goal
+          ? setup.map(({ id }) => id)
+          : [
+              viewport.scale,
+              restAngle,
+              weights,
+              baseEdges,
+              setup.map(({ id, cell, priority, position, label, badge }) => [
+                id,
+                cell.band,
+                cell.sector,
+                priority,
+                position,
+                label,
+                badge,
+              ]),
+            ],
+      ]),
+    [
+      layoutKey,
+      projectIds,
+      goal,
+      setup,
+      viewport.scale,
+      restAngle,
+      weights,
+      baseEdges,
+    ],
+  );
+  const buildLayout = () => ({
+    signature,
+    radar: goal
+      ? undefined
+      : layoutRadar(setup, viewport.scale, {
+          edges: baseEdges,
+          rotation: restAngle,
+        }),
+    packed: goal ? layoutGoal(setup) : undefined,
+  });
+  const [layout, setLayout] = useState(buildLayout);
+  if (layout.signature !== signature) setLayout(buildLayout());
+
+  const visibleBands = layout.radar?.visibleBands ?? [];
   // Items that became ready while the page is open pulse once. The first
   // live view (and each resync) only sets the baseline.
   const seenReady = useRef<ReadonlySet<string> | null>(null);
@@ -1441,6 +1701,7 @@ export function RadarLens({
         cell,
         position: plotted.position,
         scale: plotted.scale,
+        base: bandBounds(cell.band, baseEdges),
       };
       const scale = (packed ?? plotted)!.scale;
       const radius = bubbleRadius(item.priority) * scale;
@@ -1479,8 +1740,8 @@ export function RadarLens({
     rows,
     allItems,
     readyIds,
+    baseEdges,
   ]);
-  const measureLabel = useRadarLabelMeasure();
   // The cell in view, and what fits it, at the settled zoom.
   const zoomed = useMemo(() => {
     if (goal || zoom.k <= 1 || !projects.length) return null;
@@ -1496,6 +1757,7 @@ export function RadarLens({
       edges,
       view.anchor,
       target || undefined,
+      weights,
     );
     if (!cell) return null;
     const fit = fitCell(cell, view.rotation, viewport).k;
@@ -1512,6 +1774,7 @@ export function RadarLens({
     projectIds,
     edges,
     cellTarget,
+    weights,
   ]);
   const atCell = Boolean(zoomed && zoom.k >= zoomed.from);
   const zoomedKey = atCell ? cellKey(zoomed!.cell) : null;
@@ -1620,7 +1883,12 @@ export function RadarLens({
           ...bubble,
           slot: {
             ...bubble.slot,
-            limit: bubbleLimit(bubble.item.priority, zoom.k),
+            // Up to 1.4× its size at 1×.
+            limit:
+              (bubbleRadius(bubble.item.priority) *
+                bubble.slot.scale *
+                RADAR_BUBBLE_GROWTH) /
+              zoom.k,
             ...(room && {
               position: room.position,
               // Below the layout's scale its items shrink to stay apart.
@@ -1923,6 +2191,49 @@ export function RadarLens({
     ...displayed.filter(({ item }) => item.id !== topLabelId),
     ...displayed.filter(({ item }) => item.id === topLabelId),
   ];
+  // Below 2× the overview draws its own labels: under Today's bubbles and
+  // beside the outer rings', as packed.
+  const overviewLabels = !goal && zoom.k < RADAR_TITLE_SCALE;
+  const labelTexts = useMemo(
+    () => new Map(setup.map(({ id, texts }) => [id, texts])),
+    [setup],
+  );
+  function overviewLabel(bubble: Bubble) {
+    const { item, slot } = bubble;
+    if (!slot) return null;
+    const today = slot.cell.band === "today";
+    if (item.id === selectedId)
+      return {
+        text: itemLabelText(
+          item.short_title ?? item.title,
+          "selected",
+          today ? subLine(item) : undefined,
+          measureLabel ?? labelWidth,
+        ),
+        side: "below" as const,
+      };
+    const packed = layout.radar?.placements.get(item.id)?.label;
+    const texts = labelTexts.get(item.id);
+    if (!packed || !texts) return null;
+    // A band narrowed by another focus keeps its bubbles but not their labels.
+    const base = slot.base ?? bandBounds(slot.cell.band, baseEdges);
+    if (radarBandScale(bandBounds(slot.cell.band, edges), base) < 0.85)
+      return null;
+    return { text: texts[packed.variant], side: packed.side };
+  }
+  const hoveredSlice = useRef<number | null>(null);
+  /** Tints the slice under the pointer or its hovered label. */
+  const paintSliceHover = useCallback((sector: number | null) => {
+    if (hoveredSlice.current === sector) return;
+    hoveredSlice.current = sector;
+    for (const path of scene.current?.querySelectorAll<SVGPathElement>(
+      ".radar-slice",
+    ) ?? [])
+      path.toggleAttribute(
+        "data-hover",
+        path.dataset.sector === String(sector),
+      );
+  }, []);
   const bubbleById = new Map(
     [...displayed, ...childBubbles.map(({ bubble }) => bubble)].map(
       (bubble) => [bubble.item.id, bubble],
@@ -2020,7 +2331,7 @@ export function RadarLens({
         paintArrows(bubbleById);
         return;
       }
-      const frameEdges = radarBoundaries(value);
+      const frameEdges = boundsFor(value);
       paintArrows(
         new Map(
           displayed.map((bubble) => [
@@ -2038,7 +2349,7 @@ export function RadarLens({
   const restingRotation = () =>
     rotationTarget.current === null
       ? rotation.current
-      : rotationTarget.current * sectorAngle;
+      : grid.angleOf(rotationTarget.current);
   const restingAngle = useRef(restingRotation);
   useLayoutEffect(() => {
     restingAngle.current = restingRotation;
@@ -2128,15 +2439,14 @@ export function RadarLens({
       setCellTarget(null);
       return;
     }
-    const bounds = radarBoundaries(RADAR_BANDS.indexOf(cellTarget.band));
+    const bounds = boundsFor(RADAR_BANDS.indexOf(cellTarget.band));
     canvas.animateTo(
       fitCell(
-        {
+        sliceCell({
           band: cellTarget.band,
           sector,
-          sectors: projects.length,
           radial: bandBounds(cellTarget.band, bounds),
-        },
+        }),
         restingRotation(),
         viewport,
         cellTarget.near,
@@ -2194,9 +2504,7 @@ export function RadarLens({
   function bandUnder(client: Point) {
     const anchor = clientAnchor(client);
     const [x, y] = canvas.liveZoom().invert([anchor.x, anchor.y]);
-    return (
-      targetCell({ x, y }, 1, radarBoundaries(shownFocus.current))?.band ?? null
-    );
+    return targetCell({ x, y }, 1, boundsFor(shownFocus.current))?.band ?? null;
   }
 
   /** Steps the focus ring, or leaves an item view. Buttons also magnify. */
@@ -2218,7 +2526,7 @@ export function RadarLens({
       if (focus > 0) setFocus(focus - 1);
       return;
     }
-    const anchor = focusedBandAnchor(radarBoundaries(shownFocus.current));
+    const anchor = focusedBandAnchor(boundsFor(shownFocus.current));
     aimZoom(anchor);
     endRotation(true);
     magnify(anchor, direction > 0 ? 1.5 : 1 / 1.5);
@@ -2324,6 +2632,12 @@ export function RadarLens({
     rotateArrows.current?.();
   }
 
+  /** Paints a resting angle, which labels and the frame are then laid out for. */
+  function settleRotation(angle: number) {
+    paintRotation(angle);
+    setRestAngle(((angle % 360) + 360) % 360);
+  }
+
   function stopRotationAnimation() {
     if (rotationFrame.current !== null)
       cancelAnimationFrame(rotationFrame.current);
@@ -2335,17 +2649,17 @@ export function RadarLens({
     steps: number,
     coastDistance = 0,
     speed = 0,
-    to = steps * sectorAngle,
+    to = grid.angleOf(steps),
   ) {
     stopRotationAnimation();
     const from = rotation.current;
-    const target = steps * sectorAngle;
+    const target = grid.angleOf(steps);
     const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     function finish() {
       stopRotationAnimation();
       rotationSteps.current = steps;
       saveRotationSteps(steps);
-      paintRotation(target);
+      settleRotation(target);
     }
     if (from === to || motion?.matches) {
       finish();
@@ -2354,7 +2668,7 @@ export function RadarLens({
     const animation = rotationAnimation(
       from,
       to,
-      sectorAngle,
+      360 / grid.sectors,
       coastDistance,
       speed,
     );
@@ -2372,9 +2686,12 @@ export function RadarLens({
   }
 
   function isOverviewItemDecoration(target: EventTarget) {
+    const element = target as Element;
     return (
       !goal &&
-      (target as Element).closest(
+      // The state badge acts as its bubble.
+      !element.closest(".radar-state-badge") &&
+      element.closest(
         ".radar-bubble :is(text, .radar-child-count, .radar-time-badge, .radar-waiting-mark)",
       )
     );
@@ -2443,8 +2760,8 @@ export function RadarLens({
       return;
     }
     if (!current.moved || !current.direction) {
-      const steps = Math.round(current.initial / sectorAngle);
-      if (current.initial !== steps * sectorAngle) restRotation(steps);
+      const steps = grid.nearest(current.initial);
+      if (current.initial !== grid.angleOf(steps)) restRotation(steps);
       return;
     }
     paintRotation(current.angle);
@@ -2452,7 +2769,7 @@ export function RadarLens({
     const { steps, coastDistance, speed } = rotationRelease(
       current.initial,
       current.angle,
-      sectorAngle,
+      grid,
       Math.sign(velocity) || current.direction,
       velocity,
     );
@@ -2464,17 +2781,19 @@ export function RadarLens({
     const steps =
       target ??
       rotationSteps.current ??
-      (projects.length ? readRotationSteps(sectorAngle) : null);
+      (savedProjects.length
+        ? readRotationSteps(360 / savedProjects.length)
+        : null);
     endRotation(true);
     stopRotationAnimation();
     rotationSteps.current = steps;
-    paintRotation((steps ?? 0) * sectorAngle);
+    settleRotation(grid.angleOf(steps ?? 0));
     if (target !== null) saveRotationSteps(target);
     canvas.settle();
   });
   useLayoutEffect(() => {
     alignRotation();
-  }, [projects.length, sectorAngle]);
+  }, [grid]);
 
   // When the saved order changes, keep the project at the top of the globe
   // there. A drop saves the order its drag already showed, which needs no turn.
@@ -2491,7 +2810,7 @@ export function RadarLens({
       stopRotationAnimation();
       rotationSteps.current = steps;
       saveRotationSteps(steps);
-      paintRotation(steps * sectorAngle);
+      settleRotation(grid.angleOf(steps));
       canvas.settle();
     },
   );
@@ -2553,7 +2872,12 @@ export function RadarLens({
     toasts.clear();
     setProjectPopover(null);
     const angle = rimAngle(event);
-    press.sector = rimDropSector(savedProjects, angle, rotation.current);
+    press.sector = rimDropSector(
+      savedProjects,
+      angle,
+      rotation.current,
+      savedWeights,
+    );
     rim.current?.dragAt(angle);
     setRimDrag({ id: press.id, sector: press.sector });
   }
@@ -2629,7 +2953,12 @@ export function RadarLens({
           }
           const angle = rimAngle(event);
           rim.current?.dragAt(angle);
-          const sector = rimDropSector(savedProjects, angle, rotation.current);
+          const sector = rimDropSector(
+            savedProjects,
+            angle,
+            rotation.current,
+            savedWeights,
+          );
           if (sector === press.sector) return;
           press.sector = sector;
           setRimDrag({ id: press.id, sector });
@@ -2700,7 +3029,7 @@ export function RadarLens({
       if (event.button !== 0 || !event.isPrimary) return;
       if (bubble.slot) {
         const focus = shownFocus.current;
-        bubble = projectBubble(bubble, radarBoundaries(focus), focus);
+        bubble = projectBubble(bubble, boundsFor(focus), focus);
         setLayoutFocus(focus);
         setFocusPaused(true);
       }
@@ -2721,7 +3050,7 @@ export function RadarLens({
         svg.current ?? undefined,
       );
     },
-    [startDrag, layer, svg, toasts],
+    [startDrag, layer, svg, toasts, boundsFor],
   );
 
   function dragPreview(event: PointerEvent<SVGSVGElement>, active?: Gesture) {
@@ -2810,7 +3139,7 @@ export function RadarLens({
         cell: null,
       };
     }
-    const cell = targetCell(point, projects.length, bounds);
+    const cell = cellAt(point, bounds);
     const project = cell && projects[cell.sector];
     if (!cell || !project) return null;
     return {
@@ -2826,7 +3155,7 @@ export function RadarLens({
     if (!startItem || !live || event.detail > 1 || drag.dragging()) return;
     if ((event.target as Element).closest(EMPTY_RADAR_TARGET)) return;
     const point = scenePoint(event);
-    const prefix = startPrefix(point, radarBoundaries(shownFocus.current));
+    const prefix = startPrefix(point, boundsFor(shownFocus.current));
     if (prefix && startItem(prefix.text, prefix.parentId)) {
       const { cell } = prefix;
       setStart({
@@ -2858,11 +3187,11 @@ export function RadarLens({
       return null;
     if (!slot && startPrefix(start.point)?.text !== start.text) return null;
     const cell = slot
-      ? {
-          ...slot.cell,
-          sectors: projects.length,
+      ? sliceCell({
+          band: slot.cell.band,
+          sector: slot.cell.sector,
           radial: bandBounds(slot.cell.band, bounds),
-        }
+        })
       : null;
     const point = slot && cell ? cellPoint(cell, slot.position) : start.point;
     return {
@@ -2881,7 +3210,7 @@ export function RadarLens({
     const turning = value !== layoutFocus;
     const repaint = turning || paintedFocus.current;
     paintedFocus.current = turning;
-    const frameEdges = turning ? radarBoundaries(value) : edges;
+    const frameEdges = turning ? boundsFor(value) : edges;
     const frameBubbles = turning
       ? displayed.map((bubble) =>
           bubble.slot ? projectBubble(bubble, frameEdges, value) : bubble,
@@ -2889,7 +3218,8 @@ export function RadarLens({
       : displayed;
 
     // Retain the zoom fallback when the packed slots crowd a band label.
-    // Use slot geometry before rotation so turning alone cannot hide a label.
+    // Use the resting rotation the slots were packed for, so turning alone
+    // cannot hide a label.
     const toolbar = bandControls.current!;
     const slotBubbles = turning
       ? packedBubbles.map((bubble) =>
@@ -2897,25 +3227,30 @@ export function RadarLens({
         )
       : packedBubbles;
     const labelByBand = new Map(
-      Array.from(ringLabels.current!.querySelectorAll("text"), (label) => [
-        label.dataset.band,
-        label,
-      ]),
+      Array.from(
+        ringLabels.current!.querySelectorAll<SVGGElement>("[data-band]"),
+        (label) => [label.dataset.band, label],
+      ),
     );
     const active = document.activeElement;
     let hasFallback = false;
-    let focusReplacement: SVGTextElement | HTMLButtonElement | undefined;
+    let focusReplacement: SVGGElement | HTMLButtonElement | undefined;
     for (const button of toolbar.querySelectorAll<HTMLButtonElement>(
       "button",
     )) {
       const band = button.dataset.band as RadarBand;
       const label = labelByBand.get(band);
-      const bounds = ringLabel(band, frameEdges);
+      const bounds = ringLabel(band, frameEdges, labelScale);
       const clear =
         label !== undefined &&
+        bounds.fits &&
         slotBubbles.every(
           ({ point, radius }) =>
-            ringLabelClearance(point, viewport.scale, bounds) >= radius,
+            ringLabelClearance(
+              rotatePoint(point, restAngle),
+              viewport.scale,
+              bounds,
+            ) >= radius,
         );
       hasFallback ||= !clear;
       button.hidden = clear;
@@ -2927,12 +3262,9 @@ export function RadarLens({
       if (repaint) {
         const visibility = radarVisibility(RADAR_BANDS.indexOf(band), value);
         label.style.translate = turning
-          ? `0 ${bounds.point.y - ringLabel(band, edges).point.y}px`
+          ? `0 ${bounds.point.y - ringLabel(band, edges, labelScale).point.y}px`
           : "";
         label.style.opacity = turning ? String(visibility) : "";
-        label.style.fontSize = turning
-          ? `${(8 + 2 * visibility) / labelScale}px`
-          : "";
       }
     }
     toolbar.hidden = !hasFallback;
@@ -2974,8 +3306,8 @@ export function RadarLens({
       const { point, visibility, radius } = bubble;
       label.style.transform = radarNodeTransform(point);
       label.style.opacity = turning ? String(visibility) : "";
-      const box = label.querySelector<HTMLElement>(".radar-label-box")!;
-      box.style.setProperty(
+      const box = label.querySelector<HTMLElement>(".radar-label-box");
+      box?.style.setProperty(
         "--radar-turn-label-size",
         turning && !("placed" in label.dataset)
           ? `${radarLabelFont(radius * labelScale)}px`
@@ -3129,7 +3461,7 @@ export function RadarLens({
         nestUnder(item, goal.item.parent_id);
       }
     } else {
-      const cell = targetCell(next.point, projects.length, edges);
+      const cell = cellAt(next.point, edges);
       const drop = radarDrop(
         next.point,
         projectIds,
@@ -3215,11 +3547,7 @@ export function RadarLens({
     if (goal || picking || drag.dragging()) return false;
     if ((event.target as Element).closest(EMPTY_RADAR_TARGET)) return false;
     const point = scenePoint(event);
-    const cell = targetCell(
-      point,
-      projects.length,
-      radarBoundaries(shownFocus.current),
-    );
+    const cell = cellAt(point, boundsFor(shownFocus.current));
     const project = cell && projects[cell.sector];
     if (!cell || !project) return false;
     if (zoomedCell && cellKey(cell) === zoomedKey) zoomOutFully();
@@ -3228,7 +3556,7 @@ export function RadarLens({
         ...cell,
         radial: bandBounds(
           cell.band,
-          radarBoundaries(RADAR_BANDS.indexOf(cell.band)),
+          boundsFor(RADAR_BANDS.indexOf(cell.band)),
         ),
       };
       zoomToCell(
@@ -3384,7 +3712,7 @@ export function RadarLens({
     !goalDropTarget(preview!.point);
   let highlight: Cell | null = null;
   if (!goal && moving && !nestCandidate && !finishing && !home) {
-    const cell = targetCell(preview.point, projects.length, edges);
+    const cell = cellAt(preview.point, edges);
     const item = bubbleById.get(preview.id)?.item;
     if (
       cell &&
@@ -3401,6 +3729,23 @@ export function RadarLens({
     setTooltip(null);
     toasts.clear();
   }
+
+  const hiddenButton = (
+    <button
+      type="button"
+      className="radar-hidden-count"
+      aria-expanded={Boolean(projectPopover && !projectPopover.projectId)}
+      onClick={(event) =>
+        setProjectPopover(
+          projectPopover && !projectPopover.projectId
+            ? null
+            : { anchor: event.currentTarget },
+        )
+      }
+    >
+      {hiddenProjects.length} hidden
+    </button>
+  );
 
   return (
     <div className="radar">
@@ -3487,619 +3832,714 @@ export function RadarLens({
             ))}
           </div>
         )}
-        <div
-          className="radar-zoom-controls"
-          aria-label="Radar zoom"
-          role="group"
-        >
-          {goal && openDependencies && (
-            <button className="subtle" type="button" onClick={openDependencies}>
-              Dependencies
-            </button>
-          )}
-          <button
-            className="subtle"
-            type="button"
-            aria-label="Zoom out"
-            aria-keyshortcuts="- −"
-            disabled={!goal && focus === 0 && zoom.k === 1}
-            onClick={() => stepZoom(-1)}
-          >
-            −
-          </button>
-          <button
-            className="subtle"
-            type="button"
-            aria-label="Reset view"
-            aria-keyshortcuts="0 Home"
-            title="Reset view (0)"
-            onClick={resetView}
-          >
-            Reset
-          </button>
-          <button
-            className="subtle"
-            type="button"
-            aria-label="Zoom in"
-            aria-keyshortcuts="+ ="
-            disabled={!goal && zoom.k >= RADAR_MAX_SCALE}
-            onClick={() => stepZoom(1)}
-          >
-            +
-          </button>
-          {hiddenProjects.length > 0 && (
-            <button
-              type="button"
-              className="subtle"
-              aria-expanded={Boolean(
-                projectPopover && !projectPopover.projectId,
-              )}
-              onClick={(event) =>
-                setProjectPopover(
-                  projectPopover && !projectPopover.projectId
-                    ? null
-                    : { anchor: event.currentTarget },
-                )
-              }
-            >
-              {hiddenProjects.length} hidden
-            </button>
-          )}
-        </div>
       </div>
-      <div
-        ref={chart}
-        className="radar-chart"
-        data-overview={!goal || undefined}
-        data-magnified={(!goal && zoom.k > 1) || undefined}
-        data-level={zoomedCell ? "cell" : undefined}
-        data-dragging={Boolean(preview)}
-        // Overlays over the chart's foot (inspector, question cards) sit above
-        // the finish targets while they are shown.
-        data-bottom-row={Boolean(finishSubject) || undefined}
-      >
-        <svg
-          ref={svg}
-          className="radar-svg"
-          viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`}
-          aria-label={
-            goal
-              ? `Items in ${goal.item.title}`
-              : "Attention field. Items by time ring and project."
+      <div className="radar-frame">
+        <div
+          ref={chart}
+          className="radar-chart"
+          data-overview={!goal || undefined}
+          data-magnified={(!goal && zoom.k > 1) || undefined}
+          data-level={zoomedCell ? "cell" : undefined}
+          data-dragging={Boolean(preview)}
+          // Which bands hold items, and so have their full width.
+          data-bands={goal ? undefined : usedKey}
+          // Everything but the selected item dims while one is selected.
+          data-selecting={
+            (selectedId !== null && bubbleById.has(selectedId)) || undefined
           }
-          {...drag.handlers}
-          onPointerDownCapture={(event) => {
-            drag.handlers.onPointerDownCapture(event);
-            if (!event.isPrimary) cancelRimPress();
-            clearTimeout(goalTimer.current);
-            if (event.isPrimary) suppressRotationClick.current = false;
-            else if (event.pointerType === "touch") {
-              endRotation(true);
-              suppressRotationClick.current = true;
-            }
-            if (isOverviewItemDecoration(event.target)) {
-              // Keep a release over empty space from becoming a canvas click.
-              if (event.isPrimary && event.button === 0)
-                (event.target as Element).setPointerCapture?.(event.pointerId);
-              event.stopPropagation();
-            }
-          }}
-          onPointerDown={startRotation}
-          onPointerMove={(event) => {
-            moveRotation(event);
-            const result = dragPreview(event, drag.movement(event));
-            if (result) {
-              setPreview(result.next);
-              if (result.next.priority === undefined) {
-                const over = finishAt(event, result.next.id);
-                setFinishTarget(over);
-                setCrumbTarget(over ? null : crumbAt(event));
-              }
-            }
-          }}
-          onPointerUp={(event) => {
-            if (rotating.current?.id === event.pointerId) {
-              moveRotation(event);
-              endRotation(false);
-            }
-            release(event);
-          }}
-          onPointerCancel={(event) => {
-            drag.handlers.onPointerCancel(event);
-            if (rotating.current?.id === event.pointerId) endRotation(true);
-          }}
-          onLostPointerCapture={(event) => {
-            drag.handlers.onLostPointerCapture(event);
-            if (rotating.current?.id === event.pointerId) endRotation(true);
-          }}
-          onClickCapture={(event) => {
-            drag.handlers.onClickCapture(event);
-            if (suppressRotationClick.current && event.detail !== 0) {
-              suppressRotationClick.current = false;
-              event.stopPropagation();
-            }
-            if (isOverviewItemDecoration(event.target)) event.stopPropagation();
-            if (event.isPropagationStopped() || picking) return;
-            const bubble = itemAt(event.target);
-            if (
-              bubble &&
-              canDoubleActivate(bubble) &&
-              doubleTap(event, bubble.item.id)
-            ) {
-              event.stopPropagation();
-              doubleActivate(bubble);
-            }
-          }}
-          onDoubleClick={(event) => {
-            if (isOverviewItemDecoration(event.target)) return;
-            const bubble = itemAt(event.target);
-            const mouse =
-              !("pointerType" in event.nativeEvent) ||
-              event.nativeEvent.pointerType !== "touch";
-            if (!bubble) {
-              if (mouse) zoomAt(event);
-              return;
-            }
-            if (picking || !canDoubleActivate(bubble)) return;
-            event.stopPropagation();
-            if (mouse) doubleActivate(bubble);
-          }}
-          onClick={(event) => {
-            const bubble = itemAt(event.target);
-            if (bubble) {
-              if (pickSource) pickDependency(bubble.item);
-              else openBubbleDetails(bubble, event);
-              return;
-            }
-            if (pickSource) {
-              endDependencyPick?.();
-              return;
-            }
-            if (emptyDoubleTap(event) && zoomAt(event)) {
-              // Put away the keyboard that the first tap opened.
-              if (document.activeElement instanceof HTMLElement)
-                document.activeElement.blur();
-              return;
-            }
-            // With an item selected, the first click only deselects it.
-            if (selectedId === null) startAt(event);
-            select(null);
-          }}
+          // Overlays over the chart's foot (inspector, question cards) sit above
+          // the finish targets while they are shown.
+          data-bottom-row={Boolean(finishSubject) || undefined}
         >
-          <defs>
-            <radialGradient id={shadeId} cx="44%" cy="40%" r="68%">
-              <stop
-                offset="0%"
-                className="radar-gloss-stop"
-                stopOpacity={RADAR_DEPTH}
-              />
-              <stop offset="60%" className="radar-shade-stop" stopOpacity={0} />
-              <stop
-                offset="100%"
-                className="radar-shade-stop"
-                stopOpacity={Math.min(1, RADAR_DEPTH * 1.6)}
-              />
-            </radialGradient>
-            {[false, true].map((conflict) => (
-              <marker
-                key={String(conflict)}
-                id={conflict ? `${arrowId}-conflict` : arrowId}
-                markerWidth="4"
-                markerHeight="4"
-                refX="6"
-                refY="3.5"
-                orient="auto"
-                viewBox="0 0 7 7"
-                className="radar-arrow"
-                data-conflict={conflict || undefined}
-              >
-                <path d="M 0 0 L 7 3.5 L 0 7 Z" />
-              </marker>
-            ))}
-          </defs>
-          <g ref={layer}>
-            <g
-              ref={scene}
-              className="radar-scene"
-              data-goal={Boolean(goal) || undefined}
-              style={
-                goal ? undefined : { transform: rotationTransform(CENTER) }
+          <svg
+            ref={svg}
+            className="radar-svg"
+            viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`}
+            aria-label={
+              goal
+                ? `Items in ${goal.item.title}`
+                : "Attention field. Items by time ring and project."
+            }
+            {...drag.handlers}
+            onPointerDownCapture={(event) => {
+              drag.handlers.onPointerDownCapture(event);
+              if (!event.isPrimary) cancelRimPress();
+              clearTimeout(goalTimer.current);
+              if (event.isPrimary) suppressRotationClick.current = false;
+              else if (event.pointerType === "touch") {
+                endRotation(true);
+                suppressRotationClick.current = true;
               }
-            >
-              {goal ? (
-                <g aria-hidden="true">
-                  <circle
-                    cx={CENTER.x}
-                    cy={CENTER.y}
-                    r={GOAL_RADIUS}
-                    className="radar-goal-field"
-                    data-lift={liftsOut}
-                  />
-                  {moving &&
-                    RADAR_BANDS.map((band, index) => (
-                      <g
-                        key={band}
-                        transform={translate({
-                          x: 175 + index * 150,
-                          y: GOAL_CHIP_Y,
-                        })}
-                        className="radar-goal-drop"
-                        data-target={
-                          !finishing &&
-                          !home &&
-                          goalDropTarget(preview.point) === band
-                        }
-                      >
-                        <rect
-                          x={-67}
-                          y={-GOAL_CHIP_HALF_HEIGHT}
-                          width={134}
-                          height={GOAL_CHIP_HALF_HEIGHT * 2}
-                          rx={9}
-                        />
-                        <text textAnchor="middle" dy="0.35em">
-                          {RADAR_LABELS[band]}
-                        </text>
-                      </g>
-                    ))}
-                </g>
-              ) : (
-                <RadarField
-                  projects={projects}
-                  selectedProjectId={editedProject?.id ?? selectedProjectId}
-                  liftedProjectId={rimDrag?.id}
-                  highlight={highlight}
-                  edges={edges}
-                  focus={focus}
-                  shownFocus={layoutFocus}
-                  shadeId={shadeId}
+              if (isOverviewItemDecoration(event.target)) {
+                // Keep a release over empty space from becoming a canvas click.
+                if (event.isPrimary && event.button === 0)
+                  (event.target as Element).setPointerCapture?.(
+                    event.pointerId,
+                  );
+                event.stopPropagation();
+              }
+            }}
+            onPointerDown={startRotation}
+            onPointerMove={(event) => {
+              if (
+                !goal &&
+                event.pointerType === "mouse" &&
+                !event.buttons &&
+                !(event.target as Element).closest(".radar-project-rim")
+              )
+                paintSliceHover(
+                  cellAt(scenePoint(event), edges)?.sector ?? null,
+                );
+              moveRotation(event);
+              const result = dragPreview(event, drag.movement(event));
+              if (result) {
+                setPreview(result.next);
+                if (result.next.priority === undefined) {
+                  const over = finishAt(event, result.next.id);
+                  setFinishTarget(over);
+                  setCrumbTarget(over ? null : crumbAt(event));
+                }
+              }
+            }}
+            onPointerUp={(event) => {
+              if (rotating.current?.id === event.pointerId) {
+                moveRotation(event);
+                endRotation(false);
+              }
+              release(event);
+            }}
+            onPointerLeave={() => paintSliceHover(null)}
+            onPointerCancel={(event) => {
+              drag.handlers.onPointerCancel(event);
+              if (rotating.current?.id === event.pointerId) endRotation(true);
+            }}
+            onLostPointerCapture={(event) => {
+              drag.handlers.onLostPointerCapture(event);
+              if (rotating.current?.id === event.pointerId) endRotation(true);
+            }}
+            onClickCapture={(event) => {
+              drag.handlers.onClickCapture(event);
+              if (suppressRotationClick.current && event.detail !== 0) {
+                suppressRotationClick.current = false;
+                event.stopPropagation();
+              }
+              if (isOverviewItemDecoration(event.target))
+                event.stopPropagation();
+              if (event.isPropagationStopped() || picking) return;
+              const bubble = itemAt(event.target);
+              if (
+                bubble &&
+                canDoubleActivate(bubble) &&
+                doubleTap(event, bubble.item.id)
+              ) {
+                event.stopPropagation();
+                doubleActivate(bubble);
+              }
+            }}
+            onDoubleClick={(event) => {
+              if (isOverviewItemDecoration(event.target)) return;
+              const bubble = itemAt(event.target);
+              const mouse =
+                !("pointerType" in event.nativeEvent) ||
+                event.nativeEvent.pointerType !== "touch";
+              if (!bubble) {
+                if (mouse) zoomAt(event);
+                return;
+              }
+              if (picking || !canDoubleActivate(bubble)) return;
+              event.stopPropagation();
+              if (mouse) doubleActivate(bubble);
+            }}
+            onClick={(event) => {
+              const bubble = itemAt(event.target);
+              if (bubble) {
+                if (pickSource) pickDependency(bubble.item);
+                else openBubbleDetails(bubble, event);
+                return;
+              }
+              if (pickSource) {
+                endDependencyPick?.();
+                return;
+              }
+              if (emptyDoubleTap(event) && zoomAt(event)) {
+                // Put away the keyboard that the first tap opened.
+                if (document.activeElement instanceof HTMLElement)
+                  document.activeElement.blur();
+                return;
+              }
+              // With an item selected, the first click only deselects it.
+              if (selectedId === null) startAt(event);
+              select(null);
+            }}
+          >
+            <defs>
+              <radialGradient id={shadeId} cx="44%" cy="40%" r="68%">
+                <stop
+                  offset="0%"
+                  className="radar-gloss-stop"
+                  stopOpacity={RADAR_DEPTH}
                 />
-              )}
-              {arrows.length > 0 && (
-                <g
-                  className="radar-dependencies"
-                  aria-label={`Dependencies of ${items.get(selectedId!)?.title ?? "the selected item"}`}
-                  role="img"
+                <stop
+                  offset="60%"
+                  className="radar-shade-stop"
+                  stopOpacity={0}
+                />
+                <stop
+                  offset="100%"
+                  className="radar-shade-stop"
+                  stopOpacity={Math.min(1, RADAR_DEPTH * 1.6)}
+                />
+              </radialGradient>
+              {[false, true].map((conflict) => (
+                <marker
+                  key={String(conflict)}
+                  id={conflict ? `${arrowId}-conflict` : arrowId}
+                  markerWidth="4"
+                  markerHeight="4"
+                  refX="6"
+                  refY="3.5"
+                  orient="auto"
+                  viewBox="0 0 7 7"
+                  className="radar-arrow"
+                  data-conflict={conflict || undefined}
                 >
-                  {arrows.map(
-                    ({ key, conflict, source, target, selectedBubble }) => (
-                      <path
-                        key={key}
-                        className="radar-dependency"
-                        data-conflict={conflict || undefined}
-                        data-from={source.item.id}
-                        data-to={target.item.id}
-                        d={
-                          arrowPath(source, target, selectedBubble) ?? undefined
+                  <path d="M 0 0 L 7 3.5 L 0 7 Z" />
+                </marker>
+              ))}
+            </defs>
+            <g ref={layer}>
+              <g
+                ref={scene}
+                className="radar-scene"
+                data-goal={Boolean(goal) || undefined}
+                style={
+                  goal ? undefined : { transform: rotationTransform(CENTER) }
+                }
+              >
+                {goal ? (
+                  <g aria-hidden="true">
+                    <circle
+                      cx={CENTER.x}
+                      cy={CENTER.y}
+                      r={GOAL_RADIUS}
+                      className="radar-goal-field"
+                      data-lift={liftsOut}
+                    />
+                    {moving &&
+                      RADAR_BANDS.map((band, index) => (
+                        <g
+                          key={band}
+                          transform={translate({
+                            x: 175 + index * 150,
+                            y: GOAL_CHIP_Y,
+                          })}
+                          className="radar-goal-drop"
+                          data-target={
+                            !finishing &&
+                            !home &&
+                            goalDropTarget(preview.point) === band
+                          }
+                        >
+                          <rect
+                            x={-67}
+                            y={-GOAL_CHIP_HALF_HEIGHT}
+                            width={134}
+                            height={GOAL_CHIP_HALF_HEIGHT * 2}
+                            rx={9}
+                          />
+                          <text textAnchor="middle" dy="0.35em">
+                            {RADAR_LABELS[band]}
+                          </text>
+                        </g>
+                      ))}
+                  </g>
+                ) : (
+                  <RadarField
+                    projects={projects}
+                    weights={weights}
+                    selectedProjectId={editedProject?.id ?? selectedProjectId}
+                    liftedProjectId={rimDrag?.id}
+                    highlight={highlight}
+                    edges={edges}
+                    focus={focus}
+                    shownFocus={layoutFocus}
+                    shadeId={shadeId}
+                  />
+                )}
+                {arrows.length > 0 && (
+                  <g
+                    className="radar-dependencies"
+                    aria-label={`Dependencies of ${items.get(selectedId!)?.title ?? "the selected item"}`}
+                    role="img"
+                  >
+                    {arrows.map(
+                      ({ key, conflict, source, target, selectedBubble }) => (
+                        <path
+                          key={key}
+                          className="radar-dependency"
+                          data-conflict={conflict || undefined}
+                          data-from={source.item.id}
+                          data-to={target.item.id}
+                          d={
+                            arrowPath(source, target, selectedBubble) ??
+                            undefined
+                          }
+                          strokeWidth={1.8 / labelScale}
+                          strokeDasharray={
+                            conflict
+                              ? `${5 / labelScale} ${4 / labelScale}`
+                              : undefined
+                          }
+                          markerEnd={`url(#${conflict ? `${arrowId}-conflict` : arrowId})`}
+                        >
+                          <title>
+                            {`${source.item.title} first, then ${target.item.title}${conflict ? " (scheduled earlier than what it waits on)" : ""}`}
+                          </title>
+                        </path>
+                      ),
+                    )}
+                  </g>
+                )}
+                {placeholder && (
+                  <g
+                    aria-hidden="true"
+                    className="radar-start-bubble"
+                    data-project={placeholder.color}
+                    transform={translate(placeholder.point)}
+                  >
+                    <g className="radar-upright">
+                      <circle r={placeholder.radius} />
+                      <path d={placeholderMark(placeholder.radius)} />
+                    </g>
+                  </g>
+                )}
+                {nestCandidate && (
+                  <circle
+                    aria-hidden="true"
+                    className="radar-nest-target"
+                    data-blocked={nestBlocked}
+                    cx={nestCandidate.point.x}
+                    cy={nestCandidate.point.y}
+                    r={nestCandidate.radius + 6 / labelScale}
+                  />
+                )}
+                {(preview
+                  ? // The bubble being dragged stays on top of the one it is dropped on.
+                    [
+                      ...displayed.filter(({ item }) => item.id !== preview.id),
+                      ...displayed.filter(({ item }) => item.id === preview.id),
+                    ]
+                  : displayed
+                ).map((bubble) => (
+                  <RadarBubble
+                    key={bubble.item.id}
+                    bubble={bubble}
+                    project={identities.get(bubble.item.project_id)}
+                    showProjectBadge={showProjectBadges}
+                    shape={itemShape(readTags(bubble.item.tags), tagShapes)}
+                    selected={selectedId === bubble.item.id}
+                    live={live && !pickSource}
+                    disabled={isPickDisabled(bubble.item)}
+                    now={now}
+                    labelScale={labelScale}
+                    magnification={magnification}
+                    detailed={detailed && cellLayout!.items.has(bubble.item.id)}
+                    compact={overviewLabels && Boolean(bubble.slot)}
+                    outer={Boolean(
+                      bubble.slot && bubble.slot.cell.band !== "today",
+                    )}
+                    timeFormatter={timeFormatter}
+                    onActivate={
+                      pickSource
+                        ? ({ item }) => pickDependency(item)
+                        : openBubbleDetails
+                    }
+                    onGesture={onGesture}
+                    onPriority={setPriority}
+                    onTooltip={showTooltip}
+                    pulse={freshReady.has(bubble.item.id)}
+                    finishing={
+                      bubble.item.id === preview?.id
+                        ? (finishing ?? undefined)
+                        : undefined
+                    }
+                  />
+                ))}
+                {childBubbles.map(({ bubble }) => (
+                  <RadarBubble
+                    key={bubble.item.id}
+                    bubble={bubble}
+                    project={identities.get(bubble.item.project_id)}
+                    shape={itemShape(readTags(bubble.item.tags), tagShapes)}
+                    selected={selectedId === bubble.item.id}
+                    // Children are moved and resized in the item view.
+                    live={false}
+                    disabled={isPickDisabled(bubble.item)}
+                    now={now}
+                    labelScale={labelScale}
+                    magnification={magnification}
+                    detailed
+                    timeFormatter={timeFormatter}
+                    onActivate={
+                      pickSource
+                        ? ({ item }) => pickDependency(item)
+                        : openBubbleDetails
+                    }
+                    onGesture={ignore}
+                    onPriority={ignore}
+                    onTooltip={showTooltip}
+                  />
+                ))}
+                {origin && (
+                  // Where the moved bubble came from: dropping it back cancels.
+                  <g
+                    aria-hidden="true"
+                    className="radar-origin"
+                    data-target={home && !finishing}
+                    transform={translate(origin.point)}
+                  >
+                    <Outline
+                      className="radar-upright"
+                      shape={itemShape(readTags(origin.item.tags), tagShapes)}
+                      r={origin.radius}
+                    />
+                  </g>
+                )}
+                {labelOrder.map((bubble) => {
+                  if (finishing && bubble.item.id === preview?.id) return null;
+                  if (overviewLabels && bubble.slot) {
+                    const label = overviewLabel(bubble);
+                    return label ? (
+                      <RadarItemLabel
+                        key={bubble.item.id}
+                        bubble={bubble}
+                        scale={labelScale}
+                        text={label.text}
+                        side={label.side}
+                        selected={bubble.item.id === selectedId}
+                        far={
+                          bubble.item.id !== selectedId &&
+                          !gestureLabels.shows(bubble.item.id)
                         }
-                        strokeWidth={1.8 / labelScale}
-                        strokeDasharray={
-                          conflict
-                            ? `${5 / labelScale} ${4 / labelScale}`
+                        onPointerDown={
+                          live && !picking && bubble.item.status !== "done"
+                            ? (event) => onGesture(event, bubble, "move")
                             : undefined
                         }
-                        markerEnd={`url(#${conflict ? `${arrowId}-conflict` : arrowId})`}
-                      >
-                        <title>
-                          {`${source.item.title} first, then ${target.item.title}${conflict ? " (scheduled earlier than what it waits on)" : ""}`}
-                        </title>
-                      </path>
-                    ),
-                  )}
-                </g>
-              )}
-              {placeholder && (
-                <g
-                  aria-hidden="true"
-                  className="radar-start-bubble"
-                  data-project={placeholder.color}
-                  transform={translate(placeholder.point)}
-                >
-                  <g className="radar-upright">
-                    <circle r={placeholder.radius} />
-                    <path d={placeholderMark(placeholder.radius)} />
-                  </g>
-                </g>
-              )}
-              {nestCandidate && (
-                <circle
-                  aria-hidden="true"
-                  className="radar-nest-target"
-                  data-blocked={nestBlocked}
-                  cx={nestCandidate.point.x}
-                  cy={nestCandidate.point.y}
-                  r={nestCandidate.radius + 6 / labelScale}
-                />
-              )}
-              {(preview
-                ? // The bubble being dragged stays on top of the one it is dropped on.
-                  [
-                    ...displayed.filter(({ item }) => item.id !== preview.id),
-                    ...displayed.filter(({ item }) => item.id === preview.id),
-                  ]
-                : displayed
-              ).map((bubble) => (
-                <RadarBubble
-                  key={bubble.item.id}
-                  bubble={bubble}
-                  project={identities.get(bubble.item.project_id)}
-                  showProjectBadge={showProjectBadges}
-                  shape={itemShape(readTags(bubble.item.tags), tagShapes)}
-                  selected={selectedId === bubble.item.id}
-                  live={live && !pickSource}
-                  disabled={isPickDisabled(bubble.item)}
-                  now={now}
-                  labelScale={labelScale}
-                  magnification={magnification}
-                  detailed={detailed && cellLayout!.items.has(bubble.item.id)}
-                  timeFormatter={timeFormatter}
-                  onActivate={
-                    pickSource
-                      ? ({ item }) => pickDependency(item)
-                      : openBubbleDetails
+                        disabled={
+                          bubble.item.id !== selectedId &&
+                          isPickDisabled(bubble.item)
+                        }
+                      />
+                    ) : null;
                   }
-                  onGesture={onGesture}
-                  onPriority={setPriority}
-                  onTooltip={showTooltip}
-                  pulse={freshReady.has(bubble.item.id)}
-                  finishing={
-                    bubble.item.id === preview?.id
-                      ? (finishing ?? undefined)
-                      : undefined
-                  }
-                />
-              ))}
-              {childBubbles.map(({ bubble }) => (
-                <RadarBubble
-                  key={bubble.item.id}
-                  bubble={bubble}
-                  project={identities.get(bubble.item.project_id)}
-                  shape={itemShape(readTags(bubble.item.tags), tagShapes)}
-                  selected={selectedId === bubble.item.id}
-                  // Children are moved and resized in the item view.
-                  live={false}
-                  disabled={isPickDisabled(bubble.item)}
-                  now={now}
-                  labelScale={labelScale}
-                  magnification={magnification}
-                  detailed
-                  timeFormatter={timeFormatter}
-                  onActivate={
-                    pickSource
-                      ? ({ item }) => pickDependency(item)
-                      : openBubbleDetails
-                  }
-                  onGesture={ignore}
-                  onPriority={ignore}
-                  onTooltip={showTooltip}
-                />
-              ))}
-              {origin && (
-                // Where the moved bubble came from: dropping it back cancels.
-                <g
-                  aria-hidden="true"
-                  className="radar-origin"
-                  data-target={home && !finishing}
-                  transform={translate(origin.point)}
-                >
-                  <Outline
-                    className="radar-upright"
-                    shape={itemShape(readTags(origin.item.tags), tagShapes)}
-                    r={origin.radius}
-                  />
-                </g>
-              )}
-              {labelOrder.map((bubble) =>
-                (finishing && bubble.item.id === preview?.id) ||
-                placedLabels.get(bubble.item.id) === null ? null : (
+                  return placedLabels.get(bubble.item.id) === null ? null : (
+                    <RadarBubbleLabel
+                      key={bubble.item.id}
+                      bubble={bubble}
+                      scale={labelScale}
+                      shape={itemShape(readTags(bubble.item.tags), tagShapes)}
+                      measure={measureLabel}
+                      far={
+                        bubble.item.id !== selectedId &&
+                        !gestureLabels.shows(bubble.item.id)
+                      }
+                      placed={placedLabels.get(bubble.item.id) ?? undefined}
+                      onPointerDown={
+                        live && !picking && bubble.item.status !== "done"
+                          ? (event) => onGesture(event, bubble, "move")
+                          : undefined
+                      }
+                      disabled={
+                        bubble.item.id !== selectedId &&
+                        isPickDisabled(bubble.item)
+                      }
+                    />
+                  );
+                })}
+                {childBubbles.map(({ bubble, placed }) => (
                   <RadarBubbleLabel
                     key={bubble.item.id}
                     bubble={bubble}
                     scale={labelScale}
                     shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                     measure={measureLabel}
-                    far={
-                      bubble.item.id !== selectedId &&
-                      !gestureLabels.shows(bubble.item.id)
-                    }
-                    placed={placedLabels.get(bubble.item.id) ?? undefined}
-                    onPointerDown={
-                      live && !picking && bubble.item.status !== "done"
-                        ? (event) => onGesture(event, bubble, "move")
-                        : undefined
-                    }
+                    placed={placed}
                     disabled={
                       bubble.item.id !== selectedId &&
                       isPickDisabled(bubble.item)
                     }
                   />
-                ),
+                ))}
+              </g>
+              {!goal && (
+                <g ref={ringLabels} className="radar-ring-labels">
+                  {visibleBands.map((band) => {
+                    const label = ringLabel(band, edges, labelScale);
+                    if (!label.fits) return null;
+                    const index = RADAR_BANDS.indexOf(band);
+                    const visibility = radarVisibility(index, layoutFocus);
+                    const halfWidth = label.halfWidth / labelScale;
+                    const halfHeight = label.halfHeight / labelScale;
+                    return (
+                      <g
+                        key={band}
+                        transform={translate(label.point)}
+                        opacity={visibility}
+                        data-band={band}
+                        className="radar-band-label"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={RADAR_LABELS[band]}
+                        aria-pressed={RADAR_BANDS[focus] === band}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          focusBand(band);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            focusBand(band);
+                          }
+                        }}
+                      >
+                        <rect
+                          className="radar-band-pill"
+                          x={-halfWidth}
+                          y={-halfHeight}
+                          width={2 * halfWidth}
+                          height={2 * halfHeight}
+                          rx={halfHeight}
+                        />
+                        <text
+                          textAnchor="middle"
+                          dy="0.35em"
+                          fontSize={10.5 / labelScale}
+                        >
+                          {label.text}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
               )}
-              {childBubbles.map(({ bubble, placed }) => (
-                <RadarBubbleLabel
-                  key={bubble.item.id}
-                  bubble={bubble}
-                  scale={labelScale}
-                  shape={itemShape(readTags(bubble.item.tags), tagShapes)}
-                  measure={measureLabel}
-                  placed={placed}
-                  disabled={
-                    bubble.item.id !== selectedId && isPickDisabled(bubble.item)
-                  }
-                />
-              ))}
             </g>
             {!goal && (
-              <g ref={ringLabels} className="radar-ring-labels">
-                {visibleBands.map((band) => {
-                  const { point, text } = ringLabel(band, edges);
-                  const index = RADAR_BANDS.indexOf(band);
-                  const visibility = radarVisibility(index, layoutFocus);
-                  return (
-                    <text
-                      key={band}
-                      x={point.x}
-                      y={point.y}
-                      dy="0.35em"
-                      fontSize={(8 + 2 * visibility) / labelScale}
-                      opacity={visibility}
-                      data-band={band}
-                      className="radar-band-label"
-                      textAnchor="middle"
-                      role="button"
-                      tabIndex={0}
-                      aria-label={RADAR_LABELS[band]}
-                      aria-pressed={RADAR_BANDS[focus] === band}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        focusBand(band);
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          focusBand(band);
-                        }
-                      }}
-                    >
-                      {text}
-                    </text>
-                  );
-                })}
-              </g>
-            )}
-          </g>
-          {!goal && (
-            <RadarProjectLabels
-              ref={rim}
-              initialAngle={rotation.current}
-              projects={projects}
-              domOrder={savedIds}
-              liftedId={rimDrag?.id}
-              reorder={rimReorder}
-              viewport={viewport}
-              initialZoom={zoom}
-              editingId={editedProject?.id}
-              openEditor={
-                live
-                  ? (anchor, projectId) =>
-                      setProjectPopover({ anchor, projectId })
-                  : undefined
-              }
-            />
-          )}
-        </svg>
-        {projectPopover &&
-          (editedProject && !goal ? (
-            <RadarPopover
-              anchor={projectPopover.anchor}
-              close={closeProjectPopover}
-            >
-              <RadarProjectEditor
-                key={editedProject.id}
-                project={editedProject}
-                update={updateProject}
-                close={closeProjectPopover}
+              <RadarProjectLabels
+                ref={rim}
+                initialAngle={rotation.current}
+                projects={projects}
+                weights={weights}
+                labels={rimLabels}
+                hover={paintSliceHover}
+                domOrder={savedIds}
+                liftedId={rimDrag?.id}
+                reorder={rimReorder}
+                viewport={viewport}
+                initialZoom={zoom}
+                editingId={editedProject?.id}
+                openEditor={
+                  live
+                    ? (anchor, projectId) =>
+                        setProjectPopover({ anchor, projectId })
+                    : undefined
+                }
               />
-            </RadarPopover>
-          ) : !projectPopover.projectId && hiddenProjects.length > 0 ? (
-            <RadarPopover
-              anchor={projectPopover.anchor}
-              close={closeProjectPopover}
+            )}
+          </svg>
+          {projectPopover &&
+            (editedProject && !goal ? (
+              <RadarPopover
+                anchor={projectPopover.anchor}
+                close={closeProjectPopover}
+              >
+                <RadarProjectEditor
+                  key={editedProject.id}
+                  project={editedProject}
+                  update={updateProject}
+                  close={closeProjectPopover}
+                />
+              </RadarPopover>
+            ) : !projectPopover.projectId && hiddenProjects.length > 0 ? (
+              <RadarPopover
+                anchor={projectPopover.anchor}
+                close={closeProjectPopover}
+              >
+                <ul className="radar-hidden-projects">
+                  {hiddenProjects.map((project) => (
+                    <li key={project.id}>
+                      <span>{project.name}</span>
+                      <button
+                        className="subtle"
+                        type="button"
+                        aria-label={`Show ${project.name}`}
+                        disabled={!live}
+                        onClick={() => {
+                          void updateProject(project.id, { hidden: 0 });
+                          if (hiddenProjects.length === 1)
+                            closeProjectPopover();
+                        }}
+                      >
+                        Show
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </RadarPopover>
+            ) : null)}
+          {caption && (
+            <div
+              className="radar-caption"
+              role="group"
+              aria-label="Zoomed cell"
             >
-              <ul className="radar-hidden-projects">
-                {hiddenProjects.map((project) => (
-                  <li key={project.id}>
-                    <span>{project.name}</span>
-                    <button
-                      className="subtle"
-                      type="button"
-                      aria-label={`Show ${project.name}`}
-                      disabled={!live}
-                      onClick={() => {
-                        void updateProject(project.id, { hidden: 0 });
-                        if (hiddenProjects.length === 1) closeProjectPopover();
-                      }}
-                    >
-                      Show
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </RadarPopover>
-          ) : null)}
-        {caption && (
-          <div className="radar-caption" role="group" aria-label="Zoomed cell">
-            <span>{caption}</span>
+              <span>{caption}</span>
+              <button
+                className="subtle"
+                type="button"
+                aria-label="Zoom out fully"
+                title="Zoom out fully"
+                onClick={zoomOutFully}
+              >
+                ×
+              </button>
+            </div>
+          )}
+          {showFinish && finishTargets(finishSubject!)}
+          {preview && !preview.touch && (
+            <p
+              className="radar-drag-hint"
+              data-above-finish={showFinish}
+              aria-hidden="true"
+            >
+              Esc to cancel
+            </p>
+          )}
+          {finishing && bubbleById.get(preview!.id) && (
+            // Keeps the finishing bubble visible above the finish targets.
+            <div className="radar-drag-layer" aria-hidden="true" inert>
+              <svg
+                className="radar-svg"
+                viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`}
+              >
+                <g transform={dragTransform}>
+                  <g
+                    style={
+                      goal
+                        ? undefined
+                        : { transform: rotationTransform(CENTER) }
+                    }
+                  >
+                    <RadarBubble
+                      bubble={bubbleById.get(preview!.id)!}
+                      project={identities.get(
+                        bubbleById.get(preview!.id)!.item.project_id,
+                      )}
+                      shape={itemShape(
+                        readTags(bubbleById.get(preview!.id)!.item.tags),
+                        tagShapes,
+                      )}
+                      selected={false}
+                      live={false}
+                      now={now}
+                      labelScale={labelScale}
+                      magnification={magnification}
+                      timeFormatter={timeFormatter}
+                      onActivate={ignore}
+                      onGesture={ignore}
+                      onPriority={ignore}
+                      onTooltip={ignore}
+                      finishing={finishing}
+                    />
+                  </g>
+                </g>
+              </svg>
+            </div>
+          )}
+          <div className="sr-only" aria-live="polite">
+            {!goal && `${RADAR_LABELS[RADAR_BANDS[focus]]} in focus.`}
+          </div>
+          <div className="sr-only" aria-live="polite">
+            {rimAnnouncement}
+          </div>
+          {tooltip && !preview && !picking && (
+            <p className="radar-tooltip">{tooltip.text}</p>
+          )}
+        </div>
+        <div className="radar-footer">
+          <ul className="radar-key" aria-label="Key">
+            {(["needs", "working", "blocked"] as const).map((state) => (
+              <li key={state}>
+                <svg viewBox="-9 -9 18 18" aria-hidden="true">
+                  <g className="radar-state-badge" data-state={state}>
+                    <circle className="radar-badge-disc" r={8} />
+                    <StateGlyph state={state} r={8} />
+                  </g>
+                </svg>
+                {KEY_NAMES[state]}
+              </li>
+            ))}
+            <li>
+              <svg
+                viewBox="0 -9 40 18"
+                aria-hidden="true"
+                className="radar-key-sizes"
+              >
+                <circle cx={5} r={4} />
+                <circle cx={16} r={5.5} />
+                <circle cx={31} r={7.5} />
+              </svg>
+              low · mid · high priority
+            </li>
+          </ul>
+          {hiddenProjects.length > 0 && !headerSlot && hiddenButton}
+          {goal && openDependencies && (
             <button
-              className="subtle"
+              className="radar-footer-action"
               type="button"
-              aria-label="Zoom out fully"
-              title="Zoom out fully"
-              onClick={zoomOutFully}
+              onClick={openDependencies}
             >
-              ×
+              Dependencies
+            </button>
+          )}
+          <div
+            className="radar-zoom-controls"
+            aria-label="Radar zoom"
+            role="group"
+          >
+            <button
+              type="button"
+              aria-label="Zoom out"
+              aria-keyshortcuts="- −"
+              disabled={!goal && focus === 0 && zoom.k === 1}
+              onClick={() => stepZoom(-1)}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              aria-label="Reset view"
+              aria-keyshortcuts="0 Home"
+              title="Reset view (0)"
+              onClick={resetView}
+            >
+              Reset
+            </button>
+            <button
+              type="button"
+              aria-label="Zoom in"
+              aria-keyshortcuts="+ ="
+              disabled={!goal && zoom.k >= RADAR_MAX_SCALE}
+              onClick={() => stepZoom(1)}
+            >
+              +
             </button>
           </div>
-        )}
-        {showFinish && finishTargets(finishSubject!)}
-        {preview && !preview.touch && (
-          <p
-            className="radar-drag-hint"
-            data-above-finish={showFinish}
-            aria-hidden="true"
-          >
-            Esc to cancel
-          </p>
-        )}
-        {finishing && bubbleById.get(preview!.id) && (
-          // Keeps the finishing bubble visible above the finish targets.
-          <div className="radar-drag-layer" aria-hidden="true" inert>
-            <svg
-              className="radar-svg"
-              viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`}
-            >
-              <g transform={dragTransform}>
-                <g
-                  style={
-                    goal ? undefined : { transform: rotationTransform(CENTER) }
-                  }
-                >
-                  <RadarBubble
-                    bubble={bubbleById.get(preview!.id)!}
-                    project={identities.get(
-                      bubbleById.get(preview!.id)!.item.project_id,
-                    )}
-                    shape={itemShape(
-                      readTags(bubbleById.get(preview!.id)!.item.tags),
-                      tagShapes,
-                    )}
-                    selected={false}
-                    live={false}
-                    now={now}
-                    labelScale={labelScale}
-                    magnification={magnification}
-                    timeFormatter={timeFormatter}
-                    onActivate={ignore}
-                    onGesture={ignore}
-                    onPriority={ignore}
-                    onTooltip={ignore}
-                    finishing={finishing}
-                  />
-                </g>
-              </g>
-            </svg>
-          </div>
-        )}
-        <div className="sr-only" aria-live="polite">
-          {!goal && `${RADAR_LABELS[RADAR_BANDS[focus]]} in focus.`}
         </div>
-        <div className="sr-only" aria-live="polite">
-          {rimAnnouncement}
-        </div>
-        {tooltip && !preview && !picking && (
-          <p className="radar-tooltip">{tooltip.text}</p>
-        )}
       </div>
+      {headerSlot &&
+        hiddenProjects.length > 0 &&
+        createPortal(hiddenButton, headerSlot)}
       {live && finish && (
         // Space under the toolbar for the resting buttons. The text line's
         // overlay draws them there, above the chat card, so the card pushes

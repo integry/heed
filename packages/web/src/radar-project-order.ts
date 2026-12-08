@@ -1,8 +1,5 @@
 import { INBOX_PROJECT_ID } from "@heedwork/core";
-
-const TAU = Math.PI * 2;
-/** The sector order starts at the top of the globe and runs clockwise. */
-const START = -Math.PI / 2;
+import { sectorAt } from "./radar-geometry";
 
 type Identified = { id: string };
 type Placement =
@@ -14,18 +11,16 @@ export const RIM_DRAG_THRESHOLD = 6;
 /**
  * The sector under an angle on screen (radians, as `atan2` measures it in the
  * SVG) when the globe is turned by `rotation` degrees, and how far across that
- * sector it is (0 to 1, clockwise).
+ * sector it is (0 to 1, clockwise). The sector order runs clockwise from the
+ * slice centred at the top; `weights` are the slices' shares of the turn.
  */
 export function sectorAtAngle(
   angle: number,
   rotation: number,
   sectors: number,
+  weights?: readonly number[],
 ) {
-  const span = TAU / sectors;
-  const turned = angle - (rotation * Math.PI) / 180 - START;
-  const unit = ((turned % TAU) + TAU) % TAU;
-  const sector = Math.min(sectors - 1, Math.floor(unit / span));
-  return { sector, fraction: unit / span - sector };
+  return sectorAt(angle - (rotation * Math.PI) / 180, sectors, weights);
 }
 
 /**
@@ -36,9 +31,10 @@ export function rimDropSector(
   order: readonly Identified[],
   angle: number,
   rotation: number,
+  weights?: readonly number[],
 ) {
   const sectors = order.length;
-  const { sector, fraction } = sectorAtAngle(angle, rotation, sectors);
+  const { sector, fraction } = sectorAtAngle(angle, rotation, sectors, weights);
   if (order[sector]?.id !== INBOX_PROJECT_ID) return sector;
   return (sector + (fraction < 0.5 ? -1 : 1) + sectors) % sectors;
 }

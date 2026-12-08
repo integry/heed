@@ -2,10 +2,13 @@ import { expect, it } from "vitest";
 import {
   recordRotationSample,
   rotationAnimation,
+  rotationGrid,
   rotationRelease,
   rotationVelocity,
   type RotationSample,
 } from "./radar-rotation";
+import { sliceMiddle, sliceWeight } from "./radar-geometry";
+import { topSector } from "./radar-project-order";
 
 it.each([
   [0, 4, 1, 1],
@@ -92,4 +95,43 @@ it("decelerates continuously through the transition from coast to settle", () =>
     speed = nextSpeed;
   }
   expect(speed).toBeLessThan(0.006);
+});
+
+it("rests on slices of different widths with each step centring a slice at the top", () => {
+  const weights = [0, 3, 1].map(sliceWeight);
+  const grid = rotationGrid(weights);
+  let previous = -Infinity;
+  for (let steps = -5; steps <= 5; steps++) {
+    const angle = grid.angleOf(steps);
+    expect(angle).toBeGreaterThan(previous);
+    previous = angle;
+    // The slice the steps name sits centred on twelve o'clock.
+    const middle =
+      sliceMiddle(topSector(steps, 3), 3, weights) + (angle * Math.PI) / 180;
+    expect(Math.cos(middle)).toBeCloseTo(0);
+    expect(Math.sin(middle)).toBeCloseTo(-1);
+    expect(grid.floor(angle)).toBe(steps);
+    expect(grid.ceil(angle)).toBe(steps);
+    expect(grid.nearest(angle + 0.1)).toBe(steps);
+    expect(grid.floor(angle + 0.1)).toBe(steps);
+    expect(grid.ceil(angle + 0.1)).toBe(steps + 1);
+  }
+  expect(grid.angleOf(3)).toBe(360);
+  // Equal slices keep the old even steps.
+  expect(rotationGrid(4).angleOf(3)).toBeCloseTo(270);
+});
+
+it("snaps a release to the next slice boundary on the variable grid", () => {
+  const grid = rotationGrid([0, 3, 1].map(sliceWeight));
+  // A small turn either way moves one slice.
+  expect(rotationRelease(0, 5, grid, 1, 0).steps).toBe(1);
+  expect(rotationRelease(0, -5, grid, -1, 0).steps).toBe(-1);
+  // Past the first boundary, the next one in the turning direction.
+  const past = grid.angleOf(1) + 1;
+  expect(rotationRelease(0, past, grid, 1, 0).steps).toBe(2);
+  // A flick coasts further, but never more than a turn.
+  const flick = rotationRelease(0, 5, grid, 1, 2);
+  expect(flick.steps).toBeGreaterThan(1);
+  expect(grid.angleOf(flick.steps)).toBeLessThanOrEqual(5 + 360);
+  expect(flick.coastDistance).toBeGreaterThan(0);
 });

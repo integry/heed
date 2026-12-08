@@ -13,18 +13,32 @@ const ids = (...names: string[]) => names.map((id) => ({ id }));
 const degrees = (value: number) => (value * Math.PI) / 180;
 
 it("finds the sector under an angle on the turned globe", () => {
-  // Four sectors start at the top and run clockwise.
+  // Four sectors run clockwise from the one centred at the top.
   expect(sectorAtAngle(degrees(-80), 0, 4)).toMatchObject({ sector: 0 });
-  expect(sectorAtAngle(degrees(45), 0, 4)).toMatchObject({ sector: 1 });
-  expect(sectorAtAngle(degrees(225), 0, 4)).toMatchObject({ sector: 3 });
+  expect(sectorAtAngle(degrees(-90), 0, 4).fraction).toBeCloseTo(0.5);
+  expect(sectorAtAngle(degrees(0), 0, 4)).toMatchObject({ sector: 1 });
+  expect(sectorAtAngle(degrees(180), 0, 4)).toMatchObject({ sector: 3 });
   // A quarter turn moves sector 0 to the right.
-  expect(sectorAtAngle(degrees(45), 90, 4)).toMatchObject({ sector: 0 });
-  expect(sectorAtAngle(degrees(45), -270, 4).sector).toBe(0);
+  expect(sectorAtAngle(degrees(10), 90, 4)).toMatchObject({ sector: 0 });
+  expect(sectorAtAngle(degrees(10), -270, 4).sector).toBe(0);
+});
+
+it("finds sectors of different widths", () => {
+  // The first slice is three times as wide, and still centred at the top.
+  const weights = [3, 1, 1, 1];
+  expect(sectorAtAngle(degrees(-90), 0, 4, weights).fraction).toBeCloseTo(0.5);
+  expect(sectorAtAngle(degrees(-20), 0, 4, weights).sector).toBe(0);
+  expect(sectorAtAngle(degrees(10), 0, 4, weights).sector).toBe(1);
+  expect(sectorAtAngle(degrees(-170), 0, 4, weights).sector).toBe(0);
+  expect(sectorAtAngle(degrees(150), 0, 4, weights).sector).toBe(3);
+  expect(rimDropSector(ids("a", "b", "c", "d"), degrees(10), 0, weights)).toBe(
+    1,
+  );
 });
 
 it("never drops onto Inbox", () => {
   const order = ids("a", "inbox", "b", "c");
-  expect(rimDropSector(order, degrees(10), 0)).toBe(0);
+  expect(rimDropSector(order, degrees(-35), 0)).toBe(0);
   expect(rimDropSector(order, degrees(80), 0)).toBe(2);
 });
 
