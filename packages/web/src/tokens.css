@@ -33,6 +33,9 @@
   --attention: #ffb347;
   --attention-soft: #382818;
   --live: #5fd6c4;
+  /* Destructive actions only, such as Delete in the item card's menu. */
+  --danger: #ff8a80;
+  --danger-soft: #3a1d1d;
   /* Project colours. Amber and teal stay reserved for status. */
   --project-violet: #a594ff;
   --project-sky: #6fb6ff;
@@ -69,6 +72,8 @@
     --attention: #a65000;
     --attention-soft: #f0dfc9;
     --live: #0f7f72;
+    --danger: #b3261e;
+    --danger-soft: #f8e1df;
     --done: #696454;
     --project-violet: #6a52d9;
     --project-sky: #2a73c2;

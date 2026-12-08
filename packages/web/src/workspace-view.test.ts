@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
 import type { CanvasItem, Dependency } from "@heedwork/core";
-import { dependencyNotes, selectWorkspace } from "./workspace-view";
+import { isRolledOver, workspaceCalendar } from "@heedwork/core";
+import type { Project } from "@heedwork/core";
+import { countParts, dependencyNotes, selectWorkspace } from "./workspace-view";
 import { goal, now, project, settings } from "./workspace-fixtures";
 
 const base: CanvasItem = { ...goal, progress: { done: 0, total: 0 } };
@@ -62,10 +64,86 @@ it("counts ready items nested under a ready parent in the day sentence", () => {
     },
     now,
   );
-  // The child nests under the parent, so only one Ready root row.
-  expect(view.groups.ready).toHaveLength(1);
-  expect(view.groups.ready[0].children.map(({ item }) => item.id)).toEqual([
+  // Ready work stays in Up next today; the child nests under its parent.
+  expect(view.groups.today).toHaveLength(1);
+  expect(view.groups.today[0].children.map(({ item }) => item.id)).toEqual([
     child.id,
   ]);
   expect(view.sentence.outlook).toMatch(/^2 ready/);
+});
+
+function workspaceOf(items: CanvasItem[], projects: Project[] = [project]) {
+  return selectWorkspace(
+    {
+      settings,
+      projects: new Map(projects.map((entry) => [entry.id, entry])),
+      items: byId(items),
+      dependencies: new Map(),
+    },
+    now,
+  );
+}
+
+it("counts the header line from the same lists, hidden and rolled over included", () => {
+  const items: CanvasItem[] = [
+    // Needs you: a question from last week and one from today.
+    { ...base, id: "q-old", handoff: 1, scheduled_on: "2024-03-27" },
+    { ...base, id: "q-new", handoff: 1 },
+    // Up next today: two rolled over, one carried over a single day, one live.
+    { ...base, id: "old", scheduled_on: "2024-03-31" },
+    { ...base, id: "older", scheduled_on: "2024-03-20" },
+    { ...base, id: "yesterday", scheduled_on: "2024-04-02" },
+    {
+      ...base,
+      id: "live",
+      status: "active",
+      agent_name: "Codex",
+      last_heartbeat_at: "2024-04-03T11:58:00Z",
+    },
+    // Not today: This week, a hidden item, and an item in a hidden project.
+    { ...base, id: "week", scheduled_on: "2024-04-05" },
+    { ...base, id: "hidden", hidden: 1, scheduled_on: "2024-03-01" },
+    { ...base, id: "elsewhere", project_id: "parked" },
+  ];
+  const parked: Project = {
+    ...project,
+    id: "parked",
+    name: "Parked",
+    hidden: 1,
+  };
+  const view = workspaceOf(items, [project, parked]);
+  expect(view.groups.needs.map(({ item }) => item.id)).toEqual([
+    "q-old",
+    "q-new",
+  ]);
+  expect(view.groups.today).toHaveLength(4);
+  expect(view.counts).toEqual({
+    today: 6,
+    needs: 2,
+    upNext: 4,
+    hidden: 2,
+    rolledOver: 3,
+  });
+  expect(view.counts.today).toBe(view.counts.needs + view.counts.upNext);
+  expect(countParts(view.counts)).toEqual({
+    today: "6 today: 2 need you, 4 up next",
+    hidden: "2 hidden",
+    rolledOver: "3 rolled over",
+  });
+  // The tag predicate and the count agree, row by row.
+  const dates = workspaceCalendar(now, "UTC");
+  const tagged = [...view.groups.needs, ...view.groups.today]
+    .filter(({ item }) => isRolledOver(item, byId(items), dates))
+    .map(({ item }) => item.id);
+  expect([...view.rolledOver]).toEqual(tagged);
+  expect(tagged).toEqual(["q-old", "old", "older"]);
+});
+
+it("omits rolled over and hidden when there are none", () => {
+  const view = workspaceOf([{ ...base, id: "one", handoff: 1 }]);
+  expect(countParts(view.counts)).toEqual({
+    today: "1 today: 1 needs you, 0 up next",
+    hidden: null,
+    rolledOver: null,
+  });
 });

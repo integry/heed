@@ -1,8 +1,8 @@
 import {
+  daysInToday,
   effectiveSchedule,
   INBOX_PROJECT_ID,
   isBlocked,
-  isLive,
   projectCode,
   projectColor,
   workspaceCalendar,
@@ -21,8 +21,15 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { itemOwner, useItemDoubleTap } from "./SelectedItem";
-import { lastSeen } from "./RadarBubble";
+import { useItemDoubleTap } from "./SelectedItem";
+import {
+  AgentState,
+  agentState,
+  asker,
+  asks,
+  handoffOptions,
+  itemOwner,
+} from "./agent-state";
 import { hasFixedOrder, reorderMove, type StreamMove } from "./stream-move";
 import { useItemDrag, type DropSlot } from "./use-item-drag";
 import type {
@@ -33,12 +40,24 @@ import type {
 
 const labels: Record<AttentionGroup, string> = {
   needs: "Needs you",
-  ready: "Ready",
-  working: "Working now",
-  today: "Today",
-  done: "Done",
+  today: "Up next today",
   week: "This week",
+  done: "Done today",
 };
+
+/** Review choices for a rolled-over row. */
+export type TriageAction = "keep" | "week" | "drop";
+
+/** Answering a handoff: options wait a few seconds so they can be undone. */
+export interface HandoffAnswers {
+  /** Item IDs with an answer waiting to be sent, and its text. */
+  pending: ReadonlyMap<string, string>;
+  answer: (item: CanvasItem, text: string) => void;
+  /** Focuses the text line in reply mode for the item's question. */
+  reply: (item: CanvasItem) => void;
+  disabled: boolean;
+  replyDisabled: boolean;
+}
 
 type AttentionSlot = DropSlot & { anchor: string };
 type AttentionDrag = ReturnType<typeof useItemDrag<AttentionSlot, HTMLElement>>;
@@ -63,6 +82,10 @@ type RowProps = {
     side: DropSlot["side"],
     focusedRow?: HTMLButtonElement,
   ) => void;
+  rolledOver: ReadonlySet<string>;
+  reviewing: boolean;
+  triage?: (item: CanvasItem, action: TriageAction) => void;
+  answers?: HandoffAnswers;
 };
 
 function scrollPane(stream: HTMLElement) {
@@ -83,80 +106,15 @@ export function agoLabel(at: number, now: number) {
   return `${Math.floor(minutes / 60)} h`;
 }
 
-type RowFact = {
-  text: string;
-  tone?: "live" | "overdue" | "blocked";
-  title?: string;
-};
-
-function rowFact({
-  item,
-  group,
-  calendar,
-  timeFormat,
-  items,
-  notes,
-  now,
-}: Pick<
-  RowProps,
-  "group" | "calendar" | "timeFormat" | "items" | "notes" | "now"
-> & {
-  item: CanvasItem;
-}): RowFact | undefined {
-  if (group === "done") {
-    const completed = workspaceInstant(item.completed_at);
-    if (Number.isFinite(completed))
-      return { text: timeFormat.format(completed) };
-    return;
-  }
-  if (item.status === "cancelled") return;
-
-  const timestamp = workspaceInstant(item.time_at);
-  const timeDate = Number.isFinite(timestamp)
-    ? calendar.localDate(timestamp)
-    : null;
-  if (item.time_type === "fixed" && timeDate === calendar.today)
-    return { text: timeFormat.format(timestamp) };
-  if (isLive(item, now)) return { text: "now", tone: "live" };
-
-  const scheduled = effectiveSchedule(item, items) ?? timeDate;
-  if (scheduled && scheduled < calendar.today) {
-    const date = Date.parse(scheduled);
-    const days = (Date.parse(calendar.today) - date) / 86_400_000;
-    return {
-      text: days < 100_000 ? `${days}d` : `${Math.floor(days / 1_000)}kd`,
-      tone: "overdue",
-      title: `Overdue since ${scheduledDay.format(date)}`,
-    };
-  }
-
-  const note = notes.get(item.id);
-  if (note?.after) return { text: "waits" };
-  if (isBlocked(item))
-    return { text: "blkd", tone: "blocked", title: "Blocked" };
-  if (group === "ready" && note?.ready)
-    return { text: agoLabel(note.ready.at, now) };
-  if (group === "week" && scheduled)
-    return { text: scheduledDay.format(Date.parse(scheduled)) };
-
-  const { done, total } = item.progress;
-  if (total > 0) {
-    const count = `${done}/${total}`;
-    return {
-      text: count.length <= 6 ? count : `${Math.floor((done / total) * 100)}%`,
-      title: `${done} of ${total} children complete`,
-    };
-  }
-}
-
 /** "ready: X is done", "after: X (+2 more)", "that is This week", "2 items wait on this". */
-function dependencyParts(note?: DependencyNote): ReactNode[] {
+function dependencyParts(note?: DependencyNote, now?: number): ReactNode[] {
   if (!note) return [];
   const { after, conflict, holds, ready } = note;
   return [
     ready && (
       <span className="attention-ready">
         ready: {ready.title} {ready.dropped ? "was dropped" : "is done"}
+        {now !== undefined && ` · ${agoLabel(ready.at, now)}`}
       </span>
     ),
     after && (
@@ -172,11 +130,114 @@ function dependencyParts(note?: DependencyNote): ReactNode[] {
   ];
 }
 
+/** What a row's second line says, joined with " · ". */
+function rowParts(
+  item: CanvasItem,
+  {
+    group,
+    now,
+    notes,
+    items,
+    calendar,
+    timeFormat,
+  }: Pick<
+    RowProps,
+    "group" | "now" | "notes" | "items" | "calendar" | "timeFormat"
+  >,
+): ReactNode[] {
+  if (group === "done") {
+    const completed = workspaceInstant(item.completed_at);
+    return [
+      itemOwner(item),
+      Number.isFinite(completed) && `done ${timeFormat.format(completed)}`,
+    ];
+  }
+  const state = agentState(item, now);
+  const time = workspaceInstant(item.time_at);
+  const fixedToday =
+    item.time_type === "fixed" &&
+    Number.isFinite(time) &&
+    calendar.localDate(time) === calendar.today;
+  const scheduled = effectiveSchedule(item, items);
+  const { done, total } = item.progress;
+  return [
+    state && <AgentState state={state} />,
+    total > 0 && `${done}/${total} done`,
+    fixedToday && `at ${timeFormat.format(time)}`,
+    group === "week" && scheduled && scheduledDay.format(Date.parse(scheduled)),
+    isBlocked(item) && <span className="attention-blocked">blocked</span>,
+    item.unwanted_mark ? "might be unwanted" : null,
+    ...dependencyParts(notes.get(item.id), now),
+  ];
+}
+
+function QuestionLine({
+  item,
+  now,
+  reviewing,
+  pending,
+}: {
+  item: CanvasItem;
+  now: number;
+  reviewing: boolean;
+  pending?: string;
+}) {
+  if (reviewing)
+    return (
+      <>Question from {asker(item)} waiting · answer it after the review</>
+    );
+  if (pending !== undefined)
+    return (
+      <>
+        Sending “{pending}” to {asker(item)}…
+      </>
+    );
+  if (!item.handoff)
+    return <>{agentState(item, now)?.text ?? "Agent stopped reporting"}</>;
+  return (
+    <>
+      {asks(item)}
+      {item.handoff_note ? `: ${item.handoff_note}` : " a question"}
+    </>
+  );
+}
+
+function TriageBar({
+  item,
+  triage,
+}: {
+  item: CanvasItem;
+  triage: NonNullable<RowProps["triage"]>;
+}) {
+  return (
+    <div
+      className="attention-triage"
+      role="group"
+      aria-label={`Review ${item.title}`}
+    >
+      <button type="button" onClick={() => triage(item, "keep")}>
+        Keep today
+      </button>
+      <button type="button" onClick={() => triage(item, "week")}>
+        This week
+      </button>
+      <button type="button" onClick={() => triage(item, "drop")}>
+        Drop
+      </button>
+    </div>
+  );
+}
+
 function Rows({
   rows,
   id: listId,
+  nested,
   ...props
-}: RowProps & { rows: StreamRow<CanvasItem>[]; id?: string }) {
+}: RowProps & {
+  rows: StreamRow<CanvasItem>[];
+  id?: string;
+  nested?: boolean;
+}) {
   const {
     group,
     now,
@@ -185,20 +246,25 @@ function Rows({
     editTitle,
     collapsed,
     toggle,
-    notes,
     projects,
     ordering,
     move,
+    items,
+    calendar,
+    rolledOver,
+    reviewing,
+    triage,
+    answers,
   } = props;
   const prefix = useId();
   const doubleTap = useItemDoubleTap();
-  const movable = ordering
-    ? rows.map(({ item }) => item).filter((item) => !hasFixedOrder(item))
-    : [];
+  const movable =
+    ordering && !reviewing
+      ? rows.map(({ item }) => item).filter((item) => !hasFixedOrder(item))
+      : [];
   return (
     <ul className="attention-rows" id={listId}>
       {rows.map(({ item, children }) => {
-        const fact = rowFact({ item, ...props });
         const project =
           item.project_id === INBOX_PROJECT_ID
             ? undefined
@@ -207,31 +273,20 @@ function Rows({
         const index = movable.indexOf(item);
         const reorderable = index >= 0 && movable.length > 1;
         const drag = ordering?.drag;
-        const detail =
-          group === "needs" && !item.handoff
-            ? lastSeen(item.last_heartbeat_at, now)
-            : group === "needs"
-              ? item.handoff_note
-              : group === "working"
-                ? item.note
-                : item.time_type === "fixed"
-                  ? "fixed time"
-                  : null;
-
-        const parts = [
-          itemOwner(item),
-          item.unwanted_mark ? "might be unwanted" : null,
-          detail,
-          ...dependencyParts(notes.get(item.id)),
-        ].filter(Boolean);
+        const rolled = !nested && rolledOver.has(item.id);
+        const days = rolled ? daysInToday(item, items, calendar) : null;
+        const inReview = rolled && reviewing;
+        const pending = answers?.pending.get(item.id);
+        const question = group === "needs";
+        const options =
+          question && item.handoff && !inReview && pending === undefined
+            ? handoffOptions(item)
+            : [];
+        const parts = question ? [] : rowParts(item, props).filter(Boolean);
 
         const id = `${prefix}-${item.id}`;
-        const describedBy = [
-          fact && `${id}-time`,
-          parts.length > 0 && `${id}-agent`,
-        ]
-          .filter(Boolean)
-          .join(" ");
+        const subId = `${id}-sub`;
+        const hasSub = question || parts.length > 0;
         return (
           <li
             key={item.id}
@@ -239,119 +294,138 @@ function Rows({
             data-attention-item={item.id}
             data-reorderable={reorderable || undefined}
             data-reordering={drag?.id === item.id || undefined}
+            data-rolled-over={rolled || undefined}
+            data-review={inReview || undefined}
             data-insert={
               drag?.slot?.anchor === item.id ? drag.slot.side : undefined
             }
           >
-            <button
-              className="attention-row"
-              type="button"
-              data-finished={
-                group === "done" || item.status === "cancelled" || undefined
-              }
-              aria-labelledby={`${id}-title`}
-              aria-describedby={describedBy || undefined}
-              aria-pressed={selectedId === item.id}
-              aria-keyshortcuts={
-                reorderable ? "Alt+ArrowUp Alt+ArrowDown" : undefined
-              }
-              onClick={(event) => {
-                if (editTitle && doubleTap(event, item.id)) editTitle(item.id);
-                else select(item.id);
-              }}
-              onDoubleClick={
-                editTitle
-                  ? (event) => {
-                      if (
-                        !("pointerType" in event.nativeEvent) ||
-                        event.nativeEvent.pointerType !== "touch"
-                      )
-                        editTitle(item.id);
-                    }
-                  : undefined
-              }
-              onKeyDown={
-                reorderable
-                  ? (event) => {
-                      if (
-                        !event.altKey ||
-                        event.ctrlKey ||
-                        event.metaKey ||
-                        event.shiftKey
-                      )
-                        return;
-                      if (event.key !== "ArrowUp" && event.key !== "ArrowDown")
-                        return;
-                      event.preventDefault();
-                      const up = event.key === "ArrowUp";
-                      const anchor = movable[index + (up ? -1 : 1)];
-                      if (anchor)
-                        move(
-                          item.id,
-                          anchor.id,
-                          up ? "before" : "after",
-                          event.currentTarget,
-                        );
-                    }
-                  : undefined
-              }
-            >
-              <span
-                id={`${id}-time`}
-                className="attention-time"
-                data-tone={fact?.tone}
-                title={fact?.title}
-                aria-label={fact?.title}
-                aria-hidden={!fact}
+            <div className="attention-line">
+              {reorderable && ordering && (
+                <button
+                  className="text-control attention-grip"
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={`Drag to reorder ${item.title}`}
+                  onPointerDown={(event) =>
+                    ordering.startDrag(event, item.id, { touchHold: false })
+                  }
+                  onPointerMove={ordering.dragPointer}
+                  onPointerUp={ordering.endDrag}
+                  onPointerCancel={ordering.endDrag}
+                  onLostPointerCapture={ordering.endDrag}
+                >
+                  <span aria-hidden="true">⠿</span>
+                </button>
+              )}
+              <button
+                className="attention-row"
+                type="button"
+                data-finished={
+                  group === "done" || item.status === "cancelled" || undefined
+                }
+                aria-labelledby={`${id}-title`}
+                aria-describedby={
+                  [hasSub && subId, days !== null && `${id}-age`]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+                aria-pressed={selectedId === item.id}
+                aria-keyshortcuts={
+                  reorderable ? "Alt+ArrowUp Alt+ArrowDown" : undefined
+                }
+                onClick={(event) => {
+                  if (editTitle && doubleTap(event, item.id))
+                    editTitle(item.id);
+                  else select(item.id);
+                }}
+                onDoubleClick={
+                  editTitle
+                    ? (event) => {
+                        if (
+                          !("pointerType" in event.nativeEvent) ||
+                          event.nativeEvent.pointerType !== "touch"
+                        )
+                          editTitle(item.id);
+                      }
+                    : undefined
+                }
+                onKeyDown={
+                  reorderable
+                    ? (event) => {
+                        if (
+                          !event.altKey ||
+                          event.ctrlKey ||
+                          event.metaKey ||
+                          event.shiftKey
+                        )
+                          return;
+                        if (
+                          event.key !== "ArrowUp" &&
+                          event.key !== "ArrowDown"
+                        )
+                          return;
+                        event.preventDefault();
+                        const up = event.key === "ArrowUp";
+                        const anchor = movable[index + (up ? -1 : 1)];
+                        if (anchor)
+                          move(
+                            item.id,
+                            anchor.id,
+                            up ? "before" : "after",
+                            event.currentTarget,
+                          );
+                      }
+                    : undefined
+                }
               >
-                {fact?.text}
-              </span>
-              <span className="attention-copy">
-                <span id={`${id}-title`} className="attention-title">
-                  {project && (
-                    <span
-                      className="attention-project-badge"
-                      data-project={projectColor(project)}
-                      title={project.name}
-                      aria-hidden="true"
-                    >
-                      <span>{projectCode(project)}</span>
-                      {project.logo && <img src={project.logo} alt="" />}
-                    </span>
-                  )}
-                  {item.title}
-                </span>
-                {parts.length > 0 && (
-                  <span id={`${id}-agent`} className="attention-agent">
-                    {parts.map((part, index) => (
-                      <Fragment key={index}>
-                        {index > 0 && " · "}
-                        {part}
-                      </Fragment>
-                    ))}
+                {project && (
+                  <span
+                    className="attention-project-badge"
+                    data-project={projectColor(project)}
+                    title={project.name}
+                    aria-hidden="true"
+                  >
+                    <span>{projectCode(project)}</span>
+                    {project.logo && <img src={project.logo} alt="" />}
                   </span>
                 )}
-              </span>
-            </button>
-            {reorderable && ordering && (
-              <button
-                className="text-control attention-grip"
-                type="button"
-                tabIndex={-1}
-                aria-label={`Drag to reorder ${item.title}`}
-                onPointerDown={(event) =>
-                  ordering.startDrag(event, item.id, { touchHold: false })
-                }
-                onPointerMove={ordering.dragPointer}
-                onPointerUp={ordering.endDrag}
-                onPointerCancel={ordering.endDrag}
-                onLostPointerCapture={ordering.endDrag}
-              >
-                <span aria-hidden="true">⠿</span>
+                <span className="attention-copy">
+                  <span id={`${id}-title`} className="attention-title">
+                    {item.title}
+                  </span>
+                  {hasSub && (
+                    <span id={subId} className="attention-agent">
+                      {question ? (
+                        <QuestionLine
+                          item={item}
+                          now={now}
+                          reviewing={inReview}
+                          pending={pending}
+                        />
+                      ) : (
+                        parts.map((part, index) => (
+                          <Fragment key={index}>
+                            {index > 0 && " · "}
+                            {part}
+                          </Fragment>
+                        ))
+                      )}
+                    </span>
+                  )}
+                </span>
               </button>
-            )}
-            {children.length > 0 && (
-              <>
+              {days !== null && (
+                <span
+                  id={`${id}-age`}
+                  className="attention-age"
+                  title={`In Today for ${days} days`}
+                  aria-label={`In Today for ${days} days`}
+                >
+                  {days}d
+                </span>
+              )}
+              {children.length > 0 && (
                 <button
                   className="text-control attention-expand"
                   type="button"
@@ -362,10 +436,38 @@ function Rows({
                 >
                   {expanded ? "−" : "+"}
                 </button>
-                {expanded && (
-                  <Rows id={`${id}-children`} rows={children} {...props} />
+              )}
+            </div>
+            {question && answers && item.handoff === 1 && !inReview && (
+              <div
+                className="attention-answers"
+                role="group"
+                aria-label={`Answer ${item.title}`}
+              >
+                {options.map((option, index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    disabled={answers.disabled}
+                    onClick={() => answers.answer(item, option)}
+                  >
+                    {option}
+                  </button>
+                ))}
+                {pending === undefined && (
+                  <button
+                    type="button"
+                    disabled={answers.disabled || answers.replyDisabled}
+                    onClick={() => answers.reply(item)}
+                  >
+                    Reply…
+                  </button>
                 )}
-              </>
+              </div>
+            )}
+            {inReview && triage && <TriageBar item={item} triage={triage} />}
+            {children.length > 0 && expanded && (
+              <Rows id={`${id}-children`} rows={children} nested {...props} />
             )}
           </li>
         );
@@ -374,8 +476,42 @@ function Rows({
   );
 }
 
+/** Under the item card: the other questions, as chips that open their card. */
+function NeedsStrip({
+  rows,
+  openId,
+  select,
+}: {
+  rows: StreamRow<CanvasItem>[];
+  openId: string | null;
+  select: (id: string) => void;
+}) {
+  const others = rows.filter(({ item }) => item.id !== openId);
+  if (!others.length) return null;
+  const label =
+    others.length === rows.length
+      ? `Needs you · ${rows.length}`
+      : `${others.length} more ${others.length === 1 ? "needs" : "need"} you`;
+  return (
+    <section
+      className="attention-card attention-needs-strip"
+      aria-label={label}
+    >
+      <h2>{label}</h2>
+      <div className="attention-strip-chips">
+        {others.map(({ item }) => (
+          <button key={item.id} type="button" onClick={() => select(item.id)}>
+            {item.title}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function AttentionStream({
   groups,
+  rolledOver,
   items,
   projects,
   notes,
@@ -384,18 +520,29 @@ export function AttentionStream({
   selectedId,
   select,
   editTitle,
-  radarSelection,
   reorder,
+  triage,
+  answers,
+  card,
 }: Pick<
   RowProps,
-  "items" | "projects" | "notes" | "now" | "selectedId" | "select" | "editTitle"
+  | "items"
+  | "projects"
+  | "notes"
+  | "now"
+  | "selectedId"
+  | "select"
+  | "editTitle"
+  | "rolledOver"
+  | "triage"
+  | "answers"
 > & {
   groups: AttentionGroups;
   timezone: string;
-  radarSelection: string | null;
   reorder?: (mutation: StreamMove) => boolean;
+  /** The item card, or the not-wanted proposal, shown in place of the lists. */
+  card?: ReactNode;
 }) {
-  const id = useId();
   const calendar = useMemo(
     () => workspaceCalendar(now, timezone),
     [now, timezone],
@@ -413,6 +560,32 @@ export function AttentionStream({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [reviewRequested, setReviewing] = useState(false);
+  // Review mode ends by itself once nothing is left to review.
+  const reviewing = reviewRequested && rolledOver.size > 0;
+  useEffect(() => {
+    if (reviewRequested && rolledOver.size === 0) setReviewing(false);
+  }, [reviewRequested, rolledOver.size]);
+  useEffect(() => {
+    if (!reviewing || card) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        (event.target instanceof Element &&
+          event.target.closest(
+            "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog, [role='dialog']",
+          ))
+      )
+        return;
+      event.preventDefault();
+      setReviewing(false);
+    }
+    // Before the workspace's own Escape handling, which leaves item views.
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [reviewing, card]);
+
   const keyboardRow = useRef<HTMLButtonElement>(null);
   const peers = useMemo(() => {
     const peers = new Map<string, CanvasItem[]>();
@@ -453,7 +626,7 @@ export function AttentionStream({
   }, [groups]);
 
   const ordering = useItemDrag<AttentionSlot, HTMLElement>(
-    Boolean(reorder),
+    Boolean(reorder) && !reviewing,
     (itemId, slot) => {
       if (slot) move(itemId, slot.anchor, slot.side);
     },
@@ -466,7 +639,9 @@ export function AttentionStream({
         const anchor = row.dataset.attentionItem!;
         if (peers.get(anchor) === siblings) {
           if (anchor === itemId || !row.dataset.reorderable) return null;
-          const rect = row.firstElementChild!.getBoundingClientRect();
+          const rect = row
+            .querySelector(":scope > .attention-line > .attention-row")!
+            .getBoundingClientRect();
           return {
             band:
               row.closest("[data-group]")?.getAttribute("data-group") ===
@@ -503,14 +678,6 @@ export function AttentionStream({
     });
   }, [items, selectedId]);
 
-  useEffect(() => {
-    // Preserve the field in view on phones. The selected row is still marked.
-    if (radarSelection && window.matchMedia?.("(min-width: 761px)").matches)
-      root.current
-        ?.querySelector('[aria-pressed="true"]')
-        ?.scrollIntoView?.({ block: "nearest" });
-  }, [collapsed, radarSelection, root]);
-
   function toggle(itemId: string) {
     setCollapsed((previous) => {
       const next = new Set(previous);
@@ -520,40 +687,110 @@ export function AttentionStream({
     });
   }
 
+  const rowProps = {
+    items,
+    projects,
+    notes,
+    calendar,
+    timeFormat,
+    collapsed,
+    toggle,
+    now,
+    selectedId,
+    select,
+    editTitle,
+    move,
+    rolledOver,
+    reviewing,
+    triage,
+    answers,
+  };
+  const sections = (Object.keys(labels) as AttentionGroup[]).filter(
+    (group) =>
+      groups[group].length > 0 || (group === "today" && rolledOver.size > 0),
+  );
+
   return (
-    <aside ref={root} className="attention-stream" aria-label="Day stream">
-      {(Object.keys(labels) as AttentionGroup[]).map(
-        (group) =>
-          groups[group].length > 0 && (
+    <aside
+      ref={root}
+      className="attention-stream"
+      aria-label="Day stream"
+      data-card={card ? true : undefined}
+      data-review={reviewing || undefined}
+    >
+      {card ? (
+        <>
+          {card}
+          <NeedsStrip rows={groups.needs} openId={selectedId} select={select} />
+        </>
+      ) : (
+        <>
+          {reviewing && (
+            <div className="attention-review-bar" role="status">
+              <span>
+                <span aria-hidden="true">↻ </span>
+                <b>Reviewing rolled over</b> ·{" "}
+                <span className="attention-review-left">
+                  {rolledOver.size} left
+                </span>
+              </span>
+              <button type="button" onClick={() => setReviewing(false)}>
+                Done reviewing
+              </button>
+            </div>
+          )}
+          {sections.map((group) => (
             <section
               key={group}
+              className="attention-card"
               data-group={group}
-              aria-labelledby={`${id}-${group}`}
+              aria-label={labels[group]}
             >
-              <h2 id={`${id}-${group}`}>{labels[group]}</h2>
-              <Rows
-                rows={groups[group]}
-                group={group}
-                items={items}
-                projects={projects}
-                notes={notes}
-                calendar={calendar}
-                timeFormat={timeFormat}
-                collapsed={collapsed}
-                toggle={toggle}
-                now={now}
-                selectedId={selectedId}
-                select={select}
-                editTitle={editTitle}
-                ordering={
-                  reorder && (group === "today" || group === "week")
-                    ? ordering
-                    : undefined
-                }
-                move={move}
-              />
+              <div className="attention-card-head">
+                <h2>
+                  {labels[group]} · {groups[group].length}
+                </h2>
+                {group === "today" &&
+                  !reviewing &&
+                  reorder &&
+                  groups.today.length > 1 && (
+                    <small className="attention-hint" aria-hidden="true">
+                      drag ⠿ to reorder
+                    </small>
+                  )}
+              </div>
+              {group === "today" && !reviewing && rolledOver.size > 0 && (
+                <div className="attention-banner">
+                  <span aria-hidden="true">↻</span>
+                  <span>
+                    <b>{rolledOver.size} rolled over</b>: in Today for 3+ days
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`Review ${rolledOver.size} rolled over`}
+                    onClick={() => setReviewing(true)}
+                  >
+                    Review
+                  </button>
+                </div>
+              )}
+              {groups[group].length > 0 ? (
+                <Rows
+                  rows={groups[group]}
+                  group={group}
+                  {...rowProps}
+                  ordering={
+                    reorder && (group === "today" || group === "week")
+                      ? ordering
+                      : undefined
+                  }
+                />
+              ) : (
+                <p className="attention-empty">Nothing else today.</p>
+              )}
             </section>
-          ),
+          ))}
+        </>
       )}
     </aside>
   );

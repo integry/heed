@@ -3527,24 +3527,6 @@ export function RadarLens({
           >
             +
           </button>
-          {hiddenProjects.length > 0 && (
-            <button
-              type="button"
-              className="subtle"
-              aria-expanded={Boolean(
-                projectPopover && !projectPopover.projectId,
-              )}
-              onClick={(event) =>
-                setProjectPopover(
-                  projectPopover && !projectPopover.projectId
-                    ? null
-                    : { anchor: event.currentTarget },
-                )
-              }
-            >
-              {hiddenProjects.length} hidden
-            </button>
-          )}
         </div>
       </div>
       <div
@@ -4000,31 +3982,6 @@ export function RadarLens({
                 update={updateProject}
                 close={closeProjectPopover}
               />
-            </RadarPopover>
-          ) : !projectPopover.projectId && hiddenProjects.length > 0 ? (
-            <RadarPopover
-              anchor={projectPopover.anchor}
-              close={closeProjectPopover}
-            >
-              <ul className="radar-hidden-projects">
-                {hiddenProjects.map((project) => (
-                  <li key={project.id}>
-                    <span>{project.name}</span>
-                    <button
-                      className="subtle"
-                      type="button"
-                      aria-label={`Show ${project.name}`}
-                      disabled={!live}
-                      onClick={() => {
-                        void updateProject(project.id, { hidden: 0 });
-                        if (hiddenProjects.length === 1) closeProjectPopover();
-                      }}
-                    >
-                      Show
-                    </button>
-                  </li>
-                ))}
-              </ul>
             </RadarPopover>
           ) : null)}
         {caption && (

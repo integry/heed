@@ -45,6 +45,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // A view's hash (#graph-…) would otherwise open in the next test.
+  window.history.replaceState(null, "", "/");
   localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -152,13 +154,12 @@ const arrows = () =>
     }),
   );
 
-it("counts ready and waiting work in the status line, not the headline", async () => {
+it("keeps ready and waiting work out of the headline and the Today count", async () => {
   await openWorkspace();
   const headline = screen.getByRole("heading", { level: 1 }).textContent;
   expect(headline).not.toMatch(/ready|waiting/);
-  const outlook = document.querySelector(".day-outlook")?.textContent;
-  expect(outlook).toMatch(/^1 ready · /);
-  expect(outlook).toMatch(/ · 3 waiting$/);
+  const counts = document.querySelector(".day-counts")?.textContent;
+  expect(counts).toMatch(/^\d+ today: 0 need you, \d+ up next$/);
 });
 
 it("draws waiting bubbles faded with ⧗ and ready ones with a ring and READY", async () => {
@@ -243,25 +244,22 @@ const describedBy = (row: HTMLElement) =>
 
 it.each([
   ["no facts", base, null],
-  ["a progress fact", { ...base, progress: { done: 1, total: 2 } }, "1/2"],
-])(
-  "shows no owner or second line for a user's item with %s",
-  async (_, item, fact) => {
-    await openWorkspace({ ...chain, items: [item], dependencies: [] });
-    const row = stream().getByRole("button", { name: item.title });
-    expect(row.textContent).toBe(`${fact ?? ""}${item.title}`);
-    expect(row.querySelector(".attention-agent")).toBeNull();
-    expect(
-      describedBy(row).map((id) => document.getElementById(id)?.textContent),
-    ).toEqual(fact ? [fact] : []);
-    expect(row.hasAttribute("aria-describedby")).toBe(fact !== null);
+  ["a progress fact", { ...base, progress: { done: 1, total: 2 } }, "1/2 done"],
+])("shows no owner on a user's item with %s", async (_, item, fact) => {
+  await openWorkspace({ ...chain, items: [item], dependencies: [] });
+  const row = stream().getByRole("button", { name: item.title });
+  expect(row.textContent).toBe(`${item.title}${fact ?? ""}`);
+  expect(row.querySelector(".attention-agent")?.textContent ?? null).toBe(fact);
+  expect(
+    describedBy(row).map((id) => document.getElementById(id)?.textContent),
+  ).toEqual(fact ? [fact] : []);
+  expect(row.hasAttribute("aria-describedby")).toBe(fact !== null);
 
-    fireEvent.click(row);
-    const summary = screen.getByRole("region", { name: "Selected item" });
-    expect(summary.querySelector(".selected-owner")).toBeNull();
-    expect(within(summary).queryByText(/\byou\b/i)).toBeNull();
-  },
-);
+  fireEvent.click(row);
+  const summary = screen.getByRole("region", { name: "Selected item" });
+  expect(summary.querySelector(".selected-owner")).toBeNull();
+  expect(within(summary).queryByText(/\byou\b/i)).toBeNull();
+});
 
 it("shows the agent on rows and the card, then the dependency note", async () => {
   const named = { ...cloudflare, agent_name: "Codex" };
@@ -285,11 +283,17 @@ it("shows the agent on rows and the card, then the dependency note", async () =>
     screen
       .getByRole("region", { name: "Selected item" })
       .querySelector(".selected-owner")?.textContent;
-  fireEvent.click(stream().getByRole("button", { name: named.title }));
+  const open = (title: string) => {
+    // The card replaces the lists; close it to open another row.
+    const close = stream().queryByRole("button", { name: "Clear selection" });
+    if (close) fireEvent.click(close);
+    fireEvent.click(stream().getByRole("button", { name: title }));
+  };
+  open(named.title);
   expect(owner()).toBe("Codex");
-  fireEvent.click(stream().getByRole("button", { name: unnamed.title }));
+  open(unnamed.title);
   expect(owner()).toBe("Agent · waiting");
-  fireEvent.click(stream().getByRole("button", { name: analytics.title }));
+  open(analytics.title);
   expect(owner()).toBe("ready");
 });
 
@@ -304,24 +308,18 @@ it("shows a fixed time detail without an owner", async () => {
     stream()
       .getByRole("button", { name: fixed.title })
       .querySelector(".attention-agent")?.textContent,
-  ).toBe("fixed time · 1 item waits on this");
+  ).toBe("at 15:00 · 1 item waits on this");
 });
 
-it("shows Ready, waiting and prerequisite notes in the Stream, and keeps waiting out of Needs me", async () => {
+it("shows ready, waiting and prerequisite notes in Up next, and keeps waiting out of Needs me", async () => {
   await openWorkspace();
-  const ready = within(
-    stream().getByRole("heading", { name: "Ready" }).closest("section")!,
-  );
-  const row = ready.getByRole("button", { name: analytics.title });
+  const today = within(stream().getByRole("region", { name: "Up next today" }));
+  const row = today.getByRole("button", { name: analytics.title });
   expect(row.querySelector(".attention-agent")?.textContent).toBe(
-    "ready: Fix Google login is done",
+    "ready: Fix Google login is done · 10 min",
   );
-  expect(row.textContent).toContain("10 min");
-  expect(stream().queryByRole("heading", { name: "Needs you" })).toBeNull();
+  expect(stream().queryByRole("region", { name: "Needs you" })).toBeNull();
 
-  const today = within(
-    stream().getByRole("heading", { name: "Today" }).closest("section")!,
-  );
   expect(
     today
       .getByRole("button", { name: cloudflare.title })
@@ -342,6 +340,7 @@ it("shows Ready, waiting and prerequisite notes in the Stream, and keeps waiting
   ).toEqual([
     expect.stringContaining(cloudflare.title),
     expect.stringContaining(ios.title),
+    expect.stringContaining(analytics.title),
   ]);
 });
 
@@ -406,11 +405,8 @@ it("rings an item that becomes ready with one pulse and a Stream row", async () 
   expect(node.dataset.ready).toBe("true");
   expect(node.dataset.waiting).toBeUndefined();
   expect(node.querySelector(".radar-ready-ring[data-pulse]")).toBeTruthy();
-  const ready = within(
-    stream().getByRole("heading", { name: "Ready" }).closest("section")!,
-  );
   expect(
-    ready.getByRole("button", { name: trading.title }).textContent,
+    stream().getByRole("button", { name: trading.title }).textContent,
   ).toContain("ready: Cloudflare setup is done");
 });
 

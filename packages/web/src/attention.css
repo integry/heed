@@ -79,7 +79,7 @@
 
 .attention-stage {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 300px);
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 31vw, 392px);
   gap: 20px;
   min-height: 0;
 }
@@ -131,11 +131,25 @@
   text-wrap: balance;
 }
 
-/* Everything that doesn't need the person, kept small. */
-.day-outlook {
+/* One line that adds up: "8 today: 2 need you, 6 up next · 1 hidden". */
+.day-counts {
   margin: 6px 0 0;
   font: 0.8rem / 1.4 var(--mono);
   color: var(--muted);
+}
+
+.day-counts-hidden {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px dashed var(--faint);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  pointer-events: auto;
+}
+
+.day-counts-hidden:hover {
+  border-bottom-style: solid;
 }
 
 .day-sentence h1[data-needs="true"] {
@@ -179,22 +193,117 @@
   overflow: auto;
 }
 
+/* The right column: cards for Needs you and Up next, or the item card. */
 .attention-stream {
-  overflow: auto;
+  --card: var(--surface);
+  --card-line: color-mix(in srgb, var(--border) 65%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   min-width: 0;
-  padding-top: 7px;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 4px 4px 2px;
+  scrollbar-width: thin;
 }
 
-.attention-stream section + section {
-  margin-top: 16px;
+.attention-card {
+  flex: none;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
 }
 
-.attention-stream h2 {
-  margin-bottom: 6px;
-  color: var(--faint);
-  font: 400 11px var(--mono);
-  letter-spacing: 0.12em;
+/* Strongest emphasis: what needs a decision. */
+.attention-card[data-group="needs"],
+.attention-needs-strip {
+  border: 1.5px solid var(--attention);
+  background: color-mix(in srgb, var(--attention-soft) 55%, var(--card));
+}
+
+.attention-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 4px;
+}
+
+.attention-card h2 {
+  margin: 0;
+  color: var(--muted);
+  font: 600 11px var(--mono);
+  letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+[data-group="needs"] h2,
+.attention-needs-strip h2 {
+  color: var(--attention);
+}
+
+.attention-hint {
+  color: var(--faint);
+  font: 400 11.5px var(--body);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.attention-empty {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.attention-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--attention-soft) 50%, var(--card));
+  font-size: 13px;
+}
+
+.attention-banner button {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--attention);
+  font-weight: 650;
+}
+
+.attention-review-bar {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--text);
+  color: var(--page);
+  font-size: 13.5px;
+}
+
+.attention-review-left {
+  color: var(--attention-soft);
+  font-weight: 650;
+}
+
+.attention-review-bar button {
+  margin-left: auto;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--page);
+  color: var(--text);
+  font-weight: 650;
 }
 
 .attention-rows {
@@ -205,53 +314,66 @@
 
 .attention-rows > li {
   position: relative;
+  border-top: 1px solid var(--card-line);
+}
+
+.attention-rows > li:first-child {
+  border-top: 0;
 }
 
 .attention-rows .attention-rows {
-  margin-inline-start: 12px;
+  margin-inline-start: 22px;
+}
+
+.attention-rows .attention-rows > li:first-child {
+  border-top: 1px solid var(--card-line);
+}
+
+.attention-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
 }
 
 .attention-row {
   touch-action: manipulation;
-  width: 100%;
-  display: grid;
-  grid-template-columns: 52px minmax(0, 1fr);
-  gap: 8px;
-  padding: 5px 0;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 7px 0;
   border: 0;
-  border-top: 1px solid var(--ring-soft);
   text-align: left;
   background: transparent;
   font-size: 14px;
 }
 
-.attention-rows [data-has-children] > .attention-row {
-  padding-inline-end: 24px;
+.attention-copy {
+  display: grid;
+  min-width: 0;
 }
 
-.attention-rows [data-reorderable] > .attention-row {
-  padding-inline-end: 26px;
-}
-
-.attention-rows [data-reorderable][data-has-children] > .attention-row {
-  padding-inline-end: 50px;
+.attention-age {
+  flex: none;
+  padding-top: 8px;
+  color: var(--attention);
+  font: 500 11.5px var(--mono);
+  white-space: nowrap;
 }
 
 .attention-expand,
 .attention-grip {
-  position: absolute;
-  inset: 4px 0 auto auto;
-  min-width: 24px;
-  min-height: 26px;
-}
-
-.attention-rows [data-reorderable] > .attention-expand {
-  inset-inline-end: 26px;
+  flex: none;
+  min-width: 20px;
+  min-height: 30px;
+  padding: 4px 0 0;
 }
 
 .attention-grip {
+  color: var(--faint);
   cursor: grab;
-  font-size: 15px;
+  font-size: 13px;
   touch-action: none;
   user-select: none;
 }
@@ -291,14 +413,79 @@
   outline-offset: -2px;
 }
 
+/* Review mode: a rolled-over row with its own row of triage buttons. */
+.attention-rows > li[data-review] {
+  margin: 2px -8px 4px;
+  padding: 0 8px 8px 11px;
+  border-top-color: transparent;
+  border-radius: 8px;
+  background: var(--attention-soft);
+  box-shadow: inset 3px 0 0 var(--attention);
+}
+
+.attention-rows > li[data-review] + li {
+  border-top-color: transparent;
+}
+
+.attention-triage,
+.attention-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.attention-line + .attention-answers,
+.attention-line + .attention-triage {
+  padding-inline-start: 34px;
+}
+
+.attention-triage {
+  flex-wrap: nowrap;
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px dashed color-mix(in srgb, var(--attention) 45%, transparent);
+}
+
+.attention-line + .attention-triage {
+  padding-inline-start: 0;
+}
+
+.attention-triage button,
+.attention-answers button,
+.attention-strip-chips button,
+.item-card-links button {
+  min-height: 30px;
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--page);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.attention-triage button {
+  border-radius: 999px;
+}
+
+.attention-triage button:hover,
+.attention-answers button:hover:not(:disabled),
+.item-card-links button:hover {
+  border-color: var(--text);
+}
+
 .attention-title {
-  font-weight: 500;
+  font-weight: 600;
+  line-height: 1.3;
   overflow-wrap: anywhere;
 }
 
 .attention-project-badge {
+  flex: none;
   display: inline-block;
-  margin-inline-end: 5px;
+  margin-top: 2px;
   padding: 2px 4px;
   border-radius: 4px;
   background: var(--project);
@@ -405,13 +592,8 @@
   color: var(--attention);
 }
 
-.radar-hidden-projects {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.radar-hidden-projects li {
+/* The Hidden panel: hidden projects and items, each with Show. */
+.hidden-list li {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -424,29 +606,10 @@
   text-underline-offset: 3px;
 }
 
-.attention-time,
 .attention-agent,
 .selected-owner {
   color: var(--muted);
   font: 400 12px / 1.35 var(--mono);
-}
-
-.attention-time {
-  padding-top: 3px;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.attention-time[data-tone="live"] {
-  color: var(--live);
-}
-
-.attention-time[data-tone="overdue"] {
-  color: var(--attention);
-}
-
-.attention-time[data-tone="blocked"] {
-  color: color-mix(in srgb, var(--attention) 55%, var(--muted));
 }
 
 .attention-agent {
@@ -458,12 +621,15 @@
   overflow-wrap: anywhere;
 }
 
-[data-group="needs"] .attention-title {
-  color: var(--attention);
+.agent-state[data-live] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--live);
 }
 
-[data-group="working"] .attention-agent {
-  color: var(--live);
+.attention-blocked {
+  color: color-mix(in srgb, var(--attention) 55%, var(--muted));
 }
 
 .attention-agent:has(.attention-after, .attention-ready) {
@@ -492,37 +658,377 @@
   opacity: 0.55;
 }
 
-.selected-summary {
-  position: absolute;
-  z-index: 2;
-  /* Clear of the chat card and toasts, which overlay the field's foot. */
-  --inspector-foot: max(
-    var(--inspector-rest, 36px),
-    calc(var(--command-overlay-height, 0px) + 8px)
-  );
-  inset: auto auto var(--inspector-foot) 0;
-  width: min(330px, 50%);
-  max-height: max(6rem, min(42%, calc(100% - var(--inspector-foot))));
-  overflow: auto;
-  padding: 10px 14px;
-  border-inline-start: 1px solid var(--ring);
-  background: var(--page);
+/*
+ * The item card replaces the column while an item is selected. It sizes to its
+ * content up to the column's height; the body scrolls and the footer stays.
+ */
+.item-card {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
   overflow-wrap: anywhere;
 }
 
-.selected-heading,
+.item-card-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 16px 14px;
+  border-radius: 12px 12px 0 0;
+  scrollbar-width: thin;
+  /* Soft shadows say there is more to scroll, even with hidden scrollbars. */
+  background:
+    linear-gradient(var(--card) 30%, transparent) center top / 100% 24px
+      no-repeat local,
+    linear-gradient(transparent, var(--card) 70%) center bottom / 100% 24px
+      no-repeat local,
+    radial-gradient(
+        farthest-side at 50% 0,
+        color-mix(in srgb, var(--text) 22%, transparent),
+        transparent
+      )
+      center top / 100% 10px no-repeat scroll,
+    radial-gradient(
+        farthest-side at 50% 100%,
+        color-mix(in srgb, var(--text) 26%, transparent),
+        transparent
+      )
+      center bottom / 100% 12px no-repeat scroll;
+  background-color: var(--card);
+}
+
+.item-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.item-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.item-card-meta .attention-project-badge,
+.item-card-meta .attention-age {
+  margin: 0;
+  padding-top: 2px;
+}
+
+.item-card-close {
+  flex: none;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.item-card-close:hover {
+  color: var(--text);
+}
+
+.item-card h2 {
+  margin: 0 0 6px;
+  color: var(--text);
+  font: 700 20px / 1.2 var(--display);
+  text-wrap: balance;
+}
+
+.item-card-question {
+  margin-block: 12px 0;
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--attention);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--attention-soft) 60%, var(--card));
+}
+
+.item-card-question p {
+  margin: 2px 0 8px;
+  white-space: pre-wrap;
+}
+
+.item-card-question .attention-answers {
+  margin: 0;
+}
+
+.item-card-sending {
+  color: var(--muted);
+}
+
+.item-card .selected-note {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--page);
+  white-space: pre-wrap;
+}
+
+.item-card-section {
+  margin-top: 16px;
+}
+
+.item-card-section h3 {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font: 600 11px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.item-card-section h4 {
+  margin: 8px 0 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.item-card-progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 2px 0 4px;
+  border: 0;
+  border-radius: 3px;
+  appearance: none;
+  background: var(--ring-soft);
+  accent-color: var(--project-violet);
+  overflow: hidden;
+}
+
+.item-card-progress::-webkit-progress-bar {
+  background: var(--ring-soft);
+}
+
+.item-card-progress::-webkit-progress-value {
+  background: var(--project-violet);
+}
+
+.item-card-progress::-moz-progress-bar {
+  background: var(--project-violet);
+}
+
+.item-card ul.item-card-subitems,
+.item-card ul.item-card-acceptance,
+.item-card ol.item-card-reports {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item-card-subitems li,
+.item-card-acceptance li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 5px 0;
+  border-top: 1px solid var(--card-line);
+}
+
+.item-card-subitems li:first-child,
+.item-card-acceptance li:first-child {
+  border-top: 0;
+}
+
+.item-card-subitems label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.item-card-subitems input {
+  margin: 0;
+  accent-color: var(--live);
+}
+
+.item-card-subitems [data-done] label span {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.item-card-subitems small {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.item-card-acceptance li > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+
+.item-card-mark {
+  flex: none;
+  width: 15px;
+  color: var(--faint);
+  text-align: center;
+}
+
+.item-card-acceptance small {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.item-card-acceptance [data-met] .item-card-mark,
+.item-card-acceptance [data-met] small {
+  color: var(--live);
+  font-weight: 650;
+}
+
+.item-card-reports li {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 8px;
+  padding: 3px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.item-card-reports time {
+  font: 12px var(--mono);
+}
+
+.item-card-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.item-card-foot {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 12px 12px;
+  background: var(--page);
+}
+
+.item-card-button {
+  min-height: 36px;
+  padding: 7px 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--text);
+  font-weight: 650;
+}
+
+.item-card-button[data-primary] {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--page);
+}
+
+.item-card-more {
+  margin-left: auto;
+}
+
+.item-card-more > .item-card-button {
+  width: 40px;
+  padding-inline: 0;
+}
+
+.item-card-menu {
+  position: absolute;
+  z-index: 3;
+  right: 12px;
+  bottom: calc(100% - 4px);
+  display: grid;
+  min-width: 260px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 30%);
+}
+
+.item-card-menu button {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: 13.5px;
+}
+
+.item-card-menu button:is(:hover, :focus-visible) {
+  background: var(--page);
+}
+
+.item-card-menu [data-danger] {
+  color: var(--danger);
+}
+
+.item-card-menu [data-danger]:is(:hover, :focus-visible) {
+  background: var(--danger-soft);
+}
+
+.item-card-menu hr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* Under the card: the other questions, one tap from their cards. */
+.attention-needs-strip {
+  display: grid;
+  gap: 8px;
+}
+
+.attention-needs-strip h2 {
+  margin: 0;
+}
+
+.attention-strip-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attention-strip-chips button {
+  border-color: color-mix(in srgb, var(--attention) 40%, var(--border));
+  border-radius: 999px;
+  background: var(--card);
+  font-size: 12.5px;
+  white-space: normal;
+  text-align: left;
+}
+
+.not-wanted-proposal {
+  flex: none;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+
 .selected-actions {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
-}
-
-.selected-heading h2 {
-  min-width: 0;
-  flex: 1;
-  font-size: 16px;
-  line-height: 1.2;
 }
 
 .selected-title,
@@ -559,16 +1065,7 @@
   cursor: pointer;
 }
 
-.selected-note,
-.selected-summary ul {
-  margin-block: 6px;
-}
-
-.selected-summary ul {
-  padding-inline-start: 18px;
-}
-
-.selected-summary small,
+.item-card small,
 .selected-actions a {
   color: var(--muted);
 }
@@ -582,20 +1079,7 @@
   color: var(--live);
 }
 
-.selected-dependencies h3 {
-  margin: 8px 0 2px;
-  color: var(--muted);
-  font: 600 11px var(--mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.selected-dependency-actions {
-  flex-wrap: wrap;
-  margin-block: 4px;
-}
-
-.selected-summary ul.selected-links {
+.item-card ul.selected-links {
   margin-block: 0;
   padding: 0;
   list-style: none;
@@ -643,7 +1127,7 @@
   font: 12px var(--mono);
 }
 
-.selected-summary .selected-link-conflict {
+.item-card .selected-link-conflict {
   color: var(--attention);
 }
 
@@ -763,6 +1247,37 @@
   font-size: 0.82rem;
   overflow-wrap: anywhere;
   pointer-events: auto;
+}
+
+/* A delayed action: the bar drains until it runs, and Undo stops it. */
+.toast[data-countdown] {
+  position: relative;
+  overflow: hidden;
+  padding-bottom: 8px;
+}
+
+.toast-countdown {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 3px;
+  background: var(--attention);
+  transform-origin: left;
+  animation: toast-drain linear forwards;
+}
+
+@keyframes toast-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-countdown {
+    animation: none;
+  }
 }
 
 .toast .toast-undo {
@@ -1212,86 +1727,6 @@ button.chat-chip:hover {
   color: var(--text);
 }
 
-.field-questions {
-  position: absolute;
-  z-index: 1;
-  right: 0;
-  bottom: 42px;
-  display: grid;
-  gap: 8px;
-  width: min(330px, 43%);
-  max-height: 58%;
-  overflow: auto;
-}
-
-/* Hidden, keeping layout, while a radar bubble is dragged to the finish targets. */
-.field-questions[data-finishing] {
-  visibility: hidden;
-}
-
-/* The inspector and question cards sit above the finish targets, not on them. */
-.attention-field:has(.radar-chart[data-bottom-row]) .selected-summary {
-  --inspector-rest: calc(36px + var(--radar-finish-rest) + 52px);
-}
-
-@media (width > 760px) {
-  .attention-field:has(.radar-chart[data-bottom-row]) .field-questions {
-    --questions-foot: max(
-      calc(42px + var(--radar-finish-rest) + 52px),
-      calc(var(--command-overlay-height, 0px) + 8px)
-    );
-    bottom: var(--questions-foot);
-    max-height: max(6rem, min(58%, calc(100% - var(--questions-foot))));
-  }
-}
-
-/* On a narrower split the chat card reaches the question cards' column. */
-@media (760px < width <= 1260px) {
-  .attention-field .field-questions {
-    --questions-foot: max(42px, calc(var(--command-overlay-height, 0px) + 8px));
-    bottom: var(--questions-foot);
-    max-height: max(6rem, min(58%, calc(100% - var(--questions-foot))));
-  }
-}
-
-.field-question {
-  padding: 10px 14px;
-  border-radius: 4px 18px 18px 18px;
-  background: var(--attention);
-  color: var(--page);
-  overflow-wrap: anywhere;
-}
-
-.field-question small {
-  display: block;
-  font: 500 11px var(--mono);
-}
-
-.field-question p {
-  margin: 4px 0 7px;
-  font-weight: 600;
-  white-space: pre-wrap;
-}
-
-.question-replies {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.question-replies button {
-  padding: 4px 9px;
-  border: 1px solid currentColor;
-  border-radius: 999px;
-  background: transparent;
-  color: inherit;
-  font-size: 13px;
-}
-
-.question-replies button:focus-visible {
-  outline-color: currentColor;
-}
-
 .selected-activity,
 .history-projects {
   margin-block: 12px;
@@ -1354,13 +1789,6 @@ button.chat-chip:hover {
     max-height: 40dvh;
   }
 
-  .field-questions {
-    position: static;
-    width: 100%;
-    max-height: none;
-    margin-block: 6px;
-  }
-
   /* Full width, so no page text shows in slivers around the stack. */
   .command-conversation,
   .command-overlay > .command-finish,
@@ -1380,10 +1808,13 @@ button.chat-chip:hover {
     justify-content: space-between;
   }
 
-  .selected-summary {
-    position: static;
-    width: 100%;
-    max-height: 12rem;
+  /* The page scrolls on a phone, so the card shows whole. */
+  .item-card {
+    max-height: none;
+  }
+
+  .item-card-body {
+    overflow: visible;
   }
 }
 

@@ -10,6 +10,8 @@ export interface ToastMessage {
   brief?: boolean;
   /** Replaces the shown toast with the same key. Plain repeats use the text. */
   key?: string;
+  /** Clears after this many milliseconds and shows a bar draining to zero. */
+  countdown?: number;
 }
 
 export type Toast = ToastMessage & { id: number };
@@ -55,14 +57,21 @@ function ToastRow({
   toast: Toast;
   dismiss: Toasts["dismiss"];
 }) {
-  const { id, text, undo, brief } = toast;
+  const { id, text, undo, brief, countdown } = toast;
   const close = useCallback(() => dismiss(id), [dismiss, id]);
   useEffect(() => {
-    const timer = setTimeout(close, brief ? BRIEF_TOAST_MS : TOAST_MS);
+    const timer = setTimeout(
+      close,
+      countdown ?? (brief ? BRIEF_TOAST_MS : TOAST_MS),
+    );
     return () => clearTimeout(timer);
-  }, [brief, close]);
+  }, [brief, countdown, close]);
   return (
-    <div className="toast" role="status">
+    <div
+      className="toast"
+      role="status"
+      data-countdown={countdown ? true : undefined}
+    >
       <span>{text}</span>
       {undo && (
         <button
@@ -76,6 +85,13 @@ function ToastRow({
           Undo
         </button>
       )}
+      {countdown ? (
+        <span
+          className="toast-countdown"
+          aria-hidden="true"
+          style={{ animationDuration: `${countdown}ms` }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -2,10 +2,16 @@ import {
   classifyJudgeProbability,
   JudgedDetailSchema,
   readUnwantedMark,
+  workspaceInstant,
+  type CanvasItem,
   type Event,
   type Item,
+  type Project,
+  type ProjectColor,
 } from "@heedwork/core";
 import {
+  useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -15,6 +21,15 @@ import {
 import type { Resource } from "./api";
 import type { DependencyLink } from "./workspace-view";
 import type { DependencyPick } from "./DependencyPicker";
+import {
+  AgentState,
+  asker,
+  asks,
+  itemOwner,
+  shortAgo,
+  type AgentStateText,
+} from "./agent-state";
+import { eventSummary } from "./ItemActivity";
 
 export function safeLink(value: string) {
   const url = URL.parse(value);
@@ -44,10 +59,7 @@ export function verdictMatches(
   );
 }
 
-/** The agent on an item; the user's own items name no owner. */
-export function itemOwner(item: Pick<Item, "agent_name" | "created_by">) {
-  return item.agent_name || (item.created_by === "agent" ? "Agent" : null);
-}
+export { itemOwner } from "./agent-state";
 
 export const ITEM_DOUBLE_TAP_MS = 350;
 
@@ -196,9 +208,220 @@ function LinkRows({
   );
 }
 
+/** The open question on the card: the handoff's own options and Reply…. */
+export interface CardQuestion {
+  options: readonly string[];
+  /** An answer waiting out its undo delay. */
+  pending?: string;
+  answer: (text: string) => void;
+  reply: () => void;
+  disabled: boolean;
+  replyDisabled: boolean;
+}
+
+/** A child on the card's Sub-items list. */
+export interface SubItem {
+  item: CanvasItem;
+  assigned: AgentStateText | null;
+}
+
+/** The card's ⋯ menu; each entry is absent when it doesn't apply. */
+export interface CardMenu {
+  moveToWeek?: () => void;
+  hide?: () => void;
+  flagHandoff?: () => void;
+  clearHandoff?: () => void;
+}
+
+const REPORT_KINDS = new Set<Event["kind"]>([
+  "created",
+  "note",
+  "status",
+  "handoff",
+  "reopened",
+]);
+
+/** The last three things agents reported on the item, newest first. */
+export function latestReports(events: readonly Event[]) {
+  return events
+    .filter(
+      (event) =>
+        typeof event.actor === "string" && REPORT_KINDS.has(event.kind),
+    )
+    .slice(0, 3);
+}
+
+/** Moves focus into an open menu and closes it on Escape or outside clicks. */
+function useMenu(open: boolean, close: () => void) {
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    menu.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
+    function onPointerDown(event: PointerEvent) {
+      if (
+        event.target instanceof Node &&
+        !menu.current?.parentElement?.contains(event.target)
+      )
+        close();
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open, close]);
+  return menu;
+}
+
+function CardMenuButton({
+  title,
+  menu,
+  remove,
+  teachUnwanted,
+}: {
+  title: string;
+  menu: CardMenu;
+  remove?: () => void;
+  teachUnwanted?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const [close] = useState(() => () => setOpen(false));
+  const list = useMenu(open, close);
+  const menuId = useId();
+  const entries: [string, (() => void) | undefined, boolean?][] = [
+    ["Move to This week", menu.moveToWeek],
+    ["Hide from radar", menu.hide],
+    menu.clearHandoff
+      ? ["Clear handoff", menu.clearHandoff]
+      : ["Flag for handoff", menu.flagHandoff],
+  ];
+  const general = entries.filter(([, action]) => action);
+  const danger: [string, (() => void) | undefined][] = [
+    ["Delete", remove],
+    ["Delete · don’t add things like this", teachUnwanted],
+  ];
+  const dangerous = danger.filter(([, action]) => action);
+  if (!general.length && !dangerous.length) return null;
+  function run(action: () => void) {
+    setOpen(false);
+    button.current?.focus();
+    action();
+  }
+  return (
+    <div className="item-card-more">
+      <button
+        ref={button}
+        type="button"
+        className="item-card-button"
+        aria-label={`More actions for ${title}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        ⋯
+      </button>
+      {open && (
+        <div
+          ref={list}
+          id={menuId}
+          className="item-card-menu"
+          role="menu"
+          aria-label={`Actions for ${title}`}
+          onKeyDown={(event) => {
+            const entries = [
+              ...event.currentTarget.querySelectorAll<HTMLElement>(
+                "[role='menuitem']",
+              ),
+            ];
+            const index = entries.indexOf(
+              document.activeElement as HTMLElement,
+            );
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(false);
+              button.current?.focus();
+            } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              const step = event.key === "ArrowDown" ? 1 : -1;
+              entries[
+                (index + step + entries.length) % entries.length
+              ]?.focus();
+            }
+          }}
+        >
+          {general.map(([label, action]) => (
+            <button
+              key={label}
+              type="button"
+              role="menuitem"
+              onClick={() => run(action!)}
+            >
+              {label}
+            </button>
+          ))}
+          {general.length > 0 && dangerous.length > 0 && (
+            <hr role="separator" />
+          )}
+          {dangerous.map(([label, action]) => (
+            <button
+              key={label}
+              type="button"
+              role="menuitem"
+              data-danger
+              onClick={() => run(action!)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AcceptanceMarks({
+  criteria,
+  probabilities,
+}: {
+  criteria: string[];
+  probabilities?: (number | null)[];
+}) {
+  return (
+    <ul className="item-card-acceptance" aria-label="Acceptance criteria">
+      {criteria.map((criterion, index) => {
+        const probability = probabilities?.[index];
+        const met = typeof probability === "number" && probability >= 0.7;
+        return (
+          <li key={index} data-met={met || undefined}>
+            <span className="item-card-mark" aria-hidden="true">
+              {met ? "✓" : "○"}
+            </span>
+            <span>{criterion}</span>
+            <small
+              title={
+                probability === undefined
+                  ? undefined
+                  : `Shadow verdict: ${classifyJudgeProbability(probability)}`
+              }
+            >
+              {met ? "met" : "not yet shown"}
+            </small>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function SelectedItem({
   item,
-  hidden,
+  project,
+  band,
+  age,
+  agent,
+  question,
+  subItems = [],
+  toggleSubItem,
   activity,
   history,
   rename,
@@ -214,9 +437,26 @@ export function SelectedItem({
   deleteUnwanted,
   remove,
   teachUnwanted,
+  finish,
+  reopen,
+  menu = {},
+  now = Date.now(),
 }: {
-  hidden?: boolean;
   item: Item;
+  /** The project, for the chip; Inbox has none. */
+  project?: Pick<Project, "name" | "logo"> & {
+    code: string;
+    color?: ProjectColor;
+  };
+  /** "Today", "This week", "Later", "Backlog" or "Done". */
+  band?: string;
+  /** Days in Today, when the item is rolled over. */
+  age?: number | null;
+  agent?: AgentStateText | null;
+  question?: CardQuestion;
+  subItems?: SubItem[];
+  /** Marks a sub-item done or reopens it. */
+  toggleSubItem?: (id: string, done: boolean) => void;
   activity: Resource<Event[]>;
   history?: ReactNode;
   titleEditRequest?: number;
@@ -238,6 +478,12 @@ export function SelectedItem({
   remove?: () => void;
   /** Deletes the item and proposes a rule against items like it. */
   teachUnwanted?: () => void;
+  /** ✓ Done and Won't do in the pinned footer. */
+  finish?: (status: "done" | "cancelled") => void;
+  /** Reopen, in place of the finish buttons on a finished item. */
+  reopen?: () => void;
+  menu?: CardMenu;
+  now?: number;
 }) {
   const mark = readUnwantedMark(item.unwanted_mark);
   const criteria = JSON.parse(item.acceptance) as string[];
@@ -255,169 +501,310 @@ export function SelectedItem({
   const verdict =
     latest && verdictMatches(latest, criteria) ? latest : undefined;
   const owner = itemOwner(item);
+  const reports = owner ? latestReports(events) : [];
   const link = item.ref_url && safeLink(item.ref_url);
-  const actions = startDependencyPick && (
-    <div className="selected-actions selected-dependency-actions">
-      <button
-        className="text-control"
-        type="button"
-        aria-label="＋ Needs first"
-        onClick={() => startDependencyPick("needs")}
-      >
-        + Needs first
-      </button>
-      <button
-        className="text-control"
-        type="button"
-        aria-label="＋ Unblocks"
-        onClick={() => startDependencyPick("unblocks")}
-      >
-        + Unblocks
-      </button>
-    </div>
+  const finished = item.status === "done" || item.status === "cancelled";
+  const done = subItems.filter(
+    ({ item: child }) => child.status === "done",
+  ).length;
+  const hasLinks = Boolean(
+    links && (links.needs.length || links.unblocks.length),
   );
   return (
-    <section
-      className="selected-summary"
-      aria-label="Selected item"
-      hidden={hidden}
-    >
-      <div className="selected-heading">
+    <section className="item-card" aria-label="Selected item">
+      <div className="item-card-body">
+        <div className="item-card-head">
+          <span className="item-card-meta">
+            {project && (
+              <span
+                className="attention-project-badge"
+                data-project={project.color}
+                aria-hidden="true"
+              >
+                <span>{project.code}</span>
+                {project.logo && <img src={project.logo} alt="" />}
+              </span>
+            )}
+            <span>
+              {[project?.name ?? "Inbox", band].filter(Boolean).join(" · ")}
+            </span>
+            {age !== null && age !== undefined && (
+              <span
+                className="attention-age"
+                title={`In Today for ${age} days`}
+                aria-label={`In Today for ${age} days`}
+              >
+                {age}d
+              </span>
+            )}
+          </span>
+          <button
+            className="item-card-close"
+            type="button"
+            aria-label="Clear selection"
+            onClick={close}
+          >
+            ×
+          </button>
+        </div>
         <EditableTitle
           key={titleEditRequest ?? 0}
           title={item.title}
           rename={rename}
           editOnMount={titleEditRequest !== undefined}
         />
-        <button
-          className="text-control"
-          type="button"
-          aria-label="Clear selection"
-          onClick={close}
-        >
-          ×
-        </button>
-      </div>
-      {(owner || state) && (
-        <p className="selected-owner">
-          {owner}
-          {owner && state && " · "}
-          {state && (
-            <span className="selected-state" data-state={state}>
-              {state}
-            </span>
-          )}
-        </p>
-      )}
-      {mark && (
-        <div className="selected-unwanted" role="note">
-          <p>might be unwanted: {mark.text}</p>
-          {(keep || deleteUnwanted) && (
-            <div className="selected-actions">
-              {keep && (
-                <button className="text-control" type="button" onClick={keep}>
-                  Keep
-                </button>
-              )}
-              {deleteUnwanted && (
+        {(agent || state) && (
+          <p className="selected-owner">
+            {agent && <AgentState state={agent} />}
+            {agent && state && " · "}
+            {state && (
+              <span className="selected-state" data-state={state}>
+                {state}
+              </span>
+            )}
+          </p>
+        )}
+        {mark && (
+          <div className="selected-unwanted" role="note">
+            <p>might be unwanted: {mark.text}</p>
+            {(keep || deleteUnwanted) && (
+              <div className="selected-actions">
+                {keep && (
+                  <button className="text-control" type="button" onClick={keep}>
+                    Keep
+                  </button>
+                )}
+                {deleteUnwanted && (
+                  <button
+                    className="text-control"
+                    type="button"
+                    onClick={deleteUnwanted}
+                  >
+                    Delete · not wanted
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {question && (
+          <div
+            className="item-card-question"
+            role="group"
+            aria-label={`Question about ${item.title}`}
+          >
+            <b>{asks(item)}</b>
+            {item.handoff_note && <p>{item.handoff_note}</p>}
+            {question.pending !== undefined ? (
+              <p className="item-card-sending">
+                Sending “{question.pending}” to {asker(item)}…
+              </p>
+            ) : (
+              <div className="attention-answers">
+                {question.options.map((option, index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    disabled={question.disabled}
+                    onClick={() => question.answer(option)}
+                  >
+                    {option}
+                  </button>
+                ))}
                 <button
-                  className="text-control"
                   type="button"
-                  onClick={deleteUnwanted}
+                  disabled={question.disabled || question.replyDisabled}
+                  onClick={question.reply}
                 >
-                  Delete · not wanted
+                  Reply…
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {item.note && <p className="selected-note">{item.note}</p>}
+        {link && (
+          <p className="selected-actions">
+            <a href={link} target="_blank" rel="noreferrer">
+              Open link ↗
+            </a>
+          </p>
+        )}
+        {subItems.length > 0 && (
+          <div className="item-card-section">
+            <h3>
+              Sub-items · {done} of {subItems.length} done
+            </h3>
+            <progress
+              className="item-card-progress"
+              max={subItems.length}
+              value={done}
+              aria-label={`${done} of ${subItems.length} sub-items done`}
+            />
+            <ul className="item-card-subitems">
+              {subItems.map(({ item: child, assigned }) => (
+                <li
+                  key={child.id}
+                  data-done={child.status === "done" || undefined}
+                >
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={child.status === "done"}
+                      disabled={!toggleSubItem}
+                      onChange={(event) =>
+                        toggleSubItem?.(child.id, event.currentTarget.checked)
+                      }
+                    />
+                    <span>{child.title}</span>
+                  </label>
+                  {assigned && (
+                    <small>
+                      <AgentState state={assigned} />
+                    </small>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {reports.length > 0 && (
+          <div className="item-card-section">
+            <h3>Latest from {owner}</h3>
+            <ol className="item-card-reports">
+              {reports.map((event) => {
+                const at = workspaceInstant(event.at);
+                const ago = Number.isFinite(at) ? shortAgo(at, now) : "";
+                return (
+                  <li key={event.id}>
+                    <time dateTime={event.at}>
+                      {ago && ago !== "just now" ? `${ago} ago` : ago}
+                    </time>
+                    <span>
+                      {eventSummary(event, JSON.parse(event.detail ?? "null"))}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        )}
+        {criteria.length > 0 && (
+          <div className="item-card-section">
+            <h3>Acceptance</h3>
+            <AcceptanceMarks
+              criteria={criteria}
+              probabilities={verdict?.probabilities}
+            />
+          </div>
+        )}
+        {(hasLinks || startDependencyPick || openGraph) && (
+          <div className="item-card-section selected-dependencies">
+            <h3>Dependencies</h3>
+            {!!links?.needs.length && (
+              <>
+                <h4>Needs first</h4>
+                <LinkRows
+                  links={links.needs}
+                  conflictNote="scheduled after this"
+                  select={selectItem ?? (() => {})}
+                  unlink={
+                    unlink &&
+                    ((id) => unlink({ item_id: item.id, blocked_by_id: id }))
+                  }
+                />
+              </>
+            )}
+            {!!links?.unblocks.length && (
+              <>
+                <h4>Then unblocks</h4>
+                <LinkRows
+                  links={links.unblocks}
+                  conflictNote="scheduled before this"
+                  select={selectItem ?? (() => {})}
+                  unlink={
+                    unlink &&
+                    ((id) => unlink({ item_id: id, blocked_by_id: item.id }))
+                  }
+                />
+              </>
+            )}
+            <div className="item-card-links">
+              {startDependencyPick && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="＋ Needs first"
+                    onClick={() => startDependencyPick("needs")}
+                  >
+                    + Needs first
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="＋ Unblocks"
+                    onClick={() => startDependencyPick("unblocks")}
+                  >
+                    + Unblocks
+                  </button>
+                </>
+              )}
+              {openGraph && (
+                <button
+                  type="button"
+                  aria-label="Open dependency graph"
+                  onClick={openGraph}
+                >
+                  Open graph
                 </button>
               )}
             </div>
-          )}
-        </div>
-      )}
-      {item.note && <p className="selected-note">{item.note}</p>}
-      {criteria.length > 0 && (
-        <ul aria-label="Acceptance criteria">
-          {criteria.map((criterion, index) => (
-            <li key={index}>
-              {criterion}
-              {verdict && (
-                <small>
-                  {" "}
-                  · {classifyJudgeProbability(verdict.probabilities[index])}
-                </small>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {(actions ||
-        Boolean(links && (links.needs.length || links.unblocks.length))) && (
-        <div className="selected-dependencies">
-          {!!links?.needs.length && (
-            <>
-              <h3>Needs first</h3>
-              <LinkRows
-                links={links.needs}
-                conflictNote="scheduled after this"
-                select={selectItem ?? (() => {})}
-                unlink={
-                  unlink &&
-                  ((id) => unlink({ item_id: item.id, blocked_by_id: id }))
-                }
-              />
-            </>
-          )}
-          {!!links?.unblocks.length && (
-            <>
-              <h3>Then unblocks</h3>
-              <LinkRows
-                links={links.unblocks}
-                conflictNote="scheduled before this"
-                select={selectItem ?? (() => {})}
-                unlink={
-                  unlink &&
-                  ((id) => unlink({ item_id: id, blocked_by_id: item.id }))
-                }
-              />
-            </>
-          )}
-          {actions}
-        </div>
-      )}
-      <div className="selected-actions">
-        {link && (
-          <a href={link} target="_blank" rel="noreferrer">
-            Open link ↗
-          </a>
+          </div>
         )}
-        {openGraph && (
-          <button className="text-control" type="button" onClick={openGraph}>
-            Open dependency graph
-          </button>
+        {history && (
+          <details className="selected-history">
+            <summary>History</summary>
+            {history}
+          </details>
         )}
       </div>
-      {(remove || teachUnwanted) && (
-        <div className="selected-actions selected-delete-actions">
-          {remove && (
-            <button className="text-control" type="button" onClick={remove}>
-              Delete
-            </button>
-          )}
-          {teachUnwanted && (
-            <button
-              className="text-control"
-              type="button"
-              onClick={teachUnwanted}
-            >
-              Delete · don’t add things like this
-            </button>
-          )}
-        </div>
-      )}
-      {history && (
-        <details className="selected-history">
-          <summary>History</summary>
-          {history}
-        </details>
-      )}
+      <div className="item-card-foot">
+        {finished
+          ? reopen && (
+              <button
+                type="button"
+                className="item-card-button"
+                data-primary
+                onClick={reopen}
+              >
+                Reopen
+              </button>
+            )
+          : finish && (
+              <>
+                <button
+                  type="button"
+                  className="item-card-button"
+                  data-primary
+                  onClick={() => finish("done")}
+                >
+                  ✓ Done
+                </button>
+                <button
+                  type="button"
+                  className="item-card-button"
+                  onClick={() => finish("cancelled")}
+                >
+                  Won't do
+                </button>
+              </>
+            )}
+        <CardMenuButton
+          title={item.title}
+          menu={menu}
+          remove={remove}
+          teachUnwanted={teachUnwanted}
+        />
+      </div>
     </section>
   );
 }
