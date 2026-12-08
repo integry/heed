@@ -6,6 +6,8 @@ import {
   countParts,
   dependencyNotes,
   flattenRows,
+  hiddenEntries,
+  needsReason,
   rowCount,
   selectWorkspace,
 } from "./workspace-view";
@@ -204,4 +206,76 @@ it("counts a sub-item's question nested under its parent's", () => {
     other.id,
   ]);
   expect(view.counts).toMatchObject({ today: 3, needs: 3, upNext: 0 });
+});
+
+it("says why an item needs the user when it asks no question", () => {
+  const stale = {
+    ...base,
+    status: "active" as const,
+    agent_name: "Codex",
+    last_heartbeat_at: "2024-04-03T09:00:00Z",
+  };
+  expect(needsReason(stale, now)).toBe("Codex went quiet 3h ago: check on it");
+  expect(
+    needsReason({ ...stale, agent_name: null, created_by: "agent" }, now),
+  ).toBe("Agent went quiet 3h ago: check on it");
+  expect(needsReason({ ...stale, last_heartbeat_at: null }, now)).toBe(
+    "Codex stopped reporting: check on it",
+  );
+  const handoff = { ...base, handoff: 1 as const, handoff_note: null };
+  expect(needsReason({ ...handoff, agent_name: "claude-code" }, now)).toBe(
+    "claude-code is waiting for your review",
+  );
+  expect(
+    needsReason({ ...handoff, agent_name: null, created_by: "human" }, now),
+  ).toBe("Waiting for your review");
+  expect(needsReason({ ...handoff, handoff_note: "  " }, now)).not.toBeNull();
+  // A question says why itself; work that doesn't need the user says nothing.
+  expect(needsReason({ ...handoff, handoff_note: "Which one?" }, now)).toBe(
+    null,
+  );
+  expect(
+    needsReason({ ...stale, last_heartbeat_at: "2024-04-03T11:55:00Z" }, now),
+  ).toBeNull();
+  expect(needsReason(base, now)).toBeNull();
+});
+
+it("counts every hidden entry the popover lists, shown or not", () => {
+  const parked: Project = {
+    ...project,
+    id: "parked",
+    name: "Parked",
+    hidden: 1,
+  };
+  const items: CanvasItem[] = [
+    { ...base, id: "visible" },
+    { ...base, id: "hidden", hidden: 1 },
+    // Hidden twice over: inside a hidden project.
+    { ...base, id: "in-parked", project_id: parked.id, hidden: 1 },
+    // Hidden in Backlog, off today's lists.
+    { ...base, id: "backlog", hidden: 1, scheduled_on: null },
+    // Not counted: hidden sub-items show with their parent, and finished
+    // items aren't shown anyway.
+    { ...base, id: "sub", parent_id: "visible", depth: 2, hidden: 1 },
+    { ...base, id: "done", hidden: 1, status: "done" },
+  ];
+  const view = workspaceOf(items, [project, parked]);
+  expect(view.hidden).toEqual(
+    hiddenEntries({
+      items: byId(items),
+      projects: new Map([project, parked].map((p) => [p.id, p])),
+    }),
+  );
+  expect(view.hidden.projects.map(({ id }) => id)).toEqual(["parked"]);
+  expect(view.hidden.items.map(({ id }) => id).sort()).toEqual([
+    "backlog",
+    "hidden",
+    "in-parked",
+  ]);
+  expect(view.counts.hidden).toBe(
+    view.hidden.projects.length + view.hidden.items.length,
+  );
+  // None of them is shown.
+  for (const { id } of view.hidden.items)
+    expect(view.visibleIds.has(id)).toBe(false);
 });

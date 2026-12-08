@@ -193,6 +193,13 @@ it("draws waiting bubbles faded with ⧗ and ready ones with a ready sub-line an
       child.getAttribute("class"),
     ),
   ).toEqual(["radar-selection-gap", "radar-selection", "radar-disc"]);
+  // A selected waiting bubble drops its ⧗ too, so no dark mark sits on the
+  // selection ring.
+  const waiting = bubble(trading.title);
+  fireEvent.click(waiting);
+  expect(
+    waiting.closest(".radar-node")!.querySelector(".radar-waiting-mark"),
+  ).toBeNull();
 });
 
 it("draws arrows only for the selected item, across projects, with conflicts dashed", async () => {
@@ -264,7 +271,8 @@ it.each([
 ])("shows no owner on a user's item with %s", async (_, item, fact) => {
   await openWorkspace({ ...chain, items: [item], dependencies: [] });
   const row = stream().getByRole("button", { name: item.title });
-  expect(row.textContent).toBe(`${item.title}${fact ?? ""}`);
+  // An Inbox row leads with the neutral "IN" badge.
+  expect(row.textContent).toBe(`IN${item.title}${fact ?? ""}`);
   expect(row.querySelector(".attention-agent")?.textContent ?? null).toBe(fact);
   expect(
     describedBy(row).map((id) => document.getElementById(id)?.textContent),

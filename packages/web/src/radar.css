@@ -384,13 +384,22 @@
 .radar-band,
 .radar-goal-field {
   vector-effect: non-scaling-stroke;
-  fill: var(--surface);
-  stroke: var(--ring);
+  fill: var(--ring-today, var(--surface));
+  stroke: var(--line, var(--ring));
   stroke-width: 1;
 }
 
+/* The outer bands alternate, a shade apart, so each reads as its own ring. */
+.radar-band:not([data-band="today"]) {
+  fill: color-mix(
+    in srgb,
+    var(--ring-band, var(--ring-soft)) 55%,
+    var(--ring-today, var(--surface))
+  );
+}
+
 .radar-band:is([data-band="this-week"], [data-band="backlog"]) {
-  fill: var(--ring-soft);
+  fill: var(--ring-band, var(--ring-soft));
 }
 
 .radar-band[data-focused="true"] {
@@ -519,8 +528,11 @@
   cursor: pointer;
 }
 
+/* Ring tags: --muted on the pill's --surface is AA (4.5:1 or more) in both
+   themes, so nothing here may lower it with opacity. */
 .radar-band-label text {
   fill: var(--muted);
+  font-weight: 600;
 }
 
 .radar-band-label:is(:hover, :focus-visible, [aria-pressed="true"]) text {
@@ -965,10 +977,20 @@
   cursor: nwse-resize;
 }
 
+/* The resize handle sits on the selection ring at the lower right. It shows
+   only while pointed at or focused, as a hollow knob, so the ring stays a
+   clean circle with no dot on it. */
 .radar-handle {
-  fill: var(--text);
-  stroke: var(--ring);
+  fill: var(--radar-card, var(--surface));
+  stroke: var(--text);
   stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.radar-resize:is(:hover, :focus-visible) .radar-handle {
+  opacity: 1;
 }
 
 .radar-edge {

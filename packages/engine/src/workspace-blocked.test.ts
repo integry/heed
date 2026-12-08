@@ -174,6 +174,8 @@ it("clears a block when its prerequisite is deleted, back to queued without a fr
   expect(result.items.map(({ id }) => id).sort()).toEqual(
     [prerequisite, chart].sort(),
   );
+  // Only the deleted item counts, not the dependent it unblocked.
+  expect(result.deleted_count).toBe(1);
   expect(await item(stub, chart)).toMatchObject({
     status: "queued",
     blocked_by_reason_id: null,

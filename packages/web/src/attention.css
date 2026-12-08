@@ -64,10 +64,38 @@
   text-underline-offset: 3px;
 }
 
+.attention-header {
+  align-items: center;
+}
+
+/* The date sits in the pill's row, before it, on the same vertical centre. */
 .attention-meta {
   align-items: center;
-  font: 400 12px var(--mono);
+  flex-wrap: nowrap;
+  font: 400 12px / 1 var(--mono);
   color: var(--muted);
+}
+
+.attention-meta time {
+  order: -1;
+  white-space: nowrap;
+}
+
+/*
+ * The header, the grid and the text line share one centred width, so on a
+ * wide monitor the radar stops growing at about 1100 px and the right column
+ * at 440 px, and the text line centres under the grid rather than the page.
+ */
+.attention-app {
+  --layout-max: 1600px;
+}
+
+.attention-header,
+.attention-stage,
+.attention-footer {
+  width: 100%;
+  max-width: var(--layout-max);
+  justify-self: center;
 }
 
 .attention-stage {
@@ -75,6 +103,12 @@
   grid-template-columns: minmax(0, 1fr) clamp(300px, 31vw, 392px);
   gap: 20px;
   min-height: 0;
+}
+
+@media (min-width: 1680px) {
+  .attention-stage {
+    grid-template-columns: minmax(0, 1fr) clamp(392px, 22vw, 440px);
+  }
 }
 
 .attention-field {
@@ -161,7 +195,6 @@
 
 /* The right column: cards for Needs you and Up next, or the item card. */
 .attention-stream {
-  --card: var(--surface);
   --card-line: color-mix(in srgb, var(--border) 65%, transparent);
   display: flex;
   flex-direction: column;
@@ -179,6 +212,7 @@
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--card);
+  box-shadow: var(--shadow);
 }
 
 /* Strongest emphasis: what needs a decision. */
@@ -437,7 +471,7 @@
   padding: 4px 11px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--page);
+  background: var(--card);
   color: var(--text);
   font-size: 13px;
   font-weight: 600;
@@ -460,35 +494,54 @@
   overflow-wrap: anywhere;
 }
 
+/*
+ * A project's code badge, the radar rim's 18 px tag. A logo takes the same
+ * box: 18 px tall, at most 48 px wide, at its own aspect with no padding.
+ */
 .attention-project-badge {
   flex: none;
-  display: inline-block;
-  margin-top: 2px;
-  padding: 2px 4px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
   border-radius: 4px;
   background: var(--project);
   color: var(--project-ink);
   font: 600 10px / 1 var(--mono);
   letter-spacing: 0.06em;
-  vertical-align: 1px;
+  vertical-align: middle;
 }
 
-.attention-project-badge:has(img) {
+/* Inbox has no colour: a neutral tag, as on the rim. */
+.attention-project-badge:not([data-project]) {
+  background: var(--muted);
+  color: var(--card);
+}
+
+.attention-project-badge[data-logo] {
   padding: 0;
   background: none;
-  vertical-align: -3px;
-}
-
-.attention-project-badge:has(img) span {
-  display: none;
 }
 
 .attention-project-badge img {
   display: block;
-  width: auto;
   max-width: 48px;
-  height: 16px;
+  max-height: 18px;
+  object-fit: contain;
   border-radius: 3px;
+}
+
+/*
+ * List rows keep the badge in a fixed slot as wide as the widest logo, so
+ * titles line up whether a row has a code badge, a logo or Inbox's tag.
+ */
+.attention-project-slot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  width: 48px;
+  height: 18px;
 }
 
 .radar-popover {
@@ -649,6 +702,7 @@
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--card);
+  box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
 
@@ -697,7 +751,6 @@
   font-size: 13px;
 }
 
-.item-card-meta .attention-project-badge,
 .item-card-meta .attention-age {
   margin: 0;
   padding-top: 2px;
@@ -747,10 +800,12 @@
 .item-card-blocked {
   margin-block: 12px 0;
   padding: 10px 12px;
+  border: 1px solid var(--border);
   border-inline-start: 3px solid
     color-mix(in srgb, var(--attention) 55%, var(--muted));
   border-radius: 8px;
-  background: var(--page);
+  /* On the card's own white surface, not the beige page. */
+  background: var(--card);
 }
 
 .item-card-blocked-head {
@@ -787,7 +842,7 @@
   margin: 12px 0 0;
   padding: 10px 12px;
   border-radius: 8px;
-  background: var(--page);
+  background: var(--surface);
   white-space: pre-wrap;
 }
 
@@ -935,7 +990,7 @@
   padding: 10px 14px;
   border-top: 1px solid var(--border);
   border-radius: 0 0 12px 12px;
-  background: var(--page);
+  background: var(--surface);
 }
 
 /* More of the body below: a shadow over the pinned footer says so. */
@@ -955,9 +1010,9 @@
 }
 
 .item-card-button[data-primary] {
-  border-color: var(--text);
-  background: var(--text);
-  color: var(--page);
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-ink);
 }
 
 .item-card-more {
@@ -994,7 +1049,7 @@
 }
 
 .item-card-menu button:is(:hover, :focus-visible) {
-  background: var(--page);
+  background: var(--surface);
 }
 
 .item-card-menu [data-danger] {
@@ -1621,8 +1676,13 @@ button.chat-chip:hover {
   padding: 6px 6px 6px 16px;
   border: 1px solid var(--border);
   border-radius: 14px;
-  background: var(--surface);
+  background: var(--card);
   box-shadow: var(--shadow);
+}
+
+/* With a microphone, its button starts the bar instead of the › prompt. */
+.command-controls:has(> .command-mic) {
+  padding-inline-start: 6px;
 }
 
 .command-bar[data-compact] .command-controls {
@@ -1639,7 +1699,7 @@ button.chat-chip:hover {
 }
 
 .command-prompt {
-  color: var(--live);
+  color: var(--faint);
   font-family: var(--mono);
 }
 
@@ -1663,6 +1723,11 @@ button.chat-chip:hover {
   background: transparent;
   color: var(--text);
   font: 400 16px / 1.25 var(--body);
+}
+
+/* No caret, stray or otherwise, until the line has focus. */
+.command-field input:not(:focus) {
+  caret-color: transparent;
 }
 
 .command-field input::placeholder,
@@ -1706,10 +1771,37 @@ button.chat-chip:hover {
   }
 }
 
-.command-mic {
+/* An icon button the size of Send, at the start of the bar. */
+.command-controls > .command-mic {
+  flex: none;
   display: grid;
   place-items: center;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--muted);
   touch-action: none;
+}
+
+.command-controls > .command-mic:hover:not(:disabled) {
+  border-color: var(--muted);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.command-controls > .command-mic[aria-pressed="true"] {
+  border-color: var(--live);
+  color: var(--live);
+}
+
+.command-bar[data-compact] .command-controls > .command-mic {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
 }
 
 .command-mic svg {
@@ -1722,17 +1814,17 @@ button.chat-chip:hover {
 .command-send {
   min-height: 36px;
   padding: 7px 14px;
-  border: 1px solid var(--text);
+  border: 1px solid var(--primary);
   border-radius: 9px;
-  background: var(--text);
-  color: var(--page);
+  background: var(--primary);
+  color: var(--primary-ink);
   font: 600 14px / 1.2 var(--body);
   cursor: pointer;
 }
 
 .command-send:disabled {
   border-color: var(--border);
-  background: var(--page);
+  background: var(--surface);
   color: var(--muted);
   cursor: default;
 }
@@ -1999,4 +2091,202 @@ button.chat-chip:hover {
 .not-wanted-input:focus-visible {
   outline: none;
   border-bottom-color: currentColor;
+}
+
+/*
+ * Issue 183, information gaps: the all-done sub-items note, failed
+ * acceptance criteria, the "N hidden" popover and the compact Up next list
+ * under an open item card.
+ */
+:root {
+  --heed-ok: #8fd46a;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --heed-ok: #2f7d32;
+  }
+}
+
+/* "All 3 done ✓": every sub-item is done. */
+.attention-all-done {
+  color: var(--heed-ok);
+  font-weight: 650;
+}
+
+.item-card-section h3 .attention-all-done {
+  letter-spacing: inherit;
+}
+
+.item-card-ready-hint {
+  margin: 2px 0 6px;
+  color: var(--heed-ok);
+  font-size: 13px;
+}
+
+.item-card-acceptance [data-failed] .item-card-mark,
+.item-card-acceptance [data-failed] small {
+  color: var(--danger);
+  font-weight: 650;
+}
+
+/* The count line's "N hidden", and what it hides. */
+.hidden-popover-anchor {
+  position: relative;
+  display: inline-block;
+}
+
+.hidden-popover {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(360px, 60vh);
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font: 0.875rem var(--body);
+  pointer-events: auto;
+}
+
+.hidden-popover h3 {
+  margin: 4px 0 2px;
+  color: var(--muted);
+  font: 600 11px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.hidden-popover ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hidden-popover li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+  border-top: 1px solid var(--card-line, var(--border));
+  overflow-wrap: anywhere;
+}
+
+.hidden-popover li:first-child {
+  border-top: 0;
+}
+
+.hidden-popover button {
+  flex: none;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font: 600 12.5px var(--body);
+}
+
+.hidden-popover button.hidden-popover-name {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  font-weight: 500;
+  text-align: left;
+}
+
+.hidden-popover-name small {
+  color: var(--muted);
+}
+
+/*
+ * Under an open card: the next few Up next rows, in whatever room is left.
+ * The card keeps its natural height; this list takes the rest, drops rows
+ * that don't fit whole, and disappears when not even one row fits.
+ */
+.attention-up-next-compact {
+  flex: 1 1 0;
+  min-height: 0;
+  container-type: size;
+  overflow: hidden;
+}
+
+.attention-up-next-compact > .attention-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  max-height: 100%;
+  padding-block: 10px 6px;
+}
+
+.attention-up-next-compact h2 {
+  flex: none;
+}
+
+.attention-up-next-compact ul {
+  /* Rows that don't fit wrap into a second column, out of view. */
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+}
+
+.attention-up-next-compact li {
+  width: 100%;
+}
+
+.attention-up-next-compact button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.attention-up-next-compact .attention-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attention-up-next-compact .attention-age {
+  padding-top: 0;
+}
+
+.attention-up-next-compact button:hover .attention-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Not even one row fits: show nothing rather than a clipped card. */
+@container (max-height: 72px) {
+  .attention-up-next-compact > .attention-card {
+    display: none;
+  }
 }

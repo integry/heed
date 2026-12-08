@@ -5,7 +5,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { radarBandsFor } from "@heedwork/core";
+import { radarBandsFor, resolveProjectColors } from "@heedwork/core";
 import type { CanvasItem } from "@heedwork/core";
 import type { RadarBand } from "@heedwork/core";
 import { boardMove, type BoardSlot } from "./board-move";
@@ -55,6 +55,7 @@ export function BoardLens({
   const handles = useRef(new Map<string, HTMLButtonElement>());
   const formats = useMemo(() => itemTimeFormats(timezone), [timezone]);
   const visibleProjects = projects.filter(({ hidden }) => !hidden);
+  const colors = useMemo(() => resolveProjectColors(projects), [projects]);
   const { placements, cells } = useMemo(() => {
     const roots = tree
       .map(({ item }) => item)
@@ -213,7 +214,11 @@ export function BoardLens({
                   <span className="board-project">
                     <span
                       className="project-dot"
-                      style={{ backgroundColor: project.color ?? undefined }}
+                      style={{
+                        backgroundColor: colors.has(project.id)
+                          ? `var(--project-${colors.get(project.id)})`
+                          : undefined,
+                      }}
                       aria-hidden="true"
                     />
                     <span>{project.name}</span>

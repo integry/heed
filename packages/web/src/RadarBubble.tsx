@@ -6,6 +6,7 @@ import {
   type SVGProps,
 } from "react";
 import type { ItemShape, ProjectColor } from "@heedwork/core";
+import { projectLogoBadgeSize } from "./project-logo";
 import { shapePath, shapeTop } from "./radar-shapes";
 import {
   isBlocked,
@@ -381,7 +382,8 @@ export const RadarItemLabel = memo(function RadarItemLabel({
       }
       onPointerDown={onPointerDown}
       aria-hidden="true"
-      opacity={bubble.visibility}
+      // No depth fade at rest: the outer rings' --muted titles keep AA
+      // contrast (only selection dimming lowers them).
       style={{ transform: radarNodeTransform(bubble.point) }}
     >
       <g transform={`scale(${1 / scale})`}>
@@ -436,7 +438,6 @@ type RadarBadgeProject = {
 };
 
 const PROJECT_BADGE_FONT = RADAR_LABEL_FONT - 2.5;
-const PROJECT_LOGO_BADGE_HEIGHT = 18;
 /** Widest logo shape kept on upload and shown in badges (width : height). */
 export const PROJECT_LOGO_MAX_ASPECT = 3;
 
@@ -446,9 +447,9 @@ export function radarProjectBadgeWidth(
   rim = false,
 ) {
   const width = rim
-    ? rimBadgeWidth(project.code, Boolean(project.logo))
+    ? rimBadgeWidth(project.code, project.logo)
     : project.logo
-      ? PROJECT_LOGO_BADGE_HEIGHT * PROJECT_LOGO_MAX_ASPECT
+      ? projectLogoBadgeSize(project.logo).width
       : project.code.length * PROJECT_BADGE_FONT * 0.68 + 10;
   return width / scale;
 }
@@ -471,9 +472,11 @@ export function RadarProjectBadge({
   const font = (rim ? 10 : PROJECT_BADGE_FONT) / scale;
   const height = (rim ? RIM_LABEL.badgeHeight : 14) / scale;
   const width = radarProjectBadgeWidth(project, scale, rim);
-  // A logo stands on its own, taller than the initials pill so it is legible.
-  // The box allows wide wordmarks; the image keeps its own aspect inside it.
-  const imageHeight = PROJECT_LOGO_BADGE_HEIGHT / scale;
+  // A logo stands on its own, taller than the initials pill so it is legible,
+  // drawn at its own aspect: 18 px tall, at most 48 px wide, with no padding.
+  const imageHeight = project.logo
+    ? projectLogoBadgeSize(project.logo).height / scale
+    : 0;
   return (
     <g
       className="radar-project-badge"
@@ -738,25 +741,31 @@ export const RadarBubble = memo(function RadarBubble({
             </text>
           </g>
         )}
-        {waiting && (roomy || compact) && !detailed && (
-          <g
-            className="radar-waiting-mark"
-            data-glyph="⧗"
-            aria-hidden="true"
-            transform={
-              compact
-                ? // A small mark at the lower left, opposite the state badge.
-                  `translate(${-radius * 0.72},${radius * 0.72}) scale(0.75)`
-                : `translate(${(childBadge?.halfWidth ?? timeWidth / 2) + markFont},${Math.max(top, 21 / labelScale)})`
-            }
-          >
-            <circle r={markFont * 0.85} />
-            {/* ⧗ drawn, since few fonts carry the glyph. */}
-            <path
-              d={`M ${-markFont * 0.36} ${-markFont * 0.46} H ${markFont * 0.36} L ${-markFont * 0.36} ${markFont * 0.46} H ${markFont * 0.36} Z`}
-            />
-          </g>
-        )}
+        {/* A blocked bubble's padlock already says it waits, and a ringed one
+            keeps its selection ring clean: no dark mark on either. */}
+        {waiting &&
+          (roomy || compact) &&
+          !detailed &&
+          !ringed &&
+          state !== "blocked" && (
+            <g
+              className="radar-waiting-mark"
+              data-glyph="⧗"
+              aria-hidden="true"
+              transform={
+                compact
+                  ? // A small mark at the lower left, opposite the state badge.
+                    `translate(${-radius * 0.72},${radius * 0.72}) scale(0.75)`
+                  : `translate(${(childBadge?.halfWidth ?? timeWidth / 2) + markFont},${Math.max(top, 21 / labelScale)})`
+              }
+            >
+              <circle r={markFont * 0.85} />
+              {/* ⧗ drawn, since few fonts carry the glyph. */}
+              <path
+                d={`M ${-markFont * 0.36} ${-markFont * 0.46} H ${markFont * 0.36} L ${-markFont * 0.36} ${markFont * 0.46} H ${markFont * 0.36} Z`}
+              />
+            </g>
+          )}
         {ready && roomy && !detailed && !compact && (
           <text
             className="radar-ready-chip"

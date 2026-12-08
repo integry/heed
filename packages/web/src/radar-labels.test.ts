@@ -7,9 +7,12 @@ import {
   clipRimName,
   fitRadarLabel,
   fitRimNames,
+  highlightedLabelText,
   ITEM_LABEL,
   itemLabelText,
   itemLabelVariants,
+  isLabelStub,
+  MIN_LABEL_CHARS,
   radarRimViewport,
   RIM_LABEL,
   rimBadgeWidth,
@@ -96,7 +99,13 @@ it("wraps titles on word boundaries and ends a cut title with an ellipsis", () =
   expect(wrap("Internationalisation of everything", 1)).toEqual(["…"]);
   expect(wrap("Internationalisation of everything", 2)).toEqual(["…"]);
   expect(wrap("Fix Internationalisation of everything", 2)).toEqual(["Fix…"]);
-  expect(wrap("Ship the Internationalisation", 1)).toEqual(["Ship the…"]);
+  // A cut never ends on a joining word or sign.
+  expect(wrap("Ship the Internationalisation", 1)).toEqual(["Ship…"]);
+  // 16 characters fit: "Client repo &…" and "Add pagination to…" would.
+  expect(wrap("Client repo & infrastructure", 1)).toEqual(["Client repo…"]);
+  expect(wrap("Add pagination to history", 1, 114)).toEqual([
+    "Add pagination…",
+  ]);
   for (const title of [
     "Internationalisation",
     "Internationalisation of everything",
@@ -172,12 +181,8 @@ it("centres the view on the drawing's whole bounding box, labels included", () =
 
 it("offers labels as wrapped, then on one line, then cut short at a word", () => {
   const title = "Prepare the quarterly investor update deck";
-  const { full, short, tight } = itemLabelVariants(
-    title,
-    "today",
-    "14:00",
-    measure,
-  );
+  const variants = itemLabelVariants(title, "today", "14:00", measure);
+  const { full, short, tight } = variants as Required<typeof variants>;
   expect(full.lines).toHaveLength(2);
   expect(short.lines).toHaveLength(1);
   expect(tight.lines).toHaveLength(1);
@@ -204,8 +209,61 @@ it("never cuts a label down to a bare ellipsis", () => {
     undefined,
     measure,
   );
-  expect(short.lines).toEqual(["Reconciliation…"]);
+  expect(short).toBeDefined();
+  expect(short!.lines).toEqual(["Reconciliation…"]);
   expect(tight).toEqual(short);
+});
+
+it("keeps at least 12 characters in an outer label, or shows none", () => {
+  expect(MIN_LABEL_CHARS).toBe(12);
+  expect(isLabelStub(["Add…"])).toBe(true);
+  expect(isLabelStub(["Add the bill…"])).toBe(false);
+  expect(isLabelStub(["Add the bil…"])).toBe(true);
+  // A whole title is never a stub, however short.
+  expect(isLabelStub(["Ship"])).toBe(false);
+  expect(itemLabelVariants("Ship", "outer", undefined, measure)).toMatchObject({
+    full: { lines: ["Ship"] },
+    tight: { lines: ["Ship"] },
+  });
+  // The narrow cut would be "Add the…": it gives way to the one-line cut.
+  const kept = itemLabelVariants(
+    "Add the invoice reminders",
+    "outer",
+    undefined,
+    measure,
+  );
+  expect(kept.short?.lines).toEqual(["Add the invoice…"]);
+  expect(kept.tight).toEqual(kept.short);
+  for (const text of Object.values(kept))
+    expect(isLabelStub(text!.lines)).toBe(false);
+  // Only "Add…" would fit: no label at all, which the cell's "+N" counts.
+  expect(
+    itemLabelVariants("Add reconciliation checks", "outer", undefined, measure),
+  ).toEqual({});
+  // Today labels wrap to two lines and keep their variants.
+  expect(
+    Object.keys(
+      itemLabelVariants(
+        "Add reconciliation checks",
+        "today",
+        undefined,
+        measure,
+      ),
+    ),
+  ).toEqual(["full", "short", "tight"]);
+});
+
+it("gives a highlighted outer item with no variant a readable label", () => {
+  const title = "Add reconciliation checks";
+  expect(itemLabelVariants(title, "outer", undefined, measure)).toEqual({});
+  const text = highlightedLabelText(title, "outer", undefined, measure);
+  expect(text.kind).toBe("outer");
+  expect(text.lines).toEqual(["Add reconciliation…"]);
+  expect(isLabelStub(text.lines)).toBe(false);
+  // A title that fits keeps its narrowest whole line.
+  expect(
+    highlightedLabelText("Ship it", "outer", undefined, measure).lines,
+  ).toEqual(["Ship it"]);
 });
 
 it("measures the bold selected label wider than the plain one", () => {

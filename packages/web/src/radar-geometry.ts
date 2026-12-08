@@ -72,10 +72,89 @@ export const RADAR_DEPTH = 0.6;
 export const RADAR_BAND_SHARES = [0.6, 0.15, 0.12, 0.13] as const;
 /** A band without items shrinks to a thin strip. */
 export const RADAR_EMPTY_BAND_SHARE = 0.05;
+/**
+ * An outer band takes its full share from this many items; with fewer it
+ * scales between the strip and its full share by item count.
+ */
+export const RADAR_FULL_BAND_ITEMS = 3;
+/**
+ * The least a band with items takes when the radar's size on screen is not
+ * known (see `usedBandFloor`): room for a high-priority outer bubble (twice
+ * its share of the radius, see `OUTER_TIER_SHARES`) and its margins.
+ */
+export const RADAR_USED_BAND_SHARE = 0.1;
+/**
+ * How thick a band with items stays on screen, in CSS pixels, so a one-line
+ * label beside a bubble still fits along its curve.
+ */
+export const RADAR_USED_BAND_PX = 46;
+
+/**
+ * The least share of the radius a band with items takes on a radar
+ * `screenRadius` CSS pixels in radius: room for its largest outer bubble with
+ * its margins and for a label beside it, and never more than This week's full
+ * share. A large radar lets nearly empty bands shrink further.
+ */
+export function usedBandFloor(screenRadius: number) {
+  if (!(screenRadius > 0)) return RADAR_USED_BAND_SHARE;
+  const bubble = 2 * (tierRadii("later", screenRadius)[2] + EDGE_MARGIN);
+  return Math.min(
+    RADAR_BAND_SHARES[1],
+    Math.max(RADAR_USED_BAND_PX, bubble) / screenRadius,
+  );
+}
 const ALL_BANDS_USED = RADAR_BANDS.map(() => true);
 
 const depthWeight = (index: number, focus: number) =>
   1 / (1 + 1.6 * RADAR_DEPTH * Math.abs(index - focus) ** 1.15);
+
+/**
+ * Each band's base share of the radius at Today's focus, from how many items
+ * each band holds (`true` counts as full, `false` as empty). An outer band
+ * with no items is a strip, and one with fewer than `RADAR_FULL_BAND_ITEMS`
+ * scales between the strip and its full share by item count, never below
+ * `floor` (the lens passes `usedBandFloor`), so its bubbles and labels still
+ * fit, and never below a band with items further out. Today takes what they
+ * free.
+ * An empty Today is a strip too, and the shares are then renormalised.
+ */
+export function radarBandShares(
+  used: readonly (boolean | number)[] = ALL_BANDS_USED,
+  floor = 0,
+) {
+  const fill = RADAR_BANDS.map((_, index) => {
+    const value = used[index] ?? true;
+    const count =
+      typeof value === "number" ? value : value ? RADAR_FULL_BAND_ITEMS : 0;
+    return Math.min(1, Math.max(0, count) / RADAR_FULL_BAND_ITEMS);
+  });
+  const shares = RADAR_BANDS.map((_, index) => {
+    const full = RADAR_BAND_SHARES[index];
+    if (index === 0) return full;
+    if (fill[index] === 0) return RADAR_EMPTY_BAND_SHARE;
+    const scaled =
+      RADAR_EMPTY_BAND_SHARE + (full - RADAR_EMPTY_BAND_SHARE) * fill[index];
+    return Math.min(full, Math.max(floor, scaled));
+  });
+  // A band with items is never thinner than one with items further out (up
+  // to its own full share), so a full Backlog never dwarfs This week or Later.
+  let outer = 0;
+  for (let index = RADAR_BANDS.length - 1; index > 0; index--) {
+    if (fill[index] === 0) continue;
+    shares[index] = Math.max(
+      shares[index],
+      Math.min(RADAR_BAND_SHARES[index], outer),
+    );
+    outer = Math.max(outer, shares[index]);
+  }
+  if (fill[0] === 0) {
+    shares[0] = RADAR_EMPTY_BAND_SHARE;
+    const total = shares.reduce((sum, share) => sum + share, 0);
+    return shares.map((share) => share / total);
+  }
+  shares[0] = 1 - shares.slice(1).reduce((sum, share) => sum + share, 0);
+  return shares;
+}
 
 /**
  * The band edges for a focus. The shares above are the base at Today's focus;
@@ -83,14 +162,14 @@ const depthWeight = (index: number, focus: number) =>
  */
 export function radarBoundaries(
   focus: number,
-  used: readonly boolean[] = ALL_BANDS_USED,
+  used: readonly (boolean | number)[] = ALL_BANDS_USED,
+  /** The least share a band with items takes; see `usedBandFloor`. */
+  floor?: number,
 ) {
+  const base = radarBandShares(used, floor);
   const weights = RADAR_BANDS.map(
     (_, index) =>
-      ((used[index] ?? true)
-        ? RADAR_BAND_SHARES[index]
-        : RADAR_EMPTY_BAND_SHARE) *
-      (depthWeight(index, focus) / depthWeight(index, 0)),
+      base[index] * (depthWeight(index, focus) / depthWeight(index, 0)),
   );
   const total = weights.reduce((sum, weight) => sum + weight, 0);
   const edges = [0];
@@ -132,6 +211,12 @@ export function bandBounds(
   const index = RADAR_BANDS.indexOf(band);
   return { inner: edges[index], outer: edges[index + 1] };
 }
+
+/**
+ * A project with no items in the overview keeps a thin slice: a quarter of
+ * an empty-Today one (`sliceWeight(0)`).
+ */
+export const EMPTY_SLICE_WEIGHT = 0.25;
 
 /** A project's slice widens with its Today load. */
 export const sliceWeight = (todayItems: number) => 1 + 0.9 * todayItems;
@@ -284,16 +369,60 @@ export const bubbleRadius = (priority: number) =>
 export const priorityForRadius = (radius: number) =>
   clamp(Math.round((radius - MIN_RADIUS) / RADIUS_STEP) + 1, 1, 10);
 
-/** Bubble radii in CSS pixels at 1×: low (1–3), mid (4–6) and high (7–10). */
-export const TODAY_TIER_RADII = [11, 16, 23] as const;
-export const OUTER_TIER_RADII = [8, 10, 13] as const;
+/**
+ * Bubble radii as shares of the radar's radius on screen: low (1–3), mid (4–6)
+ * and high (7–10). The outer rings take smaller steps.
+ */
+export const TODAY_TIER_SHARES = [0.04, 0.062, 0.095] as const;
+export const OUTER_TIER_SHARES = [0.019, 0.0275, 0.0385] as const;
+/**
+ * The radar radius on screen, in CSS pixels, that the tiers are sized for: a
+ * smaller radar keeps Today's sizes at `min` (11 px for a low Today bubble)
+ * and the outer rings' at `outerMin` (as before Today grew), and above `max`
+ * bubbles stop growing.
+ */
+export const TIER_RADIUS_RANGE = {
+  min: 11 / TODAY_TIER_SHARES[0],
+  outerMin: 11 / 0.03,
+  max: 760,
+} as const;
+/** Each tier is at least this much larger than the one below it. */
+export const TIER_MIN_STEP = 1.45;
 export const priorityTier = (priority: number) =>
   priority >= 7 ? 2 : priority >= 4 ? 1 : 0;
-/** A bubble's radius in the overview at 1×, in CSS pixels. */
-export const tierRadius = (priority: number, band: RadarBand) =>
-  (band === "today" ? TODAY_TIER_RADII : OUTER_TIER_RADII)[
-    priorityTier(priority)
-  ];
+
+/**
+ * The three tier radii, in CSS pixels, for a radar `radarRadius` CSS pixels
+ * from centre to rim: a share of that radius clamped to `TIER_RADIUS_RANGE`,
+ * so every band and tier scales in proportion, and every step at least
+ * `TIER_MIN_STEP`.
+ */
+export function tierRadii(
+  band: RadarBand,
+  radarRadius = 0,
+): [number, number, number] {
+  const shares = band === "today" ? TODAY_TIER_SHARES : OUTER_TIER_SHARES;
+  const radius = Number.isFinite(radarRadius)
+    ? clamp(
+        radarRadius,
+        band === "today" ? TIER_RADIUS_RANGE.min : TIER_RADIUS_RANGE.outerMin,
+        TIER_RADIUS_RANGE.max,
+      )
+    : TIER_RADIUS_RANGE.max;
+  const [low, mid, high] = shares.map((share) => share * radius);
+  const stepped = Math.max(mid, low * TIER_MIN_STEP);
+  return [low, stepped, Math.max(high, stepped * TIER_MIN_STEP)];
+}
+
+/**
+ * A bubble's radius in the overview at 1×, in CSS pixels, for a radar
+ * `radarRadius` CSS pixels in radius.
+ */
+export const tierRadius = (
+  priority: number,
+  band: RadarBand,
+  radarRadius?: number,
+) => tierRadii(band, radarRadius)[priorityTier(priority)];
 
 /** New items start at priority 5, as the command model adds them. */
 const NEW_ITEM_RADIUS = bubbleRadius(5);
@@ -303,12 +432,17 @@ const NEW_ITEM_RADIUS = bubbleRadius(5);
  * moved just enough for a default-size bubble to fit inside the cell (or,
  * inside an item, inside the item's circle).
  */
-export function snapStart(point: Point, cell: Cell | null) {
+export function snapStart(
+  point: Point,
+  cell: Cell | null,
+  /** The new bubble's radius in scene units, by default its size in an item. */
+  size = NEW_ITEM_RADIUS,
+) {
   const dx = point.x - CENTER.x;
   const dy = point.y - CENTER.y;
   const length = Math.hypot(dx, dy);
   if (!cell) {
-    const reach = Math.min(length, GOAL_RADIUS - NEW_ITEM_RADIUS);
+    const reach = Math.min(length, GOAL_RADIUS - size);
     return {
       point: length
         ? {
@@ -316,7 +450,7 @@ export function snapStart(point: Point, cell: Cell | null) {
             y: CENTER.y + (dy / length) * reach,
           }
         : CENTER,
-      radius: NEW_ITEM_RADIUS,
+      radius: size,
     };
   }
   const { inner, outer, start, span } = cellBounds(cell);
@@ -324,7 +458,7 @@ export function snapStart(point: Point, cell: Cell | null) {
   const sine = whole || span >= Math.PI ? 1 : Math.sin(span / 2);
   // A narrow ring or a thin wedge near the centre takes a smaller bubble.
   const radius = Math.min(
-    NEW_ITEM_RADIUS,
+    size,
     (outer - inner) / 2,
     (outer * sine) / (1 + sine),
   );
@@ -470,8 +604,12 @@ export type PackedLabel = { variant: LabelVariant; side: LabelSide };
 
 type CellItem = LayoutItem & {
   cell: Cell;
-  /** The label as wrapped, cut to one line and to a narrow one, in CSS pixels. */
-  label?: Record<LabelVariant, LabelSize>;
+  /**
+   * The label as wrapped, cut to one line and to a narrow one, in CSS pixels.
+   * A variant too short to read is left out; a label with none is hidden and
+   * counted in the cell's "+N".
+   */
+  label?: Partial<Record<LabelVariant, LabelSize>>;
   /** Whether the bubble carries a state badge at its upper right. */
   badge?: boolean;
   /**
@@ -480,6 +618,10 @@ type CellItem = LayoutItem & {
    */
   attention?: number;
 };
+
+/** Whether an item has a label but no variant long enough to show. */
+const unreadable = (item: CellItem) =>
+  Boolean(item.label) && !Object.values(item.label!).some(Boolean);
 
 /**
  * The order in which a cell keeps its labels when it cannot keep them all:
@@ -644,7 +786,16 @@ function cellGuards(
     return pills.every((pill) => circleRectGap(circle, pill) >= gap.pill);
   }
 
-  /** A label box stays in its band, its slice and the circle. */
+  // An outer ring's label may run across the other outer rings: a straight
+  // label rarely fits inside one thin curved band where it runs up and down,
+  // and its own band alone would leave only "+N" chips. It still keeps out of
+  // Today, inside the rim and its slice, and clear of other bubbles and labels.
+  const labelInner =
+    cell.band === "today" ? inner : bandBounds("this-week", edges).inner;
+  const labelOuter =
+    cell.band === "today" ? outer : bandBounds("backlog", edges).outer;
+
+  /** A label box stays in its band (the outer rings), its slice and the circle. */
   function rectFits(rect: Rect) {
     const margin = LABEL_EDGE_MARGIN * unit;
     const corners = [
@@ -654,11 +805,14 @@ function cellGuards(
       { x: rect.right, y: rect.bottom },
     ];
     for (const corner of corners) {
-      if (Math.hypot(corner.x - CENTER.x, corner.y - CENTER.y) > outer - margin)
+      if (
+        Math.hypot(corner.x - CENTER.x, corner.y - CENTER.y) >
+        labelOuter - margin
+      )
         return false;
       if (!whole && angleIn(corner) > span) return false;
     }
-    if (inner > 0 && pointRectDistance(CENTER, rect) < inner + margin)
+    if (labelInner > 0 && pointRectDistance(CENTER, rect) < labelInner + margin)
       return false;
     if (rays.some((end) => segmentRectGap(CENTER, end, rect) < margin))
       return false;
@@ -693,6 +847,8 @@ function packCell(
   neighbours: readonly Footprint[] = [],
 ): Packed | undefined {
   const { cell } = group[0];
+  /** The radar's radius on screen, which the bubble tiers scale with. */
+  const screenRadius = RADAR_RADIUS / unit;
   const guards = cellGuards(cell, unit, pills, edges, turn);
   const { screen, gap, angleIn, circleFits, rectFits } = guards;
   const { inner, outer, start, span, whole } = screen;
@@ -836,7 +992,8 @@ function packCell(
     // without only look for the narrowest.
     let full = false;
     for (const item of ordered) {
-      const radius = tierRadius(item.priority, cell.band) * unit * shrink;
+      const radius =
+        tierRadius(item.priority, cell.band, screenRadius) * unit * shrink;
       // The bubble and its badge alone, checked once for each spot.
       const bare = new Map<Slot, Footprint | null>();
       const bubbleAt = (spot: Slot) => {
@@ -862,14 +1019,10 @@ function packCell(
         // Today hangs under its bubble; outer rings always face outward.
         const side = labelSide(spot.point, cell.band);
         let rects: Rect[] = [];
-        if (variant && item.label) {
-          const rect = labelBox(
-            spot.point,
-            radius,
-            item.label[variant],
-            side,
-            unit,
-          );
+        const size = variant ? item.label?.[variant] : undefined;
+        if (variant && !size) return undefined;
+        if (variant && size) {
+          const rect = labelBox(spot.point, radius, size, side, unit);
           if (
             !rectFits(rect) ||
             !clearOf({ circles: [], rects: [rect] }, placed)
@@ -881,7 +1034,7 @@ function packCell(
           id: item.id,
           position: spot.position,
           scale: radius / bubbleRadius(item.priority),
-          label: variant && item.label ? { variant, side } : null,
+          label: variant && size ? { variant, side } : null,
           footprint: { circles: print.circles, rects },
         };
       };
@@ -908,7 +1061,7 @@ function packCell(
         if (found) break;
       }
       if (!found) return undefined;
-      if (item.label && !found.label) full = true;
+      if (item.label && !found.label && !unreadable(item)) full = true;
       placed.push(found);
     }
     return placed;
@@ -956,7 +1109,10 @@ function packCell(
     (wrapped: number, hide: (item: CellItem) => boolean) =>
     (item: CellItem): Try[] => {
       if (!item.label) return NONE;
-      const own = importance.get(item.id)! < wrapped ? WHOLE : ONE_LINE;
+      const own = (
+        importance.get(item.id)! < wrapped ? WHOLE : ONE_LINE
+      ).filter(({ variant }) => variant && item.label![variant]);
+      if (!own.length) return NONE;
       return hide(item) ? [...own, ...NONE] : own;
     };
   const all = () => true;
@@ -968,7 +1124,8 @@ function packCell(
   // the cell at a size, else there is no point trying to place them all.
   const roomFor = (shrink: number) =>
     group.reduce((sum, item) => {
-      const radius = tierRadius(item.priority, cell.band) * unit * shrink;
+      const radius =
+        tierRadius(item.priority, cell.band, screenRadius) * unit * shrink;
       const label = item.label?.tight;
       return (
         sum +
@@ -976,8 +1133,11 @@ function packCell(
         (label ? label.width * label.height * unit ** 2 : 0)
       );
     }, 0) <= area;
+  // A label too short to read is always hidden, and counted in the "+N",
+  // so a cell holding one packs as crowded, from full size.
+  const unread = group.some(unreadable);
   // A crowded mode follows the one before it, which already tried these.
-  for (const shrink of mode === "labels" ? [1, 0.88, 0.77] : [])
+  for (const shrink of mode === "labels" && !unread ? [1, 0.88, 0.77] : [])
     if (roomFor(shrink))
       for (const wrapped of squeezes) {
         const placed = attempt(shrink, labels(wrapped, none));
@@ -999,14 +1159,16 @@ function packCell(
           .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
           .slice(0, 3),
       ]
-        .filter(({ label }) => label)
+        .filter((item) => item.label && !unreadable(item))
         .map(({ id }) => id),
     );
     const optional = (item: CellItem) => !kept.has(item.id);
     // "drop" keeps bubbles at 0.6 of their size or more; "shrink" goes below.
     const shrinks =
       mode === "drop"
-        ? [0.77, 0.6]
+        ? unread
+          ? [1, 0.88, 0.77, 0.6]
+          : [0.77, 0.6]
         : Array.from({ length: 30 }, (_, step) => 0.53 * 0.88 ** step);
     // The kept labels may go only in the last resort: once the ring labels
     // have given way and the bubbles are as small as they get.

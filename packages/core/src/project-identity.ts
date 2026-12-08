@@ -38,6 +38,9 @@ export const ProjectCodeSchema = z
   .regex(/^[A-Za-z0-9]{1,4}$/, "Use one to four letters or digits")
   .transform((code) => code.toUpperCase());
 
+// Inbox's fixed ID; spelled out to keep this module free of workspace imports.
+const INBOX_ID = "inbox";
+
 type ProjectLike = { id: string; name: string; color: string | null };
 type CodedProject = ProjectLike & { code?: string | null };
 
@@ -74,12 +77,64 @@ export function normalizeProjectColor(value: unknown): ProjectColor | null {
     : null;
 }
 
-/** The project's colour; projects without a valid one get a stable colour from their ID. */
-export function projectColor(project: ProjectLike): ProjectColor {
+/**
+ * The project's colour. Pass the map from `resolveProjectColors` so that Auto
+ * and legacy colours resolve against the other projects; without it, a
+ * project without a valid colour gets a stable colour from its ID.
+ */
+export function projectColor(
+  project: ProjectLike,
+  resolved?: ReadonlyMap<string, ProjectColor>,
+): ProjectColor {
   return (
+    resolved?.get(project.id) ??
     normalizeProjectColor(project.color) ??
     PROJECT_COLORS[hash(project.id) % PROJECT_COLORS.length]
   );
+}
+
+type ResolvableProject = ProjectLike & { sort?: number };
+
+/**
+ * Every project's displayed colour, keyed by ID (Inbox has none). A colour in
+ * the current palette is the user's or an agent's pick, or the least-used
+ * colour stored when the project was created, and is kept. Auto (null),
+ * earlier-palette names and unknown values are resolved in display order
+ * (sort, then name): each keeps the colour it maps to while that colour is
+ * among the least used, and otherwise takes the least-used colour, so they
+ * spread over all seven colours before any repeats. The palette's colours are
+ * all at least CIE ΔE 23 apart in the light theme, so a near-duplicate is a
+ * colour already in use. Nothing is written back.
+ */
+export function resolveProjectColors(
+  projects: Iterable<ResolvableProject>,
+): Map<string, ProjectColor> {
+  const counts = new Map<ProjectColor, number>(
+    PROJECT_COLORS.map((color) => [color, 0]),
+  );
+  const resolved = new Map<string, ProjectColor>();
+  const automatic: ResolvableProject[] = [];
+  for (const project of projects) {
+    if (project.id === INBOX_ID) continue;
+    if (isProjectColor(project.color)) {
+      resolved.set(project.id, project.color);
+      counts.set(project.color, counts.get(project.color)! + 1);
+    } else automatic.push(project);
+  }
+  automatic.sort(
+    (a, b) => (a.sort ?? 0) - (b.sort ?? 0) || a.name.localeCompare(b.name),
+  );
+  for (const project of automatic) {
+    const fewest = Math.min(...counts.values());
+    const mapped = normalizeProjectColor(project.color);
+    const color =
+      mapped && counts.get(mapped) === fewest
+        ? mapped
+        : PROJECT_COLORS.find((candidate) => counts.get(candidate) === fewest)!;
+    resolved.set(project.id, color);
+    counts.set(color, counts.get(color)! + 1);
+  }
+  return resolved;
 }
 
 export function projectCode(project: CodedProject): string {
@@ -128,8 +183,9 @@ export function readTags(tags: string): string[] {
 /** A project's colour and badge, or null for Inbox, which has neither. */
 export function projectIdentity(
   project: CodedProject,
+  resolved?: ReadonlyMap<string, ProjectColor>,
 ): { color: ProjectColor; code: string } | null {
-  return project.id === "inbox"
+  return project.id === INBOX_ID
     ? null
-    : { color: projectColor(project), code: projectCode(project) };
+    : { color: projectColor(project, resolved), code: projectCode(project) };
 }

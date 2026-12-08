@@ -8,8 +8,8 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
-import { rollUpRing } from "@heedwork/core";
-import type { CanvasItem } from "@heedwork/core";
+import { resolveProjectColors, rollUpRing } from "@heedwork/core";
+import type { CanvasItem, ProjectColor } from "@heedwork/core";
 import type { LensProps } from "./lenses";
 import {
   buildTreemap,
@@ -33,7 +33,15 @@ type TileControls = Pick<
   canDrag: (item: CanvasItem) => boolean;
   startDrag: (event: PointerEvent<Element>, item: CanvasItem) => void;
   target: string | null;
+  /** Displayed project colours from `resolveProjectColors`. */
+  colors: ReadonlyMap<string, ProjectColor>;
 };
+
+/** A project's displayed colour as a CSS value; Inbox has none. */
+function tileColor(colors: ReadonlyMap<string, ProjectColor>, id: string) {
+  const color = colors.get(id);
+  return color && `var(--project-${color})`;
+}
 
 function Tile({
   rect,
@@ -54,6 +62,7 @@ function Tile({
     canDrag,
     startDrag,
     target,
+    colors,
   } = controls;
   const item = data.kind === "item" ? data.item : null;
   const draggable = item !== null && canDrag(item);
@@ -85,9 +94,10 @@ function Tile({
     height,
     "--tile-label-height": `${labelHeight}px`,
     "--tile-lines": Math.max(1, Math.floor((labelHeight - 6) / 16)),
-    ...(data.kind === "project" && data.project.color
-      ? { "--tile-project": data.project.color }
-      : {}),
+    ...(data.kind === "project" &&
+      tileColor(colors, data.project.id) && {
+        "--tile-project": tileColor(colors, data.project.id),
+      }),
   } as CSSProperties;
 
   return (
@@ -177,6 +187,7 @@ export function TreemapLens({
   const lastTap = useRef<{ key: string; time: number } | null>(null);
   const [path, setPath] = useState<string[]>([]);
   const [{ width, height }, setSize] = useState({ width: 800, height: 560 });
+  const colors = useMemo(() => resolveProjectColors(projects), [projects]);
   const root = useMemo(
     () => buildTreemap(projects, tree, showGhosts),
     [projects, tree, showGhosts],
@@ -286,6 +297,7 @@ export function TreemapLens({
       live && item.parent_id === null && item.status !== "done",
     startDrag: drag.start,
     target,
+    colors,
   };
   const project = trail[1]?.data;
 
@@ -352,8 +364,10 @@ export function TreemapLens({
         ref={chart}
         hidden={!layout.children}
         style={
-          project?.kind === "project" && project.project.color
-            ? ({ "--tile-project": project.project.color } as CSSProperties)
+          project?.kind === "project" && tileColor(colors, project.project.id)
+            ? ({
+                "--tile-project": tileColor(colors, project.project.id),
+              } as CSSProperties)
             : undefined
         }
         {...drag.handlers}

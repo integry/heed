@@ -255,8 +255,13 @@ export interface ItemOperationResult {
   unblocked_count?: number;
   handoff_answer?: string;
   handoff_note?: Item["handoff_note"];
-  /** Changed rows, or the removed rows for deleteItem. */
+  /**
+   * Changed rows. For deleteItem, the removed rows plus any dependents the
+   * delete unblocked.
+   */
   items: Item[];
+  /** deleteItem only: how many items were removed (the item and its children). */
+  deleted_count?: number;
   ignored_fields: (LockableField | "evidence")[];
   guidance_updated_at: string | null;
 }

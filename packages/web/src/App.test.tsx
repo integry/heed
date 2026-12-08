@@ -51,6 +51,8 @@ import {
   RADAR_RADIUS,
   sliceEdges,
   sliceMiddle,
+  sliceWeight,
+  EMPTY_SLICE_WEIGHT,
   type Cell,
   type Position,
 } from "./radar-geometry";
@@ -58,13 +60,19 @@ import { rotationGrid } from "./radar-rotation";
 import { ITEM_DOUBLE_TAP_MS } from "./SelectedItem";
 import { child, goal, project, snapshot, tomorrow } from "./workspace-fixtures";
 
-/** The band edges the radar on screen uses: empty bands are thin strips. */
+/**
+ * The band edges the radar on screen uses: empty bands are thin strips and
+ * nearly empty ones narrower. The key holds each band's item count, and the
+ * floor the least share a band with items keeps.
+ */
 function radarEdges(focus = 0) {
-  const key =
-    document.querySelector<HTMLElement>(".radar-chart")?.dataset.bands;
+  const chart = document.querySelector<HTMLElement>(".radar-chart");
+  const key = chart?.dataset.bands;
+  const floor = chart?.dataset.bandFloor;
   return radarBoundaries(
     focus,
-    key ? [...key].map((flag) => flag === "1") : undefined,
+    key ? [...key].map(Number) : undefined,
+    floor ? Number(floor) : undefined,
   );
 }
 
@@ -1265,6 +1273,29 @@ function holdTranscript() {
     await act(async () => finish(text));
   };
 }
+
+it("starts the text line with the microphone button, then the input and Send", async () => {
+  holdTranscript();
+  await openCommandBar();
+  const form = document.querySelector(".command-controls")!;
+  const parts = [...form.children]
+    .filter((child) => !child.classList.contains("command-prefill-highlight"))
+    .map((child) => child.className);
+  expect(parts).toEqual([
+    "subtle command-mic",
+    "command-field",
+    "command-send",
+  ]);
+  // The microphone replaces the "›" prompt, so nothing reads as a caret.
+  expect(form.querySelector(".command-prompt")).toBeNull();
+});
+
+it("starts the text line with a prompt when there is no microphone", async () => {
+  await openCommandBar();
+  const form = document.querySelector(".command-controls")!;
+  expect(form.firstElementChild?.className).toBe("command-prompt");
+  expect(screen.queryByRole("button", { name: "Hold to speak" })).toBeNull();
+});
 
 it("keeps speech started before a clarification independent and accepts a spoken answer", async () => {
   const finishSpeech = holdTranscript();
@@ -2742,7 +2773,22 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
 it.each(RADAR_BANDS)(
   "focuses %s through its label with mouse and keyboard",
   async (band) => {
-    await openWorkspace();
+    // Every band holds an item: an empty one is a strip too thin for its tag.
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [
+        goal,
+        child,
+        { ...tomorrow, parent_id: null, depth: 1 },
+        {
+          ...goal,
+          id: "later-item",
+          title: "Plan Q3",
+          scheduled_on: "2024-05-20",
+        },
+        { ...goal, id: "backlog-item", title: "Tidy docs", scheduled_on: null },
+      ],
+    });
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
     );
@@ -4348,8 +4394,19 @@ describe("deep zoom", () => {
       agent_name: null,
       priority: (index % 10) + 1,
     }));
+    // An item in each outer band keeps Today at about its usual 60%.
+    const outer = (["2024-04-04", "2024-05-20", null] as const).map(
+      (scheduled_on, index) => ({
+        ...own,
+        id: `outer-${index}`,
+        title: `Outer ${index + 1}`,
+        short_title: null,
+        agent_name: null,
+        scheduled_on,
+      }),
+    );
     mockRadarSize(800, 760);
-    await openWorkspace(undefined, { ...data, items: crowd });
+    await openWorkspace(undefined, { ...data, items: [...crowd, ...outer] });
     const region = screen.getByRole("region", { name: "Attention field" });
     const svg = region.querySelector<SVGSVGElement>("svg.radar-svg")!;
     const shown = crowd.filter(({ id }) =>
@@ -6553,7 +6610,7 @@ it("shows only the selected completion's verdict as item updates and verdicts ar
     fireEvent.click(stream.getByRole("button", { name: item.title }));
   select();
   const summary = () => within(screen.getByRole("region", selectedRegion));
-  expect(await summary().findByText("met")).toBeTruthy();
+  expect(await summary().findByText("Met")).toBeTruthy();
 
   const socket = TestSocket.current;
   const reopened = {
@@ -6563,7 +6620,7 @@ it("shows only the selected completion's verdict as item updates and verdicts ar
     reopen_count: 1,
   };
   socket.receive({ type: "ITEM_UPSERT", seq: 2, item: reopened });
-  expect(summary().queryByText("met")).toBeNull();
+  expect(summary().queryByText("Met")).toBeNull();
 
   const secondCompletion = {
     ...firstCompletion,
@@ -6582,10 +6639,10 @@ it("shows only the selected completion's verdict as item updates and verdicts ar
   });
   socket.receive({ type: "ITEM_UPSERT", seq: 3, item: completedAgain });
   expect(readActivity).toHaveBeenCalledTimes(3);
-  expect(summary().queryByText("met")).toBeNull();
+  expect(summary().queryByText("Met")).toBeNull();
 
   await act(async () => releaseRefresh());
-  expect(summary().queryByText("met")).toBeNull();
+  expect(summary().queryByText("Met")).toBeNull();
 
   await act(async () => {
     fireEvent.click(summary().getByRole("button", { name: "Clear selection" }));
@@ -6594,7 +6651,7 @@ it("shows only the selected completion's verdict as item updates and verdicts ar
   await act(async () => select());
   expect(readActivity).toHaveBeenCalledTimes(4);
   expect(summary().getByText(criteria[0])).toBeTruthy();
-  expect(summary().queryByText("met")).toBeNull();
+  expect(summary().queryByText("Met")).toBeNull();
 
   const secondVerdict = {
     ...firstVerdict,
@@ -7022,15 +7079,30 @@ async function openStartRadar(
     name: "Workspace command",
   });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  // The slices as the radar weighs them: by Today load, and thin for a
+  // project with nothing in the overview.
+  const weights = projects.map(({ id }) => {
+    const roots = items.filter(
+      (item) => item.project_id === id && item.parent_id === null,
+    );
+    return roots.length
+      ? sliceWeight(
+          roots.filter(
+            ({ scheduled_on }) =>
+              scheduled_on !== null && scheduled_on <= "2024-04-03",
+          ).length,
+        )
+      : EMPTY_SLICE_WEIGHT;
+  });
   /** Clicks empty space in a cell. */
   const clickCell = (sector: number, band: Cell["band"], angle = 0.5) => {
     const { x, y } = cellPoint(
-      { band, sector, sectors: projects.length },
+      { band, sector, sectors: projects.length, weights },
       { angle, radius: 0.5 },
     );
     fireEvent.click(svg, { clientX: x, clientY: y });
   };
-  return { svg, draft, radar, clickCell, bodies, container };
+  return { svg, draft, radar, clickCell, bodies, container, weights };
 }
 
 it("starts a new item in the text line from an empty radar cell", async () => {
@@ -7291,7 +7363,8 @@ it("does not prefill while the line is busy or the workspace is offline", async 
 });
 
 it("draws a placeholder bubble where the new item will go until it is sent or dropped", async () => {
-  const { draft, radar, clickCell, container } = await openStartRadar();
+  const { draft, radar, clickCell, container, weights } =
+    await openStartRadar();
   const placeholder = () =>
     container.querySelector<SVGGElement>(".radar-start-bubble");
   const centre = () => {
@@ -7310,13 +7383,13 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
   /** Checks the placeholder is a default-size bubble at a backlog spot. */
   const expectAt = (angle: number) => {
     const point = cellPoint(
-      { band: "backlog", sector: 1, sectors: 3 },
+      { band: "backlog", sector: 1, sectors: 3, weights },
       { angle, radius: 0.5 },
     );
     const { x, y, r } = centre();
     expect(x).toBeCloseTo(point.x);
     expect(y).toBeCloseTo(point.y);
-    const cell = targetCell(point, 3, radarEdges(0))!;
+    const cell = targetCell(point, 3, radarEdges(0), weights)!;
     expect(r).toBeCloseTo(snapStart(point, cell).radius);
   };
   const bubbleCount = () => container.querySelectorAll(".radar-node").length;
@@ -7344,7 +7417,7 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
   clickCell(1, "backlog", 0.2);
   expectAt(0.2);
   const edge = cellPoint(
-    { band: "backlog", sector: 1, sectors: 3 },
+    { band: "backlog", sector: 1, sectors: 3, weights },
     { angle: 0.5, radius: 0.99 },
   );
   fireEvent.click(container.querySelector(".radar-svg")!, {
@@ -7938,11 +8011,24 @@ function slicePointer(
 /** The snapshot with nothing in Today, so every slice is as wide. */
 const evenSnapshot = {
   ...snapshot,
-  items: snapshot.items.map((item) =>
-    item.id === goal.id
-      ? { ...item, scheduled_on: tomorrow.scheduled_on }
-      : item,
-  ),
+  items: [
+    ...snapshot.items.map((item) =>
+      item.id === goal.id
+        ? { ...item, scheduled_on: tomorrow.scheduled_on }
+        : item,
+    ),
+    // One Backlog item each, so no project has the thin slice of an empty one.
+    ...["delivery", "design", "operations"].map((project_id): CanvasItem => ({
+      ...goal,
+      id: `even-${project_id}`,
+      project_id,
+      title: `Backlog for ${project_id}`,
+      scheduled_on: null,
+      status: "queued" as const,
+      handoff: 0,
+      progress: { done: 0, total: 0 },
+    })),
+  ],
 };
 
 const rotationProjects = [
@@ -8508,6 +8594,41 @@ it("dims the host's dimmed items and rings its highlighted one", async () => {
   expect(getComputedStyle(node("needs")).filter).toBe("opacity(0.5)");
 });
 
+it("labels a highlighted outer item whose title has no readable variant", async () => {
+  mockRadarSize(800, 655);
+  const radar = lensRegistry[0];
+  const Radar = radar.component;
+  const reviewing: Lens = {
+    ...radar,
+    component: (props) => <Radar {...props} highlightedId="stub" />,
+  };
+  const base = {
+    ...goal,
+    progress: { done: 0, total: 0 },
+    short_title: null,
+    scheduled_on: null,
+  };
+  const title = "Add reconciliation checks";
+  const { container } = await openWorkspace([reviewing], {
+    ...snapshot,
+    items: [
+      { ...base, id: "stub", title },
+      { ...base, id: "plain", title },
+    ],
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  // Both sit unscheduled in Backlog, where every packed cut would be a stub
+  // like "Add…": the ordinary one is hidden.
+  expect(svg.querySelector('[data-label-for="plain"]')).toBeNull();
+  // The highlighted one is labelled anyway, with a readable cut of its title.
+  const label = svg.querySelector('[data-label-for="stub"]');
+  expect(label?.getAttribute("data-kind")).toBe("outer");
+  const text = [...label!.querySelectorAll(".radar-item-title tspan")]
+    .map((line) => line.textContent)
+    .join(" ");
+  expect(text.startsWith("Add reconciliation")).toBe(true);
+});
+
 it("rolls a blocked or working descendant's badge up past a reopened one", async () => {
   mockRadarSize(800, 655);
   const parent = (id: string) => ({
@@ -8720,6 +8841,17 @@ it("counter-rotates the bubble, badges and title after a two-step drag", async (
         time_at: "2024-04-03T14:00:00Z",
       },
       { ...child, project_id: "delivery" },
+      // A Backlog item each, so no slice is an empty project's thin one.
+      ...["inbox", "design", "operations", "ops"].map(
+        (project_id): CanvasItem => ({
+          ...goal,
+          id: `filler-${project_id}`,
+          project_id,
+          title: `Backlog for ${project_id}`,
+          scheduled_on: null,
+          progress: { done: 0, total: 0 },
+        }),
+      ),
     ],
   });
   const svg = container.querySelector(".radar-svg")!;
@@ -9344,10 +9476,10 @@ describe("right column", () => {
     expect(ageTag(twitter.title)).toBe("7d");
     expect(ageTag(chart.title)).toBeNull();
     expect(stream().getAllByText(/^\d+d$/).length).toBe(3);
-    // The hidden count opens the hidden items.
+    // The hidden count opens a popover listing the hidden items.
     fireEvent.click(screen.getByRole("button", { name: "1 hidden" }));
     expect(
-      within(screen.getByRole("dialog", { name: "Hidden items" })).getByRole(
+      within(screen.getByRole("dialog", { name: "Hidden" })).getByRole(
         "button",
         { name: tucked.title },
       ),
@@ -9866,8 +9998,9 @@ describe("right column", () => {
       stream().queryByRole("region", { name: "Up next today" }),
     ).toBeNull();
     const section = screen.getByRole("region", selectedRegion);
+    // Inbox's neutral "IN" badge leads the header, as on the radar rim.
     expect(section.querySelector(".item-card-meta")?.textContent).toBe(
-      "Inbox · Today7d",
+      "INInbox · Today7d",
     );
     expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
       trading.title,
@@ -9913,8 +10046,8 @@ describe("right column", () => {
     expect(
       criteria.getAllByRole("listitem").map(({ textContent }) => textContent),
     ).toEqual([
-      "○A finished round appears on the timelinenot yet shown",
-      "○Webhook rejects unsigned requestsnot yet shown",
+      "○A finished round appears on the timelineNo evidence yet",
+      "○Webhook rejects unsigned requestsNo evidence yet",
     ]);
 
     expect(card().getByRole("heading", { name: "Dependencies" })).toBeTruthy();
@@ -10026,7 +10159,8 @@ describe("right column", () => {
                   id: 1,
                   item_id: waiting.id,
                   at: "2024-04-03T11:00:00.000Z",
-                  actor: "OpenAI Dot",
+                  // The token's name; the card prefers the reported agent_name.
+                  actor: "dot",
                   kind: "status",
                   detail: JSON.stringify({ old: "active", new: "blocked" }),
                 },
@@ -10168,7 +10302,7 @@ describe("right column", () => {
     const needs = () => stream().getByRole("region", { name: "Needs you" });
     const listed = within(needs())
       .getAllByRole("button", { name: /^Question \d+$/ })
-      .map(({ textContent }) => textContent!.match(/^Question \d+/)![0]);
+      .map(({ textContent }) => textContent!.match(/Question \d+/)![0]);
     expect(listed).toHaveLength(13);
     // The list's order, not the snapshot's.
     expect(listed[0]).toBe("Question 13");
@@ -10200,6 +10334,199 @@ describe("right column", () => {
     expect(document.activeElement).toBe(
       within(needs()).getByRole("button", { name: listed[0]! }),
     );
+  });
+
+  it("lists up to five Up next rows under the open card", async () => {
+    const queued = Array.from({ length: 7 }, (_, index) => ({
+      ...task,
+      id: `next-${index}`,
+      title: `Next ${index + 1}`,
+      scheduled_on: today,
+      sort_key: index,
+    }));
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [call, ...queued],
+    });
+    fireEvent.click(stream().getByRole("button", { name: "Next 1" }));
+    expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
+      "Next 1",
+    );
+    const compact = stream().getByRole("region", { name: "Up next · 7" });
+    // The open item is left out; the next five follow in list order.
+    expect(
+      within(compact)
+        .getAllByRole("button")
+        .map((row) => row.querySelector(".attention-title")?.textContent),
+    ).toEqual(["Next 2", "Next 3", "Next 4", "Next 5", "Next 6"]);
+    fireEvent.click(within(compact).getByRole("button", { name: "Next 3" }));
+    expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
+      "Next 3",
+    );
+  });
+
+  it("says why a Needs you row with no question needs the user", async () => {
+    const quiet = {
+      ...task,
+      id: "quiet",
+      title: "Migrate the billing tables",
+      scheduled_on: today,
+      status: "active",
+      agent_name: "Codex",
+      created_by: "agent",
+      last_heartbeat_at: "2024-04-03T09:00:00Z",
+    } as const;
+    const silent = {
+      ...task,
+      id: "silent",
+      title: "Draft the launch post",
+      scheduled_on: today,
+      handoff: 1,
+      handoff_note: null,
+      agent_name: "claude-code",
+      created_by: "agent",
+    } as const;
+    await openWorkspace(undefined, { ...snapshot, items: [quiet, silent] });
+    const needs = region("Needs you");
+    const sub = (title: string) =>
+      document.getElementById(
+        needs
+          .getByRole("button", { name: title })
+          .getAttribute("aria-describedby")!,
+      )?.textContent;
+    expect(sub(quiet.title)).toBe("Codex went quiet 3h ago: check on it");
+    expect(sub(silent.title)).toBe("claude-code is waiting for your review");
+    const actions = needs.getByRole("group", { name: `Act on ${quiet.title}` });
+    expect(
+      within(actions)
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent),
+    ).toEqual(["Open", "Mark done"]);
+    expect(
+      within(
+        needs.getByRole("group", { name: `Answer ${silent.title}` }),
+      ).getByRole("button", { name: "Mark done" }),
+    ).toBeTruthy();
+
+    fireEvent.click(within(actions).getByRole("button", { name: "Open" }));
+    expect(card().getByRole("note").textContent).toBe(
+      "Codex went quiet 3h ago: check on it",
+    );
+    fireEvent.click(card().getByRole("button", { name: "Clear selection" }));
+
+    fireEvent.click(
+      within(
+        region("Needs you").getByRole("group", {
+          name: `Act on ${quiet.title}`,
+        }),
+      ).getByRole("button", { name: "Mark done" }),
+    );
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "SET_STATUS",
+      input: { item_id: quiet.id, status: "done" },
+    });
+  });
+
+  it("says All N done when every sub-item is done, and asks to mark it done", async () => {
+    const parent = {
+      ...task,
+      id: "parent",
+      title: "Ship the webhook",
+      scheduled_on: today,
+      progress: { done: 2, total: 2 },
+    };
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [
+        parent,
+        kid("one", "First half", {
+          parent_id: parent.id,
+          status: "done",
+          completed_at: "2024-04-03T10:00:00Z",
+        }),
+        kid("two", "Second half", {
+          parent_id: parent.id,
+          status: "done",
+          completed_at: "2024-04-03T11:00:00Z",
+        }),
+      ],
+    });
+    const row = stream().getByRole("button", { name: parent.title });
+    const sub = document.getElementById(row.getAttribute("aria-describedby")!);
+    expect(sub?.textContent).toBe("All 2 done ✓");
+    expect(sub?.querySelector(".attention-all-done")).toBeTruthy();
+    fireEvent.click(row);
+    expect(
+      card().getByRole("heading", { name: "Sub-items · All 2 done ✓" }),
+    ).toBeTruthy();
+    expect(card().getByText("Ready to mark done?")).toBeTruthy();
+  });
+
+  it("lists exactly what the hidden count counts in a popover", async () => {
+    const parked = {
+      ...snapshot.projects[0],
+      id: "parked",
+      name: "Parked",
+      hidden: 1 as const,
+    };
+    const tucked = {
+      ...task,
+      id: "tucked",
+      title: "Tucked away",
+      hidden: 1 as const,
+    };
+    const inParked = {
+      ...task,
+      id: "in-parked",
+      title: "Parked and tucked",
+      project_id: parked.id,
+      hidden: 1 as const,
+    };
+    const someday = {
+      ...task,
+      id: "someday",
+      title: "Someday hidden",
+      scheduled_on: null,
+      hidden: 1 as const,
+    };
+    await openWorkspace(undefined, {
+      ...snapshot,
+      projects: [...snapshot.projects, parked],
+      items: [
+        { ...task, id: "open", title: "Visible" },
+        tucked,
+        inParked,
+        someday,
+      ],
+    });
+    const count = screen.getByRole("button", { name: "4 hidden" });
+    expect(count.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(count);
+    const popover = screen.getByRole("dialog", { name: "Hidden" });
+    const shows = within(popover).getAllByRole("button", { name: /^Show / });
+    expect(shows.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Show Parked",
+      `Show ${inParked.title}`,
+      `Show ${someday.title}`,
+      `Show ${tucked.title}`,
+    ]);
+    expect(count.textContent).toBe(`${shows.length} hidden`);
+    expect(
+      within(popover).getByRole("button", { name: /^Parked and tucked/ })
+        .textContent,
+    ).toBe("Parked and tucked · in hidden Parked");
+
+    fireEvent.click(shows[3]);
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: tucked.id, hidden: false },
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Hidden" })).toBeNull();
+    expect(document.activeElement).toBe(count);
+    fireEvent.click(count);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("dialog", { name: "Hidden" })).toBeNull();
   });
 
   it("shows only the current agent's reports under Latest from", async () => {
@@ -10265,7 +10592,8 @@ describe("right column", () => {
       ...task,
       id: "shipped",
       title: "Shipped webhook",
-      acceptance: '["Rejects unsigned requests","Logs each delivery"]',
+      acceptance:
+        '["Rejects unsigned requests","Logs each delivery","Retries twice"]',
       status: "done",
       completed_at: "2024-04-03T11:15:00.000Z",
     } as const;
@@ -10280,7 +10608,7 @@ describe("right column", () => {
           status_event_id: 1,
           model: "test/judge",
           criteria: JSON.parse(shipped.acceptance),
-          probabilities: [0.9, 0.4],
+          probabilities: [0.9, 0.4, 0.1],
           evidence_supplied: true,
         }),
       },
@@ -10304,8 +10632,9 @@ describe("right column", () => {
       expect(
         criteria.getAllByRole("listitem").map(({ textContent }) => textContent),
       ).toEqual([
-        "✓Rejects unsigned requestsmet",
-        "○Logs each deliverynot yet shown",
+        "✓Rejects unsigned requestsMet",
+        "○Logs each deliveryNo evidence yet",
+        "✕Retries twiceNot met",
       ]),
     );
     expect(criteria.getAllByRole("listitem")[0].hasAttribute("data-met")).toBe(

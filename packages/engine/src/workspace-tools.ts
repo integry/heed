@@ -8,6 +8,7 @@ import {
   ProjectCodeSchema,
   ProjectColorSchema,
   projectIdentity,
+  resolveProjectColors,
   TimezoneSchema,
 } from "@heedwork/core";
 import type { Actor, Project } from "@heedwork/core";
@@ -79,11 +80,12 @@ export const workspaceTools = [
     read: true,
     run: (workspace) => {
       const projects = workspace.listProjects();
+      const colors = resolveProjectColors(projects);
       return {
         projects: projects.slice(0, MAX_PROJECTS).map((project) => ({
           id: project.id,
           name: project.name.slice(0, 120),
-          color: projectIdentity(project)?.color ?? null,
+          color: projectIdentity(project, colors)?.color ?? null,
           code: projectIdentity(project)?.code ?? null,
           hidden: Boolean(project.hidden),
           has_logo: Boolean(project.logo),
@@ -212,8 +214,8 @@ export const workspaceTools = [
     schema: ItemIdSchema,
     steer: "delete an item",
     run: (workspace, input, actor) => {
-      const { item_id, items } = workspace.deleteItem(actor, input);
-      return { deleted_item_id: item_id, deleted_count: items.length };
+      const { item_id, deleted_count } = workspace.deleteItem(actor, input);
+      return { deleted_item_id: item_id, deleted_count };
     },
   }),
   tool({

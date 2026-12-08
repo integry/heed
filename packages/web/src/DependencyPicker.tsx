@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   bandName,
   dependencyPaths,
   INBOX_PROJECT_ID,
   projectColor,
+  resolveProjectColors,
   type Band,
   type CanvasItem,
   type Dependency,
@@ -107,6 +108,7 @@ export function DependencyPicker({
         .filter(({ title }) => title.toLowerCase().includes(term))
         .slice(0, 6)
     : [];
+  const colors = useMemo(() => resolveProjectColors(projects), [projects]);
 
   return (
     <div
@@ -158,7 +160,7 @@ export function DependencyPicker({
             const project = projects.find(({ id }) => id === item.project_id);
             const color =
               project && project.id !== INBOX_PROJECT_ID
-                ? projectColor(project)
+                ? projectColor(project, colors)
                 : undefined;
             const band = bands.get(item.id);
             const schedule = band ? bandName(band) : "Unscheduled";

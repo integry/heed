@@ -666,6 +666,33 @@ it("manages projects and deletes items with a steer token, and refuses report sc
   ).toMatchObject({ deleted_project_id: project.id });
 });
 
+it("counts only the deleted items in delete_item, not the dependents it unblocks", async () => {
+  const { token } = await workspace.createToken("Cleaner", "steer");
+  const { item_id: prerequisite } = await workspace.addItem(human, {
+    title: "Childless prerequisite",
+  });
+  const { item_id: waiting } = await workspace.addItem(human, {
+    title: "Waits on it",
+  });
+  await call(token, "report_progress", {
+    item_id: waiting,
+    status: "blocked",
+    blocked_by_id: prerequisite,
+    agent_name: "Cleaner",
+  });
+  expect((await workspace.getItem({ item_id: waiting })).status).toBe(
+    "blocked",
+  );
+  const result = await call(token, "delete_item", { item_id: prerequisite });
+  expect(result.structuredContent).toMatchObject({
+    deleted_item_id: prerequisite,
+    deleted_count: 1,
+  });
+  expect((await workspace.getItem({ item_id: waiting })).status).not.toBe(
+    "blocked",
+  );
+});
+
 it("places projects by name through move_project and refuses report scope", async () => {
   const { token } = await workspace.createToken("Operator", "steer");
   const { token: reporter } = await workspace.createToken("Reporter");

@@ -1,0 +1,92 @@
+import { readFileSync } from "node:fs";
+
+import { describe, expect, it } from "vitest";
+
+const css = readFileSync(`${import.meta.dirname}/tokens.css`, "utf8");
+
+/** The custom properties declared in one block of tokens.css. */
+function tokens(block: string) {
+  const values = new Map<string, string>();
+  for (const [, name, value] of block.matchAll(/(--[\w-]+):\s*([^;]+);/g))
+    values.set(name!, value!.trim());
+  return values;
+}
+
+const lightStart = css.indexOf("@media (prefers-color-scheme: light)");
+const dark = tokens(css.slice(0, lightStart));
+const light = new Map([...dark, ...tokens(css.slice(lightStart))]);
+
+function hex(theme: Map<string, string>, name: string) {
+  const value = theme.get(name);
+  if (!value?.match(/^#[0-9a-f]{6}$/i))
+    throw new Error(`${name} is not a hex colour: ${value}`);
+  return value;
+}
+
+function luminance(colour: string) {
+  const [r, g, b] = [1, 3, 5].map((start) => {
+    const channel = parseInt(colour.slice(start, start + 2), 16) / 255;
+    return channel <= 0.03928
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+function contrast(a: string, b: string) {
+  const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (high! + 0.05) / (low! + 0.05);
+}
+
+describe("light theme surfaces", () => {
+  it("puts crisp white cards on the beige page, over a lighter radar panel", () => {
+    expect(hex(light, "--card")).toBe("#ffffff");
+    expect(hex(light, "--page")).toBe("#f3efe6");
+    expect(hex(light, "--surface")).toBe("#f8f5ee");
+    const page = luminance(hex(light, "--page"));
+    const surface = luminance(hex(light, "--surface"));
+    expect(surface).toBeGreaterThan(page);
+    expect(luminance(hex(light, "--card"))).toBeGreaterThan(surface);
+  });
+
+  it("draws the radar bands and lines darker than the panel", () => {
+    const surface = luminance(hex(light, "--surface"));
+    for (const name of ["--ring-today", "--ring-band", "--line", "--ring"])
+      expect(luminance(hex(light, name))).toBeLessThan(surface);
+    expect(luminance(hex(light, "--ring-band"))).toBeLessThan(
+      luminance(hex(light, "--ring-today")),
+    );
+  });
+
+  it("gives primary buttons a dark fill with white text", () => {
+    expect(light.get("--primary")).toBe("var(--text)");
+    expect(hex(light, "--primary-ink")).toBe("#ffffff");
+    expect(
+      contrast(hex(light, "--text"), hex(light, "--primary-ink")),
+    ).toBeGreaterThan(12);
+  });
+
+  it("keeps secondary text at WCAG AA on every surface", () => {
+    for (const theme of [light, dark])
+      for (const text of ["--muted", "--faint"])
+        for (const background of [
+          "--page",
+          "--surface",
+          "--card",
+          "--ring-today",
+          "--ring-band",
+        ])
+          expect(
+            contrast(hex(theme, text), hex(theme, background)),
+            `${text} on ${background}`,
+          ).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("dark theme surfaces", () => {
+  it("lifts cards a shade above the panel", () => {
+    expect(luminance(hex(dark, "--card"))).toBeGreaterThan(
+      luminance(hex(dark, "--surface")),
+    );
+  });
+});
