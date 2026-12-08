@@ -512,15 +512,21 @@ function Rows({
   );
 }
 
+/** The compact Needs you bar shows at most this many chips. */
+export const NEEDS_STRIP_CHIPS = 5;
+
 /** Under the item card: the other questions, as chips that open their card. */
 function NeedsStrip({
   rows,
   openId,
   select,
+  showAll,
 }: {
   rows: StreamRow<CanvasItem>[];
   openId: string | null;
   select: (id: string) => void;
+  /** Closes the card and scrolls to the Needs you list. */
+  showAll: () => void;
 }) {
   // A sub-item that needs the user nests under a parent that does too.
   const all = flattenRows(rows);
@@ -530,6 +536,8 @@ function NeedsStrip({
     others.length === all.length
       ? `Needs you · ${all.length}`
       : `${others.length} more ${others.length === 1 ? "needs" : "need"} you`;
+  const shown = others.slice(0, NEEDS_STRIP_CHIPS);
+  const rest = others.length - shown.length;
   return (
     <section
       className="attention-card attention-needs-strip"
@@ -537,11 +545,21 @@ function NeedsStrip({
     >
       <h2>{label}</h2>
       <div className="attention-strip-chips">
-        {others.map((item) => (
+        {shown.map((item) => (
           <button key={item.id} type="button" onClick={() => select(item.id)}>
             {item.title}
           </button>
         ))}
+        {rest > 0 && (
+          <button
+            type="button"
+            className="attention-strip-more"
+            aria-label={`Show ${rest} more in Needs you`}
+            onClick={showAll}
+          >
+            +{rest} more
+          </button>
+        )}
       </div>
     </section>
   );
@@ -562,6 +580,7 @@ export function AttentionStream({
   triage,
   answers,
   card,
+  closeCard,
   reviewing,
   setReviewing,
   highlightedId,
@@ -587,6 +606,8 @@ export function AttentionStream({
   reorder?: (mutation: StreamMove) => boolean;
   /** The item card, or the not-wanted proposal, shown in place of the lists. */
   card?: ReactNode;
+  /** Closes the card, back to the lists. */
+  closeCard?: () => void;
   /**
    * Enters or leaves review mode. The app owns it, so an item card opened
    * from the radar during review returns to the review when it closes.
@@ -765,6 +786,21 @@ export function AttentionStream({
       groups[group].length > 0 || (group === "today" && rolledOver.size > 0),
   );
 
+  // "+N more" closes the card, then the lists scroll to Needs you.
+  const showNeeds = useRef(false);
+  useLayoutEffect(() => {
+    if (card || !showNeeds.current) return;
+    showNeeds.current = false;
+    const section = root.current?.querySelector<HTMLElement>(
+      '[data-group="needs"]',
+    );
+    if (!section) return;
+    section
+      .querySelector<HTMLElement>(".attention-row")
+      ?.focus({ preventScroll: true });
+    section.scrollIntoView?.({ block: "start" });
+  }, [card, root]);
+
   return (
     <aside
       ref={root}
@@ -783,7 +819,15 @@ export function AttentionStream({
       {card ? (
         <>
           {card}
-          <NeedsStrip rows={groups.needs} openId={selectedId} select={select} />
+          <NeedsStrip
+            rows={groups.needs}
+            openId={selectedId}
+            select={select}
+            showAll={() => {
+              showNeeds.current = true;
+              closeCard?.();
+            }}
+          />
         </>
       ) : (
         <>

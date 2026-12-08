@@ -239,7 +239,6 @@ function Workspace({
   const signOut = options?.onSignOut;
   const [lensId, setLensId] = useState<string | null>(null);
   const [dependencyPick, setDependencyPick] = useState<DependencyPick>();
-  const [finishRow, setFinishRow] = useState<HTMLElement | null>(null);
   const [selectedItem, updateSelectedItem] = useState<{
     id: string;
     fromNotification?: boolean;
@@ -857,6 +856,11 @@ function Workspace({
     return root && filtered.has(root.id) ? root.id : null;
   }
 
+  function closeItemCard() {
+    setSelectedItem(null);
+    setReplyId(undefined);
+  }
+
   function selectStreamItem(id: string, fromCommand = false, edit = false) {
     setCommandProject(undefined);
     setReplyId(undefined);
@@ -1308,8 +1312,15 @@ function Workspace({
     if (!sent) return;
     setSelectedItem(null);
     setReplyId(undefined);
+    // Finishing a parent finishes only it; say what stays open, like a drop.
+    const progress = view.items.get(item.id)?.progress;
+    const open = progress ? progress.total - progress.done : 0;
+    const children =
+      open > 0
+        ? ` ${open} ${open === 1 ? "sub-item is" : "sub-items are"} still open.`
+        : "";
     toasts.actions.show({
-      text: `Marked ${item.title} ${status === "done" ? "done" : "won't do"}.`,
+      text: `Marked ${item.title} ${status === "done" ? "done" : "won't do"}.${children}`,
       key: `finish:${item.id}`,
       undo: () =>
         connection.mutate({
@@ -1877,7 +1888,6 @@ function Workspace({
               undoFinish={(item_id) =>
                 connection.mutate({ type: "UNDO_FINISH", input: { item_id } })
               }
-              finishRow={finishRow}
               tagShapes={state.settings?.tag_shapes}
               startItem={(prefix, parentId) =>
                 live && command.prefill(prefix, parentId)
@@ -1920,6 +1930,7 @@ function Workspace({
             disabled: !live || command.busy,
             replyDisabled: command.clarification,
           }}
+          closeCard={inspected ? closeItemCard : () => setTeaching(null)}
           card={
             inspected ? (
               <SelectedItem
@@ -2027,10 +2038,7 @@ function Workspace({
                         })
                     : undefined
                 }
-                close={() => {
-                  setSelectedItem(null);
-                  setReplyId(undefined);
-                }}
+                close={closeItemCard}
               />
             ) : teaching ? (
               <UnwantedProposal
@@ -2066,7 +2074,6 @@ function Workspace({
           command={command}
           toasts={toasts.list}
           dismissToast={toasts.actions.dismiss}
-          finishRow={setFinishRow}
           changeTarget={commandChangeTarget}
           live={live}
           replyName={replyTarget?.agent_name ?? replyTarget?.title}

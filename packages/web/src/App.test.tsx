@@ -928,46 +928,6 @@ it.each([
   },
 );
 
-it("keeps the finish buttons in their own row above the chat card", async () => {
-  loadStyles("attention.css");
-  const { draft, send } = await openCommandBar(
-    commandResult("Added Create logo.", { suggestions: suggestedReplies }),
-  );
-  const field = screen.getByRole("region", { name: "Attention field" });
-  fireEvent.click(within(field).getByRole("button", { name: goal.title }));
-  send("Heed: Create logo");
-  await screen.findByText("Added Create logo.");
-  const card = screen.getByRole("region", { name: "Command conversation" });
-  const row = document.querySelector<HTMLElement>(".command-finish")!;
-  const overlay = document.querySelector<HTMLElement>(".command-overlay")!;
-  for (const open of [false, true]) {
-    if (open)
-      act(() => {
-        draft.blur();
-        draft.focus();
-      });
-    else fireEvent.keyDown(draft, { key: "Escape" });
-    expect(card.dataset.open).toBe(String(open));
-    for (const status of ["done", "cancelled"] as const)
-      expect(row.contains(finishTarget(status))).toBe(true);
-    // Adjacent in one grid column, in normal flow: they cannot overlap.
-    expect(row.nextElementSibling).toBe(card);
-    expect(row.parentElement).toBe(overlay);
-    expect(getComputedStyle(overlay).display).toBe("grid");
-    expect(getComputedStyle(row.querySelector(".radar-finish")!).position).toBe(
-      "static",
-    );
-  }
-
-  fireEvent.click(finishTarget("done")!);
-  expect(card.dataset.open).toBe("false");
-  expect(TestSocket.current.latestRequest()).toMatchObject({
-    type: "SET_STATUS",
-    input: { item_id: goal.id, status: "done" },
-  });
-  expect(row.children).toHaveLength(0);
-});
-
 it("tabs from the line through the suggestions and back", async () => {
   const { draft, send } = await openCommandBar(
     commandResult("Added Create logo.", { suggestions: suggestedReplies }),
@@ -987,6 +947,12 @@ it("tabs from the line through the suggestions and back", async () => {
   expect(document.activeElement).toBe(draft);
 });
 
+/** The item card footer's ✓ Done. */
+const cardDone = () =>
+  within(screen.getByRole("region", selectedRegion)).getByRole("button", {
+    name: "✓ Done",
+  });
+
 it("stacks toasts newest first above the compact chat card", async () => {
   const { draft, send } = await openCommandBar(
     commandResult("Release notes ready."),
@@ -1002,7 +968,7 @@ it("stacks toasts newest first above the compact chat card", async () => {
   const field = screen.getByRole("region", { name: "Attention field" });
   for (const { title } of [goal, tomorrow]) {
     fireEvent.click(within(field).getByRole("button", { name: title }));
-    fireEvent.click(screen.getByRole("button", { name: `Mark ${title} done` }));
+    fireEvent.click(cardDone());
   }
   const card = screen.getByRole("region", { name: "Command conversation" });
   const region = screen.getByRole("region", { name: "Confirmations" });
@@ -1058,7 +1024,7 @@ it("closes the compact card with its suggestions and toasts until a new toast", 
   const field = screen.getByRole("region", { name: "Attention field" });
   const finish = ({ title }: { title: string }) => {
     fireEvent.click(within(field).getByRole("button", { name: title }));
-    fireEvent.click(screen.getByRole("button", { name: `Mark ${title} done` }));
+    fireEvent.click(cardDone());
   };
   finish(goal);
   expect(toastRegion().getByText(/^Marked/)).toBeTruthy();
@@ -3350,26 +3316,20 @@ it.each([
   },
 );
 
-it("shows the finish targets while an open item is selected or a bubble is moved", async () => {
+it("shows the finish targets only while a bubble is moved", async () => {
   await openWorkspace();
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
   expect(finishTarget("done")).toBeNull();
   fireEvent.click(radar.getByRole("button", { name: goal.title }));
-  // At rest they are buttons for the selected item.
-  expect(finishTarget("done")!.tagName).toBe("BUTTON");
+  // A selected item finishes from its card's footer, not from the radar.
+  expect(screen.getByRole("region", selectedRegion)).toBeTruthy();
+  expect(finishTarget("done")).toBeNull();
+  expect(finishTarget("cancelled")).toBeNull();
   expect(
-    finishTarget("done")!.closest<HTMLElement>(".radar-finish")!.dataset
-      .resting,
-  ).toBe("true");
-  expect(screen.getByRole("button", { name: `Mark ${goal.title} done` })).toBe(
-    finishTarget("done"),
-  );
-  // At rest they share the chat card's column instead of covering the chart.
-  const row = document.querySelector<HTMLElement>(".command-finish")!;
-  expect(row.contains(finishTarget("done"))).toBe(true);
-  expect(finishTarget("done")!.closest(".radar-chart")).toBeNull();
+    screen.queryByRole("button", { name: `Mark ${goal.title} done` }),
+  ).toBeNull();
 
-  // Dragging another, unselected bubble retargets them to that bubble.
+  // Dragging a bubble shows them as drop zones for that bubble.
   const bubble = radar.getByRole("button", { name: tomorrow.title });
   const drag = startRadarFinishDrag(bubble);
   // Clear of its own origin outline, so the release is a real move.
@@ -3382,11 +3342,10 @@ it("shows the finish targets while an open item is selected or a bubble is moved
     `Mark ${tomorrow.title} won't do`,
   );
   expect(
-    finishTarget("done")!.closest<HTMLElement>(".radar-finish")!.dataset,
-  ).toMatchObject({ goal: "true", resting: "false" });
-  // While dragging, the targets overlay the chart.
+    finishTarget("done")!.closest<HTMLElement>(".radar-finish")!.dataset.goal,
+  ).toBe("true");
+  // They overlay the chart.
   expect(finishTarget("done")!.closest(".radar-chart")).toBeTruthy();
-  expect(row.children).toHaveLength(0);
   // The canvas holds capture, so re-ordering the dragged bubble on top
   // (which releases the bubble's own capture) does not end the drag.
   expect(drag.capture).toHaveBeenCalledWith(1);
@@ -3394,10 +3353,9 @@ it("shows the finish targets while an open item is selected or a bubble is moved
   expect(finishTarget("done")).toBeTruthy();
   drag.release(inside);
   expect(screen.getByRole("region", selectedRegion)).toBeTruthy();
-  // Back to the selected item's buttons.
-  expect(finishTarget("done")!.getAttribute("aria-label")).toBe(
-    `Mark ${goal.title} done`,
-  );
+  // Gone again once nothing is dragged.
+  expect(finishTarget("done")).toBeNull();
+  expect(finishTarget("cancelled")).toBeNull();
   expect(TestSocket.current.latestRequest().type).toBe("UPDATE_ITEM");
 
   // Resizing for priority never offers them.
@@ -3756,7 +3714,7 @@ it("does not start a new item from the release after an Escape cancel", async ()
 it.each([
   [
     "done",
-    "Done",
+    "✓ Done",
     "Marked Payment reliability done. 2 sub-items are still open.",
   ],
   [
@@ -3765,7 +3723,7 @@ it.each([
     "Marked Payment reliability won't do. 2 sub-items are still open.",
   ],
 ] as const)(
-  "finishes the selected item with a tap on the %s button",
+  "finishes the selected item from the card's %s button",
   async (status, label, message) => {
     await openWorkspace();
     const radar = within(
@@ -3773,11 +3731,12 @@ it.each([
     );
     const socket = TestSocket.current;
     fireEvent.click(radar.getByRole("button", { name: goal.title }));
-    const button = screen.getByRole("button", {
-      name: `Mark ${goal.title} ${status === "done" ? "done" : "won't do"}`,
-    });
-    expect(button.textContent).toBe(`${status === "done" ? "✓" : "⊘"}${label}`);
-    fireEvent.click(button);
+    expect(finishTarget(status)).toBeNull();
+    fireEvent.click(
+      within(screen.getByRole("region", selectedRegion)).getByRole("button", {
+        name: label,
+      }),
+    );
 
     expect(socket.send).toHaveBeenCalledTimes(1);
     expect(socket.latestRequest()).toMatchObject({
@@ -3786,7 +3745,7 @@ it.each([
     });
     expect(toastRegion().getByText(message)).toBeTruthy();
 
-    // Once the item is finished the buttons go; Undo stays.
+    // The card closed with the finish; no radar targets appear; Undo stays.
     socket.receive({
       type: "ITEM_UPSERT",
       seq: 2,
@@ -3828,7 +3787,11 @@ it.each([
       drag.move(point);
       drag.release(point, [finishTarget(status)!]);
     } else {
-      fireEvent.click(finishTarget(status)!);
+      fireEvent.click(
+        within(card).getByRole("button", {
+          name: status === "done" ? "✓ Done" : "Won't do",
+        }),
+      );
     }
 
     const socket = TestSocket.current;
@@ -3868,7 +3831,8 @@ it.each(["done", "cancelled"] as const)(
       screen.getByRole("region", { name: "Attention field" }),
     );
     fireEvent.click(radar.getByRole("button", { name: goal.title }));
-    expect(finishTarget("done")).toBeTruthy();
+    const card = within(screen.getByRole("region", selectedRegion));
+    expect(card.getByRole("button", { name: "✓ Done" })).toBeTruthy();
     // Finished elsewhere (another tab, an agent) while it stays selected.
     TestSocket.current.receive({
       type: "ITEM_UPSERT",
@@ -3876,22 +3840,15 @@ it.each(["done", "cancelled"] as const)(
       item: { ...goal, status, completed_at: "2024-04-03T11:00:00Z" },
     });
     expect(screen.getByRole("region", { name: "Selected item" })).toBeTruthy();
+    expect(card.queryByRole("button", { name: "✓ Done" })).toBeNull();
+    expect(card.queryByRole("button", { name: "Won't do" })).toBeNull();
+    expect(card.getByRole("button", { name: "Reopen" })).toBeTruthy();
     expect(finishTarget("done")).toBeNull();
     expect(finishTarget("cancelled")).toBeNull();
   },
 );
 
-it("offers no finish buttons without a selection", async () => {
-  await openWorkspace();
-  const radar = within(screen.getByRole("region", { name: "Attention field" }));
-  fireEvent.click(radar.getByRole("button", { name: goal.title }));
-  expect(finishTarget("done")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
-  expect(screen.queryByRole("region", { name: "Selected item" })).toBeNull();
-  expect(finishTarget("done")).toBeNull();
-});
-
-it("answers from the item card while the radar finish buttons show", async () => {
+it("answers from the item card", async () => {
   const question = {
     ...tomorrow,
     id: "question",
@@ -3910,9 +3867,6 @@ it("answers from the item card while the radar finish buttons show", async () =>
   });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
   fireEvent.click(radar.getByRole("button", { name: question.title }));
-  expect(
-    screen.getByRole("button", { name: `Mark ${question.title} done` }),
-  ).toBeTruthy();
   // The item card's question box carries the handoff's own options.
   const box = within(
     screen.getByRole("group", { name: `Question about ${question.title}` }),
@@ -9525,7 +9479,9 @@ describe("right column", () => {
     });
     expect(screen.queryByRole("region", selectedRegion)).toBeNull();
     expect(
-      toastRegion().getByText(`Marked ${trading.title} done.`),
+      toastRegion().getByText(
+        `Marked ${trading.title} done. 2 sub-items are still open.`,
+      ),
     ).toBeTruthy();
   });
 
@@ -9641,6 +9597,54 @@ describe("right column", () => {
       within(strip()!).getByRole("button", { name: research.title }),
     );
     expect(chips()).toEqual([parent.title, child.title]);
+  });
+
+  it("shows at most five Needs you chips, then a chip that scrolls to the list", async () => {
+    const questions = Array.from({ length: 13 }, (_, index) => ({
+      ...call,
+      id: `question-${index}`,
+      title: `Question ${index + 1}`,
+      sort_key: 12 - index,
+    }));
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [trading, ...questions],
+    });
+    const needs = () => stream().getByRole("region", { name: "Needs you" });
+    const listed = within(needs())
+      .getAllByRole("button", { name: /^Question \d+$/ })
+      .map(({ textContent }) => textContent!.match(/^Question \d+/)![0]);
+    expect(listed).toHaveLength(13);
+    // The list's order, not the snapshot's.
+    expect(listed[0]).toBe("Question 13");
+
+    fireEvent.click(stream().getByRole("button", { name: trading.title }));
+    const strip = stream().getByRole("region", { name: "Needs you · 13" });
+    const chips = within(strip).getAllByRole("button");
+    // Ordered as in the Needs you list, then the rest as one chip.
+    expect(chips.map(({ textContent }) => textContent)).toEqual([
+      ...listed.slice(0, 5),
+      "+8 more",
+    ]);
+    const more = within(strip).getByRole("button", {
+      name: "Show 8 more in Needs you",
+    });
+    expect(more).toBe(chips[5]);
+
+    const scrolled = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrolled;
+    try {
+      fireEvent.click(more);
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    }
+    // The card closes and the column scrolls to the Needs you list.
+    expect(screen.queryByRole("region", selectedRegion)).toBeNull();
+    expect(scrolled).toHaveBeenCalledWith({ block: "start" });
+    expect(scrolled.mock.contexts[0]).toBe(needs());
+    expect(document.activeElement).toBe(
+      within(needs()).getByRole("button", { name: listed[0]! }),
+    );
   });
 
   it("shows only the current agent's reports under Latest from", async () => {

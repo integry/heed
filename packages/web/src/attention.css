@@ -1217,34 +1217,6 @@
   pointer-events: auto;
 }
 
-/* In flow above the chat card, centred below the radar circle. */
-.command-overlay > .command-finish {
-  box-sizing: border-box;
-  /* The stage's field column: all but the stream and its gap. */
-  --field-width: calc(100% - 320px);
-  width: var(--field-width);
-  outline: 0;
-  pointer-events: none;
-}
-
-@media (min-width: 1100px) {
-  .command-overlay > .command-finish {
-    /* The lens leaves this much for the day sentence. */
-    padding-left: calc(min(300px, var(--field-width) * 0.3) - 40px);
-  }
-}
-
-.command-finish:empty {
-  display: none;
-}
-
-.command-finish .radar-finish {
-  position: static;
-  max-width: 520px;
-  margin-inline: auto;
-  pointer-events: auto;
-}
-
 /* Toasts share the overlay's column with the chat card, so they never meet. */
 .command-overlay > .toast-region {
   display: grid;
@@ -1819,7 +1791,6 @@ button.chat-chip:hover {
 
   /* Full width, so no page text shows in slivers around the stack. */
   .command-conversation,
-  .command-overlay > .command-finish,
   .command-overlay > .toast-region {
     width: 100%;
   }

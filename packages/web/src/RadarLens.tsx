@@ -1,5 +1,4 @@
 import { zoomIdentity, type ZoomTransform } from "d3-zoom";
-import { createPortal } from "react-dom";
 import { nestProblem, nestTarget } from "./radar-nesting";
 import { shapeContains, shapeReach } from "./radar-shapes";
 import {
@@ -1088,7 +1087,6 @@ export function RadarLens({
   finish,
   undoFinish,
   finishTargetsShown,
-  finishRow,
   tagShapes,
   startItem,
   startingItem,
@@ -3328,12 +3326,12 @@ export function RadarLens({
   const origin = moving
     ? bubbles.find(({ item }) => item.id === preview.id)
     : undefined;
-  // The targets finish the bubble being moved or, at rest, the selected item;
-  // a priority resize offers neither.
-  const finishId = moving ? preview.id : preview ? null : selectedId;
+  // The targets are drop zones for the bubble being moved, shown only during
+  // the move; a priority resize offers neither. At rest the item card's
+  // footer finishes the selected item.
   const finishSubject =
-    finishId !== null && canFinish(finishId) ? items.get(finishId) : undefined;
-  const showFinish = Boolean(moving && finishSubject);
+    moving && canFinish(preview.id) ? items.get(preview.id) : undefined;
+  const showFinish = Boolean(finishSubject);
   const finishing = showFinish ? finishTarget : null;
   const reportFinishTargets = useEffectEvent((shown: boolean) =>
     finishTargetsShown?.(shown),
@@ -3346,11 +3344,7 @@ export function RadarLens({
   }, [showFinish]);
   function finishTargets(subject: CanvasItem) {
     return (
-      <div
-        className="radar-finish"
-        data-goal={Boolean(goal)}
-        data-resting={!showFinish}
-      >
+      <div className="radar-finish" data-goal={Boolean(goal)}>
         {FINISH_TARGETS.map(({ status, glyph, label }) => (
           <button
             key={status}
@@ -3359,11 +3353,9 @@ export function RadarLens({
             data-drop-finish={status}
             data-target={finishing === status}
             aria-label={`Mark ${subject.title} ${status === "done" ? "done" : "won't do"}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              // A drop finishes on release; this is the tap.
-              if (!preview) finishItem(subject, status);
-            }}
+            tabIndex={-1}
+            // A drop finishes on release; a stray click does nothing.
+            onClick={(event) => event.stopPropagation()}
           >
             <span className="radar-finish-glyph" aria-hidden="true">
               {glyph}
@@ -4078,18 +4070,6 @@ export function RadarLens({
           <p className="radar-tooltip">{tooltip.text}</p>
         )}
       </div>
-      {live && finish && (
-        // Space under the toolbar for the resting buttons. The text line's
-        // overlay draws them there, above the chat card, so the card pushes
-        // them up instead of covering them.
-        <div className="radar-finish-slot" />
-      )}
-      {finishRow &&
-        live &&
-        finish &&
-        finishSubject &&
-        !showFinish &&
-        createPortal(finishTargets(finishSubject), finishRow)}
     </div>
   );
 }
