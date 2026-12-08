@@ -120,6 +120,7 @@ export function visibleCell(
   edges: number[],
   anchor?: Point | null,
   preferred?: string,
+  weights?: readonly number[],
 ): Cell | null {
   const cellAt = (x: number, y: number) => {
     const [worldX, worldY] = zoom.invert([x, y]);
@@ -127,6 +128,7 @@ export function visibleCell(
       rotatePoint({ x: worldX, y: worldY }, -rotation),
       sectors,
       edges,
+      weights,
     );
   };
   const steps = 12;

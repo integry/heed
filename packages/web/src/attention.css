@@ -439,15 +439,6 @@
     0 0 0 1px var(--attention);
 }
 
-/*
- * Review emphasis on the radar: bubbles not under review fade (the opacity
- * is set on the element), and the linked bubble gets an outline.
- */
-.radar-emphasis[data-highlighted] .radar-bubble {
-  outline: 2px solid var(--attention);
-  outline-offset: 3px;
-}
-
 .attention-triage,
 .attention-answers {
   display: flex;

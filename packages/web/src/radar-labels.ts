@@ -16,19 +16,129 @@ import { shapeContains } from "./radar-shapes";
 export const RADAR_LABEL_WIDTH = 132;
 export const RADAR_LABEL_HEIGHT = 30;
 
-const RIM_LABEL_PADDING = 35;
+/** Project labels outside the circle, in CSS pixels. */
+export const RIM_LABEL = {
+  /** The leader starts this far outside the circle... */
+  leaderStart: 3,
+  /** ...runs out to here... */
+  leaderEnd: 22,
+  /** ...and turns horizontal for this long. */
+  leaderFlat: 10,
+  /** Between the leader and the label. */
+  gap: 6,
+  /** Between the badge, the name and the count. */
+  spacing: 6,
+  font: 14.5,
+  countFont: 12,
+  badgeHeight: 18,
+  /** Longer names end in an ellipsis. */
+  nameWidth: 170,
+} as const;
+/** Space kept around the drawing, labels included. */
+const FRAME_MARGIN = 14;
+/** The globe keeps at least this share of the view's shorter side. */
+export const MIN_GLOBE_SHARE = 0.55;
 
-/** Reserve screen space on every side for the rotating names and wide logos. */
-export function radarRimViewport(width: number, height: number) {
+/** The width of a rim badge: a code tag, or a logo up to three times as wide. */
+export function rimBadgeWidth(code: string, logo?: boolean) {
+  return logo
+    ? RIM_LABEL.badgeHeight * 3
+    : Math.max(26, code.length * 6.6 + 10);
+}
+
+/** A project label's angle on screen (radians) and its width in CSS pixels. */
+export type RimLabelBox = { angle: number; width: number };
+
+/**
+ * Where a project label sits for a scale (CSS pixels per scene unit), in scene
+ * units: its leader line, and the left of its box, centred on `y`. Labels on
+ * the right read outward from the leader, and those on the left end at it.
+ */
+export function rimLabelPlace(angle: number, width: number, scale: number) {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const right = cos >= -0.05;
+  const at = (pixels: number) => RADAR_RADIUS + pixels / scale;
+  const start = {
+    x: CENTER.x + at(RIM_LABEL.leaderStart) * cos,
+    y: CENTER.y + at(RIM_LABEL.leaderStart) * sin,
+  };
+  const elbow = {
+    x: CENTER.x + at(RIM_LABEL.leaderEnd) * cos,
+    y: CENTER.y + at(RIM_LABEL.leaderEnd) * sin,
+  };
+  const end = {
+    x: elbow.x + ((right ? 1 : -1) * RIM_LABEL.leaderFlat) / scale,
+    y: elbow.y,
+  };
+  const left = right
+    ? end.x + RIM_LABEL.gap / scale
+    : end.x - (RIM_LABEL.gap + width) / scale;
+  return { right, leader: [start, elbow, end], x: left, y: elbow.y };
+}
+
+/** How far a drawing reaches from the globe's centre at a scale, in pixels. */
+function rimExtent(labels: readonly RimLabelBox[], scale: number) {
+  const radius = RADAR_RADIUS * scale;
+  let left = radius;
+  let right = radius;
+  let top = radius;
+  let bottom = radius;
+  const half = RIM_LABEL.badgeHeight / 2;
+  for (const { angle, width } of labels) {
+    const place = rimLabelPlace(angle, width, scale);
+    const x = (place.x - CENTER.x) * scale;
+    const y = (place.y - CENTER.y) * scale;
+    left = Math.max(left, -x);
+    right = Math.max(right, x + width);
+    top = Math.max(top, half - y);
+    bottom = Math.max(bottom, y + half);
+  }
+  return { left, right, top, bottom };
+}
+
+/**
+ * Fits the globe and its project labels in the view, centred on their whole
+ * bounding box.
+ */
+export function radarRimViewport(
+  width: number,
+  height: number,
+  labels: readonly RimLabelBox[] = [],
+) {
+  const margin = Math.min(FRAME_MARGIN, Math.min(width, height) / 20);
+  const fits = (scale: number) => {
+    const extent = rimExtent(labels, scale);
+    return (
+      extent.left + extent.right <= width - 2 * margin &&
+      extent.top + extent.bottom <= height - 2 * margin
+    );
+  };
   const side = Math.min(width, height);
-  const padding = Math.min(RIM_LABEL_PADDING, side / 5);
-  const scale = (side - 2 * padding) / (2 * RADAR_RADIUS);
+  // The globe keeps at least this much of the view; on a narrow screen the
+  // labels then run to its edges rather than shrinking the globe away.
+  const floor = (MIN_GLOBE_SHARE * side) / (2 * RADAR_RADIUS);
+  let low = floor;
+  let high = Math.max(low, (side - 2 * margin) / (2 * RADAR_RADIUS));
+  if (fits(high)) low = high;
+  else if (fits(low))
+    for (let step = 0; step < 40; step++) {
+      const middle = (low + high) / 2;
+      if (fits(middle)) low = middle;
+      else high = middle;
+    }
+  const scale = low;
+  const extent = rimExtent(labels, scale);
   const sceneWidth = width / scale;
   const sceneHeight = height / scale;
+  const middle = {
+    x: CENTER.x + (extent.right - extent.left) / 2 / scale,
+    y: CENTER.y + (extent.bottom - extent.top) / 2 / scale,
+  };
   return {
     scale,
-    x: CENTER.x - sceneWidth / 2,
-    y: CENTER.y - sceneHeight / 2,
+    x: middle.x - sceneWidth / 2,
+    y: middle.y - sceneHeight / 2,
     width: sceneWidth,
     height: sceneHeight,
   };
@@ -107,6 +217,116 @@ export function fitRadarLabel(
 }
 
 export const RADAR_LINE = LINE_HEIGHT;
+
+/**
+ * Wraps a title on word boundaries into at most `maxLines` lines. When it
+ * still does not fit, whole words are dropped from the last line and it ends
+ * with "…"; a word is never cut. A word wider than the line ends the label
+ * there, so every line, the ellipsis included, stays within `width`; a title
+ * whose first word is too wide shows only "…".
+ */
+export function wrapWords(
+  title: string,
+  width: number,
+  maxLines: number,
+  fontSize: number,
+  measure: Measure = labelWidth,
+) {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  const lines: string[][] = [];
+  for (const word of words) {
+    const line = lines[lines.length - 1];
+    if (line && measure([...line, word].join(" "), fontSize) <= width)
+      line.push(word);
+    else lines.push([word]);
+  }
+  // Only a line holding one word can be too wide: the label stops before it.
+  const wide = lines.findIndex(
+    (line) => measure(line.join(" "), fontSize) > width,
+  );
+  const end = Math.min(maxLines, wide < 0 ? lines.length : wide);
+  if (end === lines.length) return lines.map((line) => line.join(" "));
+  const kept = lines.slice(0, Math.max(1, end));
+  if (end === 0) kept[0] = [];
+  const last = kept[kept.length - 1];
+  while (last.length > 0 && measure(`${last.join(" ")}…`, fontSize) > width)
+    last.pop();
+  return kept.map((line, index) =>
+    index === kept.length - 1 ? `${line.join(" ")}…` : line.join(" "),
+  );
+}
+
+/** Item labels in the overview, in CSS pixels. */
+export const ITEM_LABEL = {
+  today: { font: 12, line: 14, width: 124, lines: 2 },
+  outer: { font: 11, line: 13, width: 100, lines: 1 },
+  selected: { font: 12, line: 14, width: 160, lines: 3 },
+  /** A label cut to fit a narrow slice. */
+  tight: 64,
+  /** Progress and fixed time, in mono under a Today label. */
+  sub: { font: 10.5, line: 13 },
+} as const;
+
+/** How much wider the selected label's bold face runs than the measured one. */
+const SELECTED_BOLD = 1.07;
+
+export type ItemLabelKind = "today" | "outer" | "selected";
+export type ItemLabelText = {
+  kind: ItemLabelKind;
+  lines: string[];
+  sub?: string;
+  width: number;
+  height: number;
+};
+
+/** An overview label's lines and size, with at most `lines` title lines. */
+export function itemLabelText(
+  title: string,
+  kind: ItemLabelKind,
+  sub: string | undefined,
+  measure: Measure = labelWidth,
+  lines: number = ITEM_LABEL[kind].lines,
+  width: number = ITEM_LABEL[kind].width,
+): ItemLabelText {
+  const style = ITEM_LABEL[kind];
+  // The selected label is drawn bold, so it is measured wider.
+  const measured: Measure =
+    kind === "selected"
+      ? (text, size) => measure(text, size) * SELECTED_BOLD
+      : measure;
+  const wrapped = wrapWords(title, width, lines, style.font, measured);
+  const subWidth = sub ? sub.length * ITEM_LABEL.sub.font * 0.6 : 0;
+  return {
+    kind,
+    lines: wrapped,
+    sub: sub || undefined,
+    width: Math.ceil(
+      Math.max(subWidth, ...wrapped.map((line) => measured(line, style.font))),
+    ),
+    height: wrapped.length * style.line + (sub ? ITEM_LABEL.sub.line : 0),
+  };
+}
+
+/**
+ * The overview label variants the packer chooses from, best first: as wrapped,
+ * cut to one line, then cut to a narrow line. The cuts end in a word-boundary
+ * ellipsis.
+ */
+export function itemLabelVariants(
+  title: string,
+  kind: Exclude<ItemLabelKind, "selected">,
+  sub: string | undefined,
+  measure: Measure = labelWidth,
+): Record<"full" | "short" | "tight", ItemLabelText> {
+  const short = itemLabelText(title, kind, sub, measure, 1);
+  const tight = itemLabelText(title, kind, sub, measure, 1, ITEM_LABEL.tight);
+  return {
+    full: itemLabelText(title, kind, sub, measure),
+    short,
+    // A first word wider than the narrow line would leave only "…".
+    tight: tight.lines[0] === "…" ? short : tight,
+  };
+}
 
 /** Wraps a whole title to a width, breaking words only where they must. */
 export function wrapRadarLabel(

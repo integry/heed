@@ -3,7 +3,16 @@ import { createElement } from "react";
 import { expect, it } from "vitest";
 import { RadarBubbleLabel, type Bubble } from "./RadarBubble";
 import { CENTER } from "./radar-geometry";
-import { fitRadarLabel } from "./radar-labels";
+import {
+  fitRadarLabel,
+  ITEM_LABEL,
+  itemLabelText,
+  itemLabelVariants,
+  radarRimViewport,
+  rimLabelPlace,
+  wrapWords,
+} from "./radar-labels";
+import { RADAR_RADIUS } from "./radar-geometry";
 import { goal } from "./workspace-fixtures";
 
 const measure = (text: string, size: number) => text.length * size * 0.6;
@@ -54,4 +63,153 @@ it("uses the short title when supplied and gives only overflow a pill", () => {
 
   rerender(label(bubble, 0.3));
   expect(rendered().hasAttribute("data-backed")).toBe(true);
+});
+
+it("wraps titles on word boundaries and ends a cut title with an ellipsis", () => {
+  // 0.6 em a character at 10 px: 6 px, so a 100 px line holds 16 characters.
+  const wrap = (title: string, lines: number, width = 100) =>
+    wrapWords(title, width, lines, 10, measure);
+  expect(wrap("Approve Goforex launch copy", 2)).toEqual([
+    "Approve Goforex",
+    "launch copy",
+  ]);
+  expect(wrap("Fix login", 2)).toEqual(["Fix login"]);
+  // Too long for two lines: whole words go from the end, then "…".
+  const cut = wrap("Stripe webhook signing secret rotation for staging", 2);
+  expect(cut).toEqual(["Stripe webhook", "signing secret…"]);
+  // Never a word cut in two: every word shown is a whole word of the title.
+  const words = new Set(
+    "Stripe webhook signing secret rotation for staging".split(" "),
+  );
+  for (const line of cut)
+    for (const word of line.replace("…", "").split(" "))
+      expect(words.has(word)).toBe(true);
+  // Dropping words makes room for the ellipsis on the last line.
+  expect(wrap("Broker comparison tables", 1)).toEqual(["Broker…"]);
+  // A word wider than the line is dropped whole, never cut, so every line
+  // stays within the width; a title that starts with one shows only "…".
+  expect(wrap("Internationalisation", 1)).toEqual(["…"]);
+  expect(wrap("Internationalisation of everything", 1)).toEqual(["…"]);
+  expect(wrap("Internationalisation of everything", 2)).toEqual(["…"]);
+  expect(wrap("Fix Internationalisation of everything", 2)).toEqual(["Fix…"]);
+  expect(wrap("Ship the Internationalisation", 1)).toEqual(["Ship the…"]);
+  for (const title of [
+    "Internationalisation",
+    "Internationalisation of everything",
+    "Fix Internationalisation of everything",
+    "Ship the Internationalisation",
+  ])
+    for (const lines of [1, 2, 3])
+      for (const line of wrap(title, lines))
+        expect(measure(line, 10)).toBeLessThanOrEqual(100);
+});
+
+it("sizes Today labels for two lines and a mono sub-line, and outer ones for one", () => {
+  const today = itemLabelText(
+    "Stripe webhook signing secret rotation",
+    "today",
+    "1/3 · 14:00",
+    measure,
+  );
+  expect(today.lines).toHaveLength(2);
+  expect(today.sub).toBe("1/3 · 14:00");
+  expect(today.height).toBe(2 * ITEM_LABEL.today.line + ITEM_LABEL.sub.line);
+  expect(today.width).toBeLessThanOrEqual(ITEM_LABEL.today.width);
+  const outer = itemLabelText(
+    "Stripe webhook signing secret rotation",
+    "outer",
+    undefined,
+    measure,
+  );
+  expect(outer.lines).toHaveLength(1);
+  expect(outer.lines[0]).toMatch(/…$/);
+  expect(outer.height).toBe(ITEM_LABEL.outer.line);
+  const selected = itemLabelText(
+    "Stripe webhook signing secret rotation for the staging and production environments",
+    "selected",
+    undefined,
+    measure,
+  );
+  expect(selected.lines).toHaveLength(3);
+});
+
+it("places project labels outside the circle on a leader, reading outward", () => {
+  for (const angle of [-Math.PI / 2, 0, 1, Math.PI, 2.5, Math.PI / 2]) {
+    const place = rimLabelPlace(angle, 120, 1);
+    const [start, elbow, end] = place.leader;
+    expect(Math.hypot(start.x - CENTER.x, start.y - CENTER.y)).toBeCloseTo(
+      RADAR_RADIUS + 3,
+    );
+    expect(elbow.y).toBe(end.y);
+    // The label box clears the circle completely.
+    const nearestX = Math.max(place.x, Math.min(CENTER.x, place.x + 120));
+    const nearestY = Math.max(place.y - 9, Math.min(CENTER.y, place.y + 9));
+    expect(
+      Math.hypot(nearestX - CENTER.x, nearestY - CENTER.y),
+    ).toBeGreaterThan(RADAR_RADIUS);
+    // On the right it starts after the leader; on the left it ends before it.
+    if (place.right) expect(place.x).toBeGreaterThan(end.x);
+    else expect(place.x + 120).toBeLessThan(end.x);
+  }
+});
+
+it("centres the view on the drawing's whole bounding box, labels included", () => {
+  const plain = radarRimViewport(800, 600);
+  // A wide label on the right moves the globe left and makes it smaller.
+  const wide = radarRimViewport(800, 600, [{ angle: 0, width: 200 }]);
+  expect(wide.scale).toBeLessThanOrEqual(plain.scale);
+  expect(wide.x + wide.width / 2).toBeGreaterThan(CENTER.x);
+  const place = rimLabelPlace(0, 200, wide.scale);
+  const left = CENTER.x - RADAR_RADIUS;
+  const right = place.x + 200 / wide.scale;
+  // Equal margins on both sides of the drawing.
+  expect(left - wide.x).toBeCloseTo(wide.x + wide.width - right);
+});
+
+it("offers labels as wrapped, then on one line, then cut short at a word", () => {
+  const title = "Prepare the quarterly investor update deck";
+  const { full, short, tight } = itemLabelVariants(
+    title,
+    "today",
+    "14:00",
+    measure,
+  );
+  expect(full.lines).toHaveLength(2);
+  expect(short.lines).toHaveLength(1);
+  expect(tight.lines).toHaveLength(1);
+  for (const { lines, width } of [full, short, tight]) {
+    expect(lines[lines.length - 1].endsWith("…")).toBe(true);
+    // Every cut lands on a word boundary.
+    for (const line of lines)
+      expect(title.split(" ")).toEqual(
+        expect.arrayContaining(line.replace(/…$/, "").split(" ")),
+      );
+    expect(width).toBeLessThanOrEqual(ITEM_LABEL.today.width);
+  }
+  expect(tight.width).toBeLessThanOrEqual(ITEM_LABEL.tight);
+  // The sub-line counts toward the box both ways.
+  expect(full.height).toBe(2 * ITEM_LABEL.today.line + ITEM_LABEL.sub.line);
+  expect(short.height).toBe(ITEM_LABEL.today.line + ITEM_LABEL.sub.line);
+});
+
+it("never cuts a label down to a bare ellipsis", () => {
+  // "Reconciliation" alone is wider than the narrow line.
+  const { short, tight } = itemLabelVariants(
+    "Reconciliation of ledger batches",
+    "today",
+    undefined,
+    measure,
+  );
+  expect(short.lines).toEqual(["Reconciliation…"]);
+  expect(tight).toEqual(short);
+});
+
+it("measures the bold selected label wider than the plain one", () => {
+  const plain = itemLabelText("Ship it", "today", undefined, measure, 3, 160);
+  const selected = itemLabelText("Ship it", "selected", undefined, measure);
+  expect(selected.width).toBeGreaterThan(plain.width);
+  for (const line of selected.lines)
+    expect(measure(line, ITEM_LABEL.selected.font) * 1.07).toBeLessThanOrEqual(
+      ITEM_LABEL.selected.width,
+    );
 });

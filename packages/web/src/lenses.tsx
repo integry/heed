@@ -78,9 +78,9 @@ export interface LensProps {
   startingItem?: boolean;
   /** Shows confirmations in the shared toast region above the text line. */
   toasts: Toasts;
-  /** Items drawn faded, such as those not under review while reviewing. */
+  /** Items the radar draws at half strength, such as those a review skips. */
   dimmedIds?: ReadonlySet<string>;
-  /** The item linked to a hovered or focused Stream row. */
+  /** An item the radar rings as if selected, such as the one under review. */
   highlightedId?: string | null;
 }
 

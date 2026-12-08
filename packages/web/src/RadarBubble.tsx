@@ -7,23 +7,39 @@ import {
 } from "react";
 import type { ItemShape, ProjectColor } from "@heedwork/core";
 import { shapePath, shapeTop } from "./radar-shapes";
-import { workspaceInstant, type Ring } from "@heedwork/core";
+import {
+  isBlocked,
+  isLive,
+  isStale,
+  workspaceInstant,
+  type Ring,
+} from "@heedwork/core";
 import type { CanvasItem } from "@heedwork/core";
 import {
+  badgeCircle,
+  LABEL_GAP_BELOW,
+  LABEL_GAP_SIDE,
   labelWidth,
   RADAR_LABEL_FONT,
+  STATE_BADGE_RADIUS,
   type Cell,
+  type LabelSide,
   type Point,
   type Position,
+  type RadialBounds,
 } from "./radar-geometry";
 import {
   fitRadarLabel,
+  ITEM_LABEL,
   radarLabelFont,
   radarNodeTransform,
   RADAR_LABEL_HEIGHT,
   RADAR_LABEL_WIDTH,
   radarTimeBadge,
+  RIM_LABEL,
+  rimBadgeWidth,
   useRadarLabelMeasure,
+  type ItemLabelText,
 } from "./radar-labels";
 import { ringLabels } from "./workspace-view";
 
@@ -40,15 +56,112 @@ export interface Bubble {
     limit?: number;
     /** A fixed radius, where a zoomed cell has made room for it. */
     radius?: number;
+    /** The band as packed, which the bubble shrinks against. */
+    base?: RadialBounds;
   };
   visibility?: number;
   ring: Ring | null;
   rollup: Ring | null;
+  /** The most urgent badge among its descendants; see `rollUpBadge`. */
+  rollupBadge?: StateBadge | null;
   opensGoal: boolean;
   /** Open prerequisites remain: drawn faded with ⧗. */
   waiting?: boolean;
   /** The last prerequisite finished within the last day. */
   ready?: boolean;
+}
+
+/** The one state an item's corner badge shows, if any. */
+export type StateBadge = "needs" | "working" | "blocked";
+
+/**
+ * The most urgent badge among an item's descendants: needs you (a handoff or
+ * stalled agent work), then blocked, then working. A reopened descendant has no
+ * badge of its own, so unlike the roll-up ring it never hides a blocked or
+ * working one.
+ */
+export function rollUpBadge(
+  item: Pick<CanvasItem, "id">,
+  items: readonly CanvasItem[],
+  now: number,
+): StateBadge | null {
+  const parents = new Map(items.map((child) => [child.id, child.parent_id]));
+  const descendants = items.filter((child) => {
+    let parent = child.parent_id;
+    while (parent !== null) {
+      if (parent === item.id) return true;
+      parent = parents.get(parent) ?? null;
+    }
+    return false;
+  });
+  const checks: [StateBadge, (child: CanvasItem) => boolean][] = [
+    ["needs", (child) => child.handoff === 1 || isStale(child, now)],
+    ["blocked", (child) => isBlocked(child)],
+    ["working", (child) => isLive(child, now)],
+  ];
+  return checks.find(([, check]) => descendants.some(check))?.[0] ?? null;
+}
+
+/**
+ * An item's corner badge: it needs a human (a handoff or stalled agent work),
+ * an agent is working on it right now, or it is blocked. A parent with none of
+ * its own shows its most urgent descendant's (`rollUpBadge`).
+ */
+export function stateBadge(
+  item: CanvasItem,
+  ring: Ring | null,
+  rollup: StateBadge | null | undefined,
+  now: number,
+): StateBadge | null {
+  if (item.status === "done") return null;
+  const own =
+    ring === "handoff" || ring === "stale"
+      ? "needs"
+      : isBlocked(item)
+        ? "blocked"
+        : isLive(item, now)
+          ? "working"
+          : null;
+  return own ?? rollup ?? null;
+}
+
+const STATE_NAMES: Record<StateBadge, string> = {
+  needs: "Needs you",
+  working: "Agent working",
+  blocked: "Blocked",
+};
+
+/** The badge's glyph, drawn in white so it reads without its colour. */
+export function StateGlyph({ state, r }: { state: StateBadge; r: number }) {
+  const k = r / STATE_BADGE_RADIUS;
+  if (state === "needs")
+    return (
+      <text textAnchor="middle" dy="0.36em" fontSize={12 * k}>
+        !
+      </text>
+    );
+  if (state === "working")
+    return (
+      <path
+        d={`M ${-2.5 * k} ${-4 * k} L ${4 * k} 0 L ${-2.5 * k} ${4 * k} Z`}
+      />
+    );
+  return (
+    <>
+      <rect
+        x={-3.7 * k}
+        y={-0.8 * k}
+        width={7.4 * k}
+        height={5.3 * k}
+        rx={1 * k}
+      />
+      <path
+        className="radar-badge-shackle"
+        d={`M ${-2.3 * k} ${-0.6 * k} V ${-2.1 * k} a ${2.3 * k} ${2.3 * k} 0 0 1 ${4.6 * k} 0 V ${-0.6 * k}`}
+        strokeWidth={1.4 * k}
+      />
+    </>
+  );
 }
 
 export function lastSeen(timestamp: string | null, now: number) {
@@ -129,12 +242,21 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
   measure,
   placed,
   far,
+  selected,
+  highlighted,
+  dimmed,
   disabled,
   onPointerDown,
 }: {
   bubble: Bubble;
   scale: number;
   placed?: PlacedLabel;
+  /** Keeps the label at full strength while the others dim. */
+  selected?: boolean;
+  /** Ringed by the host, as if selected: it does not dim either. */
+  highlighted?: boolean;
+  /** Drawn at half strength at the host's request. */
+  dimmed?: boolean;
   /** Left out while a zoom is in progress, to keep it smooth. */
   far?: boolean;
   shape: ItemShape;
@@ -159,6 +281,9 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
       data-backed={(placed ? !placed.inside : measure && !fit) || undefined}
       data-far={far || undefined}
       data-placed={Boolean(placed) || undefined}
+      data-selected={selected || undefined}
+      data-highlighted={highlighted || undefined}
+      data-dimmed={(dimmed && !highlighted) || undefined}
       data-disabled={disabled || undefined}
       data-waiting={
         (bubble.waiting && bubble.item.status !== "done") || undefined
@@ -199,6 +324,95 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
   );
 });
 
+/**
+ * An overview label: Today's under its bubble, up to two lines with a mono
+ * sub-line; the outer rings' beside it on the outer side, one muted line. Drawn
+ * with a halo in the band's colour instead of a box.
+ */
+export const RadarItemLabel = memo(function RadarItemLabel({
+  bubble,
+  scale,
+  text,
+  side,
+  selected,
+  highlighted,
+  dimmed,
+  far,
+  disabled,
+  onPointerDown,
+}: {
+  bubble: Bubble;
+  /** CSS pixels per scene unit. */
+  scale: number;
+  text: ItemLabelText;
+  side: LabelSide;
+  selected?: boolean;
+  highlighted?: boolean;
+  dimmed?: boolean;
+  far?: boolean;
+  disabled?: boolean;
+  onPointerDown?: (event: PointerEvent<SVGGElement>) => void;
+}) {
+  const radius = bubble.radius * scale;
+  const style = ITEM_LABEL[text.kind];
+  const below = side === "below";
+  const top = radius + LABEL_GAP_BELOW;
+  const x = below ? 0 : (side === "right" ? 1 : -1) * (radius + LABEL_GAP_SIDE);
+  // Baselines: lines stack under the bubble, or one line beside its middle.
+  const baseline = (line: number) =>
+    below
+      ? top + line * style.line + style.line * 0.78
+      : style.font * 0.36 + (line - (text.lines.length - 1) / 2) * style.line;
+  return (
+    <g
+      className="radar-bubble-label radar-item-label"
+      data-label-for={bubble.item.id}
+      data-canvas-drag
+      data-kind={text.kind}
+      data-band={bubble.slot?.cell.band}
+      data-side={side}
+      data-selected={selected || undefined}
+      data-highlighted={highlighted || undefined}
+      data-dimmed={(dimmed && !highlighted) || undefined}
+      data-far={far || undefined}
+      data-disabled={disabled || undefined}
+      data-waiting={
+        (bubble.waiting && bubble.item.status !== "done") || undefined
+      }
+      onPointerDown={onPointerDown}
+      aria-hidden="true"
+      opacity={bubble.visibility}
+      style={{ transform: radarNodeTransform(bubble.point) }}
+    >
+      <g transform={`scale(${1 / scale})`}>
+        <text
+          className="radar-item-title"
+          x={x}
+          fontSize={style.font}
+          textAnchor={below ? "middle" : side === "right" ? "start" : "end"}
+        >
+          {text.lines.map((line, index) => (
+            <tspan key={index} x={x} y={baseline(index)}>
+              {line}
+            </tspan>
+          ))}
+        </text>
+        {text.sub && below && (
+          <text
+            className="radar-item-sub"
+            x={0}
+            y={top + text.lines.length * style.line + ITEM_LABEL.sub.line * 0.8}
+            fontSize={ITEM_LABEL.sub.font}
+            textAnchor="middle"
+          >
+            {text.sub}
+          </text>
+        )}
+      </g>
+    </g>
+  );
+});
+
 /** Circles stay circle elements; other shapes are outlines of equal area. */
 export function Outline({
   shape,
@@ -227,12 +441,15 @@ const PROJECT_LOGO_BADGE_HEIGHT = 18;
 export const PROJECT_LOGO_MAX_ASPECT = 3;
 
 export function radarProjectBadgeWidth(
-  project: RadarBadgeProject,
+  project: Pick<RadarBadgeProject, "code" | "logo">,
   scale: number,
+  rim = false,
 ) {
-  const width = project.logo
-    ? PROJECT_LOGO_BADGE_HEIGHT * PROJECT_LOGO_MAX_ASPECT
-    : project.code.length * PROJECT_BADGE_FONT * 0.68 + 10;
+  const width = rim
+    ? rimBadgeWidth(project.code, Boolean(project.logo))
+    : project.logo
+      ? PROJECT_LOGO_BADGE_HEIGHT * PROJECT_LOGO_MAX_ASPECT
+      : project.code.length * PROJECT_BADGE_FONT * 0.68 + 10;
   return width / scale;
 }
 
@@ -241,15 +458,19 @@ export function RadarProjectBadge({
   scale,
   y = 0,
   alignLogoEnd,
+  rim,
 }: {
-  project: RadarBadgeProject;
+  /** Inbox has no colour: its tag is neutral. */
+  project: Omit<RadarBadgeProject, "color"> & { color?: ProjectColor };
   scale: number;
   y?: number;
   alignLogoEnd?: boolean;
+  /** The larger code tag beside a project label outside the circle. */
+  rim?: boolean;
 }) {
-  const font = PROJECT_BADGE_FONT / scale;
-  const height = 14 / scale;
-  const width = radarProjectBadgeWidth(project, scale);
+  const font = (rim ? 10 : PROJECT_BADGE_FONT) / scale;
+  const height = (rim ? RIM_LABEL.badgeHeight : 14) / scale;
+  const width = radarProjectBadgeWidth(project, scale, rim);
   // A logo stands on its own, taller than the initials pill so it is legible.
   // The box allows wide wordmarks; the image keeps its own aspect inside it.
   const imageHeight = PROJECT_LOGO_BADGE_HEIGHT / scale;
@@ -257,6 +478,7 @@ export function RadarProjectBadge({
     <g
       className="radar-project-badge"
       data-project={project.color}
+      data-rim={rim || undefined}
       data-logo={project.logo ? "true" : undefined}
       aria-hidden="true"
       transform={y ? `translate(0,${y})` : undefined}
@@ -277,7 +499,7 @@ export function RadarProjectBadge({
             y={-height / 2}
             width={width}
             height={height}
-            rx={height / 2}
+            rx={rim ? 4 / scale : height / 2}
           />
           <text textAnchor="middle" dy="0.35em" fontSize={font}>
             {project.code}
@@ -291,12 +513,16 @@ export function RadarProjectBadge({
 export const RadarBubble = memo(function RadarBubble({
   bubble,
   selected,
+  highlighted,
+  dimmed,
   disabled,
   live,
   now,
   labelScale: sceneScale,
   magnification = 1,
   detailed,
+  compact,
+  outer,
   project,
   showProjectBadge,
   shape = "circle",
@@ -310,6 +536,10 @@ export const RadarBubble = memo(function RadarBubble({
 }: {
   bubble: Bubble;
   selected: boolean;
+  /** Ringed as if selected, at the host's request (a review's current item). */
+  highlighted?: boolean;
+  /** Drawn at half strength at the host's request. */
+  dimmed?: boolean;
   disabled?: boolean;
   live: boolean;
   now: number;
@@ -318,6 +548,10 @@ export const RadarBubble = memo(function RadarBubble({
   magnification?: number;
   /** The label carries the status, time and progress. */
   detailed?: boolean;
+  /** An overview bubble whose label carries progress and time. */
+  compact?: boolean;
+  /** In an outer ring: a lighter tint. */
+  outer?: boolean;
   project?: RadarBadgeProject;
   showProjectBadge?: boolean;
   shape?: ItemShape;
@@ -332,45 +566,52 @@ export const RadarBubble = memo(function RadarBubble({
   onTooltip: (id: string, text: string | null) => void;
   /** Previews the finished look while the bubble is over a finish target. */
   finishing?: "done" | "cancelled";
-  /** It became ready while the page was open: its ready ring pulses once. */
+  /** It became ready while the page was open: it pulses once. */
   pulse?: boolean;
 }) {
   const { item, point } = bubble;
   const radius = bubble.radius * magnification;
   const labelScale = sceneScale / magnification;
-  const ring = finishing ? null : bubble.ring;
-  const rollup = finishing ? null : bubble.rollup;
   const ghost = item.status === "done";
+  const state = finishing
+    ? null
+    : stateBadge(item, bubble.ring, bubble.rollupBadge, now);
   const waiting = Boolean(bubble.waiting && !ghost && !finishing);
   const ready = Boolean(bubble.ready && !ghost && !finishing);
   const showResize = selected && live && !ghost;
+  const ringed = selected || Boolean(highlighted);
   const { detail, stamp, badge } = bubbleDetails(bubble, now, timeFormatter);
   const { done, total } = item.progress;
-  const progressRadius = radius + (ring ? 5 : 2);
-  const handle = (radius + 6) / Math.SQRT2;
+  const px = 1 / labelScale;
+  const progressRadius = radius + 2 * px;
+  const handle = (radius + 6 * px) / Math.SQRT2;
   const top = shapeTop(shape, radius);
-  const badgeTop = top + (ring ? 3 : 0);
   // The small marks need room on screen.
   const roomy = radius * labelScale >= 14;
   const markFont = (RADAR_LABEL_FONT - 2.5) / labelScale;
-  const readyRadius = radius + (ring ? 6 : 4);
+  const readyRadius = radius + 4 * px;
   const childBadge =
-    finishing || detailed
+    finishing || detailed || compact
       ? undefined
       : childCountBadge({ ...bubble, radius }, shape, labelScale);
   const badgeBottom = childBadge
     ? childBadge.y - point.y + childBadge.halfHeight
     : Math.max(top, RADAR_LABEL_HEIGHT / (2 * labelScale));
   const timeFont = 9 / labelScale;
-  const timeText = finishing || detailed ? null : roomy ? stamp : badge;
+  const timeText =
+    finishing || detailed || compact ? null : roomy ? stamp : badge;
   const timeWidth = timeText
     ? labelWidth(timeText, timeFont) + 10 / labelScale
     : 0;
   const readyChipTop = badgeBottom + (timeText ? 16 / labelScale : 0);
+  const corner = state && badgeCircle({ x: 0, y: 0 }, radius, px);
 
   return (
     <g
       className="radar-node"
+      data-selected={selected || undefined}
+      data-highlighted={highlighted || undefined}
+      data-dimmed={(dimmed && !highlighted) || undefined}
       opacity={finishing ? undefined : bubble.visibility}
       transform={`translate(${point.x},${point.y})`}
       style={{ transform: radarNodeTransform(point, 1 / magnification) }}
@@ -384,10 +625,18 @@ export const RadarBubble = memo(function RadarBubble({
         data-finishing={finishing}
         data-waiting={waiting || undefined}
         data-ready={ready || undefined}
+        // Without a ready ring, the overview pulses the bubble's own outline.
+        data-pulse={(compact && ready && pulse) || undefined}
+        data-state={state ?? undefined}
+        data-outer={outer || undefined}
         role="button"
         tabIndex={0}
         aria-label={item.title}
-        aria-description={detail}
+        aria-description={
+          state && !detail.includes(STATE_NAMES[state])
+            ? `${detail} · ${STATE_NAMES[state]}`
+            : detail
+        }
         aria-pressed={selected}
         aria-disabled={disabled || undefined}
         onClick={(event) => {
@@ -411,29 +660,12 @@ export const RadarBubble = memo(function RadarBubble({
         onBlur={() => onTooltip(item.id, null)}
       >
         <title>{detail}</title>
-        {ring === "live" && (
-          <Outline shape={shape} className="radar-pulse" r={radius + 3} />
-        )}
-        {rollup && (
-          <Outline
-            shape={shape}
-            className="radar-state radar-rollup"
-            data-ring={rollup}
-            r={radius + (ring ? 9 : 6)}
-          />
-        )}
-        {ring && (
-          <Outline
-            shape={shape}
-            className="radar-state"
-            data-ring={ring}
-            r={radius + 3}
-          />
-        )}
         {finishing === "done" && (
           <Outline shape={shape} className="radar-finish-ring" r={radius + 3} />
         )}
-        {ready && (
+        {/* The overview shows "ready" in the label's sub-line instead, and a
+            selected bubble keeps only its selection ring. */}
+        {ready && !compact && !ringed && (
           <Outline
             shape={shape}
             className="radar-ready-ring"
@@ -441,20 +673,28 @@ export const RadarBubble = memo(function RadarBubble({
             r={readyRadius}
           />
         )}
+        {ringed && (
+          // A crisp ring with a gap in the card colour, and nothing stacked.
+          <>
+            <Outline
+              shape={shape}
+              r={radius + 2.5 * px}
+              className="radar-selection-gap"
+            />
+            <Outline
+              shape={shape}
+              r={radius + 5 * px}
+              className="radar-selection"
+            />
+          </>
+        )}
         <Outline
           shape={shape}
           r={radius}
           className="radar-disc"
           data-project={project?.color}
         />
-        {selected && (
-          <Outline
-            shape={shape}
-            r={radius + (rollup ? 13 : 8)}
-            className="radar-selection"
-          />
-        )}
-        {total > 0 && (
+        {total > 0 && !compact && (
           <>
             <Outline
               shape={shape}
@@ -476,7 +716,7 @@ export const RadarBubble = memo(function RadarBubble({
         )}
         {/* Too small a bubble keeps only the tint; a badge would cover it. */}
         {showProjectBadge && project && roomy && !finishing && (
-          <g transform={`translate(0,${-badgeTop})`}>
+          <g transform={`translate(0,${-top})`}>
             <RadarProjectBadge project={project} scale={labelScale} />
           </g>
         )}
@@ -498,12 +738,17 @@ export const RadarBubble = memo(function RadarBubble({
             </text>
           </g>
         )}
-        {waiting && roomy && !detailed && (
+        {waiting && (roomy || compact) && !detailed && (
           <g
             className="radar-waiting-mark"
             data-glyph="⧗"
             aria-hidden="true"
-            transform={`translate(${(childBadge?.halfWidth ?? timeWidth / 2) + markFont},${Math.max(top, 21 / labelScale)})`}
+            transform={
+              compact
+                ? // A small mark at the lower left, opposite the state badge.
+                  `translate(${-radius * 0.72},${radius * 0.72}) scale(0.75)`
+                : `translate(${(childBadge?.halfWidth ?? timeWidth / 2) + markFont},${Math.max(top, 21 / labelScale)})`
+            }
           >
             <circle r={markFont * 0.85} />
             {/* ⧗ drawn, since few fonts carry the glyph. */}
@@ -512,7 +757,7 @@ export const RadarBubble = memo(function RadarBubble({
             />
           </g>
         )}
-        {ready && roomy && !detailed && (
+        {ready && roomy && !detailed && !compact && (
           <text
             className="radar-ready-chip"
             textAnchor="middle"
@@ -540,6 +785,20 @@ export const RadarBubble = memo(function RadarBubble({
             <text textAnchor="middle" dy="0.35em" fontSize={childBadge.font}>
               {childBadge.text}
             </text>
+          </g>
+        )}
+        {state && corner && (
+          <g
+            className="radar-state-badge"
+            data-state={state}
+            aria-hidden="true"
+            transform={`translate(${corner.x},${corner.y})`}
+          >
+            {state === "working" && (
+              <circle className="radar-badge-pulse" r={corner.r} />
+            )}
+            <circle className="radar-badge-disc" r={corner.r} />
+            <StateGlyph state={state} r={corner.r} />
           </g>
         )}
       </g>
