@@ -6411,12 +6411,15 @@ it("shows each row's facts on its second line and the age tag on the right", asy
     id: "blocked",
     title: "Missing access",
     status: "blocked",
+    note: "The VPN token expired and IT has not issued a new one yet",
   } as const;
   const waits = {
     ...blocked,
     id: "waits",
     title: "Ship release",
     scheduled_on: "2024-04-05",
+    note: null,
+    blocked_by_reason_id: blocked.id,
   };
   await openWorkspace(undefined, {
     ...snapshot,
@@ -6492,8 +6495,13 @@ it("shows each row's facts on its second line and the age tag on the right", asy
   // same predicate: this one inherits its parent's schedule.
   expect(age("Running tests")).toBeNull();
   expect(age("Missed follow-up")?.textContent).toBe("3d");
-  expect(sub(waits.title)).toBe("Fri · blocked · after: Missing access");
-  expect(sub(blocked.title)).toBe("blocked · 2 items wait on this");
+  // A block names its reason: the item it waits for, or the agent's note.
+  expect(sub(waits.title)).toBe(
+    "Fri · Blocked: waiting for Missing access · after: Missing access",
+  );
+  expect(sub(blocked.title)).toBe(
+    "Blocked: The VPN token expired and IT has not issued a… · 2 items wait on this",
+  );
   expect(sub("Friday prep")).toBe("1/3 done · Fri");
   expect(sub(parent.title)).toBe("1/3 done");
   expect(sub("Tidy notes")).toBeNull();
@@ -9979,6 +9987,95 @@ describe("right column", () => {
     fireEvent.click(card().getByRole("menuitem", { name: "Flag for handoff" }));
     expect(commandInput().value).toBe("ask ");
     expect(document.activeElement).toBe(commandInput());
+  });
+
+  it("explains a block on the card and the row, and lets the person unblock it", async () => {
+    loadStyles("attention.css");
+    const prerequisite = {
+      ...task,
+      id: "vehicles",
+      title: "Fahrzeugrecherche dokumentieren",
+      scheduled_on: today,
+    };
+    const waiting = {
+      ...task,
+      id: "goforex",
+      title: "Implement the Goforex chart analyser",
+      scheduled_on: today,
+      status: "blocked",
+      agent_name: "OpenAI Dot",
+      created_by: "agent",
+      blocked_by_reason_id: prerequisite.id,
+    } as const;
+    const external = {
+      ...task,
+      id: "deploy",
+      title: "Deploy the preview",
+      scheduled_on: today,
+      status: "blocked",
+      note: "The staging cluster is down",
+    } as const;
+    await openWorkspace(
+      undefined,
+      { ...snapshot, items: [prerequisite, waiting, external] },
+      (path) =>
+        Response.json(
+          path === `/api/items/${waiting.id}/events`
+            ? [
+                {
+                  id: 1,
+                  item_id: waiting.id,
+                  at: "2024-04-03T11:00:00.000Z",
+                  actor: "OpenAI Dot",
+                  kind: "status",
+                  detail: JSON.stringify({ old: "active", new: "blocked" }),
+                },
+              ]
+            : [],
+        ),
+    );
+    const sub = (title: string) =>
+      rowItem(title).querySelector(".attention-agent")?.textContent;
+    expect(sub(waiting.title)).toBe(
+      "OpenAI Dot · Blocked: waiting for Fahrzeugrecherche dokumentieren",
+    );
+    expect(sub(external.title)).toBe("Blocked: The staging cluster is down");
+
+    fireEvent.click(stream().getByRole("button", { name: waiting.title }));
+    const box = () =>
+      within(card().getByRole("group", { name: `Blocked: ${waiting.title}` }));
+    expect(box().getByText("Blocked")).toBeTruthy();
+    expect(box().getByText(/^Waiting for/).textContent).toBe(
+      "Waiting for ‘Fahrzeugrecherche dokumentieren’",
+    );
+    expect(await box().findByText(/^Set by OpenAI Dot/)).toBeTruthy();
+    fireEvent.click(box().getByRole("button", { name: "Unblock" }));
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "UNBLOCK_ITEM",
+      input: { item_id: waiting.id },
+    });
+
+    fireEvent.click(
+      card().getByRole("button", { name: `More actions for ${waiting.title}` }),
+    );
+    fireEvent.click(card().getByRole("menuitem", { name: "Unblock" }));
+    expect(sent("UNBLOCK_ITEM")).toHaveLength(2);
+
+    // The prerequisite link opens that item's card.
+    fireEvent.click(box().getByRole("button", { name: prerequisite.title }));
+    expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
+      prerequisite.title,
+    );
+    expect(card().queryByRole("button", { name: "Unblock" })).toBeNull();
+
+    // A bare block shows the agent's note instead.
+    fireEvent.click(card().getByRole("button", { name: "Clear selection" }));
+    fireEvent.click(stream().getByRole("button", { name: external.title }));
+    expect(
+      within(
+        card().getByRole("group", { name: `Blocked: ${external.title}` }),
+      ).getByText("The staging cluster is down"),
+    ).toBeTruthy();
   });
 
   it("lists the other questions under the card as a compact Needs you bar", async () => {

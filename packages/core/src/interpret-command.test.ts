@@ -66,6 +66,10 @@ describe("interpretCommand", () => {
       { type: "SET_STATUS", input: { item_id: sdk.id, status: "cancelled" } },
     ],
     [
+      "unblock Build API",
+      { type: "UNBLOCK_ITEM", input: { item_id: other.id } },
+    ],
+    [
       "reopen SDK upgrade because new failure",
       {
         type: "REOPEN_ITEM",

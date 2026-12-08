@@ -7,7 +7,7 @@ import {
   StatusSchema,
   TimeTypeSchema,
 } from "./workspace.js";
-import type { Dependency, Item } from "./workspace.js";
+import type { Dependency, Item, Status } from "./workspace.js";
 
 const id = z.string().min(1);
 const agentName = z.string().min(1);
@@ -175,7 +175,14 @@ const progressFields = {
     .optional(),
 };
 
-export const ReportProgressSchema = itemSelector.safeExtend(progressFields);
+export const ReportProgressSchema = itemSelector.safeExtend({
+  ...progressFields,
+  blocked_by_id: id
+    .optional()
+    .describe(
+      'Only with status "blocked": the Heed item this work waits for. Records the dependency, and the block clears itself when that item is done, cancelled or deleted.',
+    ),
+});
 export const SetStatusBodySchema = z.strictObject(progressFields).required({
   status: true,
 });
@@ -240,6 +247,8 @@ export interface ItemReference {
 
 export interface ItemOperationResult {
   item_id: string;
+  /** The item's status after a report, so an agent sees an automatic unblock. */
+  status?: Status;
   /** Items that became ready because this call finished their last prerequisite. */
   unblocked?: ItemReference[];
   /** How many became ready, when more than `unblocked` lists. */

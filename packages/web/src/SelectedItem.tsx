@@ -232,6 +232,94 @@ export interface CardMenu {
   hide?: () => void;
   flagHandoff?: () => void;
   clearHandoff?: () => void;
+  unblock?: () => void;
+}
+
+/** Why a blocked item is blocked, shown at the top of its card. */
+export interface CardBlock {
+  /** The item the block is about, when the agent named one. */
+  waitingFor?: { id: string; title: string };
+  /** Sets the item back to queued or active; absent when it can't be edited. */
+  unblock?: () => void;
+}
+
+/** Who reported the latest block and when, from the item's activity. */
+export function blockReport(events: readonly Event[]) {
+  for (const event of events) {
+    if (event.kind !== "status") continue;
+    const detail = JSON.parse(event.detail ?? "null") as { new?: string };
+    if (detail?.new !== "blocked") return undefined;
+    const actor =
+      typeof event.actor === "string"
+        ? event.actor
+        : event.actor.name || event.actor.email;
+    return { actor: actor === "human" ? "you" : actor, at: event.at };
+  }
+}
+
+function BlockedBox({
+  item,
+  block,
+  events,
+  selectItem,
+  now,
+}: {
+  item: Item;
+  block: CardBlock;
+  events: readonly Event[];
+  selectItem?: (id: string) => void;
+  now: number;
+}) {
+  const { waitingFor, unblock } = block;
+  const report = blockReport(events);
+  const at = report && workspaceInstant(report.at);
+  const ago = at !== undefined && Number.isFinite(at) ? shortAgo(at, now) : "";
+  return (
+    <div
+      className="item-card-blocked"
+      role="group"
+      aria-label={`Blocked: ${item.title}`}
+    >
+      <div className="item-card-blocked-head">
+        <b>Blocked</b>
+        {unblock && (
+          <button type="button" className="item-card-button" onClick={unblock}>
+            Unblock
+          </button>
+        )}
+      </div>
+      {waitingFor && (
+        <p>
+          Waiting for ‘
+          {selectItem ? (
+            <button
+              type="button"
+              className="text-control item-card-blocked-link"
+              onClick={() => selectItem(waitingFor.id)}
+            >
+              {waitingFor.title}
+            </button>
+          ) : (
+            waitingFor.title
+          )}
+          ’
+        </p>
+      )}
+      {item.note ? (
+        <p>{item.note}</p>
+      ) : (
+        !waitingFor && (
+          <p className="item-card-blocked-quiet">No reason given.</p>
+        )
+      )}
+      {report && (
+        <small>
+          Set by {report.actor}
+          {ago && ` · ${ago === "just now" ? ago : `${ago} ago`}`}
+        </small>
+      )}
+    </div>
+  );
 }
 
 const REPORT_KINDS = new Set<Event["kind"]>([
@@ -293,6 +381,7 @@ function CardMenuButton({
     menu.clearHandoff
       ? ["Clear handoff", menu.clearHandoff]
       : ["Flag for handoff", menu.flagHandoff],
+    ["Unblock", menu.unblock],
   ];
   const general = entries.filter(([, action]) => action);
   const danger: [string, (() => void) | undefined][] = [
@@ -453,6 +542,7 @@ export function SelectedItem({
   rolledOver = false,
   agent,
   question,
+  block,
   subItems = [],
   toggleSubItem,
   activity,
@@ -489,6 +579,8 @@ export function SelectedItem({
   rolledOver?: boolean;
   agent?: AgentStateText | null;
   question?: CardQuestion;
+  /** Present while the item is blocked: why, and the Unblock action. */
+  block?: CardBlock;
   subItems?: SubItem[];
   /** Marks a sub-item done or reopens it. */
   toggleSubItem?: (id: string, done: boolean) => void;
@@ -605,6 +697,15 @@ export function SelectedItem({
             )}
           </p>
         )}
+        {block && item.status === "blocked" && (
+          <BlockedBox
+            item={item}
+            block={block}
+            events={events}
+            selectItem={selectItem}
+            now={now}
+          />
+        )}
         {mark && (
           <div className="selected-unwanted" role="note">
             <p>might be unwanted: {mark.text}</p>
@@ -663,7 +764,9 @@ export function SelectedItem({
             )}
           </div>
         )}
-        {item.note && <p className="selected-note">{item.note}</p>}
+        {item.note && !(block && item.status === "blocked") && (
+          <p className="selected-note">{item.note}</p>
+        )}
         {link && (
           <p className="selected-actions">
             <a href={link} target="_blank" rel="noreferrer">

@@ -999,6 +999,8 @@ function Workspace({
     const dates = workspaceCalendar(now, timezone);
     const open = item.status !== "done" && item.status !== "cancelled";
     const placed = itemBand(item, view.items, now, timezone);
+    const unblock = () =>
+      connection.mutate({ type: "UNBLOCK_ITEM", input: { item_id: item.id } });
     const children = streamOrder(
       [...view.items.values()].filter(
         (child) => child.parent_id === item.id && child.status !== "cancelled",
@@ -1037,6 +1039,18 @@ function Workspace({
             replyDisabled: command.clarification,
           }
         : undefined,
+      block:
+        item.status === "blocked"
+          ? {
+              waitingFor: (() => {
+                const reason = item.blocked_by_reason_id
+                  ? view.items.get(item.blocked_by_reason_id)
+                  : undefined;
+                return reason && { id: reason.id, title: reason.title };
+              })(),
+              unblock: canEdit ? unblock : undefined,
+            }
+          : undefined,
       subItems: children.map((child) => ({
         item: child,
         assigned: assignedState(child, now),
@@ -1081,6 +1095,7 @@ function Workspace({
                     command.line.current?.focus({ preventScroll: true });
                   }
                 : undefined,
+            unblock: item.status === "blocked" ? unblock : undefined,
             clearHandoff: hasOpenHandoff(item)
               ? () =>
                   connection.mutate({

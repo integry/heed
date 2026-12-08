@@ -78,6 +78,8 @@ export const SocketRequestSchema = z.discriminatedUnion("type", [
   mutation("UNDO_FINISH", ItemIdSchema),
   mutation("FLAG_HANDOFF", FlagHandoffSchema.omit({ notify: true })),
   mutation("CLEAR_HANDOFF", ItemIdSchema),
+  // Sets a blocked item back to queued (or active with a fresh heartbeat).
+  mutation("UNBLOCK_ITEM", ItemIdSchema),
   mutation("ANSWER_HANDOFF", AnswerHandoffSchema),
   mutation(
     "JUDGE_FEEDBACK",

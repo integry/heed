@@ -160,6 +160,12 @@ export const ItemSchema = z.object({
   completed_band: RadarBandSchema.nullable(),
   /** JSON {rule_id, text} when an agent's add might be one the user does not want. */
   unwanted_mark: nullableText.optional(),
+  /**
+   * The prerequisite a block is about, when an agent reported \`blocked\` with
+   * \`blocked_by_id\`. Finishing, cancelling or deleting it clears the block.
+   * Absent from older snapshots.
+   */
+  blocked_by_reason_id: nullableText.optional(),
   created_at: z.string(),
   updated_at: z.string(),
 });
