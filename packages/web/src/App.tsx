@@ -13,7 +13,17 @@ import {
   INBOX_PROJECT_ID,
   RESET_WORKSPACE_CONFIRMATION,
   interpretCommand,
+  band as itemBand,
+  bandName,
+  daysInToday,
   effectiveSchedule,
+  firstDayOfBand,
+  isRolledOver,
+  ROLLED_OVER_DAYS,
+  projectCode,
+  projectColor,
+  streamOrder,
+  workspaceCalendar,
   hasOpenHandoff,
   progress,
   isBlocked,
@@ -36,8 +46,14 @@ import {
 } from "@heedwork/core";
 import { CommandBar, commandChangeLabel, useCommandBar } from "./CommandBar";
 import { useToasts } from "./toasts";
-import { AttentionStream } from "./AttentionStream";
+import { AttentionStream, type TriageAction } from "./AttentionStream";
 import { SelectedItem } from "./SelectedItem";
+import {
+  agentState,
+  asker,
+  assignedState,
+  handoffOptions,
+} from "./agent-state";
 import type { DependencyPick } from "./DependencyPicker";
 import { isDescendant } from "./dependency-graph";
 import { Guidance } from "./Guidance";
@@ -48,7 +64,6 @@ import {
   TokenLabel,
   TokenSecret,
 } from "./CommandPanels";
-import { QuestionBubble } from "./QuestionBubble";
 import { AgentsPanel } from "./AgentsPanel";
 import { ItemActivity } from "./ItemActivity";
 import { EnableNotifications, runPushCommand } from "./push-commands";
@@ -65,7 +80,9 @@ import { createWorkspaceConnection } from "./workspace-connection";
 import {
   dateLabel,
   Panel,
+  parseInstant,
   timeInputInstant,
+  timeOnDate,
   useAction,
 } from "./workspace-controls";
 import { ApiContext, createApi, useApi, useResource } from "./api";
@@ -73,7 +90,12 @@ import type { AppUser, BuiltInScreenId, MountAppOptions } from "./web-options";
 import { connectSolv, type SolvConfig, type SolvView } from "./solv";
 import { useViewHistory, type OpenView } from "./view-history";
 import { workspaceView, type MutationInput } from "./workspace-state";
-import { dependencyLinks, selectWorkspace } from "./workspace-view";
+import {
+  countParts,
+  dependencyLinks,
+  hiddenEntries,
+  selectWorkspace,
+} from "./workspace-view";
 import { scopeChain, visibleDependencies } from "./dependency-graph";
 
 type PanelState =
@@ -217,8 +239,6 @@ function Workspace({
   const signOut = options?.onSignOut;
   const [lensId, setLensId] = useState<string | null>(null);
   const [dependencyPick, setDependencyPick] = useState<DependencyPick>();
-  const [finishTargetsShown, setFinishTargetsShown] = useState(false);
-  const [finishRow, setFinishRow] = useState<HTMLElement | null>(null);
   const [selectedItem, updateSelectedItem] = useState<{
     id: string;
     fromNotification?: boolean;
@@ -251,7 +271,6 @@ function Workspace({
   const [graphOrigin, setGraphOrigin] = useState<string | null>(null);
   // The item whose chain the graph was opened for.
   const [chainAnchor, setChainAnchor] = useState<string | null>(null);
-  const [radarSelection, setRadarSelection] = useState<string | null>(null);
   const [commandProject, setCommandProject] = useState<string>();
   // Dependency saves can outlive the graph that submitted them.
   const [dependencyEditGoal, setDependencyEditGoal] = useState<string | null>(
@@ -277,6 +296,30 @@ function Workspace({
     [],
   );
   const [replyId, setReplyId] = useState<string>();
+  // Answers waiting out their undo delay, by item.
+  const [pendingAnswers, setPendingAnswers] = useState<
+    ReadonlyMap<string, string>
+  >(() => new Map());
+  const answerTimers = useRef(
+    new Map<
+      string,
+      {
+        timer: ReturnType<typeof setTimeout>;
+        /** The question the answer was picked for (see `questionKey`). */
+        question: string | null;
+        /** Whether the item was in the workspace snapshot, not only a card. */
+        onCanvas: boolean;
+        cancel: () => void;
+      }
+    >(),
+  );
+  useEffect(() => {
+    const timers = answerTimers.current;
+    return () => {
+      for (const { timer } of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
   const clock = useMinuteClock();
   const toasts = useToasts();
   const notify = (text: string) => void (text && toasts.actions.show({ text }));
@@ -356,6 +399,27 @@ function Workspace({
     return { ...selectWorkspace(view, now), now };
   }, [view, clock]);
   const { projects, tree, filtered, liveCount, timezone, now } = derived;
+  // Rolled-over review lives here, not in the Stream, so an item card opened
+  // during review (from a row or a radar bubble) returns to it when closed.
+  const [reviewRequested, setReviewing] = useState(false);
+  // Review mode ends by itself once nothing is left to review.
+  const reviewing = reviewRequested && derived.rolledOver.size > 0;
+  useEffect(() => {
+    if (reviewRequested && derived.rolledOver.size === 0) setReviewing(false);
+  }, [reviewRequested, derived.rolledOver.size]);
+  // While reviewing, a hovered or focused review row and its bubble light up
+  // together.
+  const [reviewLinkId, setLinkedId] = useState<string | null>(null);
+  const highlightedId = reviewing ? reviewLinkId : null;
+  const reviewDimmed = useMemo(
+    () =>
+      reviewing
+        ? new Set(
+            [...view.items.keys()].filter((id) => !derived.rolledOver.has(id)),
+          )
+        : undefined,
+    [reviewing, view.items, derived.rolledOver],
+  );
   // One connection can report under several agent names.
   const connected = state.settings?.agents_connected;
   const connectedCount =
@@ -444,6 +508,15 @@ function Workspace({
       ? linkedItem.item
       : undefined;
   const inspected = selected ?? fallback;
+  // A waiting answer belongs to the question it was picked for: when that
+  // question is replaced, answered elsewhere or closed, the answer is dropped.
+  useEffect(() => {
+    for (const [id, pending] of answerTimers.current) {
+      const item =
+        view.items.get(id) ?? (fallback?.id === id ? fallback : undefined);
+      if (questionChanged(pending, item)) pending.cancel();
+    }
+  }, [view.items, fallback]);
   const canPickDependency =
     radarLens &&
     canEdit &&
@@ -460,10 +533,13 @@ function Workspace({
     if (!activePick) setDependencyPick(undefined);
   }, [activePick]);
   inspectedId.current = inspected?.id;
+  // A reply from the Needs you list needs no selection.
+  const replyItem = replyId
+    ? (view.items.get(replyId) ??
+      (inspected?.id === replyId ? inspected : undefined))
+    : undefined;
   const replyTarget =
-    replyId && inspected?.id === replyId && hasOpenHandoff(inspected)
-      ? inspected
-      : undefined;
+    replyItem && hasOpenHandoff(replyItem) ? replyItem : undefined;
   const { setDraft } = command;
   useEffect(() => {
     if (replyId && !replyTarget) {
@@ -557,7 +633,6 @@ function Workspace({
       radarViews[radarViews.findIndex(({ item }) => item.id === id) + 1];
     setReplyId(undefined);
     setSelectedItem(left ? { id: left.item.id } : null);
-    setRadarSelection(left?.item.id ?? null);
     focusGoal(id);
   }
 
@@ -586,7 +661,6 @@ function Workspace({
         focusGoal(null);
         setReplyId(undefined);
         setSelectedItem(null);
-        setRadarSelection(null);
       } else if (chain) {
         focusGoal(null);
         setChainAnchor(id);
@@ -637,7 +711,11 @@ function Workspace({
       document.querySelector("dialog[open]") !== null,
   );
   const goUp = useEffectEvent(() => {
-    if (inGraph) closeGraph();
+    // A card opened during review closes back to the review first.
+    if (reviewing && inspected) {
+      setSelectedItem(null);
+      setReplyId(undefined);
+    } else if (inGraph) closeGraph();
     else if (radarViews.length)
       leaveItemView(radarViews.at(-2)?.item.id ?? null);
     else return false;
@@ -714,7 +792,6 @@ function Workspace({
       { callerReportsError: true },
     );
     setSelectedItem(null);
-    setRadarSelection(null);
     setReplyId(undefined);
     const pending = { title: item.title, external_key: item.external_key };
     setTeaching(pending);
@@ -752,7 +829,6 @@ function Workspace({
   function startDependencyPick(direction: DependencyPick["direction"]) {
     if (!canPickDependency || !radarLens || !inspected) return;
     focusGoal(visibleParent(inspected.id, true));
-    setRadarSelection(inspected.id);
     setLensId(radarLens.id);
     command.clearPrefill();
     setDependencyPick({ direction, sourceId: inspected.id });
@@ -780,6 +856,11 @@ function Workspace({
     return root && filtered.has(root.id) ? root.id : null;
   }
 
+  function closeItemCard() {
+    setSelectedItem(null);
+    setReplyId(undefined);
+  }
+
   function selectStreamItem(id: string, fromCommand = false, edit = false) {
     setCommandProject(undefined);
     setReplyId(undefined);
@@ -787,7 +868,6 @@ function Workspace({
       id,
       titleEditRequest: edit ? ++titleEditRequest.current : undefined,
     });
-    setRadarSelection(fromCommand ? id : null);
     if (!fromCommand && lens.id === "dependencies") {
       const linked = dependencies.some(
         ({ item_id, blocked_by_id }) => item_id === id || blocked_by_id === id,
@@ -812,7 +892,6 @@ function Workspace({
             select: () => {
               zoomBand(null);
               setSelectedItem(null);
-              setRadarSelection(null);
               setReplyId(undefined);
               setCommandProject(id);
             },
@@ -861,12 +940,8 @@ function Workspace({
       ]),
   );
 
-  const hiddenItems =
-    panel === "hidden"
-      ? [...view.items.values()]
-          .filter((item) => item.hidden === 1 && item.parent_id === null)
-          .sort((a, b) => a.title.localeCompare(b.title))
-      : [];
+  // The same selector as the header's hidden count.
+  const hidden = panel === "hidden" ? hiddenEntries(view) : undefined;
   const date = new Intl.DateTimeFormat(undefined, {
     weekday: "short",
     month: "short",
@@ -893,13 +968,112 @@ function Workspace({
       item.status !== "done" &&
       item.status !== "cancelled",
   );
-  const questions: Item[] = visibleItems.filter(hasOpenHandoff);
-  if (
-    inspected &&
-    hasOpenHandoff(inspected) &&
-    !questions.some(({ id }) => id === inspected.id)
-  )
-    questions.push(inspected);
+
+  const counts = countParts(derived.counts);
+  const inspectedCard = inspected && cardDetails(inspected);
+
+  /** What the item card shows beyond the item itself. */
+  function cardDetails(item: Item) {
+    const project =
+      item.project_id === INBOX_PROJECT_ID
+        ? undefined
+        : view.projects.get(item.project_id);
+    const dates = workspaceCalendar(now, timezone);
+    const open = item.status !== "done" && item.status !== "cancelled";
+    const placed = itemBand(item, view.items, now, timezone);
+    const children = streamOrder(
+      [...view.items.values()].filter(
+        (child) => child.parent_id === item.id && child.status !== "cancelled",
+      ),
+    );
+    const pending = pendingAnswers.get(item.id);
+    return {
+      project: project && {
+        name: project.name,
+        logo: project.logo,
+        code: projectCode(project),
+        color: projectColor(project),
+      },
+      band:
+        item.status === "done"
+          ? "Done"
+          : item.status === "cancelled"
+            ? "Won't do"
+            : placed && placed !== "done-today"
+              ? bandName(placed)
+              : undefined,
+      age: (() => {
+        const days = daysInToday(item, view.items, dates);
+        return days !== null && days >= ROLLED_OVER_DAYS ? days : null;
+      })(),
+      rolledOver: isRolledOver(item, view.items, dates),
+      agent: agentState(item, now),
+      now,
+      question: hasOpenHandoff(item)
+        ? {
+            options: handoffOptions(item),
+            pending,
+            answer: (text: string) => answerLater(item, text),
+            reply: () => typeReply(item),
+            disabled: !live || command.busy,
+            replyDisabled: command.clarification,
+          }
+        : undefined,
+      subItems: children.map((child) => ({
+        item: child,
+        assigned: assignedState(child, now),
+      })),
+      toggleSubItem: canEdit
+        ? (id: string, done: boolean) =>
+            connection.mutate(
+              done
+                ? { type: "SET_STATUS", input: { item_id: id, status: "done" } }
+                : {
+                    type: "REOPEN_ITEM",
+                    input: {
+                      item_id: id,
+                      reason: "Unchecked on the item card",
+                    },
+                  },
+            )
+        : undefined,
+      menu: canEdit
+        ? {
+            moveToWeek: (() => {
+              const patch =
+                open && placed !== "this-week" && placed !== "tomorrow"
+                  ? deferral(item)
+                  : undefined;
+              return patch && (() => updateItem(item.id, patch));
+            })(),
+            hide:
+              item.parent_id === null && item.hidden === 0
+                ? () => {
+                    updateItem(item.id, { hidden: true });
+                    setSelectedItem(null);
+                    notify(`Hid “${item.title}”.`);
+                  }
+                : undefined,
+            flagHandoff:
+              open && !item.handoff && live && !command.busy
+                ? () => {
+                    setReplyId(undefined);
+                    command.newCommand();
+                    command.setDraft("ask ");
+                    command.line.current?.focus({ preventScroll: true });
+                  }
+                : undefined,
+            clearHandoff: hasOpenHandoff(item)
+              ? () =>
+                  connection.mutate({
+                    type: "CLEAR_HANDOFF",
+                    input: { item_id: item.id },
+                  })
+              : undefined,
+          }
+        : undefined,
+    };
+  }
 
   function allowed(screen: BuiltInScreenId) {
     if (options?.hideScreens?.includes(screen))
@@ -920,7 +1094,6 @@ function Workspace({
     }
     if (mutation.type === "RESET_WORKSPACE") {
       setSelectedItem(null);
-      setRadarSelection(null);
       setReplyId(undefined);
       focusGoal(null);
       setLensId(null);
@@ -1002,6 +1175,159 @@ function Workspace({
       `Answered “${item?.title ?? "question"}”.`,
     );
     notify(result.summary);
+  }
+
+  /** Answers a question after a five-second undo window. */
+  function answerLater(item: Item, text: string) {
+    if (answerTimers.current.has(item.id)) return;
+    const question = questionKey(item);
+    const onCanvas = connection.getSnapshot().items.has(item.id);
+    const forget = () => {
+      answerTimers.current.delete(item.id);
+      setPendingAnswers((current) => {
+        const next = new Map(current);
+        next.delete(item.id);
+        return next;
+      });
+    };
+    // The question was replaced or closed during the wait: the answer was
+    // picked for another question, so it is dropped rather than sent.
+    const cancel = () => {
+      clearTimeout(timer);
+      forget();
+      toasts.actions.show({
+        text: `The question changed, so “${text}” wasn’t sent.`,
+        key: `answer:${item.id}`,
+      });
+    };
+    const timer = setTimeout(() => {
+      // Checked again here: the socket may have replaced the question since
+      // the last render.
+      const current = connection.getSnapshot().items.get(item.id);
+      if (questionChanged({ question, onCanvas }, current)) {
+        cancel();
+        return;
+      }
+      forget();
+      answerQuestion(item.id, text).catch((error: unknown) =>
+        notify(
+          error instanceof Error ? error.message : "Couldn’t send the answer.",
+        ),
+      );
+    }, ANSWER_DELAY_MS);
+    answerTimers.current.set(item.id, { timer, question, onCanvas, cancel });
+    setPendingAnswers((current) => new Map(current).set(item.id, text));
+    toasts.actions.show({
+      text: `Sending “${text}” to ${asker(item)}`,
+      key: `answer:${item.id}`,
+      countdown: ANSWER_DELAY_MS,
+      undo: () => {
+        clearTimeout(timer);
+        forget();
+      },
+    });
+  }
+
+  /** Puts the text line in reply mode for an item's question. */
+  function typeReply(item: Item) {
+    setReplyId(item.id);
+    command.setDraft("");
+    command.setSummary(`Replying to ${item.agent_name ?? item.title}.`);
+    command.line.current?.focus({ preventScroll: true });
+  }
+
+  /** Rolled-over review: keep it today, move it to this week, or drop it. */
+  function triage(item: Item, action: TriageAction) {
+    if (action === "drop") {
+      connection.mutate({
+        type: "SET_STATUS",
+        input: { item_id: item.id, status: "cancelled" },
+      });
+      return;
+    }
+    // Keep today records the day and leaves the schedule, so the age stays
+    // true; the item comes back to review after another three days. This
+    // week and Drop clear it on the server.
+    const patch =
+      action === "keep"
+        ? { kept_on: workspaceCalendar(now, timezone).today }
+        : deferral(item);
+    if (!patch) {
+      notify(
+        `${item.title} can’t move to This week because ${
+          item.status === "active" ? "it is active" : "it would stay in Today"
+        }.`,
+      );
+      return;
+    }
+    connection.mutate({
+      type: "UPDATE_ITEM",
+      input: { item_id: item.id, ...patch },
+    });
+  }
+
+  /**
+   * The schedule change that moves an item to This week (or Tomorrow, late in
+   * the week), or undefined when no schedule change can: an active item stays
+   * in Today whatever its schedule, like a refused radar drop.
+   */
+  function deferral(item: Item) {
+    const patch = deferTo(item, weekStart());
+    const lands = itemBand({ ...item, ...patch }, view.items, now, timezone);
+    return lands === "this-week" || lands === "tomorrow" ? patch : undefined;
+  }
+
+  /**
+   * Schedule an item for a later day. A time before that day would keep it in
+   * Today, so it moves to the same time on that day.
+   */
+  function deferTo(item: Item, date: string) {
+    const time = parseInstant(item.time_at ?? "");
+    if (
+      !item.time_at ||
+      !Number.isFinite(time) ||
+      workspaceCalendar(now, timezone).localDate(time) >= date
+    )
+      return { scheduled_on: date };
+    return {
+      scheduled_on: date,
+      time_at: timeOnDate(item.time_at, date, timezone),
+    };
+  }
+
+  /** The first day This week (or Tomorrow, late in the week) can take. */
+  function weekStart() {
+    return (
+      firstDayOfBand("this-week", now, timezone) ??
+      firstDayOfBand("tomorrow", now, timezone)!
+    );
+  }
+
+  /** ✓ Done or Won't do from the item card, with Undo, like a radar drop. */
+  function finishItem(item: Item, status: "done" | "cancelled") {
+    const sent = connection.mutate({
+      type: "SET_STATUS",
+      input: { item_id: item.id, status },
+    });
+    if (!sent) return;
+    setSelectedItem(null);
+    setReplyId(undefined);
+    // Finishing a parent finishes only it; say what stays open, like a drop.
+    const progress = view.items.get(item.id)?.progress;
+    const open = progress ? progress.total - progress.done : 0;
+    const children =
+      open > 0
+        ? ` ${open} ${open === 1 ? "sub-item is" : "sub-items are"} still open.`
+        : "";
+    toasts.actions.show({
+      text: `Marked ${item.title} ${status === "done" ? "done" : "won't do"}.${children}`,
+      key: `finish:${item.id}`,
+      undo: () =>
+        connection.mutate({
+          type: "UNDO_FINISH",
+          input: { item_id: item.id },
+        }),
+    });
   }
 
   function switchLens(id: string) {
@@ -1460,9 +1786,39 @@ function Workspace({
             <h1 data-needs={derived.groups.needs.length > 0}>
               {derived.sentence.attention}
             </h1>
-            <p className="day-outlook">{derived.sentence.outlook}</p>
+            <p className="day-counts">
+              {counts.today}
+              {counts.hidden && (
+                <>
+                  {" · "}
+                  <button
+                    type="button"
+                    className="day-counts-hidden"
+                    aria-haspopup="dialog"
+                    onClick={() => setActivePanel({ kind: "hidden" })}
+                  >
+                    {counts.hidden}
+                  </button>
+                </>
+              )}
+              {counts.rolledOver && ` · ${counts.rolledOver}`}
+            </p>
           </div>
-          <div className="attention-lens">
+          <div
+            className="attention-lens"
+            onPointerOver={(event) => {
+              if (!reviewing || !(event.target instanceof Element)) return;
+              const bubble = event.target.closest(
+                "[data-radar-bubble], [data-label-for]",
+              );
+              setLinkedId(
+                bubble?.getAttribute("data-radar-bubble") ??
+                  bubble?.getAttribute("data-label-for") ??
+                  null,
+              );
+            }}
+            onPointerLeave={() => reviewing && setLinkedId(null)}
+          >
             <LensComponent
               tree={tree}
               projects={projects}
@@ -1495,7 +1851,6 @@ function Workspace({
                 else {
                   setReplyId(undefined);
                   setSelectedItem(id ? { id } : null);
-                  setRadarSelection(id);
                 }
                 const revision = selectionRevision.current;
                 return () => selectionRevision.current === revision;
@@ -1509,7 +1864,6 @@ function Workspace({
                         id,
                         titleEditRequest: ++titleEditRequest.current,
                       });
-                      setRadarSelection(id);
                     }
                   : undefined
               }
@@ -1534,14 +1888,14 @@ function Workspace({
               undoFinish={(item_id) =>
                 connection.mutate({ type: "UNDO_FINISH", input: { item_id } })
               }
-              finishTargetsShown={setFinishTargetsShown}
-              finishRow={finishRow}
               tagShapes={state.settings?.tag_shapes}
               startItem={(prefix, parentId) =>
                 live && command.prefill(prefix, parentId)
               }
               startingItem={command.drafting}
               toasts={toasts.actions}
+              dimmedIds={reviewDimmed}
+              highlightedId={highlightedId}
             />
           </div>
           {dependencyError && showDependencyErrorInline && (
@@ -1549,158 +1903,155 @@ function Workspace({
               {dependencyError}
             </p>
           )}
-          {questions.length > 0 && (
-            <div
-              className="field-questions"
-              // The radar finish targets sit under the cards; hide them while
-              // a bubble is being moved so both targets stay reachable.
-              data-finishing={finishTargetsShown || undefined}
-              aria-hidden={finishTargetsShown || undefined}
-              inert={finishTargetsShown}
-            >
-              {questions.map((item) => (
-                <QuestionBubble
-                  key={item.id}
-                  item={item}
-                  disabled={!live || command.busy}
-                  typeReplyDisabled={command.clarification}
-                  answer={(text) => answerQuestion(item.id, text)}
-                  typeReply={() => {
-                    if (item.id !== selectedId) selectStreamItem(item.id);
-                    setReplyId(item.id);
-                    command.setDraft("");
-                    command.setSummary(
-                      `Replying to ${item.agent_name ?? item.title}.`,
-                    );
-                    command.line.current?.focus({ preventScroll: true });
-                  }}
-                />
-              ))}
-            </div>
-          )}
-          {teaching && !inspected && (
-            <UnwantedProposal
-              teaching={teaching}
-              live={live}
-              save={connection.save}
-              done={(message) => {
-                setTeaching(null);
-                if (message) notify(message);
-              }}
-            />
-          )}
-          {inspected && (
-            <SelectedItem
-              key={inspected.id}
-              item={view.items.get(inspected.id) ?? inspected}
-              hidden={finishTargetsShown}
-              activity={activity}
-              titleEditRequest={selectedItem?.titleEditRequest}
-              rename={
-                canEdit
-                  ? (title) => updateItem(inspected.id, { title })
-                  : undefined
-              }
-              history={
-                <ItemActivity
-                  item={inspected}
-                  activity={activity}
-                  timezone={timezone}
-                  live={live}
-                  save={connection.save}
-                />
-              }
-              openGraph={openGraph}
-              links={inspectedLinks ?? undefined}
-              selectItem={selectStreamItem}
-              startDependencyPick={
-                canPickDependency ? startDependencyPick : undefined
-              }
-              unlink={
-                live
-                  ? (edge) =>
-                      connection.mutate({
-                        type: "SET_DEPENDENCY",
-                        input: { ...edge, action: "remove" },
-                      })
-                  : undefined
-              }
-              state={
-                derived.notes.get(inspected.id)?.after
-                  ? "waiting"
-                  : derived.notes.get(inspected.id)?.ready
-                    ? "ready"
-                    : undefined
-              }
-              keep={
-                canEdit
-                  ? () =>
-                      connection.mutate({
-                        type: "KEEP_ITEM",
-                        input: { item_id: inspected.id },
-                      })
-                  : undefined
-              }
-              deleteUnwanted={
-                canEdit
-                  ? () => {
-                      connection.mutate({
-                        type: "DELETE_UNWANTED_ITEM",
-                        input: { item_id: inspected.id },
-                      });
-                      setSelectedItem(null);
-                      setRadarSelection(null);
-                    }
-                  : undefined
-              }
-              remove={
-                canEdit
-                  ? () =>
-                      confirmMutation(
-                        {
-                          type: "DELETE_ITEM",
-                          input: { item_id: inspected.id },
-                        },
-                        `Deleted “${inspected.title}” and any children.`,
-                      )
-                  : undefined
-              }
-              teachUnwanted={
-                canEdit
-                  ? () =>
-                      void teachUnwanted(
-                        view.items.get(inspected.id) ?? inspected,
-                      ).catch((error: unknown) =>
-                        notify(
-                          error instanceof Error
-                            ? error.message
-                            : "Couldn’t delete the item.",
-                        ),
-                      )
-                  : undefined
-              }
-              close={() => {
-                setSelectedItem(null);
-                setRadarSelection(null);
-                setReplyId(undefined);
-              }}
-            />
-          )}
         </section>
         <AttentionStream
           groups={derived.groups}
+          rolledOver={derived.rolledOver}
           notes={derived.notes}
           timezone={timezone}
           items={view.items}
           projects={view.projects}
           now={now}
           selectedId={selectedId}
-          radarSelection={radarSelection}
           select={selectStreamItem}
           editTitle={
             canEdit ? (id) => selectStreamItem(id, false, true) : undefined
           }
           reorder={canEdit ? connection.mutate : undefined}
+          triage={canEdit ? triage : undefined}
+          reviewing={reviewing}
+          setReviewing={setReviewing}
+          highlightedId={highlightedId}
+          highlight={setLinkedId}
+          answers={{
+            pending: pendingAnswers,
+            answer: answerLater,
+            reply: typeReply,
+            disabled: !live || command.busy,
+            replyDisabled: command.clarification,
+          }}
+          closeCard={inspected ? closeItemCard : () => setTeaching(null)}
+          card={
+            inspected ? (
+              <SelectedItem
+                key={inspected.id}
+                item={view.items.get(inspected.id) ?? inspected}
+                {...inspectedCard}
+                activity={activity}
+                titleEditRequest={selectedItem?.titleEditRequest}
+                rename={
+                  canEdit
+                    ? (title) => updateItem(inspected.id, { title })
+                    : undefined
+                }
+                history={
+                  <ItemActivity
+                    item={inspected}
+                    activity={activity}
+                    timezone={timezone}
+                    live={live}
+                    save={connection.save}
+                  />
+                }
+                openGraph={openGraph}
+                links={inspectedLinks ?? undefined}
+                selectItem={selectStreamItem}
+                startDependencyPick={
+                  canPickDependency ? startDependencyPick : undefined
+                }
+                unlink={
+                  live
+                    ? (edge) =>
+                        connection.mutate({
+                          type: "SET_DEPENDENCY",
+                          input: { ...edge, action: "remove" },
+                        })
+                    : undefined
+                }
+                state={
+                  derived.notes.get(inspected.id)?.after
+                    ? "waiting"
+                    : derived.notes.get(inspected.id)?.ready
+                      ? "ready"
+                      : undefined
+                }
+                keep={
+                  canEdit
+                    ? () =>
+                        connection.mutate({
+                          type: "KEEP_ITEM",
+                          input: { item_id: inspected.id },
+                        })
+                    : undefined
+                }
+                deleteUnwanted={
+                  canEdit
+                    ? () => {
+                        connection.mutate({
+                          type: "DELETE_UNWANTED_ITEM",
+                          input: { item_id: inspected.id },
+                        });
+                        setSelectedItem(null);
+                      }
+                    : undefined
+                }
+                remove={
+                  canEdit
+                    ? () =>
+                        confirmMutation(
+                          {
+                            type: "DELETE_ITEM",
+                            input: { item_id: inspected.id },
+                          },
+                          `Deleted “${inspected.title}” and any children.`,
+                        )
+                    : undefined
+                }
+                teachUnwanted={
+                  canEdit
+                    ? () =>
+                        void teachUnwanted(
+                          view.items.get(inspected.id) ?? inspected,
+                        ).catch((error: unknown) =>
+                          notify(
+                            error instanceof Error
+                              ? error.message
+                              : "Couldn’t delete the item.",
+                          ),
+                        )
+                    : undefined
+                }
+                finish={
+                  canEdit
+                    ? (status) => finishItem(inspected, status)
+                    : undefined
+                }
+                reopen={
+                  canEdit
+                    ? () =>
+                        connection.mutate({
+                          type: "REOPEN_ITEM",
+                          input: {
+                            item_id: inspected.id,
+                            reason: "Reopened from the item card",
+                          },
+                        })
+                    : undefined
+                }
+                close={closeItemCard}
+              />
+            ) : teaching ? (
+              <UnwantedProposal
+                teaching={teaching}
+                live={live}
+                save={connection.save}
+                done={(message) => {
+                  setTeaching(null);
+                  if (message) notify(message);
+                }}
+              />
+            ) : undefined
+          }
         />
       </main>
 
@@ -1723,7 +2074,6 @@ function Workspace({
           command={command}
           toasts={toasts.list}
           dismissToast={toasts.actions.dismiss}
-          finishRow={setFinishRow}
           changeTarget={commandChangeTarget}
           live={live}
           replyName={replyTarget?.agent_name ?? replyTarget?.title}
@@ -1751,25 +2101,68 @@ function Workspace({
       )}
       {panel === "hidden" && (
         <Panel title="Hidden items" close={closePanel}>
-          {hiddenItems.length === 0 ? (
+          {!hidden?.projects.length && !hidden?.items.length ? (
             <p className="empty">No hidden items.</p>
           ) : (
-            <ul className="item-list">
-              {hiddenItems.map((item) => (
-                <li key={item.id}>
-                  <button
-                    className="text-control"
-                    type="button"
-                    onClick={() => {
-                      selectStreamItem(item.id);
-                      closePanel();
-                    }}
-                  >
-                    {item.title}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <>
+              {hidden.projects.length > 0 && (
+                <section aria-label="Hidden projects">
+                  <h3>Projects</h3>
+                  <ul className="item-list hidden-list">
+                    {hidden.projects.map((project) => (
+                      <li key={project.id}>
+                        <span>{project.name}</span>
+                        <button
+                          className="subtle"
+                          type="button"
+                          aria-label={`Show ${project.name}`}
+                          disabled={!canEdit}
+                          onClick={() =>
+                            connection.mutate({
+                              type: "UPDATE_PROJECT",
+                              project_id: project.id,
+                              input: { hidden: 0 },
+                            })
+                          }
+                        >
+                          Show
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {hidden.items.length > 0 && (
+                <section aria-label="Hidden items">
+                  {hidden.projects.length > 0 && <h3>Items</h3>}
+                  <ul className="item-list hidden-list">
+                    {hidden.items.map((item) => (
+                      <li key={item.id}>
+                        <button
+                          className="text-control"
+                          type="button"
+                          onClick={() => {
+                            selectStreamItem(item.id);
+                            closePanel();
+                          }}
+                        >
+                          {item.title}
+                        </button>
+                        <button
+                          className="subtle"
+                          type="button"
+                          aria-label={`Show ${item.title}`}
+                          disabled={!canEdit}
+                          onClick={() => updateItem(item.id, { hidden: false })}
+                        >
+                          Show
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </>
           )}
         </Panel>
       )}
@@ -1890,6 +2283,40 @@ function Workspace({
 }
 
 const SHOW_GHOSTS_KEY = "heed.showGhosts";
+/** How long an answer to a question waits, with Undo, before it is sent. */
+export const ANSWER_DELAY_MS = 5_000;
+
+/**
+ * What identifies an open question: its text, its suggested replies and who
+ * asked it. Nothing when the item has no open question.
+ */
+function questionKey(
+  item:
+    | Pick<
+        Item,
+        "handoff" | "status" | "handoff_note" | "handoff_options" | "agent_name"
+      >
+    | undefined,
+) {
+  if (!item || !hasOpenHandoff(item)) return null;
+  return JSON.stringify([
+    item.handoff_note,
+    item.handoff_options,
+    item.agent_name,
+  ]);
+}
+
+/**
+ * Whether a waiting answer no longer matches its question. An off-canvas item
+ * this browser can't currently see is left to the server's own checks.
+ */
+function questionChanged(
+  pending: { question: string | null; onCanvas: boolean },
+  item: Parameters<typeof questionKey>[0],
+) {
+  if (!item) return pending.onCanvas;
+  return questionKey(item) !== pending.question;
+}
 /** How long a command zoom waits for its project to reach this browser. */
 const COMMAND_ZOOM_WAIT_MS = 5_000;
 

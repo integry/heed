@@ -27,7 +27,7 @@ import {
   RESET_WORKSPACE_CONFIRMATION,
 } from "@heedwork/core";
 import type { Event, SocketMessage, SocketRequest } from "@heedwork/core";
-import { App } from "./App";
+import { ANSWER_DELAY_MS, App } from "./App";
 import { mountApp, type MountedApp, type MountAppOptions } from "./index";
 import { lensRegistry, type Lens } from "./lenses";
 import {
@@ -928,46 +928,6 @@ it.each([
   },
 );
 
-it("keeps the finish buttons in their own row above the chat card", async () => {
-  loadStyles("attention.css");
-  const { draft, send } = await openCommandBar(
-    commandResult("Added Create logo.", { suggestions: suggestedReplies }),
-  );
-  const field = screen.getByRole("region", { name: "Attention field" });
-  fireEvent.click(within(field).getByRole("button", { name: goal.title }));
-  send("Heed: Create logo");
-  await screen.findByText("Added Create logo.");
-  const card = screen.getByRole("region", { name: "Command conversation" });
-  const row = document.querySelector<HTMLElement>(".command-finish")!;
-  const overlay = document.querySelector<HTMLElement>(".command-overlay")!;
-  for (const open of [false, true]) {
-    if (open)
-      act(() => {
-        draft.blur();
-        draft.focus();
-      });
-    else fireEvent.keyDown(draft, { key: "Escape" });
-    expect(card.dataset.open).toBe(String(open));
-    for (const status of ["done", "cancelled"] as const)
-      expect(row.contains(finishTarget(status))).toBe(true);
-    // Adjacent in one grid column, in normal flow: they cannot overlap.
-    expect(row.nextElementSibling).toBe(card);
-    expect(row.parentElement).toBe(overlay);
-    expect(getComputedStyle(overlay).display).toBe("grid");
-    expect(getComputedStyle(row.querySelector(".radar-finish")!).position).toBe(
-      "static",
-    );
-  }
-
-  fireEvent.click(finishTarget("done")!);
-  expect(card.dataset.open).toBe("false");
-  expect(TestSocket.current.latestRequest()).toMatchObject({
-    type: "SET_STATUS",
-    input: { item_id: goal.id, status: "done" },
-  });
-  expect(row.children).toHaveLength(0);
-});
-
 it("tabs from the line through the suggestions and back", async () => {
   const { draft, send } = await openCommandBar(
     commandResult("Added Create logo.", { suggestions: suggestedReplies }),
@@ -987,6 +947,12 @@ it("tabs from the line through the suggestions and back", async () => {
   expect(document.activeElement).toBe(draft);
 });
 
+/** The item card footer's ✓ Done. */
+const cardDone = () =>
+  within(screen.getByRole("region", selectedRegion)).getByRole("button", {
+    name: "✓ Done",
+  });
+
 it("stacks toasts newest first above the compact chat card", async () => {
   const { draft, send } = await openCommandBar(
     commandResult("Release notes ready."),
@@ -1002,7 +968,7 @@ it("stacks toasts newest first above the compact chat card", async () => {
   const field = screen.getByRole("region", { name: "Attention field" });
   for (const { title } of [goal, tomorrow]) {
     fireEvent.click(within(field).getByRole("button", { name: title }));
-    fireEvent.click(screen.getByRole("button", { name: `Mark ${title} done` }));
+    fireEvent.click(cardDone());
   }
   const card = screen.getByRole("region", { name: "Command conversation" });
   const region = screen.getByRole("region", { name: "Confirmations" });
@@ -1058,7 +1024,7 @@ it("closes the compact card with its suggestions and toasts until a new toast", 
   const field = screen.getByRole("region", { name: "Attention field" });
   const finish = ({ title }: { title: string }) => {
     fireEvent.click(within(field).getByRole("button", { name: title }));
-    fireEvent.click(screen.getByRole("button", { name: `Mark ${title} done` }));
+    fireEvent.click(cardDone());
   };
   finish(goal);
   expect(toastRegion().getByText(/^Marked/)).toBeTruthy();
@@ -1533,13 +1499,14 @@ it("keeps the model question when a handoff answer is acknowledged", async () =>
   send(original);
   await screen.findByText(question);
   const bubble = within(
-    screen.getByRole("region", { name: `Question about ${item.title}` }),
+    screen.getByRole("group", { name: `Answer ${item.title}` }),
   );
   expect(
-    bubble.getByRole<HTMLButtonElement>("button", { name: "Type a reply" })
-      .disabled,
+    bubble.getByRole<HTMLButtonElement>("button", { name: "Reply…" }).disabled,
   ).toBe(true);
-  fireEvent.click(bubble.getByRole("button", { name: "Staging" }));
+  await answerAfterDelay(() =>
+    fireEvent.click(bubble.getByRole("button", { name: "Staging" })),
+  );
   expect(socket.latestRequest()).toMatchObject({
     type: "ANSWER_HANDOFF",
     input: { item_id: item.id, text: "Staging" },
@@ -1687,6 +1654,17 @@ const notificationItem = {
 } as const;
 const selectedRegion = { name: "Selected item" };
 
+/** Clicks an answer, then lets its five-second undo window run out. */
+async function answerAfterDelay(click: () => void) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    click();
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 function missingItem() {
   return Response.json(
     { error: { code: "not_found", message: "Item not found" } },
@@ -1714,7 +1692,7 @@ it.each(["blocked", "done", "cancelled"])(
     };
     await openNotificationItem(() => Response.json(item));
     await screen.findByRole("heading", { name: item.title });
-    const bubble = screen.queryByRole("region", {
+    const bubble = screen.queryByRole("group", {
       name: `Question about ${item.title}`,
     });
     if (status === "blocked") {
@@ -1842,7 +1820,7 @@ it("keeps fall-back completions in Done until workspace midnight", async () => {
     screen.getByRole("complementary", { name: "Day stream" }),
   );
   const doneToday = () =>
-    within(stream.getByRole("heading", { name: "Done" }).parentElement!);
+    within(stream.getByRole("region", { name: "Done today" }));
   const advanceTo = (time: string) => {
     vi.mocked(Date.now).mockReturnValue(Date.parse(time));
     fireEvent(document, new Event("visibilitychange"));
@@ -1856,12 +1834,18 @@ it("keeps fall-back completions in Done until workspace midnight", async () => {
   expect(list.queryByRole("button", listGoal)).toBeNull();
   const row = doneToday().getByRole("button", { name: goal.title });
   fireEvent.click(row);
-  expect(row.getAttribute("aria-pressed")).toBe("true");
+  // The item card replaces the lists until it is closed.
+  expect(
+    within(screen.getByRole("region", selectedRegion)).getByRole("heading", {
+      name: goal.title,
+    }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
 
   expect(doneToday().getByRole("button", { name: child.title })).toBeTruthy();
 
   advanceTo("2026-11-02T05:00:00Z");
-  expect(stream.queryByRole("heading", { name: "Done" })).toBeNull();
+  expect(stream.queryByRole("region", { name: "Done today" })).toBeNull();
 });
 
 it("shows a nested List item as waiting on a hidden item until it completes", async () => {
@@ -2028,11 +2012,12 @@ it("defaults to Radar, opens a goal, and cross-highlights and resizes its childr
   expect(
     radar.getByRole("navigation", { name: "Goal breadcrumb" }),
   ).toBeTruthy();
+  // The item card follows the radar selection.
   expect(
-    stream
-      .getByRole("button", { name: goal.title })
-      .getAttribute("aria-pressed"),
-  ).toBe("true");
+    within(stream.getByRole("region", selectedRegion)).getByRole("heading", {
+      name: goal.title,
+    }),
+  ).toBeTruthy();
   // Arrows wait for a selection inside the goal.
   expect(
     screen
@@ -2040,7 +2025,7 @@ it("defaults to Radar, opens a goal, and cross-highlights and resizes its childr
       .querySelector(".radar-dependency"),
   ).toBeNull();
 
-  fireEvent.click(stream.getByRole("button", { name: child.title }));
+  fireEvent.click(radar.getByRole("button", { name: child.title }));
   expect(
     screen
       .getByLabelText(`Items in ${goal.title}`)
@@ -2609,12 +2594,22 @@ it("edits a radar project through its popover and restores it from the hidden li
   expect(socket.latestRequest()).toMatchObject({ input: { hidden: 1 } });
   ack({ name: "Platform", hidden: 1 });
   expect(radar.queryByRole("button", { name: "Edit Platform" })).toBeNull();
-  fireEvent.click(radar.getByRole("button", { name: "1 hidden" }));
-  fireEvent.click(radar.getByRole("button", { name: "Show Platform" }));
-  expect(socket.latestRequest()).toMatchObject({ input: { hidden: 0 } });
+  // The header's count line, not the zoom controls, lists what is hidden.
+  expect(
+    within(radar.getByRole("group", { name: "Radar zoom" })).queryByRole(
+      "button",
+      { name: /hidden/ },
+    ),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "1 hidden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Platform" }));
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_PROJECT",
+    input: { hidden: 0 },
+  });
   ack({ name: "Platform", hidden: 0 });
   expect(label("Platform")).toBeDefined();
-  expect(radar.queryByRole("button", { name: "1 hidden" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "1 hidden" })).toBeNull();
 });
 
 it("shows a short title on the radar and the full title in the Stream and detail", async () => {
@@ -3294,7 +3289,7 @@ it.each([
   [390, 320],
   [800, 655],
 ])(
-  "hides the selected item detail during a drag and restores it on cancel at %ipx",
+  "keeps the item card in the column during a drag and after a cancel at %ipx",
   async (width, height) => {
     mockRadarSize(width, height);
     await openWorkspace();
@@ -3308,7 +3303,8 @@ it.each([
     const drag = startRadarFinishDrag(bubble);
     const point = { x: CENTER.x, y: CENTER.y + 120 };
     drag.move(point);
-    expect(screen.queryByRole("region", selectedRegion)).toBeNull();
+    // The card sits in the column beside the radar, clear of the targets.
+    expect(screen.getByRole("region", selectedRegion)).toBe(card);
     for (const status of ["done", "cancelled"] as const) {
       const target = finishTarget(status)!;
       expect(target.closest(".radar-chart")).toBeTruthy();
@@ -3320,26 +3316,20 @@ it.each([
   },
 );
 
-it("shows the finish targets while an open item is selected or a bubble is moved", async () => {
+it("shows the finish targets only while a bubble is moved", async () => {
   await openWorkspace();
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
   expect(finishTarget("done")).toBeNull();
   fireEvent.click(radar.getByRole("button", { name: goal.title }));
-  // At rest they are buttons for the selected item.
-  expect(finishTarget("done")!.tagName).toBe("BUTTON");
+  // A selected item finishes from its card's footer, not from the radar.
+  expect(screen.getByRole("region", selectedRegion)).toBeTruthy();
+  expect(finishTarget("done")).toBeNull();
+  expect(finishTarget("cancelled")).toBeNull();
   expect(
-    finishTarget("done")!.closest<HTMLElement>(".radar-finish")!.dataset
-      .resting,
-  ).toBe("true");
-  expect(screen.getByRole("button", { name: `Mark ${goal.title} done` })).toBe(
-    finishTarget("done"),
-  );
-  // At rest they share the chat card's column instead of covering the chart.
-  const row = document.querySelector<HTMLElement>(".command-finish")!;
-  expect(row.contains(finishTarget("done"))).toBe(true);
-  expect(finishTarget("done")!.closest(".radar-chart")).toBeNull();
+    screen.queryByRole("button", { name: `Mark ${goal.title} done` }),
+  ).toBeNull();
 
-  // Dragging another, unselected bubble retargets them to that bubble.
+  // Dragging a bubble shows them as drop zones for that bubble.
   const bubble = radar.getByRole("button", { name: tomorrow.title });
   const drag = startRadarFinishDrag(bubble);
   // Clear of its own origin outline, so the release is a real move.
@@ -3352,11 +3342,10 @@ it("shows the finish targets while an open item is selected or a bubble is moved
     `Mark ${tomorrow.title} won't do`,
   );
   expect(
-    finishTarget("done")!.closest<HTMLElement>(".radar-finish")!.dataset,
-  ).toMatchObject({ goal: "true", resting: "false" });
-  // While dragging, the targets overlay the chart.
+    finishTarget("done")!.closest<HTMLElement>(".radar-finish")!.dataset.goal,
+  ).toBe("true");
+  // They overlay the chart.
   expect(finishTarget("done")!.closest(".radar-chart")).toBeTruthy();
-  expect(row.children).toHaveLength(0);
   // The canvas holds capture, so re-ordering the dragged bubble on top
   // (which releases the bubble's own capture) does not end the drag.
   expect(drag.capture).toHaveBeenCalledWith(1);
@@ -3364,10 +3353,9 @@ it("shows the finish targets while an open item is selected or a bubble is moved
   expect(finishTarget("done")).toBeTruthy();
   drag.release(inside);
   expect(screen.getByRole("region", selectedRegion)).toBeTruthy();
-  // Back to the selected item's buttons.
-  expect(finishTarget("done")!.getAttribute("aria-label")).toBe(
-    `Mark ${goal.title} done`,
-  );
+  // Gone again once nothing is dragged.
+  expect(finishTarget("done")).toBeNull();
+  expect(finishTarget("cancelled")).toBeNull();
   expect(TestSocket.current.latestRequest().type).toBe("UPDATE_ITEM");
 
   // Resizing for priority never offers them.
@@ -3436,7 +3424,7 @@ it.each([
   },
 );
 
-it("hides open question cards above the finish targets while a bubble is moved", async () => {
+it("keeps questions in the column, clear of the finish targets, while a bubble is moved", async () => {
   const question = {
     ...tomorrow,
     id: "question",
@@ -3452,12 +3440,11 @@ it("hides open question cards above the finish targets while a bubble is moved",
     items: [...snapshot.items, question],
   });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  const needs = () => within(screen.getByRole("region", { name: "Needs you" }));
   const socket = TestSocket.current;
-  const card = radar
-    .getByRole("region", { name: `Question about ${question.title}` })
-    .closest<HTMLElement>(".field-questions")!;
-  expect(card.dataset.finishing).toBeUndefined();
-  expect(card.hasAttribute("inert")).toBe(false);
+  // No question cards on the field: the Needs you list carries the options.
+  expect(document.querySelector(".field-questions")).toBeNull();
+  expect(needs().getByRole("button", { name: "Yes" })).toBeTruthy();
 
   const drag = startRadarFinishDrag(
     radar.getByRole("button", { name: goal.title }),
@@ -3467,13 +3454,7 @@ it("hides open question cards above the finish targets while a bubble is moved",
     { angle: 0.5, radius: 0.5 },
   );
   drag.move(point);
-  // The cards are out of the way and out of hit-testing for the drag.
-  expect(card.dataset.finishing).toBe("true");
-  expect(card.hasAttribute("inert")).toBe(true);
-  expect(card.getAttribute("aria-hidden")).toBe("true");
-  expect(
-    radar.queryByRole("region", { name: `Question about ${question.title}` }),
-  ).toBeNull();
+  expect(needs().getByRole("button", { name: "Yes" })).toBeTruthy();
   const target = finishTarget("cancelled")!;
   drag.move(point, [target]);
   expect(target.dataset.target).toBe("true");
@@ -3483,15 +3464,7 @@ it("hides open question cards above the finish targets while a bubble is moved",
     type: "SET_STATUS",
     input: { item_id: goal.id, status: "cancelled" },
   });
-  // Back, unchanged, once the drag ends.
-  expect(card.dataset.finishing).toBeUndefined();
-  expect(card.hasAttribute("inert")).toBe(false);
-  expect(card.hasAttribute("aria-hidden")).toBe(false);
-  expect(
-    within(
-      radar.getByRole("region", { name: `Question about ${question.title}` }),
-    ).getByRole("button", { name: "Yes" }),
-  ).toBeTruthy();
+  expect(needs().getByRole("button", { name: "Yes" })).toBeTruthy();
 });
 
 it("keeps today's radar drop when the bubble is released off the finish targets", async () => {
@@ -3546,9 +3519,6 @@ it("cancels a radar move with Escape and ignores the release that follows", asyn
   });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
   const socket = TestSocket.current;
-  const card = radar
-    .getByRole("region", { name: `Question about ${question.title}` })
-    .closest<HTMLElement>(".field-questions")!;
   const bubble = radar.getByRole("button", { name: goal.title });
   const origin = bubble.parentElement!.getAttribute("transform");
   const drag = startRadarFinishDrag(bubble);
@@ -3560,7 +3530,6 @@ it("cancels a radar move with Escape and ignores the release that follows", asyn
   const target = finishTarget("done")!;
   drag.move(point, [target]);
   expect(target.dataset.target).toBe("true");
-  expect(card.dataset.finishing).toBe("true");
   expect(bubble.parentElement!.getAttribute("transform")).not.toBe(origin);
   expect(document.querySelector(".radar-drag-hint")?.textContent).toBe(
     "Esc to cancel",
@@ -3576,8 +3545,6 @@ it("cancels a radar move with Escape and ignores the release that follows", asyn
   expect(document.querySelector(".radar-drop-cell")).toBeNull();
   expect(document.querySelector(".radar-origin")).toBeNull();
   expect(document.querySelector(".radar-drag-hint")).toBeNull();
-  expect(card.dataset.finishing).toBeUndefined();
-  expect(card.hasAttribute("inert")).toBe(false);
   expect(toastRegion().getByText("Move cancelled.")).toBeTruthy();
 
   // The release neither drops nor counts as a click.
@@ -3747,7 +3714,7 @@ it("does not start a new item from the release after an Escape cancel", async ()
 it.each([
   [
     "done",
-    "Done",
+    "✓ Done",
     "Marked Payment reliability done. 2 sub-items are still open.",
   ],
   [
@@ -3756,7 +3723,7 @@ it.each([
     "Marked Payment reliability won't do. 2 sub-items are still open.",
   ],
 ] as const)(
-  "finishes the selected item with a tap on the %s button",
+  "finishes the selected item from the card's %s button",
   async (status, label, message) => {
     await openWorkspace();
     const radar = within(
@@ -3764,11 +3731,12 @@ it.each([
     );
     const socket = TestSocket.current;
     fireEvent.click(radar.getByRole("button", { name: goal.title }));
-    const button = screen.getByRole("button", {
-      name: `Mark ${goal.title} ${status === "done" ? "done" : "won't do"}`,
-    });
-    expect(button.textContent).toBe(`${status === "done" ? "✓" : "⊘"}${label}`);
-    fireEvent.click(button);
+    expect(finishTarget(status)).toBeNull();
+    fireEvent.click(
+      within(screen.getByRole("region", selectedRegion)).getByRole("button", {
+        name: label,
+      }),
+    );
 
     expect(socket.send).toHaveBeenCalledTimes(1);
     expect(socket.latestRequest()).toMatchObject({
@@ -3777,7 +3745,7 @@ it.each([
     });
     expect(toastRegion().getByText(message)).toBeTruthy();
 
-    // Once the item is finished the buttons go; Undo stays.
+    // The card closed with the finish; no radar targets appear; Undo stays.
     socket.receive({
       type: "ITEM_UPSERT",
       seq: 2,
@@ -3819,7 +3787,11 @@ it.each([
       drag.move(point);
       drag.release(point, [finishTarget(status)!]);
     } else {
-      fireEvent.click(finishTarget(status)!);
+      fireEvent.click(
+        within(card).getByRole("button", {
+          name: status === "done" ? "✓ Done" : "Won't do",
+        }),
+      );
     }
 
     const socket = TestSocket.current;
@@ -3859,7 +3831,8 @@ it.each(["done", "cancelled"] as const)(
       screen.getByRole("region", { name: "Attention field" }),
     );
     fireEvent.click(radar.getByRole("button", { name: goal.title }));
-    expect(finishTarget("done")).toBeTruthy();
+    const card = within(screen.getByRole("region", selectedRegion));
+    expect(card.getByRole("button", { name: "✓ Done" })).toBeTruthy();
     // Finished elsewhere (another tab, an agent) while it stays selected.
     TestSocket.current.receive({
       type: "ITEM_UPSERT",
@@ -3867,22 +3840,15 @@ it.each(["done", "cancelled"] as const)(
       item: { ...goal, status, completed_at: "2024-04-03T11:00:00Z" },
     });
     expect(screen.getByRole("region", { name: "Selected item" })).toBeTruthy();
+    expect(card.queryByRole("button", { name: "✓ Done" })).toBeNull();
+    expect(card.queryByRole("button", { name: "Won't do" })).toBeNull();
+    expect(card.getByRole("button", { name: "Reopen" })).toBeTruthy();
     expect(finishTarget("done")).toBeNull();
     expect(finishTarget("cancelled")).toBeNull();
   },
 );
 
-it("offers no finish buttons without a selection", async () => {
-  await openWorkspace();
-  const radar = within(screen.getByRole("region", { name: "Attention field" }));
-  fireEvent.click(radar.getByRole("button", { name: goal.title }));
-  expect(finishTarget("done")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
-  expect(screen.queryByRole("region", { name: "Selected item" })).toBeNull();
-  expect(finishTarget("done")).toBeNull();
-});
-
-it("keeps question cards visible beside the finish buttons of a selected item", async () => {
+it("answers from the item card", async () => {
   const question = {
     ...tomorrow,
     id: "question",
@@ -3901,29 +3867,19 @@ it("keeps question cards visible beside the finish buttons of a selected item", 
   });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
   fireEvent.click(radar.getByRole("button", { name: question.title }));
-  expect(
-    screen.getByRole("button", { name: `Mark ${question.title} done` }),
-  ).toBeTruthy();
-  // The radar foot is in use, so the cards sit above it (CSS), not hidden.
-  expect(
-    document.querySelector<HTMLElement>(".radar-chart")!.dataset.bottomRow,
-  ).toBe("true");
-  const card = radar
-    .getByRole("region", { name: `Question about ${question.title}` })
-    .closest<HTMLElement>(".field-questions")!;
-  expect(card.dataset.finishing).toBeUndefined();
-  expect(card.hasAttribute("inert")).toBe(false);
-  expect(card.hasAttribute("aria-hidden")).toBe(false);
-  fireEvent.click(
-    within(
-      radar.getByRole("region", { name: `Question about ${question.title}` }),
-    ).getByRole("button", { name: "Yes" }),
+  // The item card's question box carries the handoff's own options.
+  const box = within(
+    screen.getByRole("group", { name: `Question about ${question.title}` }),
+  );
+  expect(box.getByText(question.handoff_note)).toBeTruthy();
+  await answerAfterDelay(() =>
+    fireEvent.click(box.getByRole("button", { name: "Yes" })),
   );
   expect(TestSocket.current.latestRequest()).toMatchObject({
-    input: { item_id: question.id },
+    type: "ANSWER_HANDOFF",
+    input: { item_id: question.id, text: "Yes" },
   });
 });
-
 it("clears the finish message and its Undo after a few seconds", async () => {
   await openWorkspace();
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
@@ -5258,6 +5214,9 @@ function selectItem(title: string) {
   const stream = within(
     screen.getByRole("complementary", { name: "Day stream" }),
   );
+  // The item card replaces the lists; close it to pick another row.
+  const close = stream.queryByRole("button", { name: "Clear selection" });
+  if (close) fireEvent.click(close);
   fireEvent.click(stream.getByRole("button", { name: title }));
   return within(screen.getByRole("region", selectedRegion));
 }
@@ -5339,7 +5298,7 @@ it("reorders a Today parent on touch drop and keeps its children under it", asyn
     projects: [project, product],
     items: [parent, nested, peer, fixed],
   });
-  const today = screen.getByRole("region", { name: "Today" });
+  const today = screen.getByRole("region", { name: "Up next today" });
   const withinToday = within(today);
   const parentRow = withinToday.getByRole("button", { name: parent.title });
   const peerRow = withinToday.getByRole("button", { name: peer.title });
@@ -5378,7 +5337,7 @@ it("reorders a Today parent on touch drop and keeps its children under it", asyn
   function drag() {
     fireEvent.pointerDown(handle, { ...pointer, clientY: 20 });
     fireEvent.pointerMove(handle, { ...pointer, clientY: 70 });
-    expect(peerRow.parentElement?.dataset.insert).toBe("after");
+    expect(peerRow.closest("li")?.dataset.insert).toBe("after");
     expect(socket.send).toHaveBeenCalledTimes(sentBefore);
   }
   function drop() {
@@ -5387,7 +5346,7 @@ it("reorders a Today parent on touch drop and keeps its children under it", asyn
   try {
     drag();
     fireEvent.keyDown(handle, { key: "Escape" });
-    expect(peerRow.parentElement?.dataset.insert).toBeUndefined();
+    expect(peerRow.closest("li")?.dataset.insert).toBeUndefined();
     drop();
     expect(socket.send).toHaveBeenCalledTimes(sentBefore);
 
@@ -5407,7 +5366,7 @@ it("reorders a Today parent on touch drop and keeps its children under it", asyn
       parentRow,
       childRow,
     ]);
-    expect(parentRow.parentElement?.contains(childRow)).toBe(true);
+    expect(parentRow.closest("li")?.contains(childRow)).toBe(true);
   } finally {
     if (hitTest) Object.defineProperty(document, "elementFromPoint", hitTest);
     else Reflect.deleteProperty(document, "elementFromPoint");
@@ -5704,7 +5663,7 @@ it("orders fixed, manual and priority work, and shows quiet time metadata", asyn
       },
     ],
   });
-  const today = within(screen.getByRole("region", { name: "Today" }));
+  const today = within(screen.getByRole("region", { name: "Up next today" }));
   expect(
     today
       .getAllByRole("button", { pressed: false })
@@ -5716,15 +5675,16 @@ it("orders fixed, manual and priority work, and shows quiet time metadata", asyn
     "Carried over",
     "Low priority",
   ]);
-  expect(today.getByText("08:00")).toBeTruthy();
-  expect(today.getByText("12:00")).toBeTruthy();
-  expect(today.getByText("1d").getAttribute("title")).toBe("Overdue since Tue");
+  expect(today.getByText("at 08:00")).toBeTruthy();
+  expect(today.getByText("at 12:00")).toBeTruthy();
+  // One day in Today is not rolled over, so it carries no age tag.
+  expect(today.queryByText("1d")).toBeNull();
   expect(
     today
       .getByRole("button", { name: "Manual" })
-      .querySelector(".attention-time")?.textContent,
-  ).toBe("");
-  expect(today.getAllByText(/fixed time/)).toHaveLength(2);
+      .querySelector(".attention-agent"),
+  ).toBeNull();
+  expect(today.getAllByText(/^at \d\d:\d\d$/)).toHaveLength(2);
 });
 
 it("searches and pages through history, then reopens an item with a reason", async () => {
@@ -5787,9 +5747,12 @@ it("searches and pages through history, then reopens an item with a reason", asy
   expect(history.queryByText(older.title)).toBeNull();
   fireEvent.click(history.getByRole("button", { name: "Back to stream" }));
   expect(
-    within(screen.getByRole("region", { name: "Today" })).getByRole("button", {
-      name: older.title,
-    }),
+    within(screen.getByRole("region", { name: "Up next today" })).getByRole(
+      "button",
+      {
+        name: older.title,
+      },
+    ),
   ).toBeTruthy();
 });
 
@@ -5827,10 +5790,10 @@ it("selects Treemap tiles, zooms into parents and returns through their breadcru
   fireEvent.click(overview);
   expect(overview.getAttribute("aria-pressed")).toBe("true");
   expect(
-    within(screen.getByRole("region", { name: "Today" }))
-      .getByRole("button", { name: goal.title })
-      .getAttribute("aria-pressed"),
-  ).toBe("true");
+    within(screen.getByRole("region", selectedRegion)).getByRole("heading", {
+      name: goal.title,
+    }),
+  ).toBeTruthy();
   expect(lens.getByRole("button", { name: project.name })).toBeTruthy();
   fireEvent.doubleClick(overview);
 
@@ -6261,15 +6224,26 @@ it("groups the day and shows an item summary that follows selection in both dire
   const stream = within(
     screen.getByRole("complementary", { name: "Day stream" }),
   );
+  // Working items stay in Up next today, in Stream order.
   expect(
     stream.getAllByRole("heading").map((heading) => heading.textContent),
-  ).toEqual(["Needs you", "Working now", "Today", "Done", "This week"]);
+  ).toEqual([
+    "Needs you · 1",
+    "Up next today · 2",
+    "This week · 1",
+    "Done today · 1",
+  ]);
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
     "One thing needs you.",
   );
-  expect(document.querySelector(".day-outlook")?.textContent).toBe(
-    "2 left today",
+  expect(document.querySelector(".day-counts")?.textContent).toBe(
+    "3 today: 1 needs you, 2 up next",
   );
+  expect(
+    within(stream.getByRole("region", { name: "Up next today" }))
+      .getByText("QA agent · working now")
+      .closest("[data-live]"),
+  ).toBeTruthy();
   const row = stream.getByRole("button", { name: review.title });
   row.focus();
   expect(document.activeElement).toBe(row);
@@ -6287,11 +6261,13 @@ it("groups the day and shows an item summary that follows selection in both dire
   ).toBeTruthy();
   fireEvent.click(field.getByRole("button", { name: tomorrow.title }));
   expect(
-    stream.getByRole("button", { name: tomorrow.title, pressed: true }),
+    within(stream.getByRole("region", selectedRegion)).getByRole("heading", {
+      name: tomorrow.title,
+    }),
   ).toBeTruthy();
 });
 
-it("shows the highest-priority fact in the attention row's left column", async () => {
+it("shows each row's facts on its second line and the age tag on the right", async () => {
   const task = { ...goal, progress: { done: 0, total: 0 } };
   const billing = { ...project, id: "billing", name: "Billing" };
   const active = {
@@ -6307,7 +6283,7 @@ it("shows the highest-priority fact in the attention row's left column", async (
     ...task,
     id: "past",
     title: "Missed rollout",
-    scheduled_on: "2024-04-01",
+    scheduled_on: "2024-03-31",
   };
   const blocked = {
     ...task,
@@ -6347,7 +6323,7 @@ it("shows the highest-priority fact in the attention row's left column", async (
         ...active,
         id: "live",
         title: "Running tests",
-        scheduled_on: overdue.scheduled_on,
+        scheduled_on: "2024-04-01",
       },
       {
         ...task,
@@ -6378,23 +6354,29 @@ it("shows the highest-priority fact in the attention row's left column", async (
     screen.getByRole("complementary", { name: "Day stream" }),
   );
   const row = (name: string) => stream.getByRole("button", { name });
-  const fact = (name: string) => row(name).querySelector(".attention-time")!;
+  const sub = (name: string) =>
+    row(name).querySelector(".attention-agent")?.textContent ?? null;
+  const age = (name: string) =>
+    row(name).closest("li")!.querySelector(":scope > div > .attention-age");
 
-  expect(fact("Fixed sync").textContent).toBe("17:00");
-  expect(fact("Running tests").textContent).toBe("now");
-  expect(fact("Running tests").getAttribute("data-tone")).toBe("live");
-  expect(fact(overdue.title).textContent).toBe("2d");
-  expect(fact(overdue.title).getAttribute("title")).toBe("Overdue since Mon");
-  expect(fact(overdue.title).getAttribute("data-tone")).toBe("overdue");
-  expect(fact("Missed follow-up").textContent).toBe("2d");
-  expect(fact(waits.title).textContent).toBe("waits");
-  expect(fact(blocked.title).textContent).toBe("blkd");
-  expect(fact(blocked.title).getAttribute("title")).toBe("Blocked");
-  expect(fact("Friday prep").textContent).toBe("Fri");
-  expect(fact(parent.title).textContent).toBe("1/3");
-  expect(fact("Tidy notes").textContent).toBe("");
-  expect(fact("Tidy notes").getAttribute("aria-hidden")).toBe("true");
-  expect(fact("Shipped parser").textContent).toBe("04:00");
+  expect(sub("Fixed sync")).toBe("Agent · working now · at 17:00");
+  expect(sub("Running tests")).toBe("Agent · working now");
+  expect(
+    row("Running tests").querySelector(".agent-state[data-live]"),
+  ).toBeTruthy();
+  // Three days in Today: rolled over, with the age tag on the right.
+  expect(age(overdue.title)?.textContent).toBe("3d");
+  expect(age(overdue.title)?.getAttribute("title")).toBe("In Today for 3 days");
+  // Two days is carried over but not rolled over. A nested row uses the
+  // same predicate: this one inherits its parent's schedule.
+  expect(age("Running tests")).toBeNull();
+  expect(age("Missed follow-up")?.textContent).toBe("3d");
+  expect(sub(waits.title)).toBe("Fri · blocked · after: Missing access");
+  expect(sub(blocked.title)).toBe("blocked · 2 items wait on this");
+  expect(sub("Friday prep")).toBe("1/3 done · Fri");
+  expect(sub(parent.title)).toBe("1/3 done");
+  expect(sub("Tidy notes")).toBeNull();
+  expect(sub("Shipped parser")).toBe("done 04:00");
   expect(row("Shipped parser").hasAttribute("data-finished")).toBe(true);
   expect(within(row("Shipped parser")).getByTitle(billing.name)).toBeTruthy();
   expect(row("Tidy notes").hasAttribute("data-finished")).toBe(false);
@@ -6442,7 +6424,7 @@ it("shows only the selected completion's verdict as item updates and verdicts ar
     fireEvent.click(stream.getByRole("button", { name: item.title }));
   select();
   const summary = () => within(screen.getByRole("region", selectedRegion));
-  expect(await summary().findByText(/Likely met/)).toBeTruthy();
+  expect(await summary().findByText("met")).toBeTruthy();
 
   const socket = TestSocket.current;
   const reopened = {
@@ -6452,7 +6434,7 @@ it("shows only the selected completion's verdict as item updates and verdicts ar
     reopen_count: 1,
   };
   socket.receive({ type: "ITEM_UPSERT", seq: 2, item: reopened });
-  expect(summary().queryByText(/Likely met/)).toBeNull();
+  expect(summary().queryByText("met")).toBeNull();
 
   const secondCompletion = {
     ...firstCompletion,
@@ -6471,10 +6453,10 @@ it("shows only the selected completion's verdict as item updates and verdicts ar
   });
   socket.receive({ type: "ITEM_UPSERT", seq: 3, item: completedAgain });
   expect(readActivity).toHaveBeenCalledTimes(3);
-  expect(summary().queryByText(/Likely met/)).toBeNull();
+  expect(summary().queryByText("met")).toBeNull();
 
   await act(async () => releaseRefresh());
-  expect(summary().queryByText(/Likely met/)).toBeNull();
+  expect(summary().queryByText("met")).toBeNull();
 
   await act(async () => {
     fireEvent.click(summary().getByRole("button", { name: "Clear selection" }));
@@ -6483,7 +6465,7 @@ it("shows only the selected completion's verdict as item updates and verdicts ar
   await act(async () => select());
   expect(readActivity).toHaveBeenCalledTimes(4);
   expect(summary().getByText(criteria[0])).toBeTruthy();
-  expect(summary().queryByText(/Likely met/)).toBeNull();
+  expect(summary().queryByText("met")).toBeNull();
 
   const secondVerdict = {
     ...firstVerdict,
@@ -6502,7 +6484,9 @@ it("shows only the selected completion's verdict as item updates and verdicts ar
   };
   activity = Response.json([lateFirstVerdict, secondVerdict, ...history]);
   socket.receive({ type: "EVENT_APPEND", seq: 4, event: lateFirstVerdict });
-  expect(await summary().findByText(/Likely not met/)).toBeTruthy();
+  expect(
+    await summary().findByTitle("Shadow verdict: Likely not met"),
+  ).toBeTruthy();
 
   socket.receive({
     type: "ITEM_UPSERT",
@@ -6510,7 +6494,7 @@ it("shows only the selected completion's verdict as item updates and verdicts ar
     item: { ...completedAgain, acceptance: '["Check the rollout"]' },
   });
   expect(summary().getByText("Check the rollout")).toBeTruthy();
-  expect(summary().queryByText(/Likely not met/)).toBeNull();
+  expect(summary().queryByTitle(/Shadow verdict/)).toBeNull();
 });
 
 it("reveals a collapsed descendant in the day list when its bubble is selected", async () => {
@@ -6526,9 +6510,9 @@ it("reveals a collapsed descendant in the day list when its bubble is selected",
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
   fireEvent.click(radar.getByRole("button", { name: goal.title }));
   fireEvent.click(radar.getByRole("button", { name: followup.title }));
-  expect(
-    stream.getByRole("button", { name: followup.title, pressed: true }),
-  ).toBeTruthy();
+  // The card shows while it is selected; the list shows it again after.
+  fireEvent.click(stream.getByRole("button", { name: "Clear selection" }));
+  expect(stream.getByRole("button", { name: followup.title })).toBeTruthy();
 });
 
 it.each([
@@ -6547,11 +6531,11 @@ it.each([
     hidden: visibility === "hidden" ? (1 as const) : (0 as const),
   } as const;
   await openWorkspace(undefined, { ...snapshot, items: [item] });
-  const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  const card = { name: `Question about ${item.title}` };
+  const row = { name: `Answer ${item.title}` };
   if (visibility === "hidden") {
-    expect(
-      radar.queryByRole("region", { name: `Question about ${item.title}` }),
-    ).toBeNull();
+    // A hidden item's question shows only on its card.
+    expect(screen.queryByRole("group", row)).toBeNull();
     await sendCommand("hidden items");
     fireEvent.click(
       within(screen.getByRole("dialog", { name: "Hidden items" })).getByRole(
@@ -6561,15 +6545,19 @@ it.each([
     );
   }
   const question = within(
-    radar.getByRole("region", { name: `Question about ${item.title}` }),
+    visibility === "hidden"
+      ? screen.getByRole("group", card)
+      : screen.getByRole("region", { name: "Needs you" }),
   );
   expect(question.getByText(/Release agent asks/)).toBeTruthy();
-  expect(question.getByText(item.handoff_note)).toBeTruthy();
+  expect(question.getByText(/Which rollout should we use\?/)).toBeTruthy();
   const text = method === "suggestion" ? "Staging" : "Use a canary first";
   if (method === "suggestion") {
-    fireEvent.click(question.getByRole("button", { name: text }));
+    await answerAfterDelay(() =>
+      fireEvent.click(question.getByRole("button", { name: text })),
+    );
   } else {
-    fireEvent.click(question.getByRole("button", { name: "Type a reply" }));
+    fireEvent.click(question.getByRole("button", { name: "Reply…" }));
     expect(commandInput().placeholder).toBe("Reply to Release agent…");
     expect(document.activeElement).toBe(commandInput());
     await sendCommand(text);
@@ -6591,9 +6579,8 @@ it.each([
       requestId: socket.latestRequest().requestId,
     }),
   );
-  expect(
-    radar.queryByRole("region", { name: `Question about ${item.title}` }),
-  ).toBeNull();
+  expect(screen.queryByRole("group", card)).toBeNull();
+  expect(screen.queryByRole("group", row)).toBeNull();
 });
 
 it("keeps one selected question as visibility changes and removes it when terminal", async () => {
@@ -6614,10 +6601,10 @@ it("keeps one selected question as visibility changes and removes it when termin
   const question = { name: `Question about ${item.title}` };
   const socket = TestSocket.current;
   socket.receive({ type: "ITEM_UPSERT", seq: 2, item: { ...item, hidden: 0 } });
-  expect(screen.getAllByRole("region", question)).toHaveLength(1);
+  expect(screen.getAllByRole("group", question)).toHaveLength(1);
   fireEvent.click(
-    within(screen.getByRole("region", question)).getByRole("button", {
-      name: "Type a reply",
+    within(screen.getByRole("group", question)).getByRole("button", {
+      name: "Reply…",
     }),
   );
   fireEvent.change(commandInput(), { target: { value: "Friday" } });
@@ -6626,7 +6613,7 @@ it("keeps one selected question as visibility changes and removes it when termin
     seq: 3,
     item: { ...item, status: "cancelled" },
   });
-  expect(screen.queryByRole("region", question)).toBeNull();
+  expect(screen.queryByRole("group", question)).toBeNull();
   expect(commandInput().value).toBe("");
   expect(socket.send).not.toHaveBeenCalled();
 });
@@ -6634,12 +6621,10 @@ it("keeps one selected question as visibility changes and removes it when termin
 it("starts item creation without answering the open handoff in reply mode", async () => {
   const item = { ...goal, handoff: 1, agent_name: "Release agent" } as const;
   await openWorkspace(undefined, { ...snapshot, items: [item] });
-  const question = screen.getByRole("region", {
-    name: `Question about ${item.title}`,
+  const question = screen.getByRole("group", {
+    name: `Answer ${item.title}`,
   });
-  fireEvent.click(
-    within(question).getByRole("button", { name: "Type a reply" }),
-  );
+  fireEvent.click(within(question).getByRole("button", { name: "Reply…" }));
   expect(commandInput().placeholder).toBe("Reply to Release agent…");
 
   fireEvent.click(menuAction("Add item"));
@@ -7641,7 +7626,7 @@ it.each([
   },
 );
 
-it.each(["bubble", "label", "attention row"] as const)(
+it.each(["bubble", "label"] as const)(
   "double-clicks an item through its %s with 750 ms between presses to edit its title",
   async (source) => {
     const { container } = await openWorkspace();
@@ -7654,13 +7639,9 @@ it.each(["bubble", "label", "attention row"] as const)(
     const target =
       source === "bubble"
         ? radar.getByRole("button", { name: goal.title })
-        : source === "label"
-          ? container.querySelector(
-              `[data-label-for="${goal.id}"] .radar-bubble-title`,
-            )!
-          : within(
-              screen.getByRole("complementary", { name: "Day stream" }),
-            ).getByRole("button", { name: goal.title });
+        : container.querySelector(
+            `[data-label-for="${goal.id}"] .radar-bubble-title`,
+          )!;
     const press = (detail: number) => {
       const pointer = { pointerType: "mouse", pointerId: 1, isPrimary: true };
       fireEvent.pointerDown(target, pointer);
@@ -7705,32 +7686,38 @@ it.each(["bubble", "label", "attention row"] as const)(
   },
 );
 
-it.each(["radar", "attention row"] as const)(
-  "double-taps an item in the %s to edit its title",
-  async (source) => {
-    await openWorkspace();
-    const area =
-      source === "radar"
-        ? screen.getByRole("region", { name: "Attention field" })
-        : screen.getByRole("complementary", { name: "Day stream" });
-    const item = within(area).getByRole("button", { name: goal.title });
-    const tap = () =>
-      fireEvent(
-        item,
-        new PointerEvent("click", {
-          bubbles: true,
-          detail: 1,
-          pointerType: "touch",
-        }),
-      );
-    tap();
-    expect(screen.queryByRole("textbox", { name: "Item title" })).toBeNull();
-    tap();
-    expect(document.activeElement).toBe(
-      screen.getByRole("textbox", { name: "Item title" }),
+it("double-taps an item on the radar to edit its title", async () => {
+  await openWorkspace();
+  const area = screen.getByRole("region", { name: "Attention field" });
+  const item = within(area).getByRole("button", { name: goal.title });
+  const tap = () =>
+    fireEvent(
+      item,
+      new PointerEvent("click", {
+        bubbles: true,
+        detail: 1,
+        pointerType: "touch",
+      }),
     );
-  },
-);
+  tap();
+  expect(screen.queryByRole("textbox", { name: "Item title" })).toBeNull();
+  tap();
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Item title" }),
+  );
+});
+
+it("opens the item card from an attention row, whose title is one click from editing", async () => {
+  await openWorkspace();
+  const stream = within(
+    screen.getByRole("complementary", { name: "Day stream" }),
+  );
+  fireEvent.click(stream.getByRole("button", { name: goal.title }));
+  fireEvent.click(stream.getByRole("button", { name: `Rename ${goal.title}` }));
+  expect(document.activeElement).toBe(
+    stream.getByRole("textbox", { name: "Item title" }),
+  );
+});
 
 function rotationPointer(pointerType: string, degrees: number) {
   const angle = (degrees * Math.PI) / 180;
@@ -8586,8 +8573,9 @@ describe("not-wanted rules", () => {
     );
     const summary = selectItem(item.title);
     const socket = TestSocket.current;
+    fireEvent.click(summary.getByRole("button", { name: /^More actions/ }));
     fireEvent.click(
-      summary.getByRole("button", {
+      summary.getByRole("menuitem", {
         name: "Delete · don’t add things like this",
       }),
     );
@@ -8657,8 +8645,9 @@ describe("not-wanted rules", () => {
       Response.json({ error: { message: "nope" } }, { status: 503 }),
     );
     const summary = selectItem(goal.title);
+    fireEvent.click(summary.getByRole("button", { name: /^More actions/ }));
     fireEvent.click(
-      summary.getByRole("button", {
+      summary.getByRole("menuitem", {
         name: "Delete · don’t add things like this",
       }),
     );
@@ -8795,5 +8784,1190 @@ describe("not-wanted rules", () => {
       await screen.findByText("Not wanted · Vehicle research write-ups"),
     ).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "Guidance" })).toBeTruthy();
+  });
+});
+
+describe("right column", () => {
+  const today = "2024-04-03";
+  const task = { ...goal, progress: { done: 0, total: 0 } };
+  const research = {
+    ...task,
+    id: "research",
+    title: "Vehicle research write-up",
+    scheduled_on: "2024-03-27",
+    status: "blocked",
+    handoff: 1,
+    handoff_note: "Which format should the write-up use?",
+    handoff_options: '["Markdown in the repo","Notion page","Skip it"]',
+    agent_name: "Codex",
+    created_by: "agent",
+  } as const;
+  const call = {
+    ...task,
+    id: "call",
+    title: "Client call",
+    scheduled_on: today,
+    handoff: 1,
+    handoff_note: "Can you join the client call at 14:00?",
+    handoff_options: '["Yes, I\'ll join","No, go without me"]',
+    agent_name: "claude-code",
+    created_by: "agent",
+  } as const;
+  const analytics = {
+    ...task,
+    id: "analytics",
+    title: "Add Google Analytics",
+    scheduled_on: "2024-03-28",
+    sort_key: 1,
+  };
+  const twitter = {
+    ...task,
+    id: "twitter",
+    title: "Publish release notes",
+    scheduled_on: "2024-03-27",
+    sort_key: 2,
+  };
+  const chart = {
+    ...task,
+    id: "chart",
+    title: "Chart analyser",
+    scheduled_on: "2024-04-02",
+    sort_key: 3,
+    status: "active",
+    agent_name: "Codex",
+    last_heartbeat_at: "2024-04-03T11:59:00Z",
+  } as const;
+  const tucked = {
+    ...task,
+    id: "tucked",
+    title: "Tucked away",
+    hidden: 1 as const,
+  };
+  const day = {
+    ...snapshot,
+    items: [research, call, analytics, twitter, chart, tucked],
+  };
+  const stream = () =>
+    within(screen.getByRole("complementary", { name: "Day stream" }));
+  const region = (name: string) =>
+    within(stream().getByRole("region", { name }));
+  const rowItem = (title: string) =>
+    stream().getByRole("button", { name: title }).closest("li")!;
+  const ageTag = (title: string) =>
+    rowItem(title).querySelector(":scope > div > .attention-age")
+      ?.textContent ?? null;
+  const sent = (type: string) =>
+    TestSocket.current.send.mock.calls
+      .map(([data]) => JSON.parse(data as string))
+      .filter((request) => request.type === type);
+
+  it("counts the day in one line that adds up, with hidden and rolled over", async () => {
+    await openWorkspace(undefined, day);
+    expect(document.querySelector(".day-counts")?.textContent).toBe(
+      "5 today: 2 need you, 3 up next · 1 hidden · 3 rolled over",
+    );
+    expect(region("Needs you").getByRole("heading").textContent).toBe(
+      "Needs you · 2",
+    );
+    expect(region("Up next today").getByRole("heading").textContent).toBe(
+      "Up next today · 3",
+    );
+    // The age tags use the same predicate as the count: 3+ days in Today.
+    expect(ageTag(research.title)).toBe("7d");
+    expect(ageTag(analytics.title)).toBe("6d");
+    expect(ageTag(twitter.title)).toBe("7d");
+    expect(ageTag(chart.title)).toBeNull();
+    expect(stream().getAllByText(/^\d+d$/).length).toBe(3);
+    // The hidden count opens the hidden items.
+    fireEvent.click(screen.getByRole("button", { name: "1 hidden" }));
+    expect(
+      within(screen.getByRole("dialog", { name: "Hidden items" })).getByRole(
+        "button",
+        { name: tucked.title },
+      ),
+    ).toBeTruthy();
+  });
+
+  it("omits rolled over from the count line when nothing is rolled over", async () => {
+    await openWorkspace(undefined, { ...snapshot, items: [call] });
+    expect(document.querySelector(".day-counts")?.textContent).toBe(
+      "1 today: 1 needs you, 0 up next",
+    );
+    expect(screen.queryByText(/rolled over/)).toBeNull();
+  });
+
+  it("shows each question with its own options and the agent state on Up next rows", async () => {
+    await openWorkspace(undefined, day);
+    const needs = region("Needs you");
+    expect(
+      needs.getByText(
+        "claude-code asks: Can you join the client call at 14:00?",
+      ),
+    ).toBeTruthy();
+    const options = (title: string) =>
+      within(screen.getByRole("group", { name: `Answer ${title}` }))
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent);
+    expect(options(call.title)).toEqual([
+      "Yes, I'll join",
+      "No, go without me",
+      "Reply…",
+    ]);
+    expect(options(research.title)).toEqual([
+      "Markdown in the repo",
+      "Notion page",
+      "Skip it",
+      "Reply…",
+    ]);
+    const working = region("Up next today").getByText("Codex · working now");
+    expect(working.closest("[data-live]")).toBeTruthy();
+  });
+
+  it("sends an answer only after five seconds, and Undo cancels it", async () => {
+    await openWorkspace(undefined, day);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const option = () =>
+      region("Needs you").getByRole("button", { name: "Yes, I'll join" });
+    fireEvent.click(option());
+    const toast = within(toastRegion().getByRole("status"));
+    expect(
+      toast.getByText("Sending “Yes, I'll join” to claude-code"),
+    ).toBeTruthy();
+    expect(
+      document.querySelector(".toast-countdown")?.getAttribute("style"),
+    ).toContain("5000ms");
+    expect(
+      region("Needs you").getByText("Sending “Yes, I'll join” to claude-code…"),
+    ).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS - 1));
+    expect(sent("ANSWER_HANDOFF")).toEqual([]);
+    fireEvent.click(toast.getByRole("button", { name: "Undo" }));
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toEqual([]);
+    expect(toastRegion().queryByRole("status")).toBeNull();
+
+    fireEvent.click(option());
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toMatchObject([
+      { input: { item_id: call.id, text: "Yes, I'll join" } },
+    ]);
+  });
+
+  it("drops a waiting answer when its question is replaced or closed", async () => {
+    await openWorkspace(undefined, day);
+    const socket = TestSocket.current;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const replaced = {
+      ...call,
+      handoff_note: "Should we cancel the contract?",
+      handoff_options: '["Cancel it","Keep it"]',
+    };
+    fireEvent.click(
+      region("Needs you").getByRole("button", { name: "Yes, I'll join" }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    socket.receive({ type: "ITEM_UPSERT", seq: 2, item: replaced });
+    // The answer was picked for the old question: it is dropped, and says so.
+    expect(
+      within(toastRegion().getByRole("status")).getByText(
+        "The question changed, so “Yes, I'll join” wasn’t sent.",
+      ),
+    ).toBeTruthy();
+    expect(region("Needs you").queryByText(/^Sending/)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toEqual([]);
+
+    // A heartbeat that leaves the question as it was doesn't drop the answer.
+    fireEvent.click(
+      region("Needs you").getByRole("button", { name: "Keep it" }),
+    );
+    socket.receive({
+      type: "ITEM_UPSERT",
+      seq: 3,
+      item: { ...replaced, last_heartbeat_at: "2024-04-03T11:59:00Z" },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toMatchObject([
+      { input: { item_id: call.id, text: "Keep it" } },
+    ]);
+
+    // Closed elsewhere during the wait: nothing is sent.
+    fireEvent.click(
+      region("Needs you").getByRole("button", { name: "Markdown in the repo" }),
+    );
+    socket.receive({
+      type: "ITEM_UPSERT",
+      seq: 4,
+      item: { ...research, handoff: 0 },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toHaveLength(1);
+  });
+
+  it("checks the question again when the answer's wait ends", async () => {
+    await openWorkspace(undefined, day);
+    const socket = TestSocket.current;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    fireEvent.click(
+      region("Needs you").getByRole("button", { name: "Yes, I'll join" }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS - 1));
+    // The replacement reaches the connection, and the wait ends before React
+    // renders it.
+    socket.dispatchEvent(
+      new MessageEvent("message", {
+        data: JSON.stringify({
+          type: "ITEM_UPSERT",
+          seq: 2,
+          item: {
+            ...call,
+            handoff_note: "Should we cancel the contract?",
+            handoff_options: '["Cancel it","Keep it"]',
+          },
+        }),
+      }),
+    );
+    vi.advanceTimersByTime(1);
+    expect(sent("ANSWER_HANDOFF")).toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toEqual([]);
+    expect(
+      region("Needs you").getByRole("button", { name: "Cancel it" }),
+    ).toBeTruthy();
+  });
+
+  it("reviews rolled-over rows with triage buttons and exits at zero", async () => {
+    await openWorkspace(undefined, day);
+    const socket = TestSocket.current;
+    let seq = 2;
+    const upsert = (item: object) =>
+      socket.receive({
+        type: "ITEM_UPSERT",
+        seq: seq++,
+        item,
+      } as SocketMessage);
+    expect(
+      region("Up next today").getByText("3 rolled over").parentElement
+        ?.textContent,
+    ).toBe("3 rolled over: in Today for 3+ days");
+    expect(
+      stream().getAllByRole("button", { name: /^Drag to reorder/ }),
+    ).toHaveLength(3);
+    fireEvent.click(
+      stream().getByRole("button", { name: "Review 3 rolled over" }),
+    );
+
+    const bar = () => stream().queryByRole("status")?.firstElementChild ?? null;
+    expect(bar()?.textContent).toBe("↻ Reviewing rolled over · 3 left");
+    expect(stream().queryByText("3 rolled over")).toBeNull();
+    expect(
+      stream().queryAllByRole("button", { name: /^Drag to reorder/ }),
+    ).toEqual([]);
+    // Rolled-over rows in both lists get the triage row, and only them.
+    for (const title of [research.title, analytics.title, twitter.title]) {
+      expect(rowItem(title).hasAttribute("data-review")).toBe(true);
+      expect(
+        within(screen.getByRole("group", { name: `Review ${title}` }))
+          .getAllByRole("button")
+          .map(({ textContent }) => textContent),
+      ).toEqual(["Keep today", "This week", "Drop"]);
+    }
+    expect(rowItem(chart.title).hasAttribute("data-review")).toBe(false);
+    expect(rowItem(call.title).hasAttribute("data-review")).toBe(false);
+    // A question under review can't be answered by mistake.
+    expect(
+      within(rowItem(research.title)).getByText(
+        "Question from Codex waiting · answer it after the review",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("group", { name: `Answer ${research.title}` }),
+    ).toBeNull();
+    expect(
+      within(rowItem(research.title)).queryByRole("button", {
+        name: "Markdown in the repo",
+      }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("group", { name: `Answer ${call.title}` }),
+    ).toBeTruthy();
+
+    const triage = (title: string, name: string) =>
+      fireEvent.click(
+        within(
+          screen.getByRole("group", { name: `Review ${title}` }),
+        ).getByRole("button", { name }),
+      );
+    triage(analytics.title, "Keep today");
+    // One write: the keep day. The schedule, and so the age, stay as they were.
+    expect(socket.latestRequest()).toMatchObject({ type: "UPDATE_ITEM" });
+    expect(socket.latestRequest().input).toEqual({
+      item_id: analytics.id,
+      kept_on: today,
+    });
+    expect(bar()?.textContent).toBe("↻ Reviewing rolled over · 2 left");
+    upsert({ ...analytics, kept_on: today });
+    expect(bar()?.textContent).toBe("↻ Reviewing rolled over · 2 left");
+    expect(ageTag(analytics.title)).toBe("6d");
+    expect(
+      rowItem(analytics.title)
+        .querySelector(".attention-age")
+        ?.hasAttribute("data-rolled-over"),
+    ).toBe(false);
+
+    triage(twitter.title, "This week");
+    expect(socket.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: twitter.id, scheduled_on: "2024-04-05" },
+    });
+    upsert({ ...twitter, scheduled_on: "2024-04-05" });
+    expect(bar()?.textContent).toBe("↻ Reviewing rolled over · 1 left");
+
+    triage(research.title, "Drop");
+    expect(socket.latestRequest()).toMatchObject({
+      type: "SET_STATUS",
+      input: { item_id: research.id, status: "cancelled" },
+    });
+    upsert({ ...research, status: "cancelled" });
+    // Nothing left: review mode ends by itself.
+    expect(bar()).toBeNull();
+    expect(document.querySelector(".day-counts")?.textContent).toBe(
+      "3 today: 1 needs you, 2 up next · 1 hidden",
+    );
+  });
+
+  it("leaves review mode with Done reviewing or Escape", async () => {
+    await openWorkspace(undefined, day);
+    const review = () =>
+      fireEvent.click(
+        stream().getByRole("button", { name: "Review 3 rolled over" }),
+      );
+    review();
+    fireEvent.click(stream().getByRole("button", { name: "Done reviewing" }));
+    expect(stream().queryByRole("status")).toBeNull();
+    review();
+    expect(stream().getByRole("status")).toBeTruthy();
+    const escape = createEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent(document.body, escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(stream().queryByRole("status")).toBeNull();
+    expect(
+      screen.getByRole("group", { name: `Answer ${research.title}` }),
+    ).toBeTruthy();
+  });
+
+  it("tags and reviews an old sub-item under a fresh parent", async () => {
+    const parent = {
+      ...task,
+      id: "fresh",
+      title: "Fresh parent",
+      scheduled_on: today,
+    };
+    const old = {
+      ...task,
+      id: "old-kid",
+      title: "Old sub-item",
+      parent_id: parent.id,
+      depth: 2,
+      scheduled_on: "2024-03-30",
+    };
+    await openWorkspace(undefined, { ...snapshot, items: [parent, old] });
+    // The sub-item is one of Today's, so the rolled-over count never exceeds it.
+    expect(document.querySelector(".day-counts")?.textContent).toBe(
+      "2 today: 0 need you, 2 up next · 1 rolled over",
+    );
+    expect(region("Up next today").getByRole("heading").textContent).toBe(
+      "Up next today · 2",
+    );
+    expect(ageTag(parent.title)).toBeNull();
+    expect(ageTag(old.title)).toBe("4d");
+    // Collapsed or not, review mode shows the sub-item's triage buttons.
+    fireEvent.click(
+      stream().getByRole("button", { name: `Collapse ${parent.title}` }),
+    );
+    expect(stream().queryByRole("button", { name: old.title })).toBeNull();
+    fireEvent.click(
+      stream().getByRole("button", { name: "Review 1 rolled over" }),
+    );
+    expect(stream().getByRole("status").firstElementChild?.textContent).toBe(
+      "↻ Reviewing rolled over · 1 left",
+    );
+    expect(rowItem(old.title).hasAttribute("data-review")).toBe(true);
+    expect(rowItem(parent.title).hasAttribute("data-review")).toBe(false);
+    fireEvent.click(
+      within(
+        screen.getByRole("group", { name: `Review ${old.title}` }),
+      ).getByRole("button", { name: "Keep today" }),
+    );
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: old.id, kept_on: today },
+    });
+    TestSocket.current.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: { ...old, kept_on: today },
+    } as SocketMessage);
+    expect(stream().queryByRole("status")).toBeNull();
+  });
+
+  const overdueDeadline = {
+    ...task,
+    id: "deadline",
+    title: "Renew certificate",
+    scheduled_on: null,
+    time_type: "deadline",
+    time_at: "2024-03-30T09:00:00Z",
+  } as const;
+  const deferred = {
+    scheduled_on: "2024-04-05",
+    time_at: "2024-04-05T09:00:00.000Z",
+  };
+
+  it("moves an overdue time along when This week defers a rolled-over item", async () => {
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [overdueDeadline, analytics],
+    });
+    expect(ageTag(overdueDeadline.title)).toBe("4d");
+    fireEvent.click(
+      stream().getByRole("button", { name: "Review 2 rolled over" }),
+    );
+    fireEvent.click(
+      within(
+        screen.getByRole("group", { name: `Review ${overdueDeadline.title}` }),
+      ).getByRole("button", { name: "This week" }),
+    );
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: overdueDeadline.id, ...deferred },
+    });
+    TestSocket.current.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: { ...overdueDeadline, ...deferred },
+    } as SocketMessage);
+    // Out of Today, so the remaining count drops.
+    expect(
+      region("Up next today").queryByRole("button", {
+        name: overdueDeadline.title,
+      }),
+    ).toBeNull();
+    expect(ageTag(overdueDeadline.title)).toBeNull();
+    expect(stream().getByRole("status").firstElementChild?.textContent).toBe(
+      "↻ Reviewing rolled over · 1 left",
+    );
+  });
+
+  it("moves an overdue time along with the card's Move to This week", async () => {
+    await openWorkspace(undefined, { ...snapshot, items: [overdueDeadline] });
+    fireEvent.click(
+      stream().getByRole("button", { name: overdueDeadline.title }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("region", selectedRegion)).getByRole("button", {
+        name: `More actions for ${overdueDeadline.title}`,
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Move to This week" }),
+    );
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: overdueDeadline.id, ...deferred },
+    });
+  });
+
+  // An active item sits in Today whatever its schedule, so no new schedule
+  // can move it to This week; deferring would only reset its age.
+  it.each([
+    ["live", "2024-04-03T11:59:00Z"],
+    ["stale", "2024-04-02T09:00:00Z"],
+  ])(
+    "keeps a %s active rolled-over item out of This week",
+    async (_, heartbeat) => {
+      const busy = {
+        ...task,
+        id: "busy",
+        title: "Long-running migration",
+        scheduled_on: "2024-03-28",
+        status: "active",
+        agent_name: "Codex",
+        last_heartbeat_at: heartbeat,
+      } as const;
+      await openWorkspace(undefined, { ...snapshot, items: [busy] });
+      expect(ageTag(busy.title)).toBe("6d");
+      fireEvent.click(
+        stream().getByRole("button", { name: "Review 1 rolled over" }),
+      );
+      const week = within(
+        screen.getByRole("group", { name: `Review ${busy.title}` }),
+      ).getByRole("button", { name: "This week" }) as HTMLButtonElement;
+      expect(week.disabled).toBe(true);
+      const sent = TestSocket.current.send.mock.calls.length;
+      fireEvent.click(week);
+      expect(TestSocket.current.send.mock.calls.length).toBe(sent);
+      fireEvent.click(stream().getByRole("button", { name: "Done reviewing" }));
+
+      fireEvent.click(stream().getByRole("button", { name: busy.title }));
+      fireEvent.click(
+        within(screen.getByRole("region", selectedRegion)).getByRole("button", {
+          name: `More actions for ${busy.title}`,
+        }),
+      );
+      expect(
+        screen.getAllByRole("menuitem").map(({ textContent }) => textContent),
+      ).not.toContain("Move to This week");
+    },
+  );
+
+  const trading = {
+    ...task,
+    id: "trading",
+    title: "Trading game integration",
+    scheduled_on: "2024-03-27",
+    agent_name: "claude-code",
+    created_by: "agent",
+    last_heartbeat_at: "2024-04-03T10:00:00Z",
+    note: "Wire the trading game into Zupaflow.",
+    acceptance:
+      '["A finished round appears on the timeline","Webhook rejects unsigned requests"]',
+    progress: { done: 1, total: 3 },
+  } as const;
+  const kid = (id: string, title: string, patch: object = {}) => ({
+    ...task,
+    id,
+    title,
+    parent_id: trading.id,
+    depth: 2,
+    scheduled_on: null,
+    ...patch,
+  });
+  const card = () => within(screen.getByRole("region", selectedRegion));
+  const reports: Event[] = [1, 2, 3, 4].map((id) => ({
+    id,
+    item_id: trading.id,
+    at: `2024-04-0${id}T09:00:00.000Z`.replace("04-04", "04-03"),
+    actor: "claude-code",
+    kind: "note",
+    detail: JSON.stringify({ new: `Report ${id}` }),
+  }));
+
+  async function openCard() {
+    await openWorkspace(
+      undefined,
+      {
+        ...snapshot,
+        items: [
+          trading,
+          kid("setup", "Cloudflare setup", {
+            status: "done",
+            completed_at: "2024-04-02T10:00:00Z",
+          }),
+          kid("hooks", "Webhooks", {
+            agent_name: "claude-code",
+            created_by: "agent",
+            last_heartbeat_at: "2024-04-03T10:00:00Z",
+          }),
+          kid("docs", "Partner docs"),
+          call,
+          research,
+        ],
+      },
+      (path) =>
+        Response.json(
+          path === `/api/items/${trading.id}/events`
+            ? reports.toReversed()
+            : [],
+        ),
+    );
+    fireEvent.click(stream().getByRole("button", { name: trading.title }));
+  }
+
+  it("replaces the column with the item card: read first, then a pinned footer", async () => {
+    loadStyles("attention.css");
+    await openCard();
+    expect(
+      stream().queryByRole("region", { name: "Up next today" }),
+    ).toBeNull();
+    const section = screen.getByRole("region", selectedRegion);
+    expect(section.querySelector(".item-card-meta")?.textContent).toBe(
+      "Inbox · Today7d",
+    );
+    expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
+      trading.title,
+    );
+    expect(card().getByText("claude-code · last seen 2h ago")).toBeTruthy();
+    expect(
+      card().getByText("claude-code · last seen 2h ago").closest("[data-live]"),
+    ).toBeNull();
+    expect(card().getByText(trading.note)).toBeTruthy();
+
+    // Sub-items: checkboxes, progress and who is on them.
+    expect(
+      card().getByRole("heading", { name: "Sub-items · 1 of 3 done" }),
+    ).toBeTruthy();
+    const boxes = card().getAllByRole<HTMLInputElement>("checkbox");
+    expect(boxes.map(({ checked }) => checked)).toEqual([true, false, false]);
+    expect(card().getByText("assigned to claude-code · idle 2h")).toBeTruthy();
+    fireEvent.click(boxes[2]);
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "SET_STATUS",
+      input: { item_id: "docs", status: "done" },
+    });
+
+    // The last three reports from the item's agent.
+    const latest = await card().findByRole("heading", {
+      name: "Latest from claude-code",
+    });
+    expect(
+      within(latest.parentElement!)
+        .getAllByRole("listitem")
+        .map((entry) => entry.querySelector("span")?.textContent),
+    ).toEqual([
+      "Updated note · Report 4",
+      "Updated note · Report 3",
+      "Updated note · Report 2",
+    ]);
+
+    // Acceptance criteria are status marks, not checkboxes.
+    const criteria = within(
+      card().getByRole("list", { name: "Acceptance criteria" }),
+    );
+    expect(criteria.queryByRole("checkbox")).toBeNull();
+    expect(
+      criteria.getAllByRole("listitem").map(({ textContent }) => textContent),
+    ).toEqual([
+      "○A finished round appears on the timelinenot yet shown",
+      "○Webhook rejects unsigned requestsnot yet shown",
+    ]);
+
+    expect(card().getByRole("heading", { name: "Dependencies" })).toBeTruthy();
+    expect(card().getByRole("button", { name: "＋ Needs first" })).toBeTruthy();
+    expect(card().getByRole("button", { name: "＋ Unblocks" })).toBeTruthy();
+    const history = section.querySelector("details")!;
+    expect(history.querySelector("summary")?.textContent).toBe("History");
+    expect(history.open).toBe(false);
+
+    // The body scrolls; the footer sits outside it and stays put.
+    const body = section.querySelector<HTMLElement>(".item-card-body")!;
+    const foot = section.querySelector<HTMLElement>(".item-card-foot")!;
+    expect(body.contains(foot)).toBe(false);
+    expect(getComputedStyle(body).overflow).toBe("auto");
+    expect(getComputedStyle(foot).flexShrink).toBe("0");
+    expect(getComputedStyle(section).maxHeight).toBe("100%");
+    expect(
+      within(foot)
+        .getAllByRole("button")
+        .map(
+          (button) => button.getAttribute("aria-label") ?? button.textContent,
+        ),
+    ).toEqual(["✓ Done", "Won't do", `More actions for ${trading.title}`]);
+    fireEvent.click(within(foot).getByRole("button", { name: "✓ Done" }));
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "SET_STATUS",
+      input: { item_id: trading.id, status: "done" },
+    });
+    expect(screen.queryByRole("region", selectedRegion)).toBeNull();
+    expect(
+      toastRegion().getByText(
+        `Marked ${trading.title} done. 2 sub-items are still open.`,
+      ),
+    ).toBeTruthy();
+  });
+
+  it("keeps the rarer actions in the ⋯ menu, with Delete in red last", async () => {
+    await openCard();
+    fireEvent.click(
+      card().getByRole("button", { name: `More actions for ${trading.title}` }),
+    );
+    const menu = within(card().getByRole("menu"));
+    const entries = menu.getAllByRole("menuitem");
+    expect(entries.map(({ textContent }) => textContent)).toEqual([
+      "Move to This week",
+      "Hide from radar",
+      "Flag for handoff",
+      "Delete",
+      "Delete · don’t add things like this",
+    ]);
+    expect(entries.map((entry) => entry.hasAttribute("data-danger"))).toEqual([
+      false,
+      false,
+      false,
+      true,
+      true,
+    ]);
+    expect(menu.getByRole("separator")).toBeTruthy();
+    expect(document.activeElement).toBe(entries[0]);
+    fireEvent.click(entries[0]);
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: trading.id, scheduled_on: "2024-04-05" },
+    });
+    expect(card().queryByRole("menu")).toBeNull();
+
+    fireEvent.click(
+      card().getByRole("button", { name: `More actions for ${trading.title}` }),
+    );
+    fireEvent.click(card().getByRole("menuitem", { name: "Flag for handoff" }));
+    expect(commandInput().value).toBe("ask ");
+    expect(document.activeElement).toBe(commandInput());
+  });
+
+  it("lists the other questions under the card as a compact Needs you bar", async () => {
+    await openCard();
+    const strip = () => stream().getByRole("region", { name: /need/i });
+    expect(strip().querySelector("h2")?.textContent).toBe("Needs you · 2");
+    expect(
+      within(strip())
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent),
+    ).toEqual([call.title, research.title]);
+
+    fireEvent.click(within(strip()).getByRole("button", { name: call.title }));
+    expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
+      call.title,
+    );
+    // The open item is one of them: the label counts the rest.
+    expect(strip().querySelector("h2")?.textContent).toBe("1 more needs you");
+    expect(
+      within(strip())
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent),
+    ).toEqual([research.title]);
+    // The card's question box has the handoff's own options.
+    expect(
+      within(
+        card().getByRole("group", { name: `Question about ${call.title}` }),
+      )
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent),
+    ).toEqual(["Yes, I'll join", "No, go without me", "Reply…"]);
+  });
+
+  it("counts and lists a sub-item's question nested under its parent's", async () => {
+    const parent = { ...call, id: "parent", title: "Launch plan" };
+    const child = {
+      ...call,
+      id: "child",
+      title: "Pick a launch date",
+      parent_id: parent.id,
+      depth: 2,
+    };
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [parent, child, research],
+    });
+    const strip = () => stream().queryByRole("region", { name: /need/i });
+    const chips = () =>
+      within(strip()!)
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent);
+    // The header, the section heading and the strip all count three questions.
+    expect(document.querySelector(".day-counts")?.textContent).toBe(
+      "3 today: 3 need you, 0 up next · 1 rolled over",
+    );
+    expect(
+      within(stream().getByRole("region", { name: "Needs you" })).getByRole(
+        "heading",
+        { level: 2 },
+      ).textContent,
+    ).toBe("Needs you · 3");
+    // Opening the parent still lists its sub-item's question.
+    fireEvent.click(stream().getByRole("button", { name: parent.title }));
+    expect(strip()!.querySelector("h2")?.textContent).toBe("2 more need you");
+    expect(chips()).toEqual([child.title, research.title]);
+    // Opening the sub-item leaves it out of the count.
+    fireEvent.click(
+      within(strip()!).getByRole("button", { name: child.title }),
+    );
+    expect(strip()!.querySelector("h2")?.textContent).toBe("2 more need you");
+    expect(chips()).toEqual([parent.title, research.title]);
+    // An unrelated item: all three.
+    fireEvent.click(
+      within(strip()!).getByRole("button", { name: research.title }),
+    );
+    expect(chips()).toEqual([parent.title, child.title]);
+  });
+
+  it("shows at most five Needs you chips, then a chip that scrolls to the list", async () => {
+    const questions = Array.from({ length: 13 }, (_, index) => ({
+      ...call,
+      id: `question-${index}`,
+      title: `Question ${index + 1}`,
+      sort_key: 12 - index,
+    }));
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [trading, ...questions],
+    });
+    const needs = () => stream().getByRole("region", { name: "Needs you" });
+    const listed = within(needs())
+      .getAllByRole("button", { name: /^Question \d+$/ })
+      .map(({ textContent }) => textContent!.match(/^Question \d+/)![0]);
+    expect(listed).toHaveLength(13);
+    // The list's order, not the snapshot's.
+    expect(listed[0]).toBe("Question 13");
+
+    fireEvent.click(stream().getByRole("button", { name: trading.title }));
+    const strip = stream().getByRole("region", { name: "Needs you · 13" });
+    const chips = within(strip).getAllByRole("button");
+    // Ordered as in the Needs you list, then the rest as one chip.
+    expect(chips.map(({ textContent }) => textContent)).toEqual([
+      ...listed.slice(0, 5),
+      "+8 more",
+    ]);
+    const more = within(strip).getByRole("button", {
+      name: "Show 8 more in Needs you",
+    });
+    expect(more).toBe(chips[5]);
+
+    const scrolled = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrolled;
+    try {
+      fireEvent.click(more);
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    }
+    // The card closes and the column scrolls to the Needs you list.
+    expect(screen.queryByRole("region", selectedRegion)).toBeNull();
+    expect(scrolled).toHaveBeenCalledWith({ block: "start" });
+    expect(scrolled.mock.contexts[0]).toBe(needs());
+    expect(document.activeElement).toBe(
+      within(needs()).getByRole("button", { name: listed[0]! }),
+    );
+  });
+
+  it("shows only the current agent's reports under Latest from", async () => {
+    const taken = { ...trading, agent_name: "agent-b" };
+    const history: Event[] = [
+      ...[1, 2, 3].map((id) => ({
+        id,
+        item_id: trading.id,
+        at: `2024-04-0${id}T09:00:00.000Z`,
+        actor: "agent-a",
+        kind: "note" as const,
+        detail: JSON.stringify({ new: `A report ${id}` }),
+      })),
+      {
+        id: 4,
+        item_id: trading.id,
+        at: "2024-04-03T10:00:00.000Z",
+        actor: "agent-b",
+        kind: "note",
+        detail: JSON.stringify({ new: "B report" }),
+      },
+    ];
+    await openWorkspace(
+      undefined,
+      { ...snapshot, items: [taken, call, research] },
+      (path) =>
+        Response.json(
+          path === `/api/items/${trading.id}/events`
+            ? history.toReversed()
+            : [],
+        ),
+    );
+    fireEvent.click(stream().getByRole("button", { name: trading.title }));
+    const latest = await card().findByRole("heading", {
+      name: "Latest from agent-b",
+    });
+    expect(
+      within(latest.parentElement!)
+        .getAllByRole("listitem")
+        .map((entry) => entry.querySelector("span")?.textContent),
+    ).toEqual(["Updated note · B report"]);
+  });
+
+  it("leaves out Latest from when the agent hasn't reported yet", async () => {
+    const taken = { ...trading, agent_name: "agent-b" };
+    await openWorkspace(
+      undefined,
+      { ...snapshot, items: [taken, call, research] },
+      (path) =>
+        Response.json(
+          path === `/api/items/${trading.id}/events`
+            ? reports.toReversed()
+            : [],
+        ),
+    );
+    fireEvent.click(stream().getByRole("button", { name: trading.title }));
+    await card().findByText("Updated note · Report 4");
+    expect(card().queryByRole("heading", { name: /^Latest from/ })).toBeNull();
+  });
+
+  it("marks a criterion the shadow judge found met with ✓", async () => {
+    const shipped = {
+      ...task,
+      id: "shipped",
+      title: "Shipped webhook",
+      acceptance: '["Rejects unsigned requests","Logs each delivery"]',
+      status: "done",
+      completed_at: "2024-04-03T11:15:00.000Z",
+    } as const;
+    const events: Event[] = [
+      {
+        id: 2,
+        item_id: shipped.id,
+        at: "2024-04-03T11:16:00.000Z",
+        actor: "judge",
+        kind: "judged",
+        detail: JSON.stringify({
+          status_event_id: 1,
+          model: "test/judge",
+          criteria: JSON.parse(shipped.acceptance),
+          probabilities: [0.9, 0.4],
+          evidence_supplied: true,
+        }),
+      },
+      {
+        id: 1,
+        item_id: shipped.id,
+        at: shipped.completed_at,
+        actor: "Build agent",
+        kind: "status",
+        detail: JSON.stringify({ new: "done" }),
+      },
+    ];
+    await openWorkspace(undefined, { ...snapshot, items: [shipped] }, () =>
+      Response.json(events),
+    );
+    fireEvent.click(stream().getByRole("button", { name: shipped.title }));
+    const criteria = within(
+      card().getByRole("list", { name: "Acceptance criteria" }),
+    );
+    await waitFor(() =>
+      expect(
+        criteria.getAllByRole("listitem").map(({ textContent }) => textContent),
+      ).toEqual([
+        "✓Rejects unsigned requestsmet",
+        "○Logs each deliverynot yet shown",
+      ]),
+    );
+    expect(criteria.getAllByRole("listitem")[0].hasAttribute("data-met")).toBe(
+      true,
+    );
+    // A finished item offers Reopen in place of the finish buttons.
+    expect(card().getByRole("button", { name: "Reopen" })).toBeTruthy();
+    expect(card().queryByRole("button", { name: "✓ Done" })).toBeNull();
+  });
+
+  it("keeps a kept item out of review across a reload, with its true age, until three more days pass", async () => {
+    const kept = { ...analytics, kept_on: today };
+    const view = await openWorkspace(undefined, {
+      ...day,
+      items: [research, call, kept, twitter, chart, tucked],
+    });
+    // A reload: the keep came back from the server, and the schedule is as it was.
+    expect(document.querySelector(".day-counts")?.textContent).toBe(
+      "5 today: 2 need you, 3 up next · 1 hidden · 2 rolled over",
+    );
+    expect(ageTag(analytics.title)).toBe("6d");
+    expect(rowItem(analytics.title).hasAttribute("data-rolled-over")).toBe(
+      false,
+    );
+    fireEvent.click(
+      stream().getByRole("button", { name: "Review 2 rolled over" }),
+    );
+    expect(rowItem(analytics.title).hasAttribute("data-review")).toBe(false);
+    view.unmount();
+
+    // Three days later it is back for review, nine days old.
+    vi.mocked(Date.now).mockReturnValue(Date.parse("2024-04-06T12:00:00Z"));
+    await openWorkspace(undefined, {
+      ...day,
+      items: [kept, tucked],
+    });
+    expect(document.querySelector(".day-counts")?.textContent).toBe(
+      "1 today: 0 need you, 1 up next · 1 hidden · 1 rolled over",
+    );
+    expect(ageTag(analytics.title)).toBe("9d");
+    expect(rowItem(analytics.title).hasAttribute("data-rolled-over")).toBe(
+      true,
+    );
+  });
+
+  it("keeps a waiting answer and its Undo through a card, review mode and the row leaving", async () => {
+    await openWorkspace(undefined, day);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const sending = "Sending “Yes, I'll join” to claude-code";
+    fireEvent.click(
+      region("Needs you").getByRole("button", { name: "Yes, I'll join" }),
+    );
+    // Open a card at once: the lists give way to it, the toast stays.
+    fireEvent.click(stream().getByRole("button", { name: analytics.title }));
+    expect(screen.getByRole("region", selectedRegion)).toBeTruthy();
+    expect(toastRegion().getByText(sending)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    // Into review mode and out again.
+    fireEvent.click(
+      stream().getByRole("button", { name: "Review 3 rolled over" }),
+    );
+    fireEvent.click(stream().getByRole("button", { name: "Done reviewing" }));
+    expect(toastRegion().getByText(sending)).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS - 1));
+    expect(sent("ANSWER_HANDOFF")).toEqual([]);
+    fireEvent.click(
+      within(toastRegion().getByRole("status")).getByRole("button", {
+        name: "Undo",
+      }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toEqual([]);
+
+    // Answer, open a card at once, and Undo from there.
+    fireEvent.click(
+      region("Needs you").getByRole("button", { name: "Yes, I'll join" }),
+    );
+    fireEvent.click(stream().getByRole("button", { name: twitter.title }));
+    fireEvent.click(
+      within(toastRegion().getByRole("status")).getByRole("button", {
+        name: "Undo",
+      }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+
+    // The answered row leaving the lists (moved out of Today) doesn't cancel it.
+    fireEvent.click(
+      region("Needs you").getByRole("button", { name: "Yes, I'll join" }),
+    );
+    TestSocket.current.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: { ...call, hidden: 1 },
+    } as SocketMessage);
+    expect(stream().queryByRole("button", { name: call.title })).toBeNull();
+    expect(toastRegion().getByText(sending)).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toMatchObject([
+      { input: { item_id: call.id, text: "Yes, I'll join" } },
+    ]);
+  });
+
+  it("links review rows and radar bubbles, and returns to the review from a bubble's card", async () => {
+    await openWorkspace(undefined, day);
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    const bubble = (title: string) =>
+      radar.getByRole("button", { name: title });
+    const emphasis = (title: string) =>
+      bubble(title).closest<SVGElement>(".radar-emphasis")!;
+    // Outside review nothing is dimmed.
+    expect(emphasis(chart.title).hasAttribute("opacity")).toBe(false);
+    fireEvent.click(
+      stream().getByRole("button", { name: "Review 3 rolled over" }),
+    );
+    // While reviewing, bubbles not under review fade to half.
+    expect(emphasis(chart.title).getAttribute("opacity")).toBe("0.5");
+    expect(emphasis(call.title).getAttribute("opacity")).toBe("0.5");
+    expect(emphasis(research.title).hasAttribute("opacity")).toBe(false);
+
+    // A hovered review row lights its bubble, and a focused one too.
+    fireEvent.pointerOver(
+      stream().getByRole("button", { name: twitter.title }),
+    );
+    expect(emphasis(twitter.title).hasAttribute("data-highlighted")).toBe(true);
+    fireEvent.pointerLeave(
+      screen.getByRole("complementary", { name: "Day stream" }),
+    );
+    expect(emphasis(twitter.title).hasAttribute("data-highlighted")).toBe(
+      false,
+    );
+    fireEvent.focus(
+      within(
+        screen.getByRole("group", { name: `Review ${analytics.title}` }),
+      ).getByRole("button", { name: "Keep today" }),
+    );
+    expect(emphasis(analytics.title).hasAttribute("data-highlighted")).toBe(
+      true,
+    );
+    // A hovered bubble lights its row.
+    fireEvent.pointerOver(bubble(research.title));
+    expect(rowItem(research.title).hasAttribute("data-highlighted")).toBe(true);
+    expect(rowItem(analytics.title).hasAttribute("data-highlighted")).toBe(
+      false,
+    );
+
+    // Keep one, then open a bubble's card: closing it returns to the review.
+    fireEvent.click(
+      within(
+        screen.getByRole("group", { name: `Review ${analytics.title}` }),
+      ).getByRole("button", { name: "Keep today" }),
+    );
+    const bar = () => stream().queryByRole("status")?.firstElementChild ?? null;
+    expect(bar()?.textContent).toBe("↻ Reviewing rolled over · 2 left");
+    fireEvent.click(bubble(twitter.title));
+    expect(
+      within(screen.getByRole("region", selectedRegion)).getByText(
+        twitter.title,
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(bar()?.textContent).toBe("↻ Reviewing rolled over · 2 left");
+    // Escape closes the card the same way.
+    fireEvent.click(bubble(twitter.title));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("region", selectedRegion)).toBeNull();
+    expect(bar()?.textContent).toBe("↻ Reviewing rolled over · 2 left");
+  });
+
+  it("shades the card's footer while the body has more to scroll", async () => {
+    const rich = {
+      ...task,
+      id: "rich",
+      title: "Rich card",
+      note: "A description that runs over several lines.",
+      acceptance: '["Rejects unsigned requests","Logs each delivery"]',
+      agent_name: "Codex",
+    };
+    const subItems = ["One", "Two", "Three"].map((title, index) => ({
+      ...task,
+      id: `sub-${index}`,
+      title,
+      parent_id: rich.id,
+      depth: 2,
+    }));
+    const sizes = { scrollHeight: 900, clientHeight: 500, scrollTop: 0 };
+    for (const [key, read] of [
+      ["scrollHeight", () => sizes.scrollHeight],
+      ["clientHeight", () => sizes.clientHeight],
+      ["scrollTop", () => sizes.scrollTop],
+    ] as const) {
+      vi.spyOn(HTMLElement.prototype, key, "get").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return this.classList.contains("item-card-body") ? read() : 0;
+      });
+    }
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [rich, ...subItems],
+    });
+    fireEvent.click(stream().getByRole("button", { name: rich.title }));
+    const section = screen.getByRole("region", selectedRegion);
+    expect(section.hasAttribute("data-scroll-shadow")).toBe(true);
+    // The footer's actions stay in the pinned footer.
+    const foot = within(section.querySelector<HTMLElement>(".item-card-foot")!);
+    expect(foot.getByRole("button", { name: "✓ Done" })).toBeTruthy();
+    expect(foot.getByRole("button", { name: "Won't do" })).toBeTruthy();
+    // Scrolled to the end, the shadow goes.
+    sizes.scrollTop = 400;
+    fireEvent.scroll(section.querySelector(".item-card-body")!);
+    expect(section.hasAttribute("data-scroll-shadow")).toBe(false);
   });
 });

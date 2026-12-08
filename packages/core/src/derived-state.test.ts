@@ -5,6 +5,9 @@ import {
   bandsFor,
   carriedOverFrom,
   daySentence,
+  daysInToday,
+  isRolledOver,
+  ROLLED_OVER_DAYS,
   effectiveSchedule,
   firstDayOfBand,
   bandName,
@@ -932,6 +935,74 @@ describe("dependencies", () => {
       "plain",
       "holder",
     ]);
+  });
+
+  it.each([
+    ["scheduled three days ago", { scheduled_on: "2024-03-31" }, 3, true],
+    ["scheduled two days ago", { scheduled_on: "2024-04-01" }, 2, false],
+    ["scheduled today", { scheduled_on: "2024-04-03" }, 0, false],
+    ["inheriting an old schedule", { parent_id: "old" }, 5, true],
+    ["overdue by time only", { time_at: "2024-03-30T09:00:00Z" }, 4, true],
+    [
+      "a handoff from last week",
+      { scheduled_on: "2024-03-27", handoff: 1 },
+      7,
+      true,
+    ],
+    ["active without a schedule", { status: "active" }, 0, false],
+    ["scheduled tomorrow", { scheduled_on: "2024-04-04" }, null, false],
+    ["finished", { scheduled_on: "2024-03-20", status: "done" }, null, false],
+  ] satisfies [string, Partial<Item>, number | null, boolean][])(
+    "counts days in Today for an item %s",
+    (_, patch, days, rolled) => {
+      const parent = item("old", { scheduled_on: "2024-03-29" });
+      const ancestors = index([parent]);
+      const dates = workspaceCalendar(now, utc);
+      const subject = item("subject", patch);
+      expect(daysInToday(subject, ancestors, dates)).toBe(days);
+      expect(isRolledOver(subject, ancestors, dates)).toBe(rolled);
+      expect(rolled).toBe((days ?? 0) >= ROLLED_OVER_DAYS);
+    },
+  );
+
+  it("rolls over by the calendar day in the workspace timezone", () => {
+    const subject = item("late", { scheduled_on: "2024-04-01" });
+    // 23:30 UTC on April 3 is already April 4 in Tallinn.
+    const late = Date.parse("2024-04-03T23:30:00Z");
+    expect(isRolledOver(subject, index([]), workspaceCalendar(late, utc))).toBe(
+      false,
+    );
+    expect(
+      isRolledOver(
+        subject,
+        index([]),
+        workspaceCalendar(late, "Europe/Tallinn"),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps a kept item out of review for three days without changing its age", () => {
+    const dates = workspaceCalendar(now, utc);
+    const old = { scheduled_on: "2024-03-27" };
+    for (const [kept_on, rolled] of [
+      [null, true],
+      ["2024-04-03", false],
+      ["2024-04-01", false],
+      ["2024-03-31", true],
+    ] as const) {
+      const subject = item("kept", { ...old, kept_on });
+      // The age counts from the schedule, whatever the keep.
+      expect(daysInToday(subject, index([]), dates)).toBe(7);
+      expect(isRolledOver(subject, index([]), dates)).toBe(rolled);
+    }
+    // A young item is not rolled over, kept or not.
+    expect(
+      isRolledOver(
+        item("young", { scheduled_on: "2024-04-02", kept_on: null }),
+        index([]),
+        dates,
+      ),
+    ).toBe(false);
   });
 
   it("keeps only what needs you in the headline", () => {

@@ -7,6 +7,7 @@ import {
   isBlocked,
   isGhost,
   isLive,
+  isRolledOver,
   isStale,
   isWaiting,
   needsMe,
@@ -19,6 +20,7 @@ import {
   streamOrder,
   streamRows,
   type StreamRow,
+  workspaceCalendar,
 } from "@heedwork/core";
 import type { CanvasItem, Project, ProjectColor } from "@heedwork/core";
 import type { Dependency } from "@heedwork/core";
@@ -49,9 +51,75 @@ export function itemRing(item: CanvasItem, now: number): Ring | null {
   return null;
 }
 
-export type AttentionGroup =
-  "needs" | "ready" | "working" | "today" | "done" | "week";
+/**
+ * The right column's lists: Needs you, Up next today (the rest of Today, in
+ * Stream order), This week (with Tomorrow) and Done today.
+ */
+export type AttentionGroup = "needs" | "today" | "week" | "done";
 export type AttentionGroups = Record<AttentionGroup, StreamRow<CanvasItem>[]>;
+
+/** Every item in a list, nested rows included, in display order. */
+export function flattenRows<T>(rows: readonly StreamRow<T>[]): T[] {
+  const all: T[] = [];
+  const collect = (rows: readonly StreamRow<T>[]) => {
+    for (const { item, children } of rows) {
+      all.push(item);
+      collect(children);
+    }
+  };
+  collect(rows);
+  return all;
+}
+
+/**
+ * How many items a list shows, nested rows included: the one count behind the
+ * header line, the section headings and the compact Needs you bar.
+ */
+export function rowCount(rows: readonly StreamRow<unknown>[]): number {
+  let count = 0;
+  for (const { children } of rows) count += 1 + rowCount(children);
+  return count;
+}
+
+/** The header's count line. Every number comes from the lists' selectors. */
+export interface AttentionCounts {
+  /** Needs you plus Up next today. */
+  today: number;
+  needs: number;
+  upNext: number;
+  /** Hidden projects plus hidden open top-level items. */
+  hidden: number;
+  /** Rows in Needs you and Up next today that are rolled over. */
+  rolledOver: number;
+}
+
+/** "8 today: 2 need you, 6 up next", "1 hidden", "6 rolled over". */
+export function countParts(counts: AttentionCounts) {
+  const { today, needs, upNext, hidden, rolledOver } = counts;
+  return {
+    today: `${today} today: ${needs} ${needs === 1 ? "needs" : "need"} you, ${upNext} up next`,
+    hidden: hidden > 0 ? `${hidden} hidden` : null,
+    rolledOver: rolledOver > 0 ? `${rolledOver} rolled over` : null,
+  };
+}
+
+/** Projects and top-level open items the person has hidden. */
+export function hiddenEntries(data: Pick<WorkspaceData, "items" | "projects">) {
+  return {
+    projects: [...data.projects.values()]
+      .filter(({ hidden }) => hidden === 1)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    items: [...data.items.values()]
+      .filter(
+        (item) =>
+          item.hidden === 1 &&
+          item.parent_id === null &&
+          item.status !== "done" &&
+          item.status !== "cancelled",
+      )
+      .sort((a, b) => a.title.localeCompare(b.title)),
+  };
+}
 
 /** What a Stream row says about an item's dependencies. */
 export interface DependencyNote {
@@ -152,21 +220,12 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
 
   const groups: AttentionGroups = {
     needs: [],
-    ready: [],
-    working: [],
     today: [],
-    done: [],
     week: [],
+    done: [],
   };
-  function groupFor(
-    band: Band,
-    needs: boolean,
-    working: boolean,
-    ready: boolean,
-  ): AttentionGroup | undefined {
+  function groupFor(band: Band, needs: boolean): AttentionGroup | undefined {
     if (needs) return "needs";
-    if (ready) return "ready";
-    if (working) return "working";
     if (band === "today") return "today";
     if (band === "done-today") return "done";
     if (band === "tomorrow" || band === "this-week") return "week";
@@ -189,7 +248,7 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
       if (ready) readyCount++;
       if (band === "today" && !working) remaining++;
       if (isWaiting(item, data.items, dependencies)) waiting++;
-      const group = groupFor(band, needs, working, ready);
+      const group = groupFor(band, needs);
       if (group) {
         const row: StreamRow<CanvasItem> = { item, children: [] };
         (group === parent?.group ? parent.row.children : groups[group]).push(
@@ -219,6 +278,28 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
       bands.tomorrow.length || bands["this-week"].length || bands.later.length,
     ),
   });
+  // One predicate for the age tags and the count.
+  const dates = workspaceCalendar(now, timezone);
+  // Nested rows count too: an old sub-item under a fresh parent is rolled over.
+  const rolledOver = new Set<string>();
+  const collectRolledOver = (rows: StreamRow<CanvasItem>[]) => {
+    for (const { item, children } of rows) {
+      if (isRolledOver(item, data.items, dates)) rolledOver.add(item.id);
+      collectRolledOver(children);
+    }
+  };
+  collectRolledOver(groups.needs);
+  collectRolledOver(groups.today);
+  const hidden = hiddenEntries(data);
+  const needsCount = rowCount(groups.needs);
+  const upNextCount = rowCount(groups.today);
+  const counts: AttentionCounts = {
+    today: needsCount + upNextCount,
+    needs: needsCount,
+    upNext: upNextCount,
+    hidden: hidden.projects.length + hidden.items.length,
+    rolledOver: rolledOver.size,
+  };
 
   return {
     projects,
@@ -226,6 +307,8 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
     tree,
     groups,
     sentence,
+    counts,
+    rolledOver,
     timezone,
     liveCount,
     notes,

@@ -9,7 +9,10 @@ import { latestVerdict, verdictMatches } from "./SelectedItem";
 import type { Resource } from "./api";
 import { dateLabel, useAction, type SaveMutation } from "./workspace-controls";
 
-function eventSummary(event: Event, detail: Record<string, unknown> | null) {
+export function eventSummary(
+  event: Event,
+  detail: Record<string, unknown> | null,
+) {
   switch (event.kind) {
     case "created":
       return "Created item";

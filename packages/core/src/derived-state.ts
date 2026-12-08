@@ -361,6 +361,54 @@ export function carriedOverFrom(
     : null;
 }
 
+/** Days in Today before an item counts as rolled over. */
+export const ROLLED_OVER_DAYS = 3;
+
+/**
+ * Whole days an open Today item has been in Today: since its effective
+ * schedule, or the day of its time when it has no earlier schedule. Null when
+ * the item is not in Today. Derived from timestamps only.
+ */
+export function daysInToday(
+  item: ScheduledItem,
+  ancestors: ReadonlyMap<string, Schedule>,
+  dates: ReturnType<typeof workspaceCalendar>,
+): number | null {
+  const schedule = effectiveSchedule(item, ancestors);
+  if (resolveBand(item, schedule, dates) !== "today") return null;
+  const time = workspaceInstant(item.time_at);
+  const since =
+    schedule !== null && schedule <= dates.today
+      ? schedule
+      : Number.isFinite(time)
+        ? dates.localDate(time)
+        : null;
+  if (since === null || since >= dates.today) return 0;
+  return Math.round((Date.parse(dates.today) - Date.parse(since)) / DAY);
+}
+
+/**
+ * The one rolled-over predicate: a Today item, Needs you included, that has
+ * been in Today for three days or more and was not kept in the last three
+ * days. "Keep today" records `kept_on` and leaves the schedule, so the age
+ * stays true while the item waits another three days before coming back to
+ * review. The age tag highlight, every count, the banner and review use it.
+ */
+export function isRolledOver(
+  item: ScheduledItem & { kept_on?: string | null },
+  ancestors: ReadonlyMap<string, Schedule>,
+  dates: ReturnType<typeof workspaceCalendar>,
+): boolean {
+  if ((daysInToday(item, ancestors, dates) ?? 0) < ROLLED_OVER_DAYS)
+    return false;
+  const kept = item.kept_on;
+  return (
+    !kept ||
+    Math.round((Date.parse(dates.today) - Date.parse(kept)) / DAY) >=
+      ROLLED_OVER_DAYS
+  );
+}
+
 export function isLive(
   item: Pick<Item, "status" | "last_heartbeat_at">,
   now: number,

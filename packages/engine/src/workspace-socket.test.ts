@@ -999,3 +999,22 @@ it("acknowledges a finish with the items it made ready", async () => {
     unblocked: [{ id: dependent, title: "Trading game" }],
   });
 });
+
+it("keeps an item today over the socket with one write that leaves its schedule", async () => {
+  const item_id = await addItem("Old work");
+  const socket = await connect();
+  await socket.next();
+  socket.send({
+    type: "UPDATE_ITEM",
+    requestId: "keep",
+    input: { item_id, kept_on: "2026-11-20" },
+  });
+  expect(await socket.next()).toMatchObject({
+    type: "ITEM_UPSERT",
+    item: { id: item_id, kept_on: "2026-11-20", scheduled_on: null },
+  });
+  expect(await socket.next()).toMatchObject({
+    type: "ACK",
+    requestId: "keep",
+  });
+});
