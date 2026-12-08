@@ -20,7 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Resource } from "./api";
-import type { DependencyLink } from "./workspace-view";
+import { needsReason, type DependencyLink } from "./workspace-view";
 import type { DependencyPick } from "./DependencyPicker";
 import {
   AgentState,
@@ -31,6 +31,7 @@ import {
   type AgentStateText,
 } from "./agent-state";
 import { eventSummary } from "./ItemActivity";
+import { ProjectBadge } from "./ProjectBadge";
 
 export function safeLink(value: string) {
   const url = URL.parse(value);
@@ -380,6 +381,21 @@ function CardMenuButton({
   );
 }
 
+/**
+ * An acceptance criterion's label from the shadow judge's probability: "Met"
+ * and "Not met" for a likely verdict either way, "No evidence yet" without
+ * a verdict or with an unclear one.
+ */
+export function acceptanceVerdict(probability: number | null | undefined) {
+  if (typeof probability !== "number") return "No evidence yet";
+  const verdict = classifyJudgeProbability(probability);
+  return verdict === "Likely met"
+    ? "Met"
+    : verdict === "Likely not met"
+      ? "Not met"
+      : "No evidence yet";
+}
+
 function AcceptanceMarks({
   criteria,
   probabilities,
@@ -391,11 +407,17 @@ function AcceptanceMarks({
     <ul className="item-card-acceptance" aria-label="Acceptance criteria">
       {criteria.map((criterion, index) => {
         const probability = probabilities?.[index];
-        const met = typeof probability === "number" && probability >= 0.7;
+        const label = acceptanceVerdict(probability);
+        const met = label === "Met";
+        const failed = label === "Not met";
         return (
-          <li key={index} data-met={met || undefined}>
+          <li
+            key={index}
+            data-met={met || undefined}
+            data-failed={failed || undefined}
+          >
             <span className="item-card-mark" aria-hidden="true">
-              {met ? "✓" : "○"}
+              {met ? "✓" : failed ? "✕" : "○"}
             </span>
             <span>{criterion}</span>
             <small
@@ -405,7 +427,7 @@ function AcceptanceMarks({
                   : `Shadow verdict: ${classifyJudgeProbability(probability)}`
               }
             >
-              {met ? "met" : "not yet shown"}
+              {label}
             </small>
           </li>
         );
@@ -476,7 +498,7 @@ export function SelectedItem({
   now = Date.now(),
 }: {
   item: Item;
-  /** The project, for the chip; Inbox has none. */
+  /** The project, for the chip; without one the chip is Inbox's neutral "IN". */
   project?: Pick<Project, "name" | "logo"> & {
     code: string;
     color?: ProjectColor;
@@ -542,6 +564,9 @@ export function SelectedItem({
   const done = subItems.filter(
     ({ item: child }) => child.status === "done",
   ).length;
+  const allDone = subItems.length > 0 && done === subItems.length;
+  // No question text: the card says why the item needs the user.
+  const reason = finished ? null : needsReason(item, now);
   const hasLinks = Boolean(
     links && (links.needs.length || links.unblocks.length),
   );
@@ -555,16 +580,7 @@ export function SelectedItem({
       <div className="item-card-body" ref={body}>
         <div className="item-card-head">
           <span className="item-card-meta">
-            {project && (
-              <span
-                className="attention-project-badge"
-                data-project={project.color}
-                aria-hidden="true"
-              >
-                <span>{project.code}</span>
-                {project.logo && <img src={project.logo} alt="" />}
-              </span>
-            )}
+            <ProjectBadge project={project ?? { name: "Inbox", code: "IN" }} />
             <span>
               {[project?.name ?? "Inbox", band].filter(Boolean).join(" · ")}
             </span>
@@ -634,7 +650,7 @@ export function SelectedItem({
             role="group"
             aria-label={`Question about ${item.title}`}
           >
-            <b>{asks(item)}</b>
+            <b>{reason ?? asks(item)}</b>
             {item.handoff_note && <p>{item.handoff_note}</p>}
             {question.pending !== undefined ? (
               <p className="item-card-sending">
@@ -663,6 +679,11 @@ export function SelectedItem({
             )}
           </div>
         )}
+        {!question && reason && (
+          <div className="item-card-question" role="note">
+            <b>{reason}</b>
+          </div>
+        )}
         {item.note && <p className="selected-note">{item.note}</p>}
         {link && (
           <p className="selected-actions">
@@ -674,8 +695,18 @@ export function SelectedItem({
         {subItems.length > 0 && (
           <div className="item-card-section">
             <h3>
-              Sub-items · {done} of {subItems.length} done
+              Sub-items ·{" "}
+              {allDone ? (
+                <span className="attention-all-done">
+                  All {subItems.length} done ✓
+                </span>
+              ) : (
+                `${done} of ${subItems.length} done`
+              )}
             </h3>
+            {allDone && !finished && (
+              <p className="item-card-ready-hint">Ready to mark done?</p>
+            )}
             <progress
               className="item-card-progress"
               max={subItems.length}

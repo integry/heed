@@ -23,6 +23,7 @@ import type {
   Item,
   Project,
 } from "@heedwork/core";
+import { projectColorsOf } from "./ProjectBadge";
 import { voiceAvailable, voiceTranscript } from "./command-voice";
 import { ToastRegion } from "./toasts";
 import type { Toast, Toasts } from "./toasts";
@@ -57,7 +58,22 @@ type ChatCanvas = {
   projects: ReadonlyMap<string, Project>;
 };
 
-type ChangeLabel = { name: string; project?: Project };
+/** A change's name and project, with the colour the radar shows for it. */
+type ChangeLabel = { name: string; project?: Project; color?: string };
+
+function labelled(
+  name: string,
+  project: Project | undefined,
+  canvas: ChatCanvas,
+): ChangeLabel {
+  return {
+    name,
+    project,
+    color:
+      project &&
+      projectIdentity(project, projectColorsOf(canvas.projects))?.color,
+  };
+}
 
 export function commandChangeLabel(
   change: CommandChange,
@@ -68,11 +84,11 @@ export function commandChangeLabel(
   if (!change.id) return;
   if (change.type === "project") {
     const project = canvas.projects.get(change.id);
-    return project && { name: project.name, project };
+    return project && labelled(project.name, project, canvas);
   }
   const item = canvas.items.get(change.id);
   return (
-    item && { name: item.title, project: canvas.projects.get(item.project_id) }
+    item && labelled(item.title, canvas.projects.get(item.project_id), canvas)
   );
 }
 
@@ -845,12 +861,14 @@ function ChatExchange({
             )}
             <div className="chat-actions">
               {exchange.result.changes.map((change, index) => {
-                const { name, project, select } = changeTarget(change);
+                const {
+                  name,
+                  color: targetColor,
+                  select,
+                } = changeTarget(change);
                 const label = exchange.labels[index];
                 const displayedName = name ?? label?.name ?? change.type;
-                const displayedProject = name ? project : label?.project;
-                const color =
-                  displayedProject && projectIdentity(displayedProject)?.color;
+                const color = name ? targetColor : label?.color;
                 const dot = (
                   <span
                     className="chat-dot"
@@ -1428,9 +1446,6 @@ export function CommandBar({
               aria-hidden="true"
             />
           )}
-          <span className="command-prompt" aria-hidden="true">
-            ›
-          </span>
           {command.microphone && (
             <button
               type="button"
@@ -1461,6 +1476,11 @@ export function CommandBar({
             >
               <Microphone />
             </button>
+          )}
+          {!command.microphone && (
+            <span className="command-prompt" aria-hidden="true">
+              ›
+            </span>
           )}
           <div className="command-field">
             {command.prefillHint && (

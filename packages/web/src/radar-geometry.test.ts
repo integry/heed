@@ -26,6 +26,11 @@ import {
   labelBox,
   RADAR_CLEARANCE,
   RADAR_EMPTY_BAND_SHARE,
+  RADAR_FULL_BAND_ITEMS,
+  radarBandShares,
+  TIER_MIN_STEP,
+  TIER_RADIUS_RANGE,
+  tierRadii,
   ringLabel,
   ringLabelRect,
   labelSideInLayout,
@@ -47,7 +52,7 @@ import {
   type Circle,
   type Rect,
 } from "./radar-packing";
-import { itemLabelVariants } from "./radar-labels";
+import { itemLabelVariants, MIN_LABEL_CHARS } from "./radar-labels";
 import { goal, now } from "./workspace-fixtures";
 
 it("keeps stored fractions when an existing radar position has only one coordinate", () => {
@@ -353,13 +358,14 @@ it("gives Today about 60% of the radius and shrinks an empty band to a strip", (
   RADAR_BAND_SHARES.forEach((share, index) =>
     expect(width(all, index) / RADAR_RADIUS).toBeCloseTo(share),
   );
-  // Nothing This week: it shrinks to a strip and the others share the rest.
+  // Nothing This week: it shrinks to a strip and Today takes what it frees.
   const strip = radarBoundaries(0, [true, false, true, true]);
-  const total = 0.6 + RADAR_EMPTY_BAND_SHARE + 0.12 + 0.13;
-  expect(width(strip, 1) / RADAR_RADIUS).toBeCloseTo(
-    RADAR_EMPTY_BAND_SHARE / total,
+  expect(width(strip, 1) / RADAR_RADIUS).toBeCloseTo(RADAR_EMPTY_BAND_SHARE);
+  expect(strip[1] / RADAR_RADIUS).toBeCloseTo(
+    0.6 + 0.15 - RADAR_EMPTY_BAND_SHARE,
   );
-  expect(strip[1] / RADAR_RADIUS).toBeCloseTo(0.6 / total);
+  expect(width(strip, 2) / RADAR_RADIUS).toBeCloseTo(0.12);
+  expect(width(strip, 3) / RADAR_RADIUS).toBeCloseTo(0.13);
   // A strip is too thin on screen to carry its ring label.
   expect(ringLabel("this-week", strip, 0.8).fits).toBe(false);
   expect(ringLabel("this-week", all, 0.8).fits).toBe(true);
@@ -412,13 +418,101 @@ it("widens slices with their Today load and centres the first on twelve o'clock"
   }
 });
 
+it("narrows nearly empty bands, Backlog too, and gives Today what they free", () => {
+  const width = (edges: readonly number[], index: number) =>
+    (edges[index + 1] - edges[index]) / RADAR_RADIUS;
+  const full = RADAR_FULL_BAND_ITEMS;
+  // Counts from a full band on take the full shares; `true` is a full band.
+  expect(radarBoundaries(0, [5, full, 9, full])).toEqual(radarBoundaries(0));
+  expect(radarBandShares([true, false, 0, false])).toEqual(
+    radarBandShares([4, 0, 0, 0]),
+  );
+  // One Backlog item: a third of the way from the strip to its full share.
+  const one = radarBoundaries(0, [6, full, full, 1]);
+  expect(width(one, 3)).toBeCloseTo(
+    RADAR_EMPTY_BAND_SHARE + (0.13 - RADAR_EMPTY_BAND_SHARE) / 3,
+  );
+  // Each band widens with its items, up to its full share.
+  for (const index of [1, 2, 3]) {
+    const widths = [0, 1, 2, 3, 4].map((count) => {
+      const used = [6, full, full, full];
+      used[index] = count;
+      return width(radarBoundaries(0, used), index);
+    });
+    expect(widths[0]).toBeCloseTo(RADAR_EMPTY_BAND_SHARE);
+    expect(widths[1]).toBeGreaterThan(widths[0]);
+    expect(widths[2]).toBeGreaterThan(widths[1]);
+    expect(widths[3]).toBeCloseTo(RADAR_BAND_SHARES[index]);
+    expect(widths[4]).toBeCloseTo(RADAR_BAND_SHARES[index]);
+  }
+  // Thin outer bands: Today takes the rest, never less than its 60%.
+  const thin = radarBandShares([8, 1, 0, 2]);
+  expect(thin.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1);
+  expect(thin[0]).toBeCloseTo(
+    1 -
+      (RADAR_EMPTY_BAND_SHARE + (0.15 - RADAR_EMPTY_BAND_SHARE) / 3) -
+      RADAR_EMPTY_BAND_SHARE -
+      (RADAR_EMPTY_BAND_SHARE + ((0.13 - RADAR_EMPTY_BAND_SHARE) * 2) / 3),
+  );
+  expect(thin[3]).toBeLessThan(RADAR_BAND_SHARES[3]);
+  // An empty Today is a strip as well, and the shares renormalise.
+  const noToday = radarBandShares([0, full, full, full]);
+  expect(noToday[0] / noToday[1]).toBeCloseTo(RADAR_EMPTY_BAND_SHARE / 0.15);
+  expect(noToday.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1);
+});
+
 it("sizes bubbles in three rigid tiers, larger in Today", () => {
-  expect([1, 3, 4, 6, 7, 10].map((p) => tierRadius(p, "today"))).toEqual([
-    11, 11, 16, 16, 23, 23,
-  ]);
-  expect([1, 3, 4, 6, 7, 10].map((p) => tierRadius(p, "later"))).toEqual([
-    8, 8, 10, 10, 13, 13,
-  ]);
+  // At or below the smallest radar, the smallest sizes.
+  expect([1, 3, 4, 6, 7, 10].map((p) => tierRadius(p, "today"))).toEqual(
+    [11, 11, 16.5, 16.5, 23.83, 23.83].map((r) => expect.closeTo(r, 2)),
+  );
+  expect([1, 3, 4, 6, 7, 10].map((p) => tierRadius(p, "later"))).toEqual(
+    [6.97, 6.97, 10.08, 10.08, 14.12, 14.12].map((r) => expect.closeTo(r, 2)),
+  );
+  expect(tierRadii("today", 200)).toEqual(tierRadii("today"));
+});
+
+it("scales the bubble tiers with the radar's radius, clamped and distinct", () => {
+  // A 2560 px screen: about 3%, 4.5% and 6.5% of the radius in Today.
+  const wide = tierRadii("today", 640);
+  expect(wide[0]).toBeCloseTo(0.03 * 640);
+  expect(wide[1]).toBeCloseTo(0.045 * 640);
+  expect(wide[2]).toBeCloseTo(0.065 * 640);
+  // The outer rings scale in proportion.
+  const outer = tierRadii("backlog", 640);
+  expect(outer[0] / tierRadii("backlog")[0]).toBeCloseTo(
+    wide[0] / tierRadii("today")[0],
+  );
+  // Very large radars stop growing.
+  expect(tierRadii("today", 5000)).toEqual(
+    tierRadii("today", TIER_RADIUS_RANGE.max),
+  );
+  expect(tierRadii("today", 5000)[2]).toBeLessThan(60);
+  for (const band of RADAR_BANDS)
+    for (const radius of [0, 150, 300, 367, 500, 760, 1200, Infinity]) {
+      const [low, mid, high] = tierRadii(band, radius);
+      // Never below the smallest sizes, and each tier visibly larger.
+      expect(low).toBeGreaterThanOrEqual(tierRadii(band)[0] - 1e-9);
+      expect(mid / low).toBeGreaterThanOrEqual(TIER_MIN_STEP - 1e-9);
+      expect(high / mid).toBeGreaterThanOrEqual(TIER_MIN_STEP - 1e-9);
+      expect(tierRadius(8, band, radius)).toBe(high);
+    }
+  // Bubbles grow on a large screen: the packer sizes them from the radar's
+  // radius on screen (RADAR_RADIUS CSS pixels at scale 1).
+  const item = {
+    id: "big",
+    priority: 9,
+    cell: { band: "today" as const, sector: 0, sectors: 1 },
+  };
+  const size = (scale: number) => {
+    const { scale: shrink } = layoutRadar([item], scale).placements.get(
+      "big",
+    )!;
+    return bubbleRadius(9) * shrink * scale;
+  };
+  expect(size(1)).toBeCloseTo(tierRadius(9, "today", RADAR_RADIUS));
+  expect(size(2)).toBeCloseTo(tierRadius(9, "today", 2 * RADAR_RADIUS));
+  expect(size(2) / size(1)).toBeGreaterThan(1.5);
 });
 
 /** Rebuilds what the packer placed, in scene units, as drawn at rest. */
@@ -457,7 +551,7 @@ function drawn(
     id: string;
     priority: number;
     cell: Cell;
-    label?: Record<"full" | "short" | "tight", LabelSize>;
+    label?: Partial<Record<"full" | "short" | "tight", LabelSize>>;
     badge?: boolean;
   }[],
   layout: ReturnType<typeof layoutRadar>,
@@ -477,7 +571,7 @@ function drawn(
             labelBox(
               point,
               radius,
-              item.label[placement.label.variant],
+              item.label[placement.label.variant]!,
               placement.label.side,
               1 / scale,
             ),
@@ -608,11 +702,12 @@ function titled(
     cell,
     ...(position && { position }),
     texts,
-    label: {
-      full: { width: texts.full.width, height: texts.full.height },
-      short: { width: texts.short.width, height: texts.short.height },
-      tight: { width: texts.tight.width, height: texts.tight.height },
-    },
+    label: Object.fromEntries(
+      Object.entries(texts).map(([variant, { width, height }]) => [
+        variant,
+        { width, height },
+      ]),
+    ) as Partial<Record<"full" | "short" | "tight", LabelSize>>,
     badge: priority % 3 === 0,
   };
 }
@@ -737,22 +832,48 @@ it("fits a long title in the narrow Inbox slice beside the BACKLOG tag", () => {
   const layout = layoutRadar(items, scale);
   const placed = drawn(items, layout, scale);
   expectClearance(placed, layout, scale);
-  // The long title keeps a label. Where it is cut, it is one line ending in
-  // "…" after a whole word.
-  expect(layout.placements.get("katja")?.label).toBeTruthy();
+  // Where it is cut, a label is one line ending in "…" after a whole word,
+  // and an outer one keeps at least 12 characters before it. A label that
+  // cannot is hidden, never a stub like "Katja…", and its cell counts it.
   for (const item of items) {
     const label = layout.placements.get(item.id)?.label;
-    if (!label) continue;
-    const { lines } = item.texts[label.variant];
+    if (!label) {
+      const more = layout.more.get(`${item.cell.band}:${item.cell.sector}`);
+      expect(more?.hidden).toBeGreaterThan(0);
+      continue;
+    }
+    const { lines } = item.texts[label.variant]!;
     if (label.variant !== "full") expect(lines).toHaveLength(1);
     const shown = lines.join(" ");
     if (shown.endsWith("…")) {
       const kept = shown.slice(0, -1);
       expect(`${item.title} `.startsWith(`${kept} `)).toBe(true);
+      if (item.cell.band !== "today")
+        expect(kept.length).toBeGreaterThanOrEqual(MIN_LABEL_CHARS);
     } else expect(shown).toBe(item.title);
   }
   // Where the BACKLOG tag has no room beside the label, the tag gives way
   // rather than overlap; where it stays, expectClearance holds it 4 px clear.
+});
+
+it("hides an outer label too short to read and counts it in the +N", () => {
+  const cell: Cell = { band: "backlog", sector: 0, sectors: 2 };
+  const items = [
+    titled("stub", "Add reconciliation checks", 5, cell),
+    titled("named", "Renew domain", 5, cell),
+  ];
+  // Its only cut would be "Add…", so it has no label variant to show.
+  expect(items[0].label).toEqual({});
+  const layout = layoutRadar(items, 1);
+  expect(layout.placements.get("stub")?.label).toBeNull();
+  expect(layout.placements.get("named")?.label).toBeTruthy();
+  expect(layout.more.get("backlog:0")?.hidden).toBe(1);
+  // The cell is not crowded, so the bubbles keep their full size.
+  for (const { id, priority } of items)
+    expect(
+      bubbleRadius(priority) * layout.placements.get(id)!.scale,
+    ).toBeCloseTo(tierRadius(priority, "backlog", RADAR_RADIUS));
+  expectClearance(drawn(items, layout, 1), layout, 1);
 });
 
 it("grows the selected label only where it keeps every clearance", () => {
@@ -788,7 +909,7 @@ it("grows the selected label only where it keeps every clearance", () => {
         layout,
         "tight",
         tight.cell,
-        tight.label[kept.variant],
+        tight.label[kept.variant]!,
         scale,
       ),
     ).toBe(kept.side);

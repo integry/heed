@@ -8,6 +8,7 @@ import {
   PROJECT_COLORS,
   itemShape,
   projectIdentity,
+  resolveProjectColors,
   readTags,
 } from "@heedwork/core";
 import {
@@ -83,11 +84,14 @@ import {
   polar,
   priorityForRadius,
   snapStart,
+  tierRadius,
   RADAR_BANDS,
   RADAR_LABELS,
   RADAR_RADIUS,
   radarBandScale,
   radarBoundaries,
+  RADAR_FULL_BAND_ITEMS,
+  usedBandFloor,
   radarVisibility,
   RADAR_DEPTH,
   radarDrop,
@@ -332,6 +336,7 @@ function goalDropTarget(point: Point) {
 
 function RadarField({
   projects,
+  colors,
   weights,
   selectedProjectId,
   liftedProjectId,
@@ -342,6 +347,8 @@ function RadarField({
   shadeId,
 }: {
   projects: readonly Project[];
+  /** Displayed project colours from `resolveProjectColors`. */
+  colors: ReadonlyMap<string, ProjectColor>;
   /** Each slice's share of the turn. */
   weights: readonly number[];
   selectedProjectId?: string;
@@ -388,7 +395,7 @@ function RadarField({
           weights,
         });
         const edge = polar(start, RADAR_RADIUS);
-        const color = projectIdentity(project)?.color;
+        const color = projectIdentity(project, colors)?.color;
         return (
           <g key={project.id}>
             {/* Tinted while its label or the slice is hovered. */}
@@ -1120,6 +1127,11 @@ export function RadarLens({
   dimmedIds,
   highlightedId = null,
 }: RadarLensProps) {
+  // Auto and earlier-palette colours resolve against every project.
+  const projectColors = useMemo(
+    () => resolveProjectColors(allProjects),
+    [allProjects],
+  );
   // Keep the project tint even when the bubble has no badge.
   const identities = useMemo(
     () =>
@@ -1128,10 +1140,10 @@ export function RadarLens({
           .filter(({ id }) => id !== INBOX_PROJECT_ID)
           .map((project) => [
             project.id,
-            { ...projectIdentity(project)!, logo: project.logo },
+            { ...projectIdentity(project, projectColors)!, logo: project.logo },
           ]),
       ),
-    [allProjects],
+    [allProjects, projectColors],
   );
   const [projectPopover, setProjectPopover] = useState<ProjectPopover | null>(
     null,
@@ -1356,27 +1368,21 @@ export function RadarLens({
   );
   const measureLabel = useRadarLabelMeasure();
 
-  // The overview's shape: bands without items shrink to a strip, and each
-  // project's slice widens with its Today load.
+  // The overview's shape: bands without items shrink to a strip, nearly empty
+  // ones part way (see `radarBandShares`), and each project's slice widens
+  // with its Today load. One digit a band: its items, up to a full band.
   const usedKey = useMemo(() => {
-    const used = RADAR_BANDS.map(() => false);
+    const used = RADAR_BANDS.map(() => 0);
     for (const { item } of roots) {
       const band = bandById.get(item.id);
       if (band && projectIds.includes(item.project_id))
-        used[RADAR_BANDS.indexOf(band)] = true;
+        used[RADAR_BANDS.indexOf(band)]++;
     }
-    return used.map(Number).join("");
+    return used
+      .map((count) => Math.min(count, RADAR_FULL_BAND_ITEMS))
+      .join("");
   }, [roots, bandById, projectIds]);
-  const usedBands = useMemo(
-    () => usedKey.split("").map((flag) => flag === "1"),
-    [usedKey],
-  );
-  const boundsFor = useCallback(
-    (value: number) => radarBoundaries(value, usedBands),
-    [usedBands],
-  );
-  const baseEdges = useMemo(() => boundsFor(0), [boundsFor]);
-  const edges = useMemo(() => boundsFor(layoutFocus), [boundsFor, layoutFocus]);
+  const usedBands = useMemo(() => [...usedKey].map(Number), [usedKey]);
   const loadKey = (order: readonly Project[]) =>
     order
       .map(
@@ -1427,7 +1433,7 @@ export function RadarLens({
     const measure = measureLabel ?? labelWidth;
     const turn = (restAngle * Math.PI) / 180;
     const parts = savedProjects.map((project, sector) => {
-      const identity = projectIdentity(project);
+      const identity = projectIdentity(project, projectColors);
       const badge =
         project.id === INBOX_PROJECT_ID || !identity
           ? { code: "IN" }
@@ -1436,7 +1442,7 @@ export function RadarLens({
               color: identity.color,
               logo: project.logo,
             };
-      const badgeWidth = rimBadgeWidth(badge.code, Boolean(badge.logo));
+      const badgeWidth = rimBadgeWidth(badge.code, badge.logo);
       const count = projectCounts.get(project.id) ?? 0;
       const countWidth = `· ${count}`.length * RIM_LABEL.countFont * 0.6;
       return {
@@ -1502,6 +1508,7 @@ export function RadarLens({
     );
   }, [
     savedProjects,
+    projectColors,
     savedWeights,
     projectCounts,
     measureLabel,
@@ -1540,6 +1547,16 @@ export function RadarLens({
     rimLabels,
   ]);
   const labelScale = viewport.scale * zoom.k;
+  /** The radar's radius on screen at 1×, which the bubble tiers scale with. */
+  const radarPx = RADAR_RADIUS * viewport.scale;
+  // A band with items keeps room on screen for its bubbles and labels.
+  const bandFloor = usedBandFloor(radarPx);
+  const boundsFor = useCallback(
+    (value: number) => radarBoundaries(value, usedBands, bandFloor),
+    [usedBands, bandFloor],
+  );
+  const baseEdges = useMemo(() => boundsFor(0), [boundsFor]);
+  const edges = useMemo(() => boundsFor(layoutFocus), [boundsFor, layoutFocus]);
 
   const allItems = useMemo(() => [...items.values()], [items]);
   // Ready items, as a stable key so the set only changes when they do.
@@ -1602,17 +1619,16 @@ export function RadarLens({
               position: readRadarPosition(item.layout_pos, item.id, layoutKey),
               cell: sliceCell({ band, sector }),
               texts,
-              label: texts && {
-                full: { width: texts.full.width, height: texts.full.height },
-                short: {
-                  width: texts.short.width,
-                  height: texts.short.height,
-                },
-                tight: {
-                  width: texts.tight.width,
-                  height: texts.tight.height,
-                },
-              },
+              // A variant too short to read is left out (see
+              // `itemLabelVariants`), and a label with none counts in "+N".
+              label:
+                texts &&
+                Object.fromEntries(
+                  Object.entries(texts).map(([variant, text]) => [
+                    variant,
+                    { width: text.width, height: text.height },
+                  ]),
+                ),
               badge: state !== null,
               // Whose labels a crowded slice keeps first.
               attention: state === "needs" ? 2 : state === "working" ? 1 : 0,
@@ -2205,7 +2221,12 @@ export function RadarLens({
       radius:
         preview.priority === undefined
           ? bubble.radius
-          : bubbleRadius(preview.priority) * bubble.scale,
+          : bubble.slot
+            ? // The overview's tiers: the new tier's size at the same shrink.
+              (bubble.radius *
+                tierRadius(preview.priority, bubble.slot.cell.band, radarPx)) /
+              tierRadius(bubble.item.priority, bubble.slot.cell.band, radarPx)
+            : bubbleRadius(preview.priority) * bubble.scale,
     };
   });
   const isPickDisabled = (item: CanvasItem) =>
@@ -2251,7 +2272,9 @@ export function RadarLens({
       // item: otherwise it keeps the largest packed variant that fits.
       for (const text of [
         selected,
-        ...(texts ? [texts.full, texts.short, texts.tight] : []),
+        ...(texts ? [texts.full, texts.short, texts.tight] : []).filter(
+          (text) => text !== undefined,
+        ),
       ]) {
         const side = labelSideInLayout(
           layout.radar,
@@ -2267,10 +2290,11 @@ export function RadarLens({
       return { text: selected, side: restingSide(bubble) };
     }
     if (!texts || narrowed) return null;
-    if (packed) return { text: texts[packed.variant], side: packed.side };
+    const text = packed && texts[packed.variant];
+    if (packed && text) return { text, side: packed.side };
     // A highlighted item whose label the slice had to hide shows it anyway,
     // on top, cut to one narrow line.
-    if (item.id === highlightedId)
+    if (item.id === highlightedId && texts.tight)
       return { text: texts.tight, side: restingSide(bubble) };
     return null;
   }
@@ -3255,7 +3279,14 @@ export function RadarLens({
       : null;
     const point = slot && cell ? cellPoint(cell, slot.position) : start.point;
     return {
-      ...snapStart(point, cell),
+      // A new item starts at priority 5: the overview's mid tier.
+      ...snapStart(
+        point,
+        cell,
+        cell
+          ? tierRadius(5, cell.band, radarPx) / viewport.scale
+          : undefined,
+      ),
       color: project && identities.get(project.id)?.color,
     };
   }
@@ -3319,13 +3350,11 @@ export function RadarLens({
       label.style.display = clear ? "" : "none";
       if (!clear && active === label) focusReplacement = button;
       if (clear && active === button) focusReplacement = label;
-      if (repaint) {
-        const visibility = radarVisibility(RADAR_BANDS.indexOf(band), value);
+      // Ring tags stay at full strength through a turn, for contrast.
+      if (repaint)
         label.style.translate = turning
           ? `0 ${bounds.point.y - ringLabel(band, edges, labelScale).point.y}px`
           : "";
-        label.style.opacity = turning ? String(visibility) : "";
-      }
     }
     toolbar.hidden = !hasFallback;
     focusReplacement?.focus({ preventScroll: true });
@@ -3885,6 +3914,7 @@ export function RadarLens({
           data-dragging={Boolean(preview)}
           // Which bands hold items, and so have their full width.
           data-bands={goal ? undefined : usedKey}
+          data-band-floor={goal ? undefined : bandFloor}
           // Everything but the selected item dims while one is selected.
           data-selecting={
             (selectedId !== null && bubbleById.has(selectedId)) || undefined
@@ -4098,6 +4128,7 @@ export function RadarLens({
                 ) : (
                   <RadarField
                     projects={projects}
+                    colors={projectColors}
                     weights={weights}
                     selectedProjectId={editedProject?.id ?? selectedProjectId}
                     liftedProjectId={rimDrag?.id}
@@ -4402,15 +4433,13 @@ export function RadarLens({
                   {visibleBands.map((band) => {
                     const label = ringLabel(band, edges, labelScale);
                     if (!label.fits) return null;
-                    const index = RADAR_BANDS.indexOf(band);
-                    const visibility = radarVisibility(index, layoutFocus);
+                    // No opacity: the tag's text keeps AA contrast on its pill.
                     const halfWidth = label.halfWidth / labelScale;
                     const halfHeight = label.halfHeight / labelScale;
                     return (
                       <g
                         key={band}
                         transform={translate(label.point)}
-                        opacity={visibility}
                         data-band={band}
                         className="radar-band-label"
                         role="button"

@@ -23,8 +23,14 @@
   color-scheme: dark;
   --page: #0d1422;
   --surface: #141d30;
+  /* Cards (item card, lists, toolbar, text line, agent pill) sit above both. */
+  --card: #18223a;
   --ring: #26324c;
   --ring-soft: #1a2439;
+  /* Radar band fills and the lines between bands and sectors. */
+  --ring-today: #1a2640;
+  --ring-band: #141e33;
+  --line: #3d4b6a;
   --radar-shade: rgb(0 0 0 / 26%);
   --radar-gloss: rgb(255 255 255 / 3.5%);
   --text: #f1ece1;
@@ -58,6 +64,9 @@
   --rail: var(--surface);
   --accent: var(--text);
   --accent-text: var(--page);
+  /* Primary buttons (Done, an enabled Send): a solid text-colour fill. */
+  --primary: var(--text);
+  --primary-ink: var(--page);
   --accent-soft: var(--ring);
   --focus: var(--text);
   --radius: 10px;
@@ -68,9 +77,14 @@
   :root {
     color-scheme: light;
     --page: #f3efe6;
-    --surface: #e9e3d6;
-    --ring: #cfc7b6;
-    --ring-soft: #ddd6c7;
+    /* The radar panel is a touch lighter than the page; cards are white. */
+    --surface: #f8f5ee;
+    --card: #ffffff;
+    --ring: #c4bba6;
+    --ring-soft: #e1dbcc;
+    --ring-today: #ebe5d8;
+    --ring-band: #e1dbcc;
+    --line: #b3a991;
     --radar-shade: rgb(60 45 20 / 13%);
     --radar-gloss: rgb(255 255 255 / 30%);
     --text: #151b2b;
@@ -91,7 +105,8 @@
     --project-cyan: #0b7d98;
     --project-slate: #5b6478;
     --project-ink: #ffffff;
-    --border: #cfc7b6;
+    --border: #d3cbb9;
+    --primary-ink: #ffffff;
     --shadow: 0 1px 2px rgb(40 30 10 / 8%), 0 6px 24px rgb(40 30 10 / 10%);
   }
 }

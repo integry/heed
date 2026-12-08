@@ -48,6 +48,7 @@ import { CommandBar, commandChangeLabel, useCommandBar } from "./CommandBar";
 import { useToasts } from "./toasts";
 import { AttentionStream, type TriageAction } from "./AttentionStream";
 import { SelectedItem } from "./SelectedItem";
+import { HiddenPopover } from "./HiddenPopover";
 import {
   agentState,
   asker,
@@ -66,6 +67,7 @@ import {
 } from "./CommandPanels";
 import { AgentsPanel } from "./AgentsPanel";
 import { AgentStatus } from "./agent-status";
+import { projectColorsOf } from "./ProjectBadge";
 import {
   compactCounts,
   readPhoneTab,
@@ -98,12 +100,7 @@ import type { AppUser, BuiltInScreenId, MountAppOptions } from "./web-options";
 import { connectSolv, type SolvConfig, type SolvView } from "./solv";
 import { useViewHistory, type OpenView } from "./view-history";
 import { workspaceView, type MutationInput } from "./workspace-state";
-import {
-  countParts,
-  dependencyLinks,
-  hiddenEntries,
-  selectWorkspace,
-} from "./workspace-view";
+import { countParts, dependencyLinks, selectWorkspace } from "./workspace-view";
 import { scopeChain, visibleDependencies } from "./dependency-graph";
 
 type PanelState =
@@ -949,7 +946,7 @@ function Workspace({
   );
 
   // The same selector as the header's hidden count.
-  const hidden = panel === "hidden" ? hiddenEntries(view) : undefined;
+  const hidden = panel === "hidden" ? derived.hidden : undefined;
   const date = new Intl.DateTimeFormat(undefined, {
     weekday: "short",
     month: "short",
@@ -1010,7 +1007,7 @@ function Workspace({
         name: project.name,
         logo: project.logo,
         code: projectCode(project),
-        color: projectColor(project),
+        color: projectColor(project, projectColorsOf(view.projects)),
       },
       band:
         item.status === "done"
@@ -1832,14 +1829,27 @@ function Workspace({
               {counts.hidden && (
                 <>
                   {" · "}
-                  <button
-                    type="button"
-                    className="day-counts-hidden"
-                    aria-haspopup="dialog"
-                    onClick={() => setActivePanel({ kind: "hidden" })}
-                  >
-                    {counts.hidden}
-                  </button>
+                  <HiddenPopover
+                    label={counts.hidden}
+                    hidden={derived.hidden}
+                    projects={view.projects}
+                    showProject={
+                      canEdit
+                        ? (id) =>
+                            connection.mutate({
+                              type: "UPDATE_PROJECT",
+                              project_id: id,
+                              input: { hidden: 0 },
+                            })
+                        : undefined
+                    }
+                    showItem={
+                      canEdit
+                        ? (id) => updateItem(id, { hidden: false })
+                        : undefined
+                    }
+                    openItem={selectStreamItem}
+                  />
                 </>
               )}
               {counts.rolledOver && ` · ${counts.rolledOver}`}
@@ -1964,6 +1974,7 @@ function Workspace({
           setReviewing={setReviewing}
           highlightedId={highlightedId}
           highlight={setLinkedId}
+          finish={canEdit ? (item) => finishItem(item, "done") : undefined}
           answers={{
             pending: pendingAnswers,
             answer: answerLater,

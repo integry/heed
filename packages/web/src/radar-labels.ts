@@ -11,6 +11,7 @@ import {
   RADAR_RADIUS,
   type Point,
 } from "./radar-geometry";
+import { projectLogoBadgeSize } from "./project-logo";
 import { shapeContains } from "./radar-shapes";
 
 export const RADAR_LABEL_WIDTH = 132;
@@ -39,10 +40,13 @@ const FRAME_MARGIN = 14;
 /** The globe keeps at least this share of the view's shorter side. */
 export const MIN_GLOBE_SHARE = 0.55;
 
-/** The width of a rim badge: a code tag, or a logo up to three times as wide. */
-export function rimBadgeWidth(code: string, logo?: boolean) {
+/**
+ * The width of a rim badge: a code tag, or a logo at its drawn width (18 px
+ * tall, at most 48 px wide), so the name follows it with the badge's gap.
+ */
+export function rimBadgeWidth(code: string, logo?: string | null) {
   return logo
-    ? RIM_LABEL.badgeHeight * 3
+    ? projectLogoBadgeSize(logo).width
     : Math.max(26, code.length * 6.6 + 10);
 }
 
@@ -341,10 +345,10 @@ export function wrapWords(
 /** Item labels in the overview, in CSS pixels. */
 export const ITEM_LABEL = {
   today: { font: 12, line: 14, width: 124, lines: 2 },
-  outer: { font: 11, line: 13, width: 100, lines: 1 },
+  outer: { font: 11, line: 13, width: 112, lines: 1 },
   selected: { font: 12, line: 14, width: 160, lines: 3 },
-  /** A label cut to fit a narrow slice. */
-  tight: 64,
+  /** A label cut to fit a narrow slice: room for `MIN_LABEL_CHARS`. */
+  tight: 80,
   /** Progress and fixed time, in mono under a Today label. */
   sub: { font: 10.5, line: 13 },
 } as const;
@@ -389,24 +393,59 @@ export function itemLabelText(
   };
 }
 
+/** A label cut short keeps at least this many characters before its "…". */
+export const MIN_LABEL_CHARS = 12;
+
+/**
+ * Whether a label is a stub: cut with "…" after fewer than `MIN_LABEL_CHARS`
+ * characters of its title, such as "Add…". A whole title is never a stub.
+ */
+export function isLabelStub(lines: readonly string[]) {
+  const text = lines.join(" ").trim();
+  if (!text.endsWith("…")) return false;
+  const kept = text.slice(0, -1).trim();
+  const length = graphemes
+    ? Array.from(graphemes.segment(kept)).length
+    : Array.from(kept).length;
+  return length < MIN_LABEL_CHARS;
+}
+
+export type ItemLabelVariants = Partial<
+  Record<"full" | "short" | "tight", ItemLabelText>
+>;
+
 /**
  * The overview label variants the packer chooses from, best first: as wrapped,
  * cut to one line, then cut to a narrow line. The cuts end in a word-boundary
- * ellipsis.
+ * ellipsis. In the outer rings, a cut that would be a stub (see `isLabelStub`)
+ * gives way to the longer variant, and with no variant long enough the item
+ * has none: its label is hidden and counted in its cell's "+N".
  */
 export function itemLabelVariants(
   title: string,
   kind: Exclude<ItemLabelKind, "selected">,
   sub: string | undefined,
   measure: Measure = labelWidth,
-): Record<"full" | "short" | "tight", ItemLabelText> {
+): ItemLabelVariants {
+  const full = itemLabelText(title, kind, sub, measure);
   const short = itemLabelText(title, kind, sub, measure, 1);
   const tight = itemLabelText(title, kind, sub, measure, 1, ITEM_LABEL.tight);
+  if (kind === "today")
+    return {
+      full,
+      short,
+      // A first word wider than the narrow line would leave only "…".
+      tight: tight.lines[0] === "…" ? short : tight,
+    };
+  const readable = (text: ItemLabelText) =>
+    isLabelStub(text.lines) ? undefined : text;
+  const outerFull = readable(full);
+  const outerShort = readable(short) ?? outerFull;
+  const outerTight = readable(tight) ?? outerShort;
   return {
-    full: itemLabelText(title, kind, sub, measure),
-    short,
-    // A first word wider than the narrow line would leave only "…".
-    tight: tight.lines[0] === "…" ? short : tight,
+    ...(outerFull && { full: outerFull }),
+    ...(outerShort && { short: outerShort }),
+    ...(outerTight && { tight: outerTight }),
   };
 }
 

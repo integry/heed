@@ -21,6 +21,7 @@ import {
   streamRows,
   type StreamRow,
   workspaceCalendar,
+  workspaceInstant,
 } from "@heedwork/core";
 import type { CanvasItem, Project, ProjectColor } from "@heedwork/core";
 import type { Dependency } from "@heedwork/core";
@@ -32,6 +33,8 @@ import {
   projectColor,
 } from "@heedwork/core";
 import type { WorkspaceData } from "./workspace-state";
+import { asker, itemOwner, shortAgo } from "./agent-state";
+import { projectColorsOf } from "./ProjectBadge";
 
 export const ringLabels: Record<Ring, string> = {
   handoff: "Needs input",
@@ -119,6 +122,39 @@ export function hiddenEntries(data: Pick<WorkspaceData, "items" | "projects">) {
       )
       .sort((a, b) => a.title.localeCompare(b.title)),
   };
+}
+
+/**
+ * Why an item needs the user when it carries no question text: a stale agent
+ * ("Codex went quiet 3h ago: check on it") or a handoff without a note
+ * ("Codex is waiting for your review"). Null when the item doesn't need the
+ * user or its handoff note already says why.
+ */
+export function needsReason(
+  item: Pick<
+    CanvasItem,
+    | "status"
+    | "last_heartbeat_at"
+    | "handoff"
+    | "handoff_note"
+    | "agent_name"
+    | "created_by"
+  >,
+  now: number,
+): string | null {
+  if (!needsMe(item, now)) return null;
+  if (item.handoff === 1) {
+    if (item.handoff_note?.trim()) return null;
+    const who = asker(item);
+    return who === "You"
+      ? "Waiting for your review"
+      : `${who} is waiting for your review`;
+  }
+  const who = itemOwner(item) ?? "The agent";
+  const seen = workspaceInstant(item.last_heartbeat_at);
+  return Number.isFinite(seen) && seen <= now
+    ? `${who} went quiet ${shortAgo(seen, now)} ago: check on it`
+    : `${who} stopped reporting: check on it`;
 }
 
 /** What a Stream row says about an item's dependencies. */
@@ -303,6 +339,8 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
 
   return {
     projects,
+    /** The entries behind the "N hidden" count and its popover. */
+    hidden,
     filtered,
     tree,
     groups,
@@ -368,7 +406,7 @@ export function dependencyLinks(
         project: project?.name ?? "Inbox",
         color:
           project && project.id !== INBOX_PROJECT_ID
-            ? projectColor(project)
+            ? projectColor(project, projectColorsOf(projects))
             : undefined,
         band: open && band ? bandName(band) : null,
         state: open ? "open" : item.status === "done" ? "done" : "dropped",

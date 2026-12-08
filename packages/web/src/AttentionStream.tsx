@@ -1,10 +1,7 @@
 import {
   daysInToday,
   effectiveSchedule,
-  INBOX_PROJECT_ID,
   isBlocked,
-  projectCode,
-  projectColor,
   ROLLED_OVER_DAYS,
   workspaceCalendar,
   workspaceInstant,
@@ -23,6 +20,7 @@ import {
   type ReactNode,
 } from "react";
 import { useItemDoubleTap } from "./SelectedItem";
+import { badgeProject, ProjectBadge } from "./ProjectBadge";
 import {
   AgentState,
   agentState,
@@ -35,6 +33,7 @@ import { hasFixedOrder, reorderMove, type StreamMove } from "./stream-move";
 import { useItemDrag, type DropSlot } from "./use-item-drag";
 import {
   flattenRows,
+  needsReason,
   rowCount,
   type AttentionGroup,
   type AttentionGroups,
@@ -93,6 +92,8 @@ type RowProps = {
   highlightedId?: string | null;
   /** Reports the hovered or focused review row, so its bubble lights up. */
   highlight?: (id: string | null) => void;
+  /** Marks an item done: offered on Needs you rows that ask no question. */
+  finish?: (item: CanvasItem) => void;
 };
 
 function scrollPane(stream: HTMLElement) {
@@ -169,7 +170,12 @@ function rowParts(
   const { done, total } = item.progress;
   return [
     state && <AgentState state={state} />,
-    total > 0 && `${done}/${total} done`,
+    total > 0 &&
+      (done >= total ? (
+        <span className="attention-all-done">All {total} done ✓</span>
+      ) : (
+        `${done}/${total} done`
+      )),
     fixedToday && `at ${timeFormat.format(time)}`,
     group === "week" && scheduled && scheduledDay.format(Date.parse(scheduled)),
     isBlocked(item) && <span className="attention-blocked">blocked</span>,
@@ -199,12 +205,14 @@ function QuestionLine({
         Sending “{pending}” to {asker(item)}…
       </>
     );
+  // No question text: say why the item needs the user.
+  const reason = needsReason(item, now);
+  if (reason) return <>{reason}</>;
   if (!item.handoff)
     return <>{agentState(item, now)?.text ?? "Agent stopped reporting"}</>;
   return (
     <>
-      {asks(item)}
-      {item.handoff_note ? `: ${item.handoff_note}` : " a question"}
+      {asks(item)}: {item.handoff_note}
     </>
   );
 }
@@ -281,6 +289,7 @@ function Rows({
     triage,
     answers,
     highlightedId,
+    finish,
   } = props;
   const prefix = useId();
   const doubleTap = useItemDoubleTap();
@@ -291,10 +300,7 @@ function Rows({
   return (
     <ul className="attention-rows" id={listId}>
       {rows.map(({ item, children }) => {
-        const project =
-          item.project_id === INBOX_PROJECT_ID
-            ? undefined
-            : projects.get(item.project_id);
+        const project = badgeProject(item.project_id, projects);
         // Review mode opens a parent so its rolled-over sub-items can be triaged.
         const expanded =
           !collapsed.has(item.id) ||
@@ -315,6 +321,11 @@ function Rows({
             ? handoffOptions(item)
             : [];
         const parts = question ? [] : rowParts(item, props).filter(Boolean);
+        // A Needs you row with no question text still offers a next step.
+        const reasoned =
+          question && !inReview && pending === undefined
+            ? needsReason(item, now) !== null
+            : false;
 
         const id = `${prefix}-${item.id}`;
         const subId = `${id}-sub`;
@@ -415,15 +426,7 @@ function Rows({
                 }
               >
                 {project && (
-                  <span
-                    className="attention-project-badge"
-                    data-project={projectColor(project)}
-                    title={project.name}
-                    aria-hidden="true"
-                  >
-                    <span>{projectCode(project)}</span>
-                    {project.logo && <img src={project.logo} alt="" />}
-                  </span>
+                  <ProjectBadge project={project} title={project.name} slot />
                 )}
                 <span className="attention-copy">
                   <span id={`${id}-title`} className="attention-title">
@@ -474,6 +477,22 @@ function Rows({
                 </button>
               )}
             </div>
+            {reasoned && !item.handoff && (
+              <div
+                className="attention-answers"
+                role="group"
+                aria-label={`Act on ${item.title}`}
+              >
+                <button type="button" onClick={() => select(item.id)}>
+                  Open
+                </button>
+                {finish && (
+                  <button type="button" onClick={() => finish(item)}>
+                    Mark done
+                  </button>
+                )}
+              </div>
+            )}
             {question && answers && item.handoff === 1 && !inReview && (
               <div
                 className="attention-answers"
@@ -497,6 +516,11 @@ function Rows({
                     onClick={() => answers.reply(item)}
                   >
                     Reply…
+                  </button>
+                )}
+                {reasoned && finish && (
+                  <button type="button" onClick={() => finish(item)}>
+                    Mark done
                   </button>
                 )}
               </div>
@@ -565,6 +589,71 @@ function NeedsStrip({
   );
 }
 
+/** The compact Up next list under an open card shows at most this many rows. */
+export const UP_NEXT_COMPACT_ROWS = 5;
+
+/**
+ * Under the open card, in whatever room the column has left: the next few
+ * Up next today rows, one tap from their cards. CSS hides it when there is
+ * no room.
+ */
+function UpNextCompact({
+  rows,
+  openId,
+  select,
+  items,
+  projects,
+  calendar,
+  rolledOver,
+}: {
+  rows: StreamRow<CanvasItem>[];
+  openId: string | null;
+  select: (id: string) => void;
+  rolledOver: ReadonlySet<string>;
+  items: ReadonlyMap<string, CanvasItem>;
+  projects: ReadonlyMap<string, Project>;
+  calendar: ReturnType<typeof workspaceCalendar>;
+}) {
+  const all = flattenRows(rows);
+  const shown = all
+    .filter(({ id }) => id !== openId)
+    .slice(0, UP_NEXT_COMPACT_ROWS);
+  if (!shown.length) return null;
+  const label = `Up next · ${all.length}`;
+  return (
+    <section className="attention-up-next-compact" aria-label={label}>
+      <div className="attention-card">
+        <h2>{label}</h2>
+        <ul>
+          {shown.map((item) => {
+            const project = badgeProject(item.project_id, projects);
+            const age = daysInToday(item, items, calendar);
+            return (
+              <li key={item.id}>
+                <button type="button" onClick={() => select(item.id)}>
+                  {project && (
+                    <ProjectBadge project={project} title={project.name} slot />
+                  )}
+                  <span className="attention-title">{item.title}</span>
+                  {age !== null && age > 0 && (
+                    <span
+                      className="attention-age"
+                      data-rolled-over={rolledOver.has(item.id) || undefined}
+                      aria-label={`In Today for ${age} ${age === 1 ? "day" : "days"}`}
+                    >
+                      {age}d
+                    </span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
 export function AttentionStream({
   groups,
   rolledOver,
@@ -585,6 +674,7 @@ export function AttentionStream({
   setReviewing,
   highlightedId,
   highlight,
+  finish,
 }: Pick<
   RowProps,
   | "items"
@@ -600,6 +690,7 @@ export function AttentionStream({
   | "reviewing"
   | "highlightedId"
   | "highlight"
+  | "finish"
 > & {
   groups: AttentionGroups;
   timezone: string;
@@ -780,6 +871,7 @@ export function AttentionStream({
     triage,
     answers,
     highlightedId,
+    finish,
   };
   const sections = (Object.keys(labels) as AttentionGroup[]).filter(
     (group) =>
@@ -827,6 +919,15 @@ export function AttentionStream({
               showNeeds.current = true;
               closeCard?.();
             }}
+          />
+          <UpNextCompact
+            rows={groups.today}
+            openId={selectedId}
+            select={select}
+            items={items}
+            projects={projects}
+            calendar={calendar}
+            rolledOver={rolledOver}
           />
         </>
       ) : (

@@ -39,6 +39,7 @@ import {
   MAX_TAG_SHAPES,
   nextProjectColor,
   projectIdentity,
+  resolveProjectColors,
   TagShapesSchema,
 } from "@heedwork/core";
 import type { ItemShape } from "@heedwork/core";
@@ -730,6 +731,7 @@ export class Workspace<
   getCommandContext(selectedItemId?: string) {
     const { timezone } = this.getSettings();
     const projects = this.listProjects();
+    const colors = resolveProjectColors(projects);
     const selected = selectedItemId
       ? this.#sql
           .exec<Item>("SELECT * FROM items WHERE id = ?", selectedItemId)
@@ -764,7 +766,7 @@ export class Workspace<
         id: project.id,
         name: project.name.slice(0, 120),
         hidden: project.hidden,
-        color: projectIdentity(project)?.color ?? null,
+        color: projectIdentity(project, colors)?.color ?? null,
         code: projectIdentity(project)?.code ?? null,
       })),
       projects_may_have_more: projects.length > 100,
@@ -1693,18 +1695,20 @@ export class Workspace<
     sort = 0,
     hidden = 0,
   }: z.output<typeof CreateProjectSchema>): Project {
-    // New projects take the least-used colour so neighbours stay distinct.
+    // New projects take the least-used colour, counting the colours other
+    // projects show (Auto and earlier-palette ones resolved), so neighbours
+    // stay distinct.
     const assigned =
       color ??
-      nextProjectColor(
-        this.#sql
-          .exec<{ color: string | null }>(
-            "SELECT color FROM projects WHERE id <> ?",
-            INBOX_PROJECT_ID,
-          )
-          .toArray()
-          .map(({ color }) => color),
-      );
+      nextProjectColor([
+        ...resolveProjectColors(
+          this.#sql
+            .exec<Pick<Project, "id" | "name" | "color" | "sort">>(
+              "SELECT id, name, color, sort FROM projects",
+            )
+            .toArray(),
+        ).values(),
+      ]);
     return this.#sql
       .exec<Project>(
         `INSERT INTO projects (id, name, color, code, logo, sort, hidden)

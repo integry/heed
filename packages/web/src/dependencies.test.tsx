@@ -264,7 +264,8 @@ it.each([
 ])("shows no owner on a user's item with %s", async (_, item, fact) => {
   await openWorkspace({ ...chain, items: [item], dependencies: [] });
   const row = stream().getByRole("button", { name: item.title });
-  expect(row.textContent).toBe(`${item.title}${fact ?? ""}`);
+  // An Inbox row leads with the neutral "IN" badge.
+  expect(row.textContent).toBe(`IN${item.title}${fact ?? ""}`);
   expect(row.querySelector(".attention-agent")?.textContent ?? null).toBe(fact);
   expect(
     describedBy(row).map((id) => document.getElementById(id)?.textContent),
