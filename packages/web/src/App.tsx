@@ -300,11 +300,23 @@ function Workspace({
   const [pendingAnswers, setPendingAnswers] = useState<
     ReadonlyMap<string, string>
   >(() => new Map());
-  const answerTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const answerTimers = useRef(
+    new Map<
+      string,
+      {
+        timer: ReturnType<typeof setTimeout>;
+        /** The question the answer was picked for (see `questionKey`). */
+        question: string | null;
+        /** Whether the item was in the workspace snapshot, not only a card. */
+        onCanvas: boolean;
+        cancel: () => void;
+      }
+    >(),
+  );
   useEffect(() => {
     const timers = answerTimers.current;
     return () => {
-      for (const timer of timers.values()) clearTimeout(timer);
+      for (const { timer } of timers.values()) clearTimeout(timer);
       timers.clear();
     };
   }, []);
@@ -475,6 +487,15 @@ function Workspace({
       ? linkedItem.item
       : undefined;
   const inspected = selected ?? fallback;
+  // A waiting answer belongs to the question it was picked for: when that
+  // question is replaced, answered elsewhere or closed, the answer is dropped.
+  useEffect(() => {
+    for (const [id, pending] of answerTimers.current) {
+      const item =
+        view.items.get(id) ?? (fallback?.id === id ? fallback : undefined);
+      if (questionChanged(pending, item)) pending.cancel();
+    }
+  }, [view.items, fallback]);
   const canPickDependency =
     radarLens &&
     canEdit &&
@@ -1127,6 +1148,8 @@ function Workspace({
   /** Answers a question after a five-second undo window. */
   function answerLater(item: Item, text: string) {
     if (answerTimers.current.has(item.id)) return;
+    const question = questionKey(item);
+    const onCanvas = connection.getSnapshot().items.has(item.id);
     const forget = () => {
       answerTimers.current.delete(item.id);
       setPendingAnswers((current) => {
@@ -1135,7 +1158,24 @@ function Workspace({
         return next;
       });
     };
+    // The question was replaced or closed during the wait: the answer was
+    // picked for another question, so it is dropped rather than sent.
+    const cancel = () => {
+      clearTimeout(timer);
+      forget();
+      toasts.actions.show({
+        text: `The question changed, so “${text}” wasn’t sent.`,
+        key: `answer:${item.id}`,
+      });
+    };
     const timer = setTimeout(() => {
+      // Checked again here: the socket may have replaced the question since
+      // the last render.
+      const current = connection.getSnapshot().items.get(item.id);
+      if (questionChanged({ question, onCanvas }, current)) {
+        cancel();
+        return;
+      }
       forget();
       answerQuestion(item.id, text).catch((error: unknown) =>
         notify(
@@ -1143,7 +1183,7 @@ function Workspace({
         ),
       );
     }, ANSWER_DELAY_MS);
-    answerTimers.current.set(item.id, timer);
+    answerTimers.current.set(item.id, { timer, question, onCanvas, cancel });
     setPendingAnswers((current) => new Map(current).set(item.id, text));
     toasts.actions.show({
       text: `Sending “${text}” to ${asker(item)}`,
@@ -2187,6 +2227,38 @@ function Workspace({
 const SHOW_GHOSTS_KEY = "heed.showGhosts";
 /** How long an answer to a question waits, with Undo, before it is sent. */
 export const ANSWER_DELAY_MS = 5_000;
+
+/**
+ * What identifies an open question: its text, its suggested replies and who
+ * asked it. Nothing when the item has no open question.
+ */
+function questionKey(
+  item:
+    | Pick<
+        Item,
+        "handoff" | "status" | "handoff_note" | "handoff_options" | "agent_name"
+      >
+    | undefined,
+) {
+  if (!item || !hasOpenHandoff(item)) return null;
+  return JSON.stringify([
+    item.handoff_note,
+    item.handoff_options,
+    item.agent_name,
+  ]);
+}
+
+/**
+ * Whether a waiting answer no longer matches its question. An off-canvas item
+ * this browser can't currently see is left to the server's own checks.
+ */
+function questionChanged(
+  pending: { question: string | null; onCanvas: boolean },
+  item: Parameters<typeof questionKey>[0],
+) {
+  if (!item) return pending.onCanvas;
+  return questionKey(item) !== pending.question;
+}
 /** How long a command zoom waits for its project to reach this browser. */
 const COMMAND_ZOOM_WAIT_MS = 5_000;
 

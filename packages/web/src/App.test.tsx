@@ -9002,6 +9002,95 @@ describe("right column", () => {
     ]);
   });
 
+  it("drops a waiting answer when its question is replaced or closed", async () => {
+    await openWorkspace(undefined, day);
+    const socket = TestSocket.current;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const replaced = {
+      ...call,
+      handoff_note: "Should we cancel the contract?",
+      handoff_options: '["Cancel it","Keep it"]',
+    };
+    fireEvent.click(
+      region("Needs you").getByRole("button", { name: "Yes, I'll join" }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    socket.receive({ type: "ITEM_UPSERT", seq: 2, item: replaced });
+    // The answer was picked for the old question: it is dropped, and says so.
+    expect(
+      within(toastRegion().getByRole("status")).getByText(
+        "The question changed, so “Yes, I'll join” wasn’t sent.",
+      ),
+    ).toBeTruthy();
+    expect(region("Needs you").queryByText(/^Sending/)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toEqual([]);
+
+    // A heartbeat that leaves the question as it was doesn't drop the answer.
+    fireEvent.click(
+      region("Needs you").getByRole("button", { name: "Keep it" }),
+    );
+    socket.receive({
+      type: "ITEM_UPSERT",
+      seq: 3,
+      item: { ...replaced, last_heartbeat_at: "2024-04-03T11:59:00Z" },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toMatchObject([
+      { input: { item_id: call.id, text: "Keep it" } },
+    ]);
+
+    // Closed elsewhere during the wait: nothing is sent.
+    fireEvent.click(
+      region("Needs you").getByRole("button", { name: "Markdown in the repo" }),
+    );
+    socket.receive({
+      type: "ITEM_UPSERT",
+      seq: 4,
+      item: { ...research, handoff: 0 },
+    });
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toHaveLength(1);
+  });
+
+  it("checks the question again when the answer's wait ends", async () => {
+    await openWorkspace(undefined, day);
+    const socket = TestSocket.current;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    fireEvent.click(
+      region("Needs you").getByRole("button", { name: "Yes, I'll join" }),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS - 1));
+    // The replacement reaches the connection, and the wait ends before React
+    // renders it.
+    socket.dispatchEvent(
+      new MessageEvent("message", {
+        data: JSON.stringify({
+          type: "ITEM_UPSERT",
+          seq: 2,
+          item: {
+            ...call,
+            handoff_note: "Should we cancel the contract?",
+            handoff_options: '["Cancel it","Keep it"]',
+          },
+        }),
+      }),
+    );
+    vi.advanceTimersByTime(1);
+    expect(sent("ANSWER_HANDOFF")).toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(sent("ANSWER_HANDOFF")).toEqual([]);
+    expect(
+      region("Needs you").getByRole("button", { name: "Cancel it" }),
+    ).toBeTruthy();
+  });
+
   it("reviews rolled-over rows with triage buttons and exits at zero", async () => {
     await openWorkspace(undefined, day);
     const socket = TestSocket.current;
@@ -9130,8 +9219,12 @@ describe("right column", () => {
       scheduled_on: "2024-03-30",
     };
     await openWorkspace(undefined, { ...snapshot, items: [parent, old] });
+    // The sub-item is one of Today's, so the rolled-over count never exceeds it.
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "1 today: 0 need you, 1 up next · 1 rolled over",
+      "2 today: 0 need you, 2 up next · 1 rolled over",
+    );
+    expect(region("Up next today").getByRole("heading").textContent).toBe(
+      "Up next today · 2",
     );
     expect(ageTag(parent.title)).toBeNull();
     expect(ageTag(old.title)).toBe("4d");
@@ -9515,6 +9608,16 @@ describe("right column", () => {
       within(strip()!)
         .getAllByRole("button")
         .map(({ textContent }) => textContent);
+    // The header, the section heading and the strip all count three questions.
+    expect(document.querySelector(".day-counts")?.textContent).toBe(
+      "3 today: 3 need you, 0 up next · 1 rolled over",
+    );
+    expect(
+      within(stream().getByRole("region", { name: "Needs you" })).getByRole(
+        "heading",
+        { level: 2 },
+      ).textContent,
+    ).toBe("Needs you · 3");
     // Opening the parent still lists its sub-item's question.
     fireEvent.click(stream().getByRole("button", { name: parent.title }));
     expect(strip()!.querySelector("h2")?.textContent).toBe("2 more need you");
@@ -9530,6 +9633,64 @@ describe("right column", () => {
       within(strip()!).getByRole("button", { name: research.title }),
     );
     expect(chips()).toEqual([parent.title, child.title]);
+  });
+
+  it("shows only the current agent's reports under Latest from", async () => {
+    const taken = { ...trading, agent_name: "agent-b" };
+    const history: Event[] = [
+      ...[1, 2, 3].map((id) => ({
+        id,
+        item_id: trading.id,
+        at: `2024-04-0${id}T09:00:00.000Z`,
+        actor: "agent-a",
+        kind: "note" as const,
+        detail: JSON.stringify({ new: `A report ${id}` }),
+      })),
+      {
+        id: 4,
+        item_id: trading.id,
+        at: "2024-04-03T10:00:00.000Z",
+        actor: "agent-b",
+        kind: "note",
+        detail: JSON.stringify({ new: "B report" }),
+      },
+    ];
+    await openWorkspace(
+      undefined,
+      { ...snapshot, items: [taken, call, research] },
+      (path) =>
+        Response.json(
+          path === `/api/items/${trading.id}/events`
+            ? history.toReversed()
+            : [],
+        ),
+    );
+    fireEvent.click(stream().getByRole("button", { name: trading.title }));
+    const latest = await card().findByRole("heading", {
+      name: "Latest from agent-b",
+    });
+    expect(
+      within(latest.parentElement!)
+        .getAllByRole("listitem")
+        .map((entry) => entry.querySelector("span")?.textContent),
+    ).toEqual(["Updated note · B report"]);
+  });
+
+  it("leaves out Latest from when the agent hasn't reported yet", async () => {
+    const taken = { ...trading, agent_name: "agent-b" };
+    await openWorkspace(
+      undefined,
+      { ...snapshot, items: [taken, call, research] },
+      (path) =>
+        Response.json(
+          path === `/api/items/${trading.id}/events`
+            ? reports.toReversed()
+            : [],
+        ),
+    );
+    fireEvent.click(stream().getByRole("button", { name: trading.title }));
+    await card().findByText("Updated note · Report 4");
+    expect(card().queryByRole("heading", { name: /^Latest from/ })).toBeNull();
   });
 
   it("marks a criterion the shadow judge found met with ✓", async () => {

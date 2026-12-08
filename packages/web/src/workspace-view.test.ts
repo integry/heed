@@ -2,7 +2,13 @@ import { expect, it } from "vitest";
 import type { CanvasItem, Dependency } from "@heedwork/core";
 import { isRolledOver, workspaceCalendar } from "@heedwork/core";
 import type { Project } from "@heedwork/core";
-import { countParts, dependencyNotes, selectWorkspace } from "./workspace-view";
+import {
+  countParts,
+  dependencyNotes,
+  flattenRows,
+  rowCount,
+  selectWorkspace,
+} from "./workspace-view";
 import { goal, now, project, settings } from "./workspace-fixtures";
 
 const base: CanvasItem = { ...goal, progress: { done: 0, total: 0 } };
@@ -172,4 +178,30 @@ it("counts an old sub-item under a fresh parent as rolled over", () => {
   ).toBe(true);
   expect([...view.rolledOver]).toEqual([child.id]);
   expect(view.counts.rolledOver).toBe(1);
+  // Nested rows are counted too, so the rolled-over sub-item is one of Today's.
+  expect(view.counts).toMatchObject({ today: 2, needs: 0, upNext: 2 });
+});
+
+it("counts a sub-item's question nested under its parent's", () => {
+  const parent: CanvasItem = { ...base, id: "parent", handoff: 1 };
+  const child: CanvasItem = {
+    ...base,
+    id: "child",
+    parent_id: parent.id,
+    depth: 2,
+    handoff: 1,
+  };
+  const other: CanvasItem = { ...base, id: "other", handoff: 1 };
+  const view = workspaceOf([parent, child, other]);
+  expect(view.groups.needs.map(({ item }) => item.id)).toEqual([
+    parent.id,
+    other.id,
+  ]);
+  expect(rowCount(view.groups.needs)).toBe(3);
+  expect(flattenRows(view.groups.needs).map(({ id }) => id)).toEqual([
+    parent.id,
+    child.id,
+    other.id,
+  ]);
+  expect(view.counts).toMatchObject({ today: 3, needs: 3, upNext: 0 });
 });

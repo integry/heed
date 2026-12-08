@@ -58,6 +58,29 @@ export function itemRing(item: CanvasItem, now: number): Ring | null {
 export type AttentionGroup = "needs" | "today" | "week" | "done";
 export type AttentionGroups = Record<AttentionGroup, StreamRow<CanvasItem>[]>;
 
+/** Every item in a list, nested rows included, in display order. */
+export function flattenRows<T>(rows: readonly StreamRow<T>[]): T[] {
+  const all: T[] = [];
+  const collect = (rows: readonly StreamRow<T>[]) => {
+    for (const { item, children } of rows) {
+      all.push(item);
+      collect(children);
+    }
+  };
+  collect(rows);
+  return all;
+}
+
+/**
+ * How many items a list shows, nested rows included: the one count behind the
+ * header line, the section headings and the compact Needs you bar.
+ */
+export function rowCount(rows: readonly StreamRow<unknown>[]): number {
+  let count = 0;
+  for (const { children } of rows) count += 1 + rowCount(children);
+  return count;
+}
+
 /** The header's count line. Every number comes from the lists' selectors. */
 export interface AttentionCounts {
   /** Needs you plus Up next today. */
@@ -268,10 +291,12 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
   collectRolledOver(groups.needs);
   collectRolledOver(groups.today);
   const hidden = hiddenEntries(data);
+  const needsCount = rowCount(groups.needs);
+  const upNextCount = rowCount(groups.today);
   const counts: AttentionCounts = {
-    today: groups.needs.length + groups.today.length,
-    needs: groups.needs.length,
-    upNext: groups.today.length,
+    today: needsCount + upNextCount,
+    needs: needsCount,
+    upNext: upNextCount,
     hidden: hidden.projects.length + hidden.items.length,
     rolledOver: rolledOver.size,
   };

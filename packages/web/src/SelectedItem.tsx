@@ -241,13 +241,13 @@ const REPORT_KINDS = new Set<Event["kind"]>([
   "reopened",
 ]);
 
-/** The last three things agents reported on the item, newest first. */
-export function latestReports(events: readonly Event[]) {
+/**
+ * The last three things one agent reported on the item, newest first. Reports
+ * from an earlier agent are left out, so none is attributed to the new one.
+ */
+export function latestReports(events: readonly Event[], agent: string) {
   return events
-    .filter(
-      (event) =>
-        typeof event.actor === "string" && REPORT_KINDS.has(event.kind),
-    )
+    .filter((event) => event.actor === agent && REPORT_KINDS.has(event.kind))
     .slice(0, 3);
 }
 
@@ -501,7 +501,7 @@ export function SelectedItem({
   const verdict =
     latest && verdictMatches(latest, criteria) ? latest : undefined;
   const owner = itemOwner(item);
-  const reports = owner ? latestReports(events) : [];
+  const reports = owner ? latestReports(events, owner) : [];
   const link = item.ref_url && safeLink(item.ref_url);
   const finished = item.status === "done" || item.status === "cancelled";
   const done = subItems.filter(

@@ -32,10 +32,12 @@ import {
 } from "./agent-state";
 import { hasFixedOrder, reorderMove, type StreamMove } from "./stream-move";
 import { useItemDrag, type DropSlot } from "./use-item-drag";
-import type {
-  AttentionGroup,
-  AttentionGroups,
-  DependencyNote,
+import {
+  flattenRows,
+  rowCount,
+  type AttentionGroup,
+  type AttentionGroups,
+  type DependencyNote,
 } from "./workspace-view";
 
 const labels: Record<AttentionGroup, string> = {
@@ -508,14 +510,7 @@ function NeedsStrip({
   select: (id: string) => void;
 }) {
   // A sub-item that needs the user nests under a parent that does too.
-  const all: CanvasItem[] = [];
-  const collect = (rows: StreamRow<CanvasItem>[]) => {
-    for (const { item, children } of rows) {
-      all.push(item);
-      collect(children);
-    }
-  };
-  collect(rows);
+  const all = flattenRows(rows);
   const others = all.filter(({ id }) => id !== openId);
   if (!others.length) return null;
   const label =
@@ -778,7 +773,7 @@ export function AttentionStream({
             >
               <div className="attention-card-head">
                 <h2>
-                  {labels[group]} · {groups[group].length}
+                  {labels[group]} · {rowCount(groups[group])}
                 </h2>
                 {group === "today" &&
                   !reviewing &&
