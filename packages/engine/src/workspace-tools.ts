@@ -227,6 +227,20 @@ export const workspaceTools = [
     }),
   }),
   tool({
+    name: "unblock_item",
+    description:
+      "Unblock a blocked item when the user says it can go ahead: it returns to queued, or active if its agent reported in the last hour, and the block's reason is cleared.",
+    schema: ItemIdSchema,
+    steer: "unblock an item",
+    run: (workspace, input, actor) => {
+      const { item_id, items } = workspace.unblockItem(actor, input);
+      return {
+        item_id,
+        status: items.find(({ id }) => id === item_id)?.status,
+      };
+    },
+  }),
+  tool({
     name: "set_timezone",
     description:
       "Set the workspace timezone as an IANA name such as Europe/Riga. Dates and 'today' follow it.",

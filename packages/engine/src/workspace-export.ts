@@ -26,7 +26,8 @@ const sections = [
       time_at, status, handoff, handoff_note, handoff_options, handoff_answer,
       handoff_answered_at, reopen_count, reopen_reason,
       agent_name, created_by, ref_url, note, hidden, last_heartbeat_at,
-      completed_at, completed_band, unwanted_mark, created_at, updated_at`,
+      completed_at, completed_band, unwanted_mark, blocked_by_reason_id, created_at,
+      updated_at`,
   },
   { name: "dependencies", columns: "item_id, blocked_by_id" },
   {

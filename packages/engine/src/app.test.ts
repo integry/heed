@@ -1397,6 +1397,7 @@ it.each(["HTTP", "MCP"])(
           "ignored_fields",
           "item_id",
           "items",
+          "status",
         ]);
       } else {
         const result = body.result as {
@@ -1407,6 +1408,7 @@ it.each(["HTTP", "MCP"])(
           "guidance_updated_at",
           "ignored_fields",
           "item_id",
+          "status",
         ]);
         expect(JSON.parse(result.content[0].text)).toEqual(
           result.structuredContent,

@@ -673,8 +673,10 @@ export function interpretCommand(
     return item(match[1], ({ id }) => ({ type: "details", id }));
 
   if (
+    // "unblock on <prerequisite>" removes a dependency, handled further down.
+    !/^unblock on /i.test(text) &&
     (match =
-      /^(done|mark done|reopen|cancel|show|unhide|hide|delete|clear handoff|unschedule)(?: (?!project )(.+))?$/i.exec(
+      /^(done|mark done|reopen|cancel|show|unhide|hide|delete|clear handoff|unblock|unschedule)(?: (?!project )(.+))?$/i.exec(
         text,
       ))
   ) {
@@ -722,6 +724,11 @@ export function interpretCommand(
         return mutate(
           { type: "CLEAR_HANDOFF", input: { item_id } },
           `Cleared the question on “${title}”.`,
+        );
+      if (action === "unblock")
+        return mutate(
+          { type: "UNBLOCK_ITEM", input: { item_id } },
+          `Unblocked “${title}”.`,
         );
       if (action === "delete")
         return mutate(
