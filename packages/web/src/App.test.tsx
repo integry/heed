@@ -9232,6 +9232,49 @@ describe("right column", () => {
     });
   });
 
+  // An active item sits in Today whatever its schedule, so no new schedule
+  // can move it to This week; deferring would only reset its age.
+  it.each([
+    ["live", "2024-04-03T11:59:00Z"],
+    ["stale", "2024-04-02T09:00:00Z"],
+  ])(
+    "keeps a %s active rolled-over item out of This week",
+    async (_, heartbeat) => {
+      const busy = {
+        ...task,
+        id: "busy",
+        title: "Long-running migration",
+        scheduled_on: "2024-03-28",
+        status: "active",
+        agent_name: "Codex",
+        last_heartbeat_at: heartbeat,
+      } as const;
+      await openWorkspace(undefined, { ...snapshot, items: [busy] });
+      expect(ageTag(busy.title)).toBe("6d");
+      fireEvent.click(
+        stream().getByRole("button", { name: "Review 1 rolled over" }),
+      );
+      const week = within(
+        screen.getByRole("group", { name: `Review ${busy.title}` }),
+      ).getByRole("button", { name: "This week" }) as HTMLButtonElement;
+      expect(week.disabled).toBe(true);
+      const sent = TestSocket.current.send.mock.calls.length;
+      fireEvent.click(week);
+      expect(TestSocket.current.send.mock.calls.length).toBe(sent);
+      fireEvent.click(stream().getByRole("button", { name: "Done reviewing" }));
+
+      fireEvent.click(stream().getByRole("button", { name: busy.title }));
+      fireEvent.click(
+        within(screen.getByRole("region", selectedRegion)).getByRole("button", {
+          name: `More actions for ${busy.title}`,
+        }),
+      );
+      expect(
+        screen.getAllByRole("menuitem").map(({ textContent }) => textContent),
+      ).not.toContain("Move to This week");
+    },
+  );
+
   const trading = {
     ...task,
     id: "trading",
@@ -9452,6 +9495,41 @@ describe("right column", () => {
         .getAllByRole("button")
         .map(({ textContent }) => textContent),
     ).toEqual(["Yes, I'll join", "No, go without me", "Reply…"]);
+  });
+
+  it("counts and lists a sub-item's question nested under its parent's", async () => {
+    const parent = { ...call, id: "parent", title: "Launch plan" };
+    const child = {
+      ...call,
+      id: "child",
+      title: "Pick a launch date",
+      parent_id: parent.id,
+      depth: 2,
+    };
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [parent, child, research],
+    });
+    const strip = () => stream().queryByRole("region", { name: /need/i });
+    const chips = () =>
+      within(strip()!)
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent);
+    // Opening the parent still lists its sub-item's question.
+    fireEvent.click(stream().getByRole("button", { name: parent.title }));
+    expect(strip()!.querySelector("h2")?.textContent).toBe("2 more need you");
+    expect(chips()).toEqual([child.title, research.title]);
+    // Opening the sub-item leaves it out of the count.
+    fireEvent.click(
+      within(strip()!).getByRole("button", { name: child.title }),
+    );
+    expect(strip()!.querySelector("h2")?.textContent).toBe("2 more need you");
+    expect(chips()).toEqual([parent.title, research.title]);
+    // An unrelated item: all three.
+    fireEvent.click(
+      within(strip()!).getByRole("button", { name: research.title }),
+    );
+    expect(chips()).toEqual([parent.title, child.title]);
   });
 
   it("marks a criterion the shadow judge found met with ✓", async () => {

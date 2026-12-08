@@ -986,10 +986,13 @@ function Workspace({
         : undefined,
       menu: canEdit
         ? {
-            moveToWeek:
-              open && placed !== "this-week" && placed !== "tomorrow"
-                ? () => updateItem(item.id, deferTo(item, weekStart()))
-                : undefined,
+            moveToWeek: (() => {
+              const patch =
+                open && placed !== "this-week" && placed !== "tomorrow"
+                  ? deferral(item)
+                  : undefined;
+              return patch && (() => updateItem(item.id, patch));
+            })(),
             hide:
               item.parent_id === null && item.hidden === 0
                 ? () => {
@@ -1170,15 +1173,33 @@ function Workspace({
       });
       return;
     }
+    const patch =
+      action === "keep"
+        ? { scheduled_on: workspaceCalendar(now, timezone).today }
+        : deferral(item);
+    if (!patch) {
+      notify(
+        `${item.title} can’t move to This week because ${
+          item.status === "active" ? "it is active" : "it would stay in Today"
+        }.`,
+      );
+      return;
+    }
     connection.mutate({
       type: "UPDATE_ITEM",
-      input: {
-        item_id: item.id,
-        ...(action === "keep"
-          ? { scheduled_on: workspaceCalendar(now, timezone).today }
-          : deferTo(item, weekStart())),
-      },
+      input: { item_id: item.id, ...patch },
     });
+  }
+
+  /**
+   * The schedule change that moves an item to This week (or Tomorrow, late in
+   * the week), or undefined when no schedule change can: an active item stays
+   * in Today whatever its schedule, like a refused radar drop.
+   */
+  function deferral(item: Item) {
+    const patch = deferTo(item, weekStart());
+    const lands = itemBand({ ...item, ...patch }, view.items, now, timezone);
+    return lands === "this-week" || lands === "tomorrow" ? patch : undefined;
   }
 
   /**

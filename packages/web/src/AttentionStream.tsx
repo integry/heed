@@ -218,7 +218,17 @@ function TriageBar({
       <button type="button" onClick={() => triage(item, "keep")}>
         Keep today
       </button>
-      <button type="button" onClick={() => triage(item, "week")}>
+      <button
+        type="button"
+        onClick={() => triage(item, "week")}
+        // An active item stays in Today whatever its schedule.
+        disabled={item.status === "active"}
+        title={
+          item.status === "active"
+            ? "Active items stay in Today until their agent stops"
+            : undefined
+        }
+      >
         This week
       </button>
       <button type="button" onClick={() => triage(item, "drop")}>
@@ -497,11 +507,20 @@ function NeedsStrip({
   openId: string | null;
   select: (id: string) => void;
 }) {
-  const others = rows.filter(({ item }) => item.id !== openId);
+  // A sub-item that needs the user nests under a parent that does too.
+  const all: CanvasItem[] = [];
+  const collect = (rows: StreamRow<CanvasItem>[]) => {
+    for (const { item, children } of rows) {
+      all.push(item);
+      collect(children);
+    }
+  };
+  collect(rows);
+  const others = all.filter(({ id }) => id !== openId);
   if (!others.length) return null;
   const label =
-    others.length === rows.length
-      ? `Needs you · ${rows.length}`
+    others.length === all.length
+      ? `Needs you · ${all.length}`
       : `${others.length} more ${others.length === 1 ? "needs" : "need"} you`;
   return (
     <section
@@ -510,7 +529,7 @@ function NeedsStrip({
     >
       <h2>{label}</h2>
       <div className="attention-strip-chips">
-        {others.map(({ item }) => (
+        {others.map((item) => (
           <button key={item.id} type="button" onClick={() => select(item.id)}>
             {item.title}
           </button>
