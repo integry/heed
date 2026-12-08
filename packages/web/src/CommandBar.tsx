@@ -719,7 +719,21 @@ export function useCommandBar(
     dismiss,
     undo,
     microphone: voiceAvailable(transcription),
+    /** Whether a command model answers what the parser does not. */
+    model,
   };
+}
+
+/**
+ * The quick prompts above the line. "plan tomorrow" needs the command model,
+ * so it is offered only when one is configured.
+ */
+export function commandPrompts(model: boolean): string[] {
+  return [
+    ...(model ? ["plan tomorrow"] : []),
+    "zoom into today",
+    "edit guidance",
+  ];
 }
 
 function ChatMessage({ text }: { text: string }) {
@@ -1109,6 +1123,7 @@ export function CommandBar({
   replyName,
   exitReply,
   changeTarget,
+  compact = false,
 }: {
   command: Command;
   toasts: readonly Toast[];
@@ -1117,6 +1132,11 @@ export function CommandBar({
   replyName?: string;
   exitReply: () => void;
   changeTarget: (change: CommandChange) => ChangeTarget;
+  /**
+   * A single compact row without the prompt pills, used on a phone while the
+   * list scrolls or during review. Focusing the line brings the pills back.
+   */
+  compact?: boolean;
 }) {
   const input = command.line;
   const dock = useRef<HTMLDivElement>(null);
@@ -1276,7 +1296,7 @@ export function CommandBar({
       event.preventDefault();
       input.current?.focus({ preventScroll: true });
     } else if (event.target === chips.at(-1) && !event.shiftKey) {
-      // The browser then moves on from the line, to Send or the examples.
+      // The browser then moves on from the line, to Send.
       input.current?.focus({ preventScroll: true });
     }
   }
@@ -1287,8 +1307,29 @@ export function CommandBar({
       : voice === "transcribing"
         ? "Transcribing…"
         : command.notice;
+  const condensed = compact && !focused && !command.draft;
+  const showPrompts = !replyName && !command.clarification && !condensed;
   return (
-    <div className="command-bar">
+    <div className="command-bar" data-compact={condensed || undefined}>
+      {showPrompts && (
+        <div
+          className="command-prompts"
+          role="group"
+          aria-label="Quick prompts"
+        >
+          {commandPrompts(command.model).map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              className="prompt-pill"
+              disabled={!live}
+              onClick={() => submit(prompt)}
+            >
+              {prompt}
+            </button>
+          ))}
+        </div>
+      )}
       <div
         className="command-dock"
         ref={dock}
@@ -1451,33 +1492,11 @@ export function CommandBar({
               }}
             />
           </div>
-          <button
-            className="text-control command-send"
-            disabled={!command.draft.trim()}
-          >
+          <button className="command-send" disabled={!command.draft.trim()}>
             Send
           </button>
         </form>
       </div>
-      {!replyName && !command.clarification && (
-        <div className="command-examples" aria-label="Example commands">
-          {[
-            "what needs me?",
-            "what is blocked?",
-            "zoom into today",
-            "edit guidance",
-          ].map((example) => (
-            <button
-              key={example}
-              type="button"
-              disabled={!live}
-              onClick={() => submit(example)}
-            >
-              {example}
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

@@ -65,16 +65,9 @@
 }
 
 .attention-meta {
+  align-items: center;
   font: 400 12px var(--mono);
   color: var(--muted);
-}
-
-.agent-dot {
-  color: var(--faint);
-}
-
-.agent-dot[data-live="true"] {
-  color: var(--live);
 }
 
 .attention-stage {
@@ -90,33 +83,6 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-}
-
-.attention-field[data-lens="radar"] .day-sentence {
-  position: absolute;
-  z-index: 1;
-  inset: 4px auto auto 0;
-  max-width: var(--sentence-width);
-  pointer-events: none;
-}
-
-/* The sentence has its own column on a wide screen so it never sits on the bubbles. */
-.attention-field[data-lens="radar"] {
-  --sentence-width: min(300px, 30%);
-}
-
-@media (min-width: 1100px) {
-  .attention-field[data-lens="radar"] .attention-lens {
-    padding-left: calc(var(--sentence-width) - 40px);
-  }
-}
-
-@media (760px < width < 1100px) {
-  .attention-field[data-lens="radar"]:has(.radar-picker, .radar-breadcrumb)
-    .day-sentence {
-    position: static;
-    max-width: 100%;
-  }
 }
 
 .day-sentence {
@@ -1178,15 +1144,45 @@
   font-size: 13px;
 }
 
+/* The text line: a floating card, at most about 700px wide, centred. */
 .command-bar {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: min(700px, 100%);
+  margin-inline: auto;
+}
+
+/* The chat and toasts float above the whole bar, prompt pills included. */
+.command-dock {
+  min-width: 0;
+}
+
+.command-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 6px;
 }
 
-.command-dock {
-  position: relative;
-  min-width: 0;
+.prompt-pill {
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: 500 12.5px / 1.3 var(--body);
+  cursor: pointer;
+}
+
+.prompt-pill:hover:not(:disabled) {
+  border-color: var(--muted);
+}
+
+.prompt-pill:disabled {
+  color: var(--faint);
+  cursor: default;
 }
 
 .command-overlay {
@@ -1585,11 +1581,21 @@ button.chat-chip:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 45px;
-  padding: 4px 14px;
+  min-height: 48px;
+  padding: 6px 6px 6px 16px;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.command-bar[data-compact] .command-controls {
+  min-height: 40px;
+  padding-block: 2px;
+}
+
+.command-bar[data-compact] .command-field input {
+  padding-block: 3px;
 }
 
 .command-controls:focus-within {
@@ -1676,8 +1682,28 @@ button.chat-chip:hover {
   pointer-events: none;
 }
 
+/* Send is primary only when there is something to send. */
 .command-send {
-  min-height: 34px;
+  min-height: 36px;
+  padding: 7px 14px;
+  border: 1px solid var(--text);
+  border-radius: 9px;
+  background: var(--text);
+  color: var(--page);
+  font: 600 14px / 1.2 var(--body);
+  cursor: pointer;
+}
+
+.command-send:disabled {
+  border-color: var(--border);
+  background: var(--page);
+  color: var(--muted);
+  cursor: default;
+}
+
+.command-bar[data-compact] .command-send {
+  min-height: 32px;
+  padding-block: 5px;
 }
 
 .command-feedback {
@@ -1698,26 +1724,6 @@ button.chat-chip:hover {
   overflow-wrap: anywhere;
 }
 
-.command-examples {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px 14px;
-}
-
-.command-examples button {
-  border: 0;
-  padding: 2px 0;
-  background: transparent;
-  color: var(--muted);
-  font: 400 11px var(--mono);
-  text-decoration: underline dotted;
-  text-underline-offset: 4px;
-}
-
-.command-examples button:hover {
-  color: var(--text);
-}
-
 .selected-activity,
 .history-projects {
   margin-block: 12px;
@@ -1732,10 +1738,118 @@ button.chat-chip:hover {
   user-select: all;
 }
 
+.phone-tabs,
+.phone-summary {
+  display: none;
+}
+
 @media (max-width: 760px) {
   .attention-app {
-    padding-inline: max(24px, env(safe-area-inset-left))
-      max(24px, env(safe-area-inset-right));
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    gap: 6px;
+    padding-block-start: max(10px, env(safe-area-inset-top));
+    padding-block-end: max(8px, env(safe-area-inset-bottom));
+    padding-inline: max(16px, env(safe-area-inset-left))
+      max(16px, env(safe-area-inset-right));
+  }
+
+  /* One header line: the wordmark, the count once scrolled, and agents. */
+  .attention-header {
+    flex-wrap: nowrap;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .attention-meta {
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+
+  .attention-meta time,
+  .agent-pill-what,
+  .heed-version {
+    display: none;
+  }
+
+  .phone-summary {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    color: var(--attention);
+    font: 650 14px / 1.2 var(--body);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .attention-app[data-scrolled] .agent-pill-lead,
+  .attention-app[data-scrolled] .agent-pill-more,
+  .attention-app[data-scrolled] .agent-pill-sep {
+    display: none;
+  }
+
+  /* The List | Radar switch. */
+  .phone-tabs {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+  }
+
+  .phone-tabs button {
+    flex: 1;
+    min-height: 32px;
+    padding: 4px 12px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font: 600 13.5px / 1.2 var(--body);
+  }
+
+  .phone-tabs button[aria-selected="true"] {
+    background: var(--text);
+    color: var(--page);
+  }
+
+  /* List: the headline, Needs you, Up next, then the rolled-over banner. */
+  .attention-app[data-phone-tab="list"] .attention-lens {
+    display: none;
+  }
+
+  .attention-card[data-group="today"] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .attention-card[data-group="today"] > .attention-banner {
+    order: 1;
+  }
+
+  /* Radar: the full width and height, and the card below when one is open. */
+  .attention-app[data-phone-tab="radar"] .attention-stream:not([data-card]) {
+    display: none;
+  }
+
+  .attention-app[data-phone-tab="radar"] .attention-stage {
+    grid-template-rows: 100% max-content;
+  }
+
+  .attention-app[data-phone-tab="radar"] .attention-field {
+    height: 100%;
+  }
+
+  .attention-app[data-phone-tab="radar"] .day-sentence h1 {
+    font-size: 22px;
+  }
+
+  .attention-app[data-phone-tab="radar"] .attention-lens {
+    flex: 1;
+    height: auto;
+    min-height: 260px;
   }
 
   .attention-stage {

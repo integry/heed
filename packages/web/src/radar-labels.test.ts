@@ -2,13 +2,17 @@ import { render } from "@testing-library/react";
 import { createElement } from "react";
 import { expect, it } from "vitest";
 import { RadarBubbleLabel, type Bubble } from "./RadarBubble";
-import { CENTER } from "./radar-geometry";
+import { CENTER, sliceMiddle } from "./radar-geometry";
 import {
+  clipRimName,
   fitRadarLabel,
+  fitRimNames,
   ITEM_LABEL,
   itemLabelText,
   itemLabelVariants,
   radarRimViewport,
+  RIM_LABEL,
+  rimBadgeWidth,
   rimLabelPlace,
   wrapWords,
 } from "./radar-labels";
@@ -212,4 +216,78 @@ it("measures the bold selected label wider than the plain one", () => {
     expect(measure(line, ITEM_LABEL.selected.font) * 1.07).toBeLessThanOrEqual(
       ITEM_LABEL.selected.width,
     );
+});
+
+// The radar's drawing area in a 1280×760 window, measured in Chromium.
+const DESKTOP_CHART = { width: 818, height: 426 };
+const longNames = [
+  "Zupaflowbase",
+  "Goforexchart",
+  "Heedwork web",
+  "Inbox",
+  "MCP testing",
+  "Propr cloud",
+  "Tradinggames",
+];
+
+function rimSpecs(names: readonly string[], turn = 0) {
+  const fixed = rimBadgeWidth("ZU") + 2 * RIM_LABEL.spacing + 3 * 12 * 0.6;
+  return names.map((name, sector) => ({
+    name,
+    fixed,
+    angle: sliceMiddle(sector, names.length) + turn,
+  }));
+}
+
+it.each([0, Math.PI / 7, Math.PI / 3])(
+  "keeps project names of up to 12 characters whole at 1280×760 (turn %f)",
+  (turn) => {
+    const specs = rimSpecs(longNames, turn);
+    const names = fitRimNames(
+      DESKTOP_CHART.width,
+      DESKTOP_CHART.height,
+      specs,
+      measure,
+    );
+    expect(names).toEqual(longNames);
+    // The globe gives way only a little to make room for them.
+    const widths = specs.map(({ angle, fixed }, index) => ({
+      angle,
+      width: Math.ceil(fixed + measure(names[index], RIM_LABEL.font)),
+    }));
+    const view = radarRimViewport(
+      DESKTOP_CHART.width,
+      DESKTOP_CHART.height,
+      widths,
+    );
+    const bare = radarRimViewport(DESKTOP_CHART.width, DESKTOP_CHART.height);
+    expect(view.scale).toBeGreaterThan(bare.scale * 0.7);
+    // Every label stays inside the view.
+    for (const { angle, width } of widths) {
+      const place = rimLabelPlace(angle, width, view.scale);
+      expect(place.x).toBeGreaterThanOrEqual(view.x);
+      expect(place.x + width / view.scale).toBeLessThanOrEqual(
+        view.x + view.width + 0.01,
+      );
+    }
+  },
+);
+
+it("cuts only the names that do not fit a truly narrow view, by angle", () => {
+  const specs = rimSpecs(longNames);
+  const names = fitRimNames(300, 420, specs, measure);
+  expect(names.some((name) => name.endsWith("…"))).toBe(true);
+  // A label near the top or bottom starts near the middle and keeps more of
+  // its name than one level with the globe's centre.
+  const lift = specs.map(({ angle }) => Math.abs(Math.sin(angle)));
+  const vertical = lift.indexOf(Math.max(...lift));
+  const level = lift.indexOf(Math.min(...lift));
+  expect(names[vertical].length).toBeGreaterThan(names[level].length);
+});
+
+it("clips a rim name at a character and ends it with an ellipsis", () => {
+  expect(clipRimName("Goforexchart", 200, measure)).toBe("Goforexchart");
+  const cut = clipRimName("Goforexchart", 60, measure);
+  expect(cut).toMatch(/^Gofo.*…$/);
+  expect(measure(cut, RIM_LABEL.font)).toBeLessThanOrEqual(60);
 });

@@ -65,6 +65,14 @@ import {
   TokenSecret,
 } from "./CommandPanels";
 import { AgentsPanel } from "./AgentsPanel";
+import { AgentStatus } from "./agent-status";
+import {
+  compactCounts,
+  readPhoneTab,
+  savePhoneTab,
+  usePhone,
+  type PhoneTab,
+} from "./phone-layout";
 import { ItemActivity } from "./ItemActivity";
 import { EnableNotifications, runPushCommand } from "./push-commands";
 import {
@@ -970,6 +978,16 @@ function Workspace({
   );
 
   const counts = countParts(derived.counts);
+  // On a phone the list and the radar are tabs, and scrolling the list
+  // collapses the header and the text line.
+  const phone = usePhone();
+  const [phoneTab, setPhoneTab] = useState<PhoneTab>(readPhoneTab);
+  const [listScrolled, setListScrolled] = useState(false);
+  const choosePhoneTab = (tab: PhoneTab) => {
+    setPhoneTab(tab);
+    savePhoneTab(tab);
+    setListScrolled(false);
+  };
   const inspectedCard = inspected && cardDetails(inspected);
 
   /** What the item card shows beyond the item itself. */
@@ -1664,7 +1682,12 @@ function Workspace({
   }
 
   return (
-    <div className="attention-app" ref={shell}>
+    <div
+      className="attention-app"
+      ref={shell}
+      data-phone-tab={phone ? phoneTab : undefined}
+      data-scrolled={(phone && listScrolled) || undefined}
+    >
       <header className="attention-header">
         <details className="wordmark-menu">
           <summary aria-label="Heed workspace menu">
@@ -1744,31 +1767,49 @@ function Workspace({
             {HeaderEnd && <HeaderEnd {...slotProps} />}
           </div>
         </details>
+        {phone && listScrolled && (
+          <p className="phone-summary">{compactCounts(derived.counts)}</p>
+        )}
         <div className="attention-meta">
-          <button
-            className="text-control agents-button"
-            type="button"
-            aria-haspopup="dialog"
-            onClick={() => setActivePanel({ kind: "agents" })}
-          >
-            <span
-              className="agent-dot"
-              data-live={live && liveCount > 0}
-              aria-hidden="true"
-            >
-              ●
-            </span>{" "}
-            {connectedCount === undefined
-              ? `${liveCount} ${liveCount === 1 ? "agent" : "agents"} working`
-              : connectedCount === 0
-                ? "Connect an agent"
-                : `${connectedCount} ${connectedCount === 1 ? "agent" : "agents"} connected · ${liveCount} working`}
-          </button>
+          <AgentStatus
+            items={view.items}
+            now={now}
+            live={live}
+            connectedCount={connectedCount}
+            showConnections={!options?.hideScreens?.includes("tokens")}
+            select={(id) => selectStreamItem(id)}
+            manage={() => setActivePanel({ kind: "agents" })}
+          />
           <time>{date}</time>
         </div>
       </header>
 
-      <main className="attention-stage">
+      {phone && (
+        <div className="phone-tabs" role="tablist" aria-label="View">
+          {(["list", "radar"] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={phoneTab === tab}
+              onClick={() => choosePhoneTab(tab)}
+            >
+              {tab === "list" ? "List" : "Radar"}
+            </button>
+          ))}
+        </div>
+      )}
+      <main
+        className="attention-stage"
+        onScroll={
+          phone
+            ? (event) => {
+                const scrolled = event.currentTarget.scrollTop > 8;
+                if (scrolled !== listScrolled) setListScrolled(scrolled);
+              }
+            : undefined
+        }
+      >
         <section
           className="attention-field"
           data-lens={lens.id}
@@ -2071,6 +2112,7 @@ function Workspace({
           />
         )}
         <CommandBar
+          compact={phone && (listScrolled || reviewing)}
           command={command}
           toasts={toasts.list}
           dismissToast={toasts.actions.dismiss}

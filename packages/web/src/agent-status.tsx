@@ -1,0 +1,301 @@
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  isLive,
+  workspaceInstant,
+  type ConnectedApp,
+  type Item,
+  type TokenMetadata,
+} from "@heedwork/core";
+import { useResource } from "./api";
+import { shortAgo } from "./agent-state";
+
+/** What one agent is doing, derived from the items it reports on. */
+export interface AgentSummary {
+  name: string;
+  state: "working" | "blocked" | "idle";
+  /** The item it is working on, waiting on, or touched last. */
+  item?: Item;
+  /** Its latest heartbeat, or -Infinity when it has none. */
+  seenAt: number;
+}
+
+function heartbeat(item: Item) {
+  const at = workspaceInstant(item.last_heartbeat_at);
+  return Number.isFinite(at) ? at : -Infinity;
+}
+
+function touched(item: Item) {
+  const at = workspaceInstant(item.updated_at);
+  return Math.max(heartbeat(item), Number.isFinite(at) ? at : -Infinity);
+}
+
+const isOpen = ({ status }: Item) =>
+  status !== "done" && status !== "cancelled";
+
+/**
+ * One row per agent: those named on items, plus any connected agents that
+ * have no items yet. Working agents come first, most recently active first.
+ */
+export function agentSummaries(
+  items: Iterable<Item>,
+  now: number,
+  connected: readonly string[] = [],
+): AgentSummary[] {
+  const byName = new Map<string, { name: string; items: Item[] }>();
+  for (const name of connected) {
+    const key = name.toLowerCase();
+    if (!byName.has(key)) byName.set(key, { name, items: [] });
+  }
+  for (const item of items) {
+    if (!item.agent_name || item.hidden) continue;
+    const key = item.agent_name.toLowerCase();
+    const entry = byName.get(key) ?? { name: item.agent_name, items: [] };
+    entry.items.push(item);
+    byName.set(key, entry);
+  }
+  const summaries = [...byName.values()].map(({ name, items }) => {
+    const seenAt = Math.max(-Infinity, ...items.map(heartbeat));
+    const working = items
+      .filter((item) => isLive(item, now))
+      .sort((a, b) => heartbeat(b) - heartbeat(a))[0];
+    if (working)
+      return { name, state: "working" as const, item: working, seenAt };
+    const open = items.filter(isOpen).sort((a, b) => touched(b) - touched(a));
+    // A blocked item is what an idle agent waits on, so it comes first.
+    const blocked = open.find(({ status }) => status === "blocked");
+    return blocked
+      ? { name, state: "blocked" as const, item: blocked, seenAt }
+      : { name, state: "idle" as const, item: open[0], seenAt };
+  });
+  const rank = { working: 0, blocked: 1, idle: 2 };
+  return summaries.sort(
+    (a, b) =>
+      rank[a.state] - rank[b.state] ||
+      b.seenAt - a.seenAt ||
+      a.name.localeCompare(b.name),
+  );
+}
+
+const plural = (count: number) =>
+  `${count} ${count === 1 ? "agent" : "agents"}`;
+
+/**
+ * The pill's text: "Codex working on Menu +1 · 3 agents" while any agent
+ * works, otherwise "3 agents · idle". The count is the connected agents
+ * when the workspace knows it.
+ */
+export function agentPillText(
+  summaries: readonly AgentSummary[],
+  connectedCount?: number,
+): {
+  live: boolean;
+  lead?: string;
+  what?: string;
+  more?: string;
+  count: string;
+} {
+  const working = summaries.filter(({ state }) => state === "working");
+  const count = Math.max(connectedCount ?? summaries.length, working.length);
+  const [first] = working;
+  if (!first) return { live: false, count: `${plural(count)} · idle` };
+  return {
+    live: true,
+    lead: first.name,
+    what: `working on ${first.item!.short_title || first.item!.title}`,
+    more: working.length > 1 ? `+${working.length - 1}` : undefined,
+    count: plural(count),
+  };
+}
+
+/** A popover row's second line. */
+export function agentActivity(summary: AgentSummary, now: number) {
+  const { state, item, seenAt } = summary;
+  if (state === "working") return `${item!.title} · working now`;
+  if (state === "blocked") return `Idle · waiting on ${item!.title} (blocked)`;
+  if (!Number.isFinite(seenAt)) return "Idle · not seen yet";
+  const ago = shortAgo(seenAt, now);
+  return `Idle · last seen ${ago === "just now" ? ago : `${ago} ago`}`;
+}
+
+/** Connected tokens and apps, fetched only while the popover is open. */
+function useConnectedNames(enabled: boolean, revision: unknown) {
+  const tokens = useResource<TokenMetadata[]>(
+    enabled ? "/api/tokens" : null,
+    revision,
+  );
+  const apps = useResource<ConnectedApp[]>(
+    enabled ? "/api/connected-apps" : null,
+    revision,
+  );
+  return [
+    ...(apps.data ?? []).map(({ label }) => label),
+    ...(tokens.data ?? []).map(({ label }) => label),
+  ];
+}
+
+export function AgentStatus({
+  items,
+  now,
+  live,
+  connectedCount,
+  showConnections,
+  select,
+  manage,
+}: {
+  items: ReadonlyMap<string, Item>;
+  now: number;
+  live: boolean;
+  /** Connected agents, when the workspace reports them. */
+  connectedCount?: number;
+  /** False when the host hides tokens and connected apps. */
+  showConnections: boolean;
+  select: (id: string) => void;
+  /** Opens the Agents panel to connect or manage agents. */
+  manage: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const popoverId = useId();
+  const connected = useConnectedNames(open && showConnections, connectedCount);
+  const summaries = agentSummaries(items.values(), now, connected);
+  const pill = agentPillText(summaries, connectedCount);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.stopPropagation();
+      setOpen(false);
+      button.current?.focus({ preventScroll: true });
+    }
+    function onPointerDown(event: PointerEvent) {
+      if (event.target instanceof Node && !wrap.current?.contains(event.target))
+        setOpen(false);
+    }
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [open]);
+
+  if (connectedCount === 0 && !pill.live)
+    return (
+      <button
+        className="agent-pill"
+        type="button"
+        aria-haspopup="dialog"
+        onClick={manage}
+      >
+        <span className="agent-pill-dot" aria-hidden="true" />
+        Connect an agent
+      </button>
+    );
+
+  return (
+    <div className="agent-status-menu" ref={wrap}>
+      <button
+        ref={button}
+        className="agent-pill"
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? popoverId : undefined}
+        data-live={(live && pill.live) || undefined}
+        onClick={() => setOpen(!open)}
+      >
+        <span
+          className="agent-pill-dot"
+          data-live={pill.live || undefined}
+          aria-hidden="true"
+        />
+        <span className="agent-pill-text">
+          {pill.lead && (
+            <>
+              <b className="agent-pill-lead">{pill.lead}</b>{" "}
+              <span className="agent-pill-what">{pill.what}</span>
+              {pill.more && (
+                <span className="agent-pill-more"> {pill.more}</span>
+              )}
+              <span className="agent-pill-sep" aria-hidden="true">
+                {" ·"}
+              </span>
+              <span className="sr-only">,</span>{" "}
+            </>
+          )}
+          {pill.count}
+        </span>
+        <span className="agent-pill-caret" aria-hidden="true">
+          ▾
+        </span>
+      </button>
+      {open && (
+        <div
+          id={popoverId}
+          className="agent-popover"
+          role="dialog"
+          aria-label="Agent status"
+        >
+          {summaries.length ? (
+            <ul className="agent-popover-list">
+              {summaries.map((summary) => {
+                const content = (
+                  <>
+                    <span
+                      className="agent-popover-dot"
+                      data-state={summary.state}
+                      aria-hidden="true"
+                    />
+                    <span className="agent-popover-text">
+                      <span className="agent-popover-name">{summary.name}</span>
+                      <span className="agent-popover-what">
+                        {agentActivity(summary, now)}
+                      </span>
+                    </span>
+                  </>
+                );
+                return (
+                  <li key={summary.name.toLowerCase()}>
+                    {summary.item ? (
+                      <button
+                        type="button"
+                        className="agent-popover-row"
+                        data-state={summary.state}
+                        onClick={() => {
+                          setOpen(false);
+                          select(summary.item!.id);
+                        }}
+                      >
+                        {content}
+                      </button>
+                    ) : (
+                      <div
+                        className="agent-popover-row"
+                        data-state={summary.state}
+                      >
+                        {content}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="agent-popover-empty">No agent has reported yet.</p>
+          )}
+          <button
+            type="button"
+            className="text-control agent-popover-manage"
+            onClick={() => {
+              setOpen(false);
+              manage();
+            }}
+          >
+            Manage agents
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

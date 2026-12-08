@@ -1977,7 +1977,11 @@ it("uses fresh timestamps when a heartbeat arrives between minute ticks", async 
       last_heartbeat_at: "2024-04-03T12:00:19Z",
     },
   });
-  expect(screen.getByText(/1 agent working/)).toBeTruthy();
+  expect(
+    screen.getByRole("button", {
+      name: `Build agent working on ${goal.title}, 1 agent`,
+    }),
+  ).toBeTruthy();
 });
 
 it("reconnects with backoff and accepts a fresh connection sequence", async () => {
@@ -5421,10 +5425,10 @@ it("reorders a Today parent on touch drop and keeps its children under it", asyn
   const peerRow = withinToday.getByRole("button", { name: peer.title });
   const fixedRow = withinToday.getByRole("button", { name: fixed.title });
   const childRow = withinToday.getByRole("button", { name: nested.title });
-  expect(parentRow.querySelector('[data-project="sky"]')?.textContent).toBe(
+  expect(parentRow.querySelector('[data-project="blue"]')?.textContent).toBe(
     "PR",
   );
-  expect(childRow.querySelector('[data-project="sky"]')?.textContent).toBe(
+  expect(childRow.querySelector('[data-project="blue"]')?.textContent).toBe(
     "PR",
   );
   expect(peerRow.querySelector("[data-project]")).toBeNull();
@@ -7533,32 +7537,55 @@ async function openAgents(agents_connected: number | undefined = 4) {
   );
   const header = screen.getByRole("banner");
   fireEvent.click(within(header).getByRole("button", { name: /agent/i }));
+  const status = within(screen.getByRole("dialog", { name: "Agent status" }));
+  fireEvent.click(status.getByRole("button", { name: "Manage agents" }));
   return within(screen.getByRole("dialog", { name: "Agents" }));
 }
 
-it("opens the Agents panel from the header's connected count", async () => {
+it("opens the Agents panel from the header's agent status pill", async () => {
   const panel = await openAgents(4);
   expect(
-    screen.getByRole("button", { name: /4 agents connected · 1 working/ }),
+    screen.getByRole("button", {
+      name: `Build agent working on ${goal.title}, 4 agents`,
+    }),
   ).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Agent status" })).toBeNull();
   expect(panel.getByRole("heading", { name: "Agents" })).toBeTruthy();
   fireEvent.click(panel.getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog", { name: "Agents" })).toBeNull();
 });
 
+it("opens the Agents panel straight from Connect an agent", async () => {
+  await openWorkspace(undefined, {
+    ...snapshot,
+    settings: { ...snapshot.settings, agents_connected: 0 },
+  });
+  const header = within(screen.getByRole("banner"));
+  fireEvent.click(header.getByRole("button", { name: "Connect an agent" }));
+  expect(screen.getByRole("dialog", { name: "Agents" })).toBeTruthy();
+});
+
 it.each([
-  [0, "Connect an agent"],
-  [undefined, "0 agents working"],
+  [undefined, /^\d+ agents? · idle$/],
+  [3, /^3 agents · idle$/],
 ])(
-  "labels the header for %s connected agents",
+  "shows an idle pill for %s connected agents and opens the popover",
   async (agents_connected, text) => {
     await openWorkspace(undefined, {
       ...snapshot,
       settings: { ...snapshot.settings, agents_connected },
     });
     const header = within(screen.getByRole("banner"));
-    fireEvent.click(header.getByRole("button", { name: new RegExp(text) }));
-    expect(screen.getByRole("dialog", { name: "Agents" })).toBeTruthy();
+    const pill = header.getByRole("button", { name: text });
+    expect(
+      pill.querySelector(".agent-pill-dot")?.hasAttribute("data-live"),
+    ).toBe(false);
+    fireEvent.click(pill);
+    expect(pill.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("dialog", { name: "Agent status" })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Agent status" })).toBeNull();
+    expect(pill.getAttribute("aria-expanded")).toBe("false");
   },
 );
 
@@ -7660,6 +7687,7 @@ it("fills this workspace's MCP address into each client's setup tab", async () =
   fireEvent.click(
     within(screen.getByRole("banner")).getByRole("button", { name: /agent/ }),
   );
+  fireEvent.click(screen.getByRole("button", { name: "Manage agents" }));
   panel = within(screen.getByRole("dialog", { name: "Agents" }));
   expect(
     panel.getByRole("tab", { name: "Codex", selected: true }),
@@ -7678,9 +7706,8 @@ it("shows only connection instructions when the host hides tokens", async () => 
     ...snapshot,
     settings: { ...snapshot.settings, agents_connected: 2 },
   });
-  fireEvent.click(
-    screen.getByRole("button", { name: /2 agents connected · 0 working/ }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "2 agents · idle" }));
+  fireEvent.click(screen.getByRole("button", { name: "Manage agents" }));
   const panel = within(screen.getByRole("dialog", { name: "Agents" }));
   expect(panel.getByRole("heading", { name: "Connect an agent" })).toBeTruthy();
   expect(panel.queryByRole("heading", { name: /Connected/ })).toBeNull();
@@ -8562,7 +8589,8 @@ it("labels projects outside the circle as badge, name and count, Inbox with IN",
   expect(read(byName.get("Design")!).count).toBe("· 0");
   // The same format on every side, the leader in the project's colour.
   const zupa = byName.get("Zupaflow")!;
-  expect(zupa.dataset.project).toBe("lime");
+  // Stored as "lime", from the earlier palette.
+  expect(zupa.dataset.project).toBe("green");
   expect(zupa.querySelector(".radar-project-leader")).toBeTruthy();
   expect(
     byName
@@ -10399,5 +10427,233 @@ describe("right column", () => {
     sizes.scrollTop = 400;
     fireEvent.scroll(section.querySelector(".item-card-body")!);
     expect(section.hasAttribute("data-scroll-shadow")).toBe(false);
+  });
+});
+
+describe("text line", () => {
+  const prompts = () =>
+    within(screen.getByRole("group", { name: "Quick prompts" }))
+      .getAllByRole("button")
+      .map(({ textContent }) => textContent);
+
+  it("keeps Send muted while the line is empty and primary with text", async () => {
+    const { draft } = await openCommandBar();
+    const send = () => screen.getByRole("button", { name: "Send" });
+    expect(send().className).toBe("command-send");
+    expect(send().hasAttribute("disabled")).toBe(true);
+    fireEvent.change(draft, { target: { value: "   " } });
+    expect(send().hasAttribute("disabled")).toBe(true);
+    fireEvent.change(draft, { target: { value: "done" } });
+    expect(send().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("offers plan tomorrow, zoom into today and edit guidance as pills above the line", async () => {
+    const { submit } = await openCommandBar(
+      Response.json({
+        summary: "For tomorrow: Payment reliability.",
+        changes: [],
+        needsClarification: false,
+      }),
+    );
+    expect(prompts()).toEqual([
+      "plan tomorrow",
+      "zoom into today",
+      "edit guidance",
+    ]);
+    expect(screen.queryByRole("button", { name: "what needs me?" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "what is blocked?" }),
+    ).toBeNull();
+    const group = screen.getByRole("group", { name: "Quick prompts" });
+    const line = screen.getByRole("textbox", { name: "Workspace command" });
+    expect(
+      group.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    for (const pill of within(group).getAllByRole("button"))
+      expect(pill.className).toBe("prompt-pill");
+    fireEvent.click(screen.getByRole("button", { name: "plan tomorrow" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledWith("plan tomorrow"));
+  });
+
+  it("leaves out plan tomorrow without a command model", async () => {
+    await openWorkspace();
+    expect(prompts()).toEqual(["zoom into today", "edit guidance"]);
+  });
+});
+
+describe("agent status pill", () => {
+  const working = {
+    ...goal,
+    status: "active",
+    agent_name: "Build agent",
+    last_heartbeat_at: "2024-04-03T11:59:30Z",
+  } as const;
+  const earlier = {
+    ...tomorrow,
+    id: "earlier",
+    title: "Write the docs",
+    status: "active",
+    agent_name: "Docs bot",
+    last_heartbeat_at: "2024-04-03T11:58:00Z",
+  } as const;
+  const waiting = {
+    ...child,
+    status: "blocked",
+    handoff: 0,
+    agent_name: "Nightly",
+    last_heartbeat_at: "2024-04-03T10:00:00Z",
+  } as const;
+
+  it("names the latest working agent, +N for the others and the count", async () => {
+    await openWorkspace(undefined, {
+      ...snapshot,
+      settings: { ...snapshot.settings, agents_connected: 3 },
+      items: [working, earlier, waiting],
+    });
+    const pill = within(screen.getByRole("banner")).getByRole("button", {
+      name: /^Build agent working on/,
+    });
+    expect(pill.textContent).toBe(
+      `Build agent working on ${goal.title} +1 ·, 3 agents▾`,
+    );
+    expect(
+      pill.querySelector(".agent-pill-dot")?.hasAttribute("data-live"),
+    ).toBe(true);
+  });
+
+  it("lists each agent with its state and selects its item", async () => {
+    await openWorkspace(
+      undefined,
+      {
+        ...snapshot,
+        settings: { ...snapshot.settings, agents_connected: 4 },
+        items: [working, earlier, waiting],
+      },
+      (path) =>
+        path === "/api/tokens"
+          ? Response.json([
+              {
+                id: "t1",
+                label: "CI bot",
+                scope: "report",
+                last_used_at: null,
+              },
+            ])
+          : Response.json([]),
+    );
+    fireEvent.click(
+      within(screen.getByRole("banner")).getByRole("button", {
+        name: /Build agent working on/,
+      }),
+    );
+    const popover = within(
+      screen.getByRole("dialog", { name: "Agent status" }),
+    );
+    await popover.findByText("CI bot");
+    const rows = () =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(".agent-popover-row"),
+        (row) => [
+          row.dataset.state,
+          row.querySelector(".agent-popover-name")?.textContent,
+          row.querySelector(".agent-popover-what")?.textContent,
+        ],
+      );
+    expect(rows()).toEqual([
+      ["working", "Build agent", `${goal.title} · working now`],
+      ["working", "Docs bot", "Write the docs · working now"],
+      ["blocked", "Nightly", `Idle · waiting on ${child.title} (blocked)`],
+      ["idle", "CI bot", "Idle · not seen yet"],
+    ]);
+    // An agent without an item is not a button.
+    expect(popover.queryByRole("button", { name: /CI bot/ })).toBeNull();
+    fireEvent.click(popover.getByRole("button", { name: /^Nightly/ }));
+    expect(screen.queryByRole("dialog", { name: "Agent status" })).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: "Selected item" })).getByRole(
+        "heading",
+        { name: child.title },
+      ),
+    ).toBeTruthy();
+  });
+});
+
+describe("phone layout", () => {
+  const rolled = {
+    ...goal,
+    progress: { done: 0, total: 0 },
+    id: "rolled",
+    title: "Publish release notes",
+    scheduled_on: "2024-03-27",
+  };
+  const phoneDay = { ...snapshot, items: [rolled, child] };
+  const tabs = () => within(screen.getByRole("tablist", { name: "View" }));
+  const app = () => document.querySelector<HTMLElement>(".attention-app")!;
+
+  it("shows no List | Radar switch on a wide screen", async () => {
+    mockViewport(true);
+    await openWorkspace();
+    expect(screen.queryByRole("tablist", { name: "View" })).toBeNull();
+    expect(app().dataset.phoneTab).toBeUndefined();
+  });
+
+  it("defaults to the list on a phone and remembers the choice per device", async () => {
+    mockViewport(false);
+    const first = await openWorkspace();
+    expect(
+      tabs().getByRole("tab", { name: "List" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(app().dataset.phoneTab).toBe("list");
+    fireEvent.click(tabs().getByRole("tab", { name: "Radar" }));
+    expect(app().dataset.phoneTab).toBe("radar");
+    expect(localStorage.getItem("heed.phoneTab")).toBe("radar");
+    first.unmount();
+    await openWorkspace();
+    expect(
+      tabs().getByRole("tab", { name: "Radar" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(app().dataset.phoneTab).toBe("radar");
+  });
+
+  it("collapses the header to one line and compacts the text line once the list scrolls", async () => {
+    mockViewport(false);
+    await openWorkspace(undefined, phoneDay);
+    const stage = document.querySelector<HTMLElement>(".attention-stage")!;
+    const bar = () => document.querySelector<HTMLElement>(".command-bar")!;
+    expect(document.querySelector(".phone-summary")).toBeNull();
+    expect(screen.getByRole("group", { name: "Quick prompts" })).toBeTruthy();
+    stage.scrollTop = 120;
+    fireEvent.scroll(stage);
+    expect(app().dataset.scrolled).toBe("true");
+    expect(document.querySelector(".phone-summary")?.textContent).toBe(
+      "1 needs you · 1 up next",
+    );
+    expect(bar().dataset.compact).toBe("true");
+    expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeNull();
+    // Focusing the line brings the prompts back.
+    fireEvent.focus(screen.getByRole("textbox", { name: "Workspace command" }));
+    expect(bar().dataset.compact).toBeUndefined();
+    expect(screen.getByRole("group", { name: "Quick prompts" })).toBeTruthy();
+    fireEvent.blur(screen.getByRole("textbox", { name: "Workspace command" }));
+    // Back at the top, the header and the prompts return.
+    stage.scrollTop = 0;
+    fireEvent.scroll(stage);
+    expect(app().dataset.scrolled).toBeUndefined();
+    expect(document.querySelector(".phone-summary")).toBeNull();
+    expect(screen.getByRole("group", { name: "Quick prompts" })).toBeTruthy();
+  });
+
+  it("compacts the text line while reviewing rolled-over items", async () => {
+    mockViewport(false);
+    await openWorkspace(undefined, phoneDay);
+    const bar = () => document.querySelector<HTMLElement>(".command-bar")!;
+    expect(bar().dataset.compact).toBeUndefined();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Review 1 rolled over" }),
+    );
+    expect(bar().dataset.compact).toBe("true");
+    expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Done reviewing" }));
+    expect(bar().dataset.compact).toBeUndefined();
   });
 });
