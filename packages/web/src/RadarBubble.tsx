@@ -741,25 +741,31 @@ export const RadarBubble = memo(function RadarBubble({
             </text>
           </g>
         )}
-        {waiting && (roomy || compact) && !detailed && (
-          <g
-            className="radar-waiting-mark"
-            data-glyph="⧗"
-            aria-hidden="true"
-            transform={
-              compact
-                ? // A small mark at the lower left, opposite the state badge.
-                  `translate(${-radius * 0.72},${radius * 0.72}) scale(0.75)`
-                : `translate(${(childBadge?.halfWidth ?? timeWidth / 2) + markFont},${Math.max(top, 21 / labelScale)})`
-            }
-          >
-            <circle r={markFont * 0.85} />
-            {/* ⧗ drawn, since few fonts carry the glyph. */}
-            <path
-              d={`M ${-markFont * 0.36} ${-markFont * 0.46} H ${markFont * 0.36} L ${-markFont * 0.36} ${markFont * 0.46} H ${markFont * 0.36} Z`}
-            />
-          </g>
-        )}
+        {/* A blocked bubble's padlock already says it waits, and a ringed one
+            keeps its selection ring clean: no dark mark on either. */}
+        {waiting &&
+          (roomy || compact) &&
+          !detailed &&
+          !ringed &&
+          state !== "blocked" && (
+            <g
+              className="radar-waiting-mark"
+              data-glyph="⧗"
+              aria-hidden="true"
+              transform={
+                compact
+                  ? // A small mark at the lower left, opposite the state badge.
+                    `translate(${-radius * 0.72},${radius * 0.72}) scale(0.75)`
+                  : `translate(${(childBadge?.halfWidth ?? timeWidth / 2) + markFont},${Math.max(top, 21 / labelScale)})`
+              }
+            >
+              <circle r={markFont * 0.85} />
+              {/* ⧗ drawn, since few fonts carry the glyph. */}
+              <path
+                d={`M ${-markFont * 0.36} ${-markFont * 0.46} H ${markFont * 0.36} L ${-markFont * 0.36} ${markFont * 0.46} H ${markFont * 0.36} Z`}
+              />
+            </g>
+          )}
         {ready && roomy && !detailed && !compact && (
           <text
             className="radar-ready-chip"

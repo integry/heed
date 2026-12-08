@@ -193,6 +193,13 @@ it("draws waiting bubbles faded with ⧗ and ready ones with a ready sub-line an
       child.getAttribute("class"),
     ),
   ).toEqual(["radar-selection-gap", "radar-selection", "radar-disc"]);
+  // A selected waiting bubble drops its ⧗ too, so no dark mark sits on the
+  // selection ring.
+  const waiting = bubble(trading.title);
+  fireEvent.click(waiting);
+  expect(
+    waiting.closest(".radar-node")!.querySelector(".radar-waiting-mark"),
+  ).toBeNull();
 });
 
 it("draws arrows only for the selected item, across projects, with conflicts dashed", async () => {

@@ -138,6 +138,29 @@ function dependencyParts(note?: DependencyNote, now?: number): ReactNode[] {
   ];
 }
 
+const BLOCK_REASON_LENGTH = 48;
+
+/** "Blocked: waiting for X", "Blocked: <the agent's note>", or "Blocked". */
+export function blockedLabel(
+  item: CanvasItem,
+  items: ReadonlyMap<string, CanvasItem>,
+) {
+  const prerequisite = item.blocked_by_reason_id
+    ? items.get(item.blocked_by_reason_id)
+    : undefined;
+  const reason = prerequisite
+    ? `waiting for ${prerequisite.title}`
+    : item.note?.trim().replace(/\s+/g, " ");
+  if (!reason) return "Blocked";
+  const chars = [...reason];
+  if (chars.length <= BLOCK_REASON_LENGTH) return `Blocked: ${reason}`;
+  // Cut at a word boundary when there is one in the second half.
+  const cut = chars.slice(0, BLOCK_REASON_LENGTH - 1).join("");
+  const space = cut.lastIndexOf(" ");
+  const short = space > BLOCK_REASON_LENGTH / 2 ? cut.slice(0, space) : cut;
+  return `Blocked: ${short.trimEnd()}…`;
+}
+
 /** What a row's second line says, joined with " · ". */
 function rowParts(
   item: CanvasItem,
@@ -178,7 +201,9 @@ function rowParts(
       )),
     fixedToday && `at ${timeFormat.format(time)}`,
     group === "week" && scheduled && scheduledDay.format(Date.parse(scheduled)),
-    isBlocked(item) && <span className="attention-blocked">blocked</span>,
+    isBlocked(item) && (
+      <span className="attention-blocked">{blockedLabel(item, items)}</span>
+    ),
     item.unwanted_mark ? "might be unwanted" : null,
     ...dependencyParts(notes.get(item.id), now),
   ];

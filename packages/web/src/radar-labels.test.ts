@@ -99,7 +99,13 @@ it("wraps titles on word boundaries and ends a cut title with an ellipsis", () =
   expect(wrap("Internationalisation of everything", 1)).toEqual(["…"]);
   expect(wrap("Internationalisation of everything", 2)).toEqual(["…"]);
   expect(wrap("Fix Internationalisation of everything", 2)).toEqual(["Fix…"]);
-  expect(wrap("Ship the Internationalisation", 1)).toEqual(["Ship the…"]);
+  // A cut never ends on a joining word or sign.
+  expect(wrap("Ship the Internationalisation", 1)).toEqual(["Ship…"]);
+  // 16 characters fit: "Client repo &…" and "Add pagination to…" would.
+  expect(wrap("Client repo & infrastructure", 1)).toEqual(["Client repo…"]);
+  expect(wrap("Add pagination to history", 1, 114)).toEqual([
+    "Add pagination…",
+  ]);
   for (const title of [
     "Internationalisation",
     "Internationalisation of everything",

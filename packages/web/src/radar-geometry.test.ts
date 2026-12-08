@@ -39,6 +39,7 @@ import {
   sliceEdges,
   sliceMiddle,
   sliceWeight,
+  EMPTY_SLICE_WEIGHT,
   snapStart,
   targetCell,
   tierRadius,
@@ -377,6 +378,8 @@ it("gives Today about 60% of the radius and shrinks an empty band to a strip", (
 
 it("widens slices with their Today load and centres the first on twelve o'clock", () => {
   expect(sliceWeight(0)).toBe(1);
+  // A project with nothing in the overview keeps a quarter of that.
+  expect(EMPTY_SLICE_WEIGHT / sliceWeight(0)).toBe(0.25);
   expect(sliceWeight(3)).toBeCloseTo(3.7);
   const weights = [0, 3, 1, 0].map(sliceWeight);
   const total = weights.reduce((sum, weight) => sum + weight, 0);
@@ -432,10 +435,13 @@ it("narrows nearly empty bands, Backlog too, and gives Today what they free", ()
   expect(width(one, 3)).toBeCloseTo(
     RADAR_EMPTY_BAND_SHARE + (0.13 - RADAR_EMPTY_BAND_SHARE) / 3,
   );
-  // Each band widens with its items, up to its full share.
+  // Each band widens with its items, up to its full share (the bands
+  // further out empty, so none lifts it).
   for (const index of [1, 2, 3]) {
     const widths = [0, 1, 2, 3, 4].map((count) => {
-      const used = [6, full, full, full];
+      const used = [6, full, full, full].map((value, band) =>
+        band > index ? 0 : value,
+      );
       used[index] = count;
       return width(radarBoundaries(0, used), index);
     });
@@ -448,12 +454,12 @@ it("narrows nearly empty bands, Backlog too, and gives Today what they free", ()
   // Thin outer bands: Today takes the rest, never less than its 60%.
   const thin = radarBandShares([8, 1, 0, 2]);
   expect(thin.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1);
-  expect(thin[0]).toBeCloseTo(
-    1 -
-      (RADAR_EMPTY_BAND_SHARE + (0.15 - RADAR_EMPTY_BAND_SHARE) / 3) -
-      RADAR_EMPTY_BAND_SHARE -
-      (RADAR_EMPTY_BAND_SHARE + ((0.13 - RADAR_EMPTY_BAND_SHARE) * 2) / 3),
-  );
+  // This week's one item would make it thinner than Backlog's two, so it
+  // takes Backlog's share.
+  const backlogTwo =
+    RADAR_EMPTY_BAND_SHARE + ((0.13 - RADAR_EMPTY_BAND_SHARE) * 2) / 3;
+  expect(thin[1]).toBeCloseTo(backlogTwo);
+  expect(thin[0]).toBeCloseTo(1 - 2 * backlogTwo - RADAR_EMPTY_BAND_SHARE);
   expect(thin[3]).toBeLessThan(RADAR_BAND_SHARES[3]);
   // An empty Today is a strip as well, and the shares renormalise.
   const noToday = radarBandShares([0, full, full, full]);
@@ -461,33 +467,53 @@ it("narrows nearly empty bands, Backlog too, and gives Today what they free", ()
   expect(noToday.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1);
 });
 
+it("never draws a band with items thinner than one further out", () => {
+  const width = (edges: readonly number[], index: number) =>
+    (edges[index + 1] - edges[index]) / RADAR_RADIUS;
+  // One item each in This week and Later under a full Backlog: they are not
+  // thin strips beside a wide Backlog.
+  const edges = radarBoundaries(0, [6, 1, 1, 9]);
+  expect(width(edges, 3)).toBeCloseTo(RADAR_BAND_SHARES[3]);
+  expect(width(edges, 2)).toBeCloseTo(RADAR_BAND_SHARES[2]);
+  expect(width(edges, 1)).toBeGreaterThanOrEqual(width(edges, 3) - 1e-9);
+  // An empty band in between stays a strip and does not hold the rule back.
+  const gap = radarBoundaries(0, [6, 1, 0, 9]);
+  expect(width(gap, 2)).toBeCloseTo(RADAR_EMPTY_BAND_SHARE);
+  expect(width(gap, 1)).toBeGreaterThanOrEqual(width(gap, 3) - 1e-9);
+  // Today takes what is left and stays the largest band.
+  expect(width(edges, 0)).toBeGreaterThan(0.55);
+});
+
 it("sizes bubbles in three rigid tiers, larger in Today", () => {
   // At or below the smallest radar, the smallest sizes.
   expect([1, 3, 4, 6, 7, 10].map((p) => tierRadius(p, "today"))).toEqual(
-    [11, 11, 16.5, 16.5, 23.83, 23.83].map((r) => expect.closeTo(r, 2)),
+    [11, 11, 17.05, 17.05, 26.13, 26.13].map((r) => expect.closeTo(r, 2)),
   );
   expect([1, 3, 4, 6, 7, 10].map((p) => tierRadius(p, "later"))).toEqual(
-    [6.97, 6.97, 10.08, 10.08, 14.12, 14.12].map((r) => expect.closeTo(r, 2)),
+    [6.97, 6.97, 10.1, 10.1, 14.65, 14.65].map((r) => expect.closeTo(r, 2)),
   );
   expect(tierRadii("today", 200)).toEqual(tierRadii("today"));
 });
 
 it("scales the bubble tiers with the radar's radius, clamped and distinct", () => {
-  // A 2560 px screen: about 3%, 4.5% and 6.5% of the radius in Today.
+  // A 2560 px screen: about 4%, 6.2% and 9.5% of the radius in Today.
   const wide = tierRadii("today", 640);
-  expect(wide[0]).toBeCloseTo(0.03 * 640);
-  expect(wide[1]).toBeCloseTo(0.045 * 640);
-  expect(wide[2]).toBeCloseTo(0.065 * 640);
-  // The outer rings scale in proportion.
+  expect(wide[0]).toBeCloseTo(0.04 * 640);
+  expect(wide[1]).toBeCloseTo(0.062 * 640);
+  expect(wide[2]).toBeCloseTo(0.095 * 640);
+  // The outer rings scale with the radius too.
   const outer = tierRadii("backlog", 640);
-  expect(outer[0] / tierRadii("backlog")[0]).toBeCloseTo(
-    wide[0] / tierRadii("today")[0],
-  );
+  expect(outer[0]).toBeCloseTo(0.019 * 640);
+  // A 1920 × 1080 screen at 2× (a radar about 360 px in radius): Today's
+  // three tiers are clearly apart, high more than twice low.
+  const hd = tierRadii("today", 360);
+  expect(hd[0]).toBeGreaterThanOrEqual(14);
+  expect(hd[2] / hd[0]).toBeGreaterThan(2);
   // Very large radars stop growing.
   expect(tierRadii("today", 5000)).toEqual(
     tierRadii("today", TIER_RADIUS_RANGE.max),
   );
-  expect(tierRadii("today", 5000)[2]).toBeLessThan(60);
+  expect(tierRadii("today", 5000)[2]).toBeLessThan(75);
   for (const band of RADAR_BANDS)
     for (const radius of [0, 150, 300, 367, 500, 760, 1200, Infinity]) {
       const [low, mid, high] = tierRadii(band, radius);
@@ -514,9 +540,18 @@ it("scales the bubble tiers with the radar's radius, clamped and distinct", () =
 });
 
 /** Rebuilds what the packer placed, in scene units, as drawn at rest. */
-/** Every corner of a label box inside its band, never across into another. */
+/**
+ * Every corner of a label box inside its band: Today's inside Today, an outer
+ * ring's inside the outer rings (it may run across them), never into Today.
+ */
 function expectInBand(rect: Rect, band: (typeof RADAR_BANDS)[number]) {
-  const { inner, outer } = bandBounds(band);
+  const { inner, outer } =
+    band === "today"
+      ? bandBounds(band)
+      : {
+          inner: bandBounds("this-week").inner,
+          outer: bandBounds("backlog").outer,
+        };
   const eps = 1e-6;
   for (const x of [rect.left, rect.right])
     for (const y of [rect.top, rect.bottom])

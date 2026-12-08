@@ -271,6 +271,16 @@ const migrations = [
       .toArray().length;
     if (!hasKept) sql.exec("ALTER TABLE items ADD COLUMN kept_on TEXT");
   },
+  (sql: SqlStorage) => {
+    // The prerequisite a reported block is about. No index: a finish scans.
+    const hasReason = sql
+      .exec(
+        "SELECT 1 FROM pragma_table_info('items') WHERE name = 'blocked_by_reason_id'",
+      )
+      .toArray().length;
+    if (!hasReason)
+      sql.exec("ALTER TABLE items ADD COLUMN blocked_by_reason_id TEXT");
+  },
 ];
 
 export function migrateWorkspace(storage: DurableObjectStorage): void {

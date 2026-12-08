@@ -214,8 +214,8 @@ export const workspaceTools = [
     schema: ItemIdSchema,
     steer: "delete an item",
     run: (workspace, input, actor) => {
-      const { item_id, items } = workspace.deleteItem(actor, input);
-      return { deleted_item_id: item_id, deleted_count: items.length };
+      const { item_id, deleted_count } = workspace.deleteItem(actor, input);
+      return { deleted_item_id: item_id, deleted_count };
     },
   }),
   tool({
@@ -227,6 +227,20 @@ export const workspaceTools = [
     run: (workspace, input, actor) => ({
       item_id: workspace.clearHandoff(actor, input).item_id,
     }),
+  }),
+  tool({
+    name: "unblock_item",
+    description:
+      "Unblock a blocked item when the user says it can go ahead: it returns to queued, or active if its agent reported in the last hour, and the block's reason is cleared.",
+    schema: ItemIdSchema,
+    steer: "unblock an item",
+    run: (workspace, input, actor) => {
+      const { item_id, items } = workspace.unblockItem(actor, input);
+      return {
+        item_id,
+        status: items.find(({ id }) => id === item_id)?.status,
+      };
+    },
   }),
   tool({
     name: "set_timezone",

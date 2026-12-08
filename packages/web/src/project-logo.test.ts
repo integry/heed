@@ -3,6 +3,7 @@ import {
   LOGO_BADGE,
   logoBadgeSize,
   logoNaturalSize,
+  opaqueBounds,
   projectLogoBadgeSize,
   sizedSvg,
 } from "./project-logo";
@@ -127,4 +128,26 @@ describe("logo badges", () => {
     expect(rimBadgeWidth("HE", png(144, 48))).toBe(48);
     expect(rimBadgeWidth("HE")).toBe(26);
   });
+});
+
+it("finds a logo's visible pixels inside its transparent margins", () => {
+  // A 6 × 3 image, transparent but for a 2 × 2 block at its right.
+  const pixels = new Uint8ClampedArray(6 * 3 * 4);
+  for (const [x, y] of [
+    [3, 1],
+    [4, 1],
+    [3, 2],
+    [4, 2],
+  ])
+    pixels[(y * 6 + x) * 4 + 3] = 255;
+  expect(opaqueBounds(pixels, 6, 3)).toEqual({
+    x: 3,
+    y: 1,
+    width: 2,
+    height: 2,
+  });
+  // A faint haze is not visible; an empty image has no bounds.
+  pixels.fill(0);
+  pixels[3] = 5;
+  expect(opaqueBounds(pixels, 6, 3)).toBeNull();
 });

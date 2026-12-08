@@ -114,8 +114,8 @@ const depthWeight = (index: number, focus: number) =>
  * with no items is a strip, and one with fewer than `RADAR_FULL_BAND_ITEMS`
  * scales between the strip and its full share by item count, never below
  * `floor` (the lens passes `usedBandFloor`), so its bubbles and labels still
- * fit; Today
- * takes what they free.
+ * fit, and never below a band with items further out. Today takes what they
+ * free.
  * An empty Today is a strip too, and the shares are then renormalised.
  */
 export function radarBandShares(
@@ -136,6 +136,17 @@ export function radarBandShares(
       RADAR_EMPTY_BAND_SHARE + (full - RADAR_EMPTY_BAND_SHARE) * fill[index];
     return Math.min(full, Math.max(floor, scaled));
   });
+  // A band with items is never thinner than one with items further out (up
+  // to its own full share), so a full Backlog never dwarfs This week or Later.
+  let outer = 0;
+  for (let index = RADAR_BANDS.length - 1; index > 0; index--) {
+    if (fill[index] === 0) continue;
+    shares[index] = Math.max(
+      shares[index],
+      Math.min(RADAR_BAND_SHARES[index], outer),
+    );
+    outer = Math.max(outer, shares[index]);
+  }
   if (fill[0] === 0) {
     shares[0] = RADAR_EMPTY_BAND_SHARE;
     const total = shares.reduce((sum, share) => sum + share, 0);
@@ -200,6 +211,12 @@ export function bandBounds(
   const index = RADAR_BANDS.indexOf(band);
   return { inner: edges[index], outer: edges[index + 1] };
 }
+
+/**
+ * A project with no items in the overview keeps a thin slice: a quarter of
+ * an empty-Today one (`sliceWeight(0)`).
+ */
+export const EMPTY_SLICE_WEIGHT = 0.25;
 
 /** A project's slice widens with its Today load. */
 export const sliceWeight = (todayItems: number) => 1 + 0.9 * todayItems;
@@ -356,19 +373,21 @@ export const priorityForRadius = (radius: number) =>
  * Bubble radii as shares of the radar's radius on screen: low (1–3), mid (4–6)
  * and high (7–10). The outer rings take smaller steps.
  */
-export const TODAY_TIER_SHARES = [0.03, 0.045, 0.065] as const;
+export const TODAY_TIER_SHARES = [0.04, 0.062, 0.095] as const;
 export const OUTER_TIER_SHARES = [0.019, 0.0275, 0.0385] as const;
 /**
  * The radar radius on screen, in CSS pixels, that the tiers are sized for: a
- * smaller radar keeps the sizes at `min` (11 px for a low Today bubble), and
- * above `max` bubbles stop growing.
+ * smaller radar keeps Today's sizes at `min` (11 px for a low Today bubble)
+ * and the outer rings' at `outerMin` (as before Today grew), and above `max`
+ * bubbles stop growing.
  */
 export const TIER_RADIUS_RANGE = {
   min: 11 / TODAY_TIER_SHARES[0],
+  outerMin: 11 / 0.03,
   max: 760,
 } as const;
 /** Each tier is at least this much larger than the one below it. */
-export const TIER_MIN_STEP = 1.4;
+export const TIER_MIN_STEP = 1.45;
 export const priorityTier = (priority: number) =>
   priority >= 7 ? 2 : priority >= 4 ? 1 : 0;
 
@@ -384,7 +403,11 @@ export function tierRadii(
 ): [number, number, number] {
   const shares = band === "today" ? TODAY_TIER_SHARES : OUTER_TIER_SHARES;
   const radius = Number.isFinite(radarRadius)
-    ? clamp(radarRadius, TIER_RADIUS_RANGE.min, TIER_RADIUS_RANGE.max)
+    ? clamp(
+        radarRadius,
+        band === "today" ? TIER_RADIUS_RANGE.min : TIER_RADIUS_RANGE.outerMin,
+        TIER_RADIUS_RANGE.max,
+      )
     : TIER_RADIUS_RANGE.max;
   const [low, mid, high] = shares.map((share) => share * radius);
   const stepped = Math.max(mid, low * TIER_MIN_STEP);
@@ -763,7 +786,16 @@ function cellGuards(
     return pills.every((pill) => circleRectGap(circle, pill) >= gap.pill);
   }
 
-  /** A label box stays in its band, its slice and the circle. */
+  // An outer ring's label may run across the other outer rings: a straight
+  // label rarely fits inside one thin curved band where it runs up and down,
+  // and its own band alone would leave only "+N" chips. It still keeps out of
+  // Today, inside the rim and its slice, and clear of other bubbles and labels.
+  const labelInner =
+    cell.band === "today" ? inner : bandBounds("this-week", edges).inner;
+  const labelOuter =
+    cell.band === "today" ? outer : bandBounds("backlog", edges).outer;
+
+  /** A label box stays in its band (the outer rings), its slice and the circle. */
   function rectFits(rect: Rect) {
     const margin = LABEL_EDGE_MARGIN * unit;
     const corners = [
@@ -773,11 +805,14 @@ function cellGuards(
       { x: rect.right, y: rect.bottom },
     ];
     for (const corner of corners) {
-      if (Math.hypot(corner.x - CENTER.x, corner.y - CENTER.y) > outer - margin)
+      if (
+        Math.hypot(corner.x - CENTER.x, corner.y - CENTER.y) >
+        labelOuter - margin
+      )
         return false;
       if (!whole && angleIn(corner) > span) return false;
     }
-    if (inner > 0 && pointRectDistance(CENTER, rect) < inner + margin)
+    if (labelInner > 0 && pointRectDistance(CENTER, rect) < labelInner + margin)
       return false;
     if (rays.some((end) => segmentRectGap(CENTER, end, rect) < margin))
       return false;

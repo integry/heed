@@ -83,9 +83,11 @@ function itemResult({
   handoff_note,
   unblocked,
   unblocked_count,
+  status,
 }: ItemOperationResult) {
   return {
     item_id,
+    ...(status && { status }),
     ...(unblocked && { unblocked }),
     ...(unblocked_count !== undefined && { unblocked_count }),
     guidance_updated_at,
@@ -178,7 +180,7 @@ export const commandTools = [
   ),
   tool(
     "report_progress",
-    "Change status, note, assignment or reference link for an item. Status may be active, blocked, done or cancelled. When changing status to done, include evidence such as actual test or CI output if available.",
+    "Change status, note, assignment or reference link for an item. Status may be active, blocked, done or cancelled. When an item waits on another item, pass that item as blocked_by_id with status blocked (or use set_dependency) instead of a bare blocked; a bare blocked needs a note saying what is blocking. To lift a block the user asks to clear, use unblock_item. When changing status to done, include evidence such as actual test or CI output if available.",
     ReportProgressSchema,
     (workspace, input, actor) =>
       itemResult(workspace.reportProgress(actor, input)),
@@ -201,7 +203,7 @@ export const commandTools = [
   ),
   tool(
     "set_dependency",
-    "Add or remove a dependency. blocked_by_id is the prerequisite item.",
+    "Add or remove a dependency. blocked_by_id is the prerequisite item. The waiting item shows as Waiting; do not also mark it blocked.",
     SetDependencySchema,
     (workspace, input, actor) => {
       const result = workspace.setDependency(actor, input);

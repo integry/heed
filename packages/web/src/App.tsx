@@ -100,6 +100,7 @@ import type { AppUser, BuiltInScreenId, MountAppOptions } from "./web-options";
 import { connectSolv, type SolvConfig, type SolvView } from "./solv";
 import { useViewHistory, type OpenView } from "./view-history";
 import { workspaceView, type MutationInput } from "./workspace-state";
+import { useTrimmedLogos } from "./project-logo";
 import { countParts, dependencyLinks, selectWorkspace } from "./workspace-view";
 import { scopeChain, visibleDependencies } from "./dependency-graph";
 
@@ -397,7 +398,12 @@ function Workspace({
     postJson,
     line,
   ]);
-  const view = useMemo(() => workspaceView(state), [state]);
+  // Logos show without their transparent margins, so none leaves a gap.
+  const shownProjects = useTrimmedLogos(state.projects);
+  const view = useMemo(
+    () => workspaceView({ ...state, projects: shownProjects }),
+    [state, shownProjects],
+  );
   const derived = useMemo(() => {
     // A broadcast can carry a heartbeat newer than the last clock tick.
     const now = Math.max(clock, Date.now());
@@ -996,6 +1002,8 @@ function Workspace({
     const dates = workspaceCalendar(now, timezone);
     const open = item.status !== "done" && item.status !== "cancelled";
     const placed = itemBand(item, view.items, now, timezone);
+    const unblock = () =>
+      connection.mutate({ type: "UNBLOCK_ITEM", input: { item_id: item.id } });
     const children = streamOrder(
       [...view.items.values()].filter(
         (child) => child.parent_id === item.id && child.status !== "cancelled",
@@ -1034,6 +1042,18 @@ function Workspace({
             replyDisabled: command.clarification,
           }
         : undefined,
+      block:
+        item.status === "blocked"
+          ? {
+              waitingFor: (() => {
+                const reason = item.blocked_by_reason_id
+                  ? view.items.get(item.blocked_by_reason_id)
+                  : undefined;
+                return reason && { id: reason.id, title: reason.title };
+              })(),
+              unblock: canEdit ? unblock : undefined,
+            }
+          : undefined,
       subItems: children.map((child) => ({
         item: child,
         assigned: assignedState(child, now),
@@ -1078,6 +1098,7 @@ function Workspace({
                     command.line.current?.focus({ preventScroll: true });
                   }
                 : undefined,
+            unblock: item.status === "blocked" ? unblock : undefined,
             clearHandoff: hasOpenHandoff(item)
               ? () =>
                   connection.mutate({

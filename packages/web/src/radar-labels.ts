@@ -304,6 +304,10 @@ export function fitRadarLabel(
 
 export const RADAR_LINE = LINE_HEIGHT;
 
+/** Words and signs a cut label should not end on, before its "…". */
+const DANGLING =
+  /^(?:[&+/:,;\-–—|·]+|a|an|the|and|or|of|to|for|in|on|at|by|with|from|per|via|into|vs\.?)$/i;
+
 /**
  * Wraps a title on word boundaries into at most `maxLines` lines. When it
  * still does not fit, whole words are dropped from the last line and it ends
@@ -337,6 +341,8 @@ export function wrapWords(
   const last = kept[kept.length - 1];
   while (last.length > 0 && measure(`${last.join(" ")}…`, fontSize) > width)
     last.pop();
+  // A cut never ends on a joining word or sign ("Client repo &…").
+  while (last.length > 1 && DANGLING.test(last[last.length - 1])) last.pop();
   return kept.map((line, index) =>
     index === kept.length - 1 ? `${line.join(" ")}…` : line.join(" "),
   );

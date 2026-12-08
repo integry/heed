@@ -129,11 +129,24 @@ it("initializes with current guidance and lists the report-scope tools", async (
   });
   expect(tools.find(({ name }) => name === "report_progress")).toMatchObject({
     description:
-      'Tell the user what you are working on. Call this (1) when you start work, with status "active"; (2) after each meaningful step, or at least every 10 minutes during long work, with a one-line note; (3) when you finish, with status "done", the PR or issue link as ref_url, and as evidence the actual output that shows the item\'s acceptance criteria are met (test summary, CI result), copied rather than paraphrased; (4) when you cannot continue, with status "blocked" and the reason. If no item exists for the work yet, call add_item first. Always pass a stable agent_name.',
+      'Tell the user what you are working on. Call this (1) when you start work, with status "active"; (2) after each meaningful step, or at least every 10 minutes during long work, with a one-line note; (3) when you finish, with status "done", the PR or issue link as ref_url, and as evidence the actual output that shows the item\'s acceptance criteria are met (test summary, CI result), copied rather than paraphrased; (4) when you cannot continue, with status "blocked" and a note that says what is blocking. If the work is waiting on another Heed item, never report a bare blocked: pass that item as blocked_by_id (or use set_dependency, and the item shows as Waiting), so the block clears itself when that item is done, cancelled or deleted. A bare blocked is only for external problems. If no item exists for the work yet, call add_item first. Always pass a stable agent_name.',
     inputSchema: {
-      properties: { evidence: { type: "string", maxLength: 4_000 } },
+      properties: {
+        evidence: { type: "string", maxLength: 4_000 },
+        blocked_by_id: { type: "string" },
+      },
     },
   });
+  // Work that waits on another item must not be a bare, unexplained block.
+  expect(initial.instructions).toContain(
+    "If work is waiting on another Heed item, use set_dependency or report blocked with blocked_by_id, never a bare blocked",
+  );
+  expect(
+    tools.find(({ name }) => name === "set_dependency")?.description,
+  ).toContain("never a bare blocked status");
+  expect(
+    tools.find(({ name }) => name === "report_progress")?.description,
+  ).toContain("A bare blocked is only for external problems.");
 });
 
 it("serves discovery and tool calls over the 2026 per-request protocol in JSON", async () => {
@@ -651,6 +664,33 @@ it("manages projects and deletes items with a steer token, and refuses report sc
   expect(
     await data(token, "delete_project", { project: "Launch" }),
   ).toMatchObject({ deleted_project_id: project.id });
+});
+
+it("counts only the deleted items in delete_item, not the dependents it unblocks", async () => {
+  const { token } = await workspace.createToken("Cleaner", "steer");
+  const { item_id: prerequisite } = await workspace.addItem(human, {
+    title: "Childless prerequisite",
+  });
+  const { item_id: waiting } = await workspace.addItem(human, {
+    title: "Waits on it",
+  });
+  await call(token, "report_progress", {
+    item_id: waiting,
+    status: "blocked",
+    blocked_by_id: prerequisite,
+    agent_name: "Cleaner",
+  });
+  expect((await workspace.getItem({ item_id: waiting })).status).toBe(
+    "blocked",
+  );
+  const result = await call(token, "delete_item", { item_id: prerequisite });
+  expect(result.structuredContent).toMatchObject({
+    deleted_item_id: prerequisite,
+    deleted_count: 1,
+  });
+  expect((await workspace.getItem({ item_id: waiting })).status).not.toBe(
+    "blocked",
+  );
 });
 
 it("places projects by name through move_project and refuses report scope", async () => {

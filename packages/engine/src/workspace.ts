@@ -216,6 +216,8 @@ const TOKEN_USE_INTERVAL_MS = 60 * 60 * 1000;
 const TOKEN_METADATA_COLUMNS =
   "id, label, scope, default_project_id, last_used_at, created_at";
 const HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
+/** An unblocked item goes back to active only with a heartbeat this recent. */
+const UNBLOCK_ACTIVE_MS = 60 * 60 * 1000;
 const DEPTH_ERROR =
   "Items cannot exceed depth 3. Attach to the parent of the proposed parent instead.";
 const STEER_FIELDS = [
@@ -293,6 +295,7 @@ type Mutation = {
   guidance: string;
   changes: ItemChange[];
   throttledHeartbeat?: Item;
+  addedDependencies?: Dependency[];
   removedDependencies?: Dependency[];
   ignored: Set<ItemOperationResult["ignored_fields"][number]>;
   pruneEvents: boolean;
@@ -530,6 +533,9 @@ export class Workspace<
           break;
         case "CLEAR_HANDOFF":
           this.clearHandoff(actor, mutation.input);
+          break;
+        case "UNBLOCK_ITEM":
+          this.unblockItem(actor, mutation.input);
           break;
         case "SET_DEPENDENCY":
           this.setDependency(actor, mutation.input);
@@ -2058,11 +2064,19 @@ export class Workspace<
     input: ReportProgressInput,
   ): ItemOperationResult & { judgingInput?: JudgingInput } {
     const data = parseInput(ReportProgressSchema, input);
+    if (data.blocked_by_id !== undefined && data.status !== "blocked")
+      throw new Error('blocked_by_id is only valid with status: "blocked"');
     let judgingInput: JudgingInput | undefined;
     const result = this.#mutateItems(actor, (mutation) => {
       const item = this.#requireItem(data);
       const patch = this.#editPatch(mutation, data, item);
       this.#applyStatus(mutation, patch, data.status, item);
+      if (data.blocked_by_id !== undefined)
+        patch.blocked_by_reason_id = this.#blockOn(
+          mutation,
+          item,
+          data.blocked_by_id,
+        );
       if (data.evidence !== undefined && patch.status !== "done") {
         mutation.ignored.add("evidence");
       }
@@ -2097,7 +2111,112 @@ export class Workspace<
       }
       return item.id;
     });
-    return judgingInput ? { ...result, judgingInput } : result;
+    // The final status shows the agent a block that cleared itself.
+    const status = this.#findItem({ item_id: result.item_id })?.status;
+    const reported = status ? { ...result, status } : result;
+    return judgingInput ? { ...reported, judgingInput } : reported;
+  }
+
+  /**
+   * Records that a block is about another item: adds the dependency edge
+   * (as set_dependency add does) and returns the reason to store.
+   */
+  #blockOn(mutation: Mutation, item: Item, blockedById: string): string {
+    if (blockedById === item.id)
+      throw new Error("An item cannot be blocked by itself");
+    const prerequisite = this.#findItem({ item_id: blockedById });
+    if (!prerequisite) throw new Error("blocked_by_id: Item not found");
+    if (isTerminalStatus(prerequisite.status))
+      throw new Error(
+        `"${prerequisite.title}" is already ${prerequisite.status === "done" ? "done" : "cancelled"}; it cannot block this item`,
+      );
+    this.#rejectDependencyCycle(item.id, blockedById);
+    const added =
+      this.#sql.exec(
+        "INSERT INTO dependencies (item_id, blocked_by_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+        item.id,
+        blockedById,
+      ).rowsWritten > 0;
+    if (added)
+      (mutation.addedDependencies ??= []).push({
+        item_id: item.id,
+        blocked_by_id: blockedById,
+      });
+    return blockedById;
+  }
+
+  /** Where a blocked item goes when it is unblocked. */
+  #unblockedStatus(mutation: Mutation, item: Item): Status {
+    return item.last_heartbeat_at !== null &&
+      mutation.now.getTime() - timestamp(item.last_heartbeat_at) <=
+        UNBLOCK_ACTIVE_MS
+      ? "active"
+      : "queued";
+  }
+
+  /**
+   * Clears the blocks that were about an item that was just finished,
+   * cancelled or deleted, in the same write. When `only` is given, just that
+   * dependent is released: its edge was removed, the others still wait.
+   */
+  #releaseBlocks(
+    mutation: Mutation,
+    prerequisite: Item,
+    outcome: string,
+    skip?: ReadonlySet<string>,
+    only?: string,
+  ): void {
+    const dependents = this.#sql
+      .exec<Item>(
+        "SELECT * FROM items WHERE blocked_by_reason_id = ?",
+        prerequisite.id,
+      )
+      .toArray();
+    for (const dependent of dependents) {
+      if (skip?.has(dependent.id)) continue;
+      if (only !== undefined && dependent.id !== only) continue;
+      const patch: ItemPatch = { blocked_by_reason_id: null };
+      if (dependent.status === "blocked") {
+        patch.note = `Unblocked: '${prerequisite.title}' ${outcome}.`;
+        this.#applyStatus(
+          mutation,
+          patch,
+          this.#unblockedStatus(mutation, dependent),
+          dependent,
+        );
+      }
+      this.#saveItem(mutation, dependent, patch);
+    }
+  }
+
+  /**
+   * The person's way out of a block: back to queued, or active when the
+   * agent reported in the last hour. Clears the reason and logs who did it.
+   */
+  unblockItem(actor: Actor, input: ItemIdInput): ItemOperationResult {
+    const data = parseInput(ItemIdSchema, input);
+    return this.#mutateItems(actor, (mutation) => {
+      requireSteering(mutation.actor, "unblock an item");
+      const item = this.#requireItem(data);
+      if (item.status !== "blocked") throw new Error("Item is not blocked");
+      const { actor } = mutation;
+      const who =
+        actor.user?.name ||
+        actor.user?.email ||
+        (actor.kind === "agent" ? actor.name : "the user");
+      const patch: ItemPatch = {
+        note: `Unblocked by ${who}`,
+        blocked_by_reason_id: null,
+      };
+      this.#applyStatus(
+        mutation,
+        patch,
+        this.#unblockedStatus(mutation, item),
+        item,
+      );
+      this.#saveItem(mutation, item, patch);
+      return item.id;
+    });
   }
 
   async flagHandoff(
@@ -2368,10 +2487,12 @@ export class Workspace<
 
   deleteItem(actor: Actor, input: ItemIdInput): ItemOperationResult {
     const data = parseInput(ItemIdSchema, input);
-    return this.#mutateItems(actor, (mutation) => {
+    let deleted_count = 0;
+    const result = this.#mutateItems(actor, (mutation) => {
       requireSteering(mutation.actor, "delete an item. Cancel it instead");
       const item = this.#requireItem(data);
       const removed = [item, ...this.#descendants(item.id)];
+      deleted_count = removed.length;
       mutation.changes.push(...removed.map((before) => ({ before })));
       if (this.ctx.getWebSockets().length > 0) {
         const ids = new Set(removed.map(({ id }) => id));
@@ -2380,10 +2501,15 @@ export class Workspace<
             ids.has(item_id) || ids.has(blocked_by_id),
         );
       }
+      const ids = new Set(removed.map(({ id }) => id));
+      for (const gone of removed)
+        this.#releaseBlocks(mutation, gone, "was deleted", ids);
       this.#sql.exec("DELETE FROM items WHERE id = ?", item.id);
       mutation.pruneEvents = true;
       return item.id;
     });
+    // `items` also lists the dependents the delete unblocked; count only the removed.
+    return { ...result, deleted_count };
   }
 
   /**
@@ -2660,6 +2786,16 @@ export class Workspace<
             item_id,
             blocked_by_id,
           ).rowsWritten > 0;
+        // A block about this edge has nothing left to wait for.
+        const dependent = this.#requireItem({ item_id });
+        if (changed && dependent.blocked_by_reason_id === blocked_by_id)
+          this.#releaseBlocks(
+            mutation,
+            this.#requireItem({ item_id: blocked_by_id }),
+            "is no longer a prerequisite",
+            undefined,
+            dependent.id,
+          );
       }
       mutation.pruneEvents = changed;
       return item_id;
@@ -2846,10 +2982,19 @@ export class Workspace<
   }
 
   #broadcastItemChanges(mutation: Mutation): void {
-    const { changes, now, removedDependencies, throttledHeartbeat } = mutation;
-    if (changes.length === 0 && !throttledHeartbeat) return;
+    const {
+      changes,
+      now,
+      addedDependencies,
+      removedDependencies,
+      throttledHeartbeat,
+    } = mutation;
     const sockets = this.ctx.getWebSockets();
     if (sockets.length === 0) return;
+    for (const dependency of addedDependencies ?? []) {
+      this.#broadcast({ type: "DEPENDENCY_ADD", dependency }, sockets);
+    }
+    if (changes.length === 0 && !throttledHeartbeat) return;
 
     const time = now.getTime();
     const upserts = new Map<string, Item>();
@@ -3101,6 +3246,8 @@ export class Workspace<
       );
     }
     patch.status = status;
+    // A block's reason lasts only as long as the block.
+    if (item?.blocked_by_reason_id) patch.blocked_by_reason_id = null;
     if (isTerminalStatus(status)) {
       patch.handoff_answer = null;
       patch.handoff_answered_at = null;
@@ -3209,6 +3356,12 @@ export class Workspace<
         )
         .one();
       mutation.changes.push({ before: item, after: updated });
+      if (!isTerminalStatus(item.status) && isTerminalStatus(updated.status))
+        this.#releaseBlocks(
+          mutation,
+          updated,
+          updated.status === "done" ? "was finished" : "was cancelled",
+        );
     } else if (options.heartbeat) {
       mutation.throttledHeartbeat = { ...item, last_heartbeat_at: now };
     }

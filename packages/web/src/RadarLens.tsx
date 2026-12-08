@@ -60,7 +60,7 @@ import {
   type PlacedLabel,
   type StateBadge,
 } from "./RadarBubble";
-import { sizedSvg } from "./project-logo";
+import { opaqueBounds, sizedSvg } from "./project-logo";
 import { itemRing, ringLabels as ringNames } from "./workspace-view";
 import {
   bubbleRadius,
@@ -102,6 +102,7 @@ import {
   scheduleForRing,
   sliceMiddle,
   sliceWeight,
+  EMPTY_SLICE_WEIGHT,
   targetCell,
   WIDTH,
   type Cell,
@@ -554,6 +555,24 @@ function RadarPopover({
 
 const PROJECT_LOGO_HEIGHT = 48;
 
+function cropCanvas(
+  canvas: HTMLCanvasElement,
+  {
+    x,
+    y,
+    width,
+    height,
+  }: { x: number; y: number; width: number; height: number },
+) {
+  const cut = document.createElement("canvas");
+  cut.width = width;
+  cut.height = height;
+  cut
+    .getContext("2d")
+    ?.drawImage(canvas, x, y, width, height, 0, 0, width, height);
+  return cut;
+}
+
 async function resizeProjectLogo(file: File) {
   if (!file.type.startsWith("image/")) throw new Error("Choose an image file.");
   const image = new Image();
@@ -588,7 +607,13 @@ async function resizeProjectLogo(file: File) {
     painted = pixels[index] > 0;
   if (!painted)
     throw new Error("That image came out empty. Try a PNG or JPEG.");
-  const logo = canvas.toDataURL("image/webp", 0.85);
+  // Store it without transparent margins, which would sit before the name.
+  const bounds = opaqueBounds(pixels, canvas.width, canvas.height);
+  const source =
+    bounds && (bounds.width < canvas.width || bounds.height < canvas.height)
+      ? cropCanvas(canvas, bounds)
+      : canvas;
+  const logo = source.toDataURL("image/webp", 0.85);
   if (logo.length > MAX_PROJECT_LOGO_LENGTH)
     throw new Error("Logo exceeds 16 KB.");
   return logo;
@@ -1382,18 +1407,24 @@ export function RadarLens({
     return used.map((count) => Math.min(count, RADAR_FULL_BAND_ITEMS)).join("");
   }, [roots, bandById, projectIds]);
   const usedBands = useMemo(() => [...usedKey].map(Number), [usedKey]);
+  // Each project's Today load, or "e" when it has no items in the overview.
   const loadKey = (order: readonly Project[]) =>
     order
-      .map(
-        ({ id }) =>
-          roots.filter(
-            ({ item }) =>
-              item.project_id === id && bandById.get(item.id) === "today",
-          ).length,
-      )
+      .map(({ id }) => {
+        const own = roots.filter(({ item }) => item.project_id === id);
+        return own.length
+          ? own.filter(({ item }) => bandById.get(item.id) === "today").length
+          : "e";
+      })
       .join(",");
   const weightsFrom = (key: string) =>
-    key ? key.split(",").map((count) => sliceWeight(Number(count))) : [];
+    key
+      ? key
+          .split(",")
+          .map((count) =>
+            count === "e" ? EMPTY_SLICE_WEIGHT : sliceWeight(Number(count)),
+          )
+      : [];
   const weightsKey = loadKey(projects);
   const savedWeightsKey = loadKey(savedProjects);
   const weights = useMemo(() => weightsFrom(weightsKey), [weightsKey]);

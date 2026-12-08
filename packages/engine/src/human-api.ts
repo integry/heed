@@ -201,7 +201,7 @@ export async function handleHumanApi(
     }
 
     const item =
-      /^\/api\/items\/([^/]+)(?:\/(status|handoff|reopen|events))?$/.exec(
+      /^\/api\/items\/([^/]+)(?:\/(status|handoff|reopen|unblock|events))?$/.exec(
         pathname,
       );
     if (item) {
@@ -232,6 +232,10 @@ export async function handleHumanApi(
         case "POST reopen":
           return await withJson(request, ReopenBodySchema, (input) =>
             workspace().reopenItem(actor, { ...input, item_id }),
+          );
+        case "POST unblock":
+          return Response.json(
+            await workspace().unblockItem(actor, { item_id }),
           );
         case "GET events":
           return Response.json(await workspace().getItemEvents({ item_id }));

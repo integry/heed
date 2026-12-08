@@ -51,6 +51,8 @@ import {
   RADAR_RADIUS,
   sliceEdges,
   sliceMiddle,
+  sliceWeight,
+  EMPTY_SLICE_WEIGHT,
   type Cell,
   type Position,
 } from "./radar-geometry";
@@ -6466,12 +6468,15 @@ it("shows each row's facts on its second line and the age tag on the right", asy
     id: "blocked",
     title: "Missing access",
     status: "blocked",
+    note: "The VPN token expired and IT has not issued a new one yet",
   } as const;
   const waits = {
     ...blocked,
     id: "waits",
     title: "Ship release",
     scheduled_on: "2024-04-05",
+    note: null,
+    blocked_by_reason_id: blocked.id,
   };
   await openWorkspace(undefined, {
     ...snapshot,
@@ -6547,8 +6552,13 @@ it("shows each row's facts on its second line and the age tag on the right", asy
   // same predicate: this one inherits its parent's schedule.
   expect(age("Running tests")).toBeNull();
   expect(age("Missed follow-up")?.textContent).toBe("3d");
-  expect(sub(waits.title)).toBe("Fri · blocked · after: Missing access");
-  expect(sub(blocked.title)).toBe("blocked · 2 items wait on this");
+  // A block names its reason: the item it waits for, or the agent's note.
+  expect(sub(waits.title)).toBe(
+    "Fri · Blocked: waiting for Missing access · after: Missing access",
+  );
+  expect(sub(blocked.title)).toBe(
+    "Blocked: The VPN token expired and IT has not issued a… · 2 items wait on this",
+  );
   expect(sub("Friday prep")).toBe("1/3 done · Fri");
   expect(sub(parent.title)).toBe("1/3 done");
   expect(sub("Tidy notes")).toBeNull();
@@ -7069,15 +7079,30 @@ async function openStartRadar(
     name: "Workspace command",
   });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  // The slices as the radar weighs them: by Today load, and thin for a
+  // project with nothing in the overview.
+  const weights = projects.map(({ id }) => {
+    const roots = items.filter(
+      (item) => item.project_id === id && item.parent_id === null,
+    );
+    return roots.length
+      ? sliceWeight(
+          roots.filter(
+            ({ scheduled_on }) =>
+              scheduled_on !== null && scheduled_on <= "2024-04-03",
+          ).length,
+        )
+      : EMPTY_SLICE_WEIGHT;
+  });
   /** Clicks empty space in a cell. */
   const clickCell = (sector: number, band: Cell["band"], angle = 0.5) => {
     const { x, y } = cellPoint(
-      { band, sector, sectors: projects.length },
+      { band, sector, sectors: projects.length, weights },
       { angle, radius: 0.5 },
     );
     fireEvent.click(svg, { clientX: x, clientY: y });
   };
-  return { svg, draft, radar, clickCell, bodies, container };
+  return { svg, draft, radar, clickCell, bodies, container, weights };
 }
 
 it("starts a new item in the text line from an empty radar cell", async () => {
@@ -7338,7 +7363,8 @@ it("does not prefill while the line is busy or the workspace is offline", async 
 });
 
 it("draws a placeholder bubble where the new item will go until it is sent or dropped", async () => {
-  const { draft, radar, clickCell, container } = await openStartRadar();
+  const { draft, radar, clickCell, container, weights } =
+    await openStartRadar();
   const placeholder = () =>
     container.querySelector<SVGGElement>(".radar-start-bubble");
   const centre = () => {
@@ -7357,13 +7383,13 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
   /** Checks the placeholder is a default-size bubble at a backlog spot. */
   const expectAt = (angle: number) => {
     const point = cellPoint(
-      { band: "backlog", sector: 1, sectors: 3 },
+      { band: "backlog", sector: 1, sectors: 3, weights },
       { angle, radius: 0.5 },
     );
     const { x, y, r } = centre();
     expect(x).toBeCloseTo(point.x);
     expect(y).toBeCloseTo(point.y);
-    const cell = targetCell(point, 3, radarEdges(0))!;
+    const cell = targetCell(point, 3, radarEdges(0), weights)!;
     expect(r).toBeCloseTo(snapStart(point, cell).radius);
   };
   const bubbleCount = () => container.querySelectorAll(".radar-node").length;
@@ -7391,7 +7417,7 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
   clickCell(1, "backlog", 0.2);
   expectAt(0.2);
   const edge = cellPoint(
-    { band: "backlog", sector: 1, sectors: 3 },
+    { band: "backlog", sector: 1, sectors: 3, weights },
     { angle: 0.5, radius: 0.99 },
   );
   fireEvent.click(container.querySelector(".radar-svg")!, {
@@ -7985,11 +8011,24 @@ function slicePointer(
 /** The snapshot with nothing in Today, so every slice is as wide. */
 const evenSnapshot = {
   ...snapshot,
-  items: snapshot.items.map((item) =>
-    item.id === goal.id
-      ? { ...item, scheduled_on: tomorrow.scheduled_on }
-      : item,
-  ),
+  items: [
+    ...snapshot.items.map((item) =>
+      item.id === goal.id
+        ? { ...item, scheduled_on: tomorrow.scheduled_on }
+        : item,
+    ),
+    // One Backlog item each, so no project has the thin slice of an empty one.
+    ...["delivery", "design", "operations"].map((project_id): CanvasItem => ({
+      ...goal,
+      id: `even-${project_id}`,
+      project_id,
+      title: `Backlog for ${project_id}`,
+      scheduled_on: null,
+      status: "queued" as const,
+      handoff: 0,
+      progress: { done: 0, total: 0 },
+    })),
+  ],
 };
 
 const rotationProjects = [
@@ -8802,6 +8841,17 @@ it("counter-rotates the bubble, badges and title after a two-step drag", async (
         time_at: "2024-04-03T14:00:00Z",
       },
       { ...child, project_id: "delivery" },
+      // A Backlog item each, so no slice is an empty project's thin one.
+      ...["inbox", "design", "operations", "ops"].map(
+        (project_id): CanvasItem => ({
+          ...goal,
+          id: `filler-${project_id}`,
+          project_id,
+          title: `Backlog for ${project_id}`,
+          scheduled_on: null,
+          progress: { done: 0, total: 0 },
+        }),
+      ),
     ],
   });
   const svg = container.querySelector(".radar-svg")!;
@@ -10070,6 +10120,96 @@ describe("right column", () => {
     fireEvent.click(card().getByRole("menuitem", { name: "Flag for handoff" }));
     expect(commandInput().value).toBe("ask ");
     expect(document.activeElement).toBe(commandInput());
+  });
+
+  it("explains a block on the card and the row, and lets the person unblock it", async () => {
+    loadStyles("attention.css");
+    const prerequisite = {
+      ...task,
+      id: "vehicles",
+      title: "Fahrzeugrecherche dokumentieren",
+      scheduled_on: today,
+    };
+    const waiting = {
+      ...task,
+      id: "goforex",
+      title: "Implement the Goforex chart analyser",
+      scheduled_on: today,
+      status: "blocked",
+      agent_name: "OpenAI Dot",
+      created_by: "agent",
+      blocked_by_reason_id: prerequisite.id,
+    } as const;
+    const external = {
+      ...task,
+      id: "deploy",
+      title: "Deploy the preview",
+      scheduled_on: today,
+      status: "blocked",
+      note: "The staging cluster is down",
+    } as const;
+    await openWorkspace(
+      undefined,
+      { ...snapshot, items: [prerequisite, waiting, external] },
+      (path) =>
+        Response.json(
+          path === `/api/items/${waiting.id}/events`
+            ? [
+                {
+                  id: 1,
+                  item_id: waiting.id,
+                  at: "2024-04-03T11:00:00.000Z",
+                  // The token's name; the card prefers the reported agent_name.
+                  actor: "dot",
+                  kind: "status",
+                  detail: JSON.stringify({ old: "active", new: "blocked" }),
+                },
+              ]
+            : [],
+        ),
+    );
+    const sub = (title: string) =>
+      rowItem(title).querySelector(".attention-agent")?.textContent;
+    expect(sub(waiting.title)).toBe(
+      "OpenAI Dot · Blocked: waiting for Fahrzeugrecherche dokumentieren",
+    );
+    expect(sub(external.title)).toBe("Blocked: The staging cluster is down");
+
+    fireEvent.click(stream().getByRole("button", { name: waiting.title }));
+    const box = () =>
+      within(card().getByRole("group", { name: `Blocked: ${waiting.title}` }));
+    expect(box().getByText("Blocked")).toBeTruthy();
+    expect(box().getByText(/^Waiting for/).textContent).toBe(
+      "Waiting for ‘Fahrzeugrecherche dokumentieren’",
+    );
+    expect(await box().findByText(/^Set by OpenAI Dot/)).toBeTruthy();
+    fireEvent.click(box().getByRole("button", { name: "Unblock" }));
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "UNBLOCK_ITEM",
+      input: { item_id: waiting.id },
+    });
+
+    fireEvent.click(
+      card().getByRole("button", { name: `More actions for ${waiting.title}` }),
+    );
+    fireEvent.click(card().getByRole("menuitem", { name: "Unblock" }));
+    expect(sent("UNBLOCK_ITEM")).toHaveLength(2);
+
+    // The prerequisite link opens that item's card.
+    fireEvent.click(box().getByRole("button", { name: prerequisite.title }));
+    expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
+      prerequisite.title,
+    );
+    expect(card().queryByRole("button", { name: "Unblock" })).toBeNull();
+
+    // A bare block shows the agent's note instead.
+    fireEvent.click(card().getByRole("button", { name: "Clear selection" }));
+    fireEvent.click(stream().getByRole("button", { name: external.title }));
+    expect(
+      within(
+        card().getByRole("group", { name: `Blocked: ${external.title}` }),
+      ).getByText("The staging cluster is down"),
+    ).toBeTruthy();
   });
 
   it("lists the other questions under the card as a compact Needs you bar", async () => {

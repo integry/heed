@@ -796,6 +796,44 @@
   margin: 0;
 }
 
+/* The "Blocked" box: why the item is blocked, who said so, and Unblock. */
+.item-card-blocked {
+  margin-block: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid
+    color-mix(in srgb, var(--attention) 55%, var(--muted));
+  border-radius: 8px;
+  /* On the card's own white surface, not the beige page. */
+  background: var(--card);
+}
+
+.item-card-blocked-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.item-card-blocked p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+
+.item-card-blocked small,
+.item-card-blocked-quiet {
+  color: var(--muted);
+}
+
+.item-card-blocked small {
+  display: block;
+  margin-top: 6px;
+}
+
+.item-card-blocked-link {
+  font-weight: 600;
+}
+
 .item-card-sending {
   color: var(--muted);
 }

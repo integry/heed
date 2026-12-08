@@ -32,7 +32,7 @@ import { workspaceTools } from "./workspace-tools.js";
 import type { JudgingInput } from "./judge.js";
 
 const instructions =
-  "Heed is the user's live view of everything they and their agents are working on. It only stays accurate if you report to it. Whenever you do work for the user: find or create the matching item, mark it active when you start, report after each meaningful step, and mark it done, blocked or flagged for handoff when you stop. Heed does not assign work — never pick up items from it on your own initiative. Don't start an item that is waiting on open prerequisites (waiting_on); when you finish one, check unblocked for the items it made ready. The user's current guidance follows; it decides where items go, how important they are and when the user may be interrupted. Follow it over your own judgement.";
+  "Heed is the user's live view of everything they and their agents are working on. It only stays accurate if you report to it. Whenever you do work for the user: find or create the matching item, mark it active when you start, report after each meaningful step, and mark it done, blocked or flagged for handoff when you stop. Heed does not assign work — never pick up items from it on your own initiative. Don't start an item that is waiting on open prerequisites (waiting_on); when you finish one, check unblocked for the items it made ready. If work is waiting on another Heed item, use set_dependency or report blocked with blocked_by_id, never a bare blocked; a bare blocked is only for external problems, and its note must say what is blocking. The user's current guidance follows; it decides where items go, how important they are and when the user may be interrupted. Follow it over your own judgement.";
 
 const defaultGuidance =
   "Put new items in the backlog at priority 5. Notify the user only when you cannot continue at all.";
@@ -151,9 +151,11 @@ function itemResult({
   handoff_note,
   unblocked,
   unblocked_count,
+  status,
 }: ItemOperationResult) {
   return {
     item_id,
+    ...(status && { status }),
     ...(unblocked && { unblocked }),
     ...(unblocked_count !== undefined && { unblocked_count }),
     ignored_fields,
@@ -214,7 +216,7 @@ const tools = [
   ),
   defineTool(
     "report_progress",
-    'Tell the user what you are working on. Call this (1) when you start work, with status "active"; (2) after each meaningful step, or at least every 10 minutes during long work, with a one-line note; (3) when you finish, with status "done", the PR or issue link as ref_url, and as evidence the actual output that shows the item\'s acceptance criteria are met (test summary, CI result), copied rather than paraphrased; (4) when you cannot continue, with status "blocked" and the reason. If no item exists for the work yet, call add_item first. Always pass a stable agent_name.',
+    'Tell the user what you are working on. Call this (1) when you start work, with status "active"; (2) after each meaningful step, or at least every 10 minutes during long work, with a one-line note; (3) when you finish, with status "done", the PR or issue link as ref_url, and as evidence the actual output that shows the item\'s acceptance criteria are met (test summary, CI result), copied rather than paraphrased; (4) when you cannot continue, with status "blocked" and a note that says what is blocking. If the work is waiting on another Heed item, never report a bare blocked: pass that item as blocked_by_id (or use set_dependency, and the item shows as Waiting), so the block clears itself when that item is done, cancelled or deleted. A bare blocked is only for external problems. If no item exists for the work yet, call add_item first. Always pass a stable agent_name.',
     ReportProgressSchema,
     async (workspace, actor, input, context) => {
       const result = await workspace.reportProgress(actor, input);
@@ -245,7 +247,7 @@ const tools = [
   ),
   defineTool(
     "set_dependency",
-    "Add a dependency when an item must wait for another item. Pass the waiting item as item_id and its prerequisite as blocked_by_id. Remove the edge when the prerequisite no longer applies.",
+    "Add a dependency when an item must wait for another Heed item. Pass the waiting item as item_id and its prerequisite as blocked_by_id. The item then shows as Waiting, so do not also report it blocked; use this (or report_progress with blocked_by_id), never a bare blocked status, for work that waits on another item. Remove the edge when the prerequisite no longer applies.",
     SetDependencySchema,
     async (workspace, actor, input) => {
       const result = await workspace.setDependency(actor, input);

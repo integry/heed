@@ -1,3 +1,5 @@
+import { useEffect, useMemo, useState } from "react";
+
 /**
  * An SVG with only a viewBox renders at the browser's 300 × 150 default,
  * padding a wide logo with empty space. Give it the viewBox's size instead.
@@ -109,4 +111,137 @@ export function projectLogoBadgeSize(logo: string): Size {
     badgeSizes.set(logo, size);
   }
   return size;
+}
+
+/**
+ * The box of a logo's visible pixels (alpha above a faint threshold) in an
+ * RGBA buffer, or null when nothing is visible.
+ */
+export function opaqueBounds(
+  pixels: ArrayLike<number>,
+  width: number,
+  height: number,
+) {
+  let left = width;
+  let right = -1;
+  let top = height;
+  let bottom = -1;
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      if (pixels[(y * width + x) * 4 + 3] <= 8) continue;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+  return right < 0
+    ? null
+    : { x: left, y: top, width: right - left + 1, height: bottom - top + 1 };
+}
+
+/**
+ * A logo with its transparent margins cut away, so a badge drawn at the
+ * image's aspect has no empty space before the project's name. Returns the
+ * logo unchanged when it has no such margin or cannot be decoded here.
+ */
+export async function trimLogo(logo: string): Promise<string> {
+  if (typeof document === "undefined" || typeof Image === "undefined")
+    return logo;
+  const image = new Image();
+  image.src = logo;
+  try {
+    await image.decode();
+  } catch {
+    return logo;
+  }
+  const { naturalWidth: width, naturalHeight: height } = image;
+  if (!(width > 0 && height > 0)) return logo;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  let context: CanvasRenderingContext2D | null;
+  try {
+    context = canvas.getContext("2d");
+  } catch {
+    return logo;
+  }
+  if (!context) return logo;
+  context.drawImage(image, 0, 0);
+  const bounds = opaqueBounds(
+    context.getImageData(0, 0, width, height).data,
+    width,
+    height,
+  );
+  // Leave a logo alone unless a margin of at least ~4% (or 2 px) goes.
+  if (
+    !bounds ||
+    (width - bounds.width < Math.max(2, width * 0.04) &&
+      height - bounds.height < Math.max(2, height * 0.04))
+  )
+    return logo;
+  const cut = document.createElement("canvas");
+  cut.width = bounds.width;
+  cut.height = bounds.height;
+  const target = cut.getContext("2d");
+  if (!target) return logo;
+  target.drawImage(
+    canvas,
+    bounds.x,
+    bounds.y,
+    bounds.width,
+    bounds.height,
+    0,
+    0,
+    bounds.width,
+    bounds.height,
+  );
+  return cut.toDataURL("image/png");
+}
+
+const trimmed = new Map<string, string>();
+const trimming = new Set<string>();
+const trimListeners = new Set<() => void>();
+
+/**
+ * Each project's logo with its transparent margins trimmed (see `trimLogo`).
+ * A logo shows as stored until its trimmed copy is ready, then the returned
+ * map changes once. Logos stored before uploads were trimmed are fixed here
+ * without a write.
+ */
+export function useTrimmedLogos<P extends { logo?: string | null }>(
+  projects: ReadonlyMap<string, P>,
+): ReadonlyMap<string, P> {
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const listener = () => setVersion((value) => value + 1);
+    trimListeners.add(listener);
+    return () => {
+      trimListeners.delete(listener);
+    };
+  }, []);
+  useEffect(() => {
+    for (const { logo } of projects.values()) {
+      if (!logo || trimmed.has(logo) || trimming.has(logo)) continue;
+      trimming.add(logo);
+      void trimLogo(logo).then((result) => {
+        trimming.delete(logo);
+        if (trimmed.size > 200) trimmed.clear();
+        trimmed.set(logo, result);
+        if (result !== logo) for (const listener of trimListeners) listener();
+      });
+    }
+  }, [projects]);
+  return useMemo(() => {
+    void version;
+    let changed = false;
+    const next = new Map<string, P>();
+    for (const [id, project] of projects) {
+      const logo = project.logo && trimmed.get(project.logo);
+      if (logo && logo !== project.logo) {
+        changed = true;
+        next.set(id, { ...project, logo });
+      } else next.set(id, project);
+    }
+    return changed ? next : projects;
+  }, [projects, version]);
 }
