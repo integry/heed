@@ -161,7 +161,7 @@ it("counts ready and waiting work in the status line, not the headline", async (
   expect(outlook).toMatch(/ · 3 waiting$/);
 });
 
-it("draws waiting bubbles faded with ⧗ and ready ones with a ring and a ready sub-line", async () => {
+it("draws waiting bubbles faded with ⧗ and ready ones with a ready sub-line and no ring", async () => {
   await openWorkspace();
   for (const title of [trading.title, ios.title]) {
     const node = bubble(title);
@@ -174,12 +174,24 @@ it("draws waiting bubbles faded with ⧗ and ready ones with a ring and a ready 
   expect(bubble(cloudflare.title).dataset.waiting).toBeUndefined();
   const ready = bubble(analytics.title);
   expect(ready.dataset.ready).toBe("true");
-  expect(ready.querySelector(".radar-ready-ring")).toBeTruthy();
-  // In the overview, "ready" leads the Today label's sub-line.
+  // In the overview, "ready" leads the Today label's sub-line instead of a
+  // ring, which would stack beside the selection ring.
+  expect(ready.querySelector(".radar-ready-ring")).toBeNull();
   expect(
     field().querySelector(`[data-label-for="${analytics.id}"] .radar-item-sub`)
       ?.textContent,
   ).toBe("ready");
+  // Selected, it carries the selection's gap and dark ring and nothing else.
+  fireEvent.click(ready);
+  const node = ready.closest(".radar-node")!;
+  expect(node.querySelectorAll(".radar-selection")).toHaveLength(1);
+  expect(node.querySelectorAll(".radar-selection-gap")).toHaveLength(1);
+  expect(node.querySelector(".radar-ready-ring")).toBeNull();
+  expect(
+    [...node.querySelectorAll(".radar-bubble > :not(title)")].map((child) =>
+      child.getAttribute("class"),
+    ),
+  ).toEqual(["radar-selection-gap", "radar-selection", "radar-disc"]);
 });
 
 it("draws arrows only for the selected item, across projects, with conflicts dashed", async () => {
@@ -409,7 +421,9 @@ it("rings an item that becomes ready with one pulse and a Stream row", async () 
   const node = bubble(trading.title);
   expect(node.dataset.ready).toBe("true");
   expect(node.dataset.waiting).toBeUndefined();
-  expect(node.querySelector(".radar-ready-ring[data-pulse]")).toBeTruthy();
+  // The overview draws no ready ring, so the bubble's outline pulses instead.
+  expect(node.querySelector(".radar-ready-ring")).toBeNull();
+  expect(node.dataset.pulse).toBe("true");
   const ready = within(
     stream().getByRole("heading", { name: "Ready" }).closest("section")!,
   );

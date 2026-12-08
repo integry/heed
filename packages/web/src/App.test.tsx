@@ -26,7 +26,12 @@ import {
   COMMAND_TEXT_LIMIT,
   RESET_WORKSPACE_CONFIRMATION,
 } from "@heedwork/core";
-import type { Event, SocketMessage, SocketRequest } from "@heedwork/core";
+import type {
+  CanvasItem,
+  Event,
+  SocketMessage,
+  SocketRequest,
+} from "@heedwork/core";
 import { App } from "./App";
 import { mountApp, type MountedApp, type MountAppOptions } from "./index";
 import { lensRegistry, type Lens } from "./lenses";
@@ -8348,6 +8353,56 @@ it("marks each item's state with one corner badge and dims the rest while one is
   }
   fireEvent.click(svg);
   expect(chart.hasAttribute("data-selecting")).toBe(false);
+});
+
+it("rolls a blocked or working descendant's badge up past a reopened one", async () => {
+  mockRadarSize(800, 655);
+  const parent = (id: string) => ({
+    ...goal,
+    id,
+    title: `Parent ${id}`,
+    progress: { done: 0, total: 2 },
+  });
+  const under = (parentId: string, id: string, extra: Partial<CanvasItem>) => ({
+    ...goal,
+    id,
+    title: `Child ${id}`,
+    parent_id: parentId,
+    depth: 2,
+    progress: { done: 0, total: 0 },
+    ...extra,
+  });
+  const reopened = { reopen_count: 1 };
+  const items = [
+    parent("p-blocked"),
+    under("p-blocked", "b1", reopened),
+    under("p-blocked", "b2", { status: "blocked" }),
+    parent("p-working"),
+    under("p-working", "w1", reopened),
+    under("p-working", "w2", {
+      status: "active",
+      last_heartbeat_at: "2024-04-03T11:58:00Z",
+    }),
+    parent("p-reopened"),
+    under("p-reopened", "r1", reopened),
+  ];
+  const { container } = await openWorkspace(undefined, { ...snapshot, items });
+  const badges = (id: string) =>
+    [
+      ...container.querySelectorAll<SVGGElement>(
+        `[data-radar-bubble="${id}"] .radar-state-badge`,
+      ),
+    ].map((badge) => badge.dataset.state);
+  expect(badges("p-blocked")).toEqual(["blocked"]);
+  expect(badges("p-working")).toEqual(["working"]);
+  // Reopened has no badge of its own, so it rolls up to none.
+  expect(badges("p-reopened")).toEqual([]);
+  // The description still names the roll-up ring.
+  expect(
+    container
+      .querySelector(`[data-radar-bubble="p-blocked"]`)
+      ?.getAttribute("aria-description"),
+  ).toContain("Descendants: Reopened");
 });
 
 it("labels projects outside the circle as badge, name and count, Inbox with IN", async () => {

@@ -53,6 +53,7 @@ import {
   RadarItemLabel,
   RadarProjectBadge,
   StateGlyph,
+  rollUpBadge,
   stateBadge,
   type Bubble,
   type PlacedLabel,
@@ -1573,9 +1574,7 @@ export function RadarLens({
                 ),
               };
           const rollup =
-            item.progress.total > 0
-              ? rollUpRing(item, allItems, dependencies, now)
-              : null;
+            item.progress.total > 0 ? rollUpBadge(item, allItems, now) : null;
           return [
             {
               item,
@@ -1721,6 +1720,8 @@ export function RadarLens({
         scale,
         ring,
         rollup,
+        rollupBadge:
+          item.progress.total > 0 ? rollUpBadge(item, allItems, now) : null,
         opensGoal: Boolean(rows.get(item.id)?.children.length),
         waiting: isWaiting(item, items, dependencies),
         ready: readyIds.has(item.id),

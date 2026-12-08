@@ -1319,6 +1319,21 @@
   }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .radar-bubble[data-pulse] .radar-disc {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: radar-ready-disc-pulse 1.2s ease-out 1;
+  }
+}
+
+@keyframes radar-ready-disc-pulse {
+  40% {
+    stroke: var(--live);
+    transform: scale(1.12);
+  }
+}
+
 @keyframes radar-ready-pulse {
   0% {
     stroke-width: 2;

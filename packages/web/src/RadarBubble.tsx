@@ -7,7 +7,13 @@ import {
 } from "react";
 import type { ItemShape, ProjectColor } from "@heedwork/core";
 import { shapePath, shapeTop } from "./radar-shapes";
-import { isBlocked, isLive, workspaceInstant, type Ring } from "@heedwork/core";
+import {
+  isBlocked,
+  isLive,
+  isStale,
+  workspaceInstant,
+  type Ring,
+} from "@heedwork/core";
 import type { CanvasItem } from "@heedwork/core";
 import {
   badgeCircle,
@@ -56,6 +62,8 @@ export interface Bubble {
   visibility?: number;
   ring: Ring | null;
   rollup: Ring | null;
+  /** The most urgent badge among its descendants; see `rollUpBadge`. */
+  rollupBadge?: StateBadge | null;
   opensGoal: boolean;
   /** Open prerequisites remain: drawn faded with ⧗. */
   waiting?: boolean;
@@ -67,29 +75,54 @@ export interface Bubble {
 export type StateBadge = "needs" | "working" | "blocked";
 
 /**
+ * The most urgent badge among an item's descendants: needs you (a handoff or
+ * stalled agent work), then blocked, then working. A reopened descendant has no
+ * badge of its own, so unlike the roll-up ring it never hides a blocked or
+ * working one.
+ */
+export function rollUpBadge(
+  item: Pick<CanvasItem, "id">,
+  items: readonly CanvasItem[],
+  now: number,
+): StateBadge | null {
+  const parents = new Map(items.map((child) => [child.id, child.parent_id]));
+  const descendants = items.filter((child) => {
+    let parent = child.parent_id;
+    while (parent !== null) {
+      if (parent === item.id) return true;
+      parent = parents.get(parent) ?? null;
+    }
+    return false;
+  });
+  const checks: [StateBadge, (child: CanvasItem) => boolean][] = [
+    ["needs", (child) => child.handoff === 1 || isStale(child, now)],
+    ["blocked", (child) => isBlocked(child)],
+    ["working", (child) => isLive(child, now)],
+  ];
+  return checks.find(([, check]) => descendants.some(check))?.[0] ?? null;
+}
+
+/**
  * An item's corner badge: it needs a human (a handoff or stalled agent work),
  * an agent is working on it right now, or it is blocked. A parent with none of
- * its own shows its most urgent descendant's.
+ * its own shows its most urgent descendant's (`rollUpBadge`).
  */
 export function stateBadge(
   item: CanvasItem,
   ring: Ring | null,
-  rollup: Ring | null,
+  rollup: StateBadge | null | undefined,
   now: number,
 ): StateBadge | null {
   if (item.status === "done") return null;
-  const fromRing = (value: Ring | null): StateBadge | null =>
-    value === "handoff" || value === "stale"
+  const own =
+    ring === "handoff" || ring === "stale"
       ? "needs"
-      : value === "blocked"
+      : isBlocked(item)
         ? "blocked"
-        : value === "live"
+        : isLive(item, now)
           ? "working"
           : null;
-  const own =
-    fromRing(ring) ??
-    (isBlocked(item) ? "blocked" : isLive(item, now) ? "working" : null);
-  return own ?? fromRing(rollup);
+  return own ?? rollup ?? null;
 }
 
 const STATE_NAMES: Record<StateBadge, string> = {
@@ -509,7 +542,7 @@ export const RadarBubble = memo(function RadarBubble({
   onTooltip: (id: string, text: string | null) => void;
   /** Previews the finished look while the bubble is over a finish target. */
   finishing?: "done" | "cancelled";
-  /** It became ready while the page was open: its ready ring pulses once. */
+  /** It became ready while the page was open: it pulses once. */
   pulse?: boolean;
 }) {
   const { item, point } = bubble;
@@ -518,7 +551,7 @@ export const RadarBubble = memo(function RadarBubble({
   const ghost = item.status === "done";
   const state = finishing
     ? null
-    : stateBadge(item, bubble.ring, bubble.rollup, now);
+    : stateBadge(item, bubble.ring, bubble.rollupBadge, now);
   const waiting = Boolean(bubble.waiting && !ghost && !finishing);
   const ready = Boolean(bubble.ready && !ghost && !finishing);
   const showResize = selected && live && !ghost;
@@ -565,6 +598,8 @@ export const RadarBubble = memo(function RadarBubble({
         data-finishing={finishing}
         data-waiting={waiting || undefined}
         data-ready={ready || undefined}
+        // Without a ready ring, the overview pulses the bubble's own outline.
+        data-pulse={(compact && ready && pulse) || undefined}
         data-state={state ?? undefined}
         data-outer={outer || undefined}
         role="button"
@@ -601,7 +636,9 @@ export const RadarBubble = memo(function RadarBubble({
         {finishing === "done" && (
           <Outline shape={shape} className="radar-finish-ring" r={radius + 3} />
         )}
-        {ready && (
+        {/* The overview shows "ready" in the label's sub-line instead, and a
+            selected bubble keeps only its selection ring. */}
+        {ready && !compact && !selected && (
           <Outline
             shape={shape}
             className="radar-ready-ring"
