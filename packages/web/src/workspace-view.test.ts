@@ -147,3 +147,29 @@ it("omits rolled over and hidden when there are none", () => {
     rolledOver: null,
   });
 });
+
+it("counts an old sub-item under a fresh parent as rolled over", () => {
+  const parent: CanvasItem = {
+    ...base,
+    id: "parent",
+    scheduled_on: "2024-04-03",
+  };
+  const child: CanvasItem = {
+    ...base,
+    id: "child",
+    parent_id: parent.id,
+    depth: 2,
+    scheduled_on: "2024-03-30",
+  };
+  const view = workspaceOf([parent, child]);
+  // Both are Up next today, so the child nests under its parent.
+  expect(view.groups.today.map(({ item }) => item.id)).toEqual([parent.id]);
+  expect(view.groups.today[0].children.map(({ item }) => item.id)).toEqual([
+    child.id,
+  ]);
+  expect(
+    isRolledOver(child, byId([parent, child]), workspaceCalendar(now, "UTC")),
+  ).toBe(true);
+  expect([...view.rolledOver]).toEqual([child.id]);
+  expect(view.counts.rolledOver).toBe(1);
+});

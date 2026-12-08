@@ -257,11 +257,16 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
   });
   // One predicate for the age tags and the count.
   const dates = workspaceCalendar(now, timezone);
-  const rolledOver = new Set(
-    [...groups.needs, ...groups.today]
-      .filter(({ item }) => isRolledOver(item, data.items, dates))
-      .map(({ item }) => item.id),
-  );
+  // Nested rows count too: an old sub-item under a fresh parent is rolled over.
+  const rolledOver = new Set<string>();
+  const collectRolledOver = (rows: StreamRow<CanvasItem>[]) => {
+    for (const { item, children } of rows) {
+      if (isRolledOver(item, data.items, dates)) rolledOver.add(item.id);
+      collectRolledOver(children);
+    }
+  };
+  collectRolledOver(groups.needs);
+  collectRolledOver(groups.today);
   const hidden = hiddenEntries(data);
   const counts: AttentionCounts = {
     today: groups.needs.length + groups.today.length,

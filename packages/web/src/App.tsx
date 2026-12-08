@@ -79,7 +79,9 @@ import { createWorkspaceConnection } from "./workspace-connection";
 import {
   dateLabel,
   Panel,
+  parseInstant,
   timeInputInstant,
+  timeOnDate,
   useAction,
 } from "./workspace-controls";
 import { ApiContext, createApi, useApi, useResource } from "./api";
@@ -986,7 +988,7 @@ function Workspace({
         ? {
             moveToWeek:
               open && placed !== "this-week" && placed !== "tomorrow"
-                ? () => updateItem(item.id, { scheduled_on: weekStart() })
+                ? () => updateItem(item.id, deferTo(item, weekStart()))
                 : undefined,
             hide:
               item.parent_id === null && item.hidden === 0
@@ -1172,12 +1174,29 @@ function Workspace({
       type: "UPDATE_ITEM",
       input: {
         item_id: item.id,
-        scheduled_on:
-          action === "keep"
-            ? workspaceCalendar(now, timezone).today
-            : weekStart(),
+        ...(action === "keep"
+          ? { scheduled_on: workspaceCalendar(now, timezone).today }
+          : deferTo(item, weekStart())),
       },
     });
+  }
+
+  /**
+   * Schedule an item for a later day. A time before that day would keep it in
+   * Today, so it moves to the same time on that day.
+   */
+  function deferTo(item: Item, date: string) {
+    const time = parseInstant(item.time_at ?? "");
+    if (
+      !item.time_at ||
+      !Number.isFinite(time) ||
+      workspaceCalendar(now, timezone).localDate(time) >= date
+    )
+      return { scheduled_on: date };
+    return {
+      scheduled_on: date,
+      time_at: timeOnDate(item.time_at, date, timezone),
+    };
   }
 
   /** The first day This week (or Tomorrow, late in the week) can take. */

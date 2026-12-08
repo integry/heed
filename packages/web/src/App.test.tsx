@@ -6413,9 +6413,10 @@ it("shows each row's facts on its second line and the age tag on the right", asy
   // Three days in Today: rolled over, with the age tag on the right.
   expect(age(overdue.title)?.textContent).toBe("3d");
   expect(age(overdue.title)?.getAttribute("title")).toBe("In Today for 3 days");
-  // Two days is carried over but not rolled over; nested rows carry no tag.
+  // Two days is carried over but not rolled over. A nested row uses the
+  // same predicate: this one inherits its parent's schedule.
   expect(age("Running tests")).toBeNull();
-  expect(age("Missed follow-up")).toBeNull();
+  expect(age("Missed follow-up")?.textContent).toBe("3d");
   expect(sub(waits.title)).toBe("Fri · blocked · after: Missing access");
   expect(sub(blocked.title)).toBe("blocked · 2 items wait on this");
   expect(sub("Friday prep")).toBe("1/3 done · Fri");
@@ -9111,6 +9112,124 @@ describe("right column", () => {
     expect(
       screen.getByRole("group", { name: `Answer ${research.title}` }),
     ).toBeTruthy();
+  });
+
+  it("tags and reviews an old sub-item under a fresh parent", async () => {
+    const parent = {
+      ...task,
+      id: "fresh",
+      title: "Fresh parent",
+      scheduled_on: today,
+    };
+    const old = {
+      ...task,
+      id: "old-kid",
+      title: "Old sub-item",
+      parent_id: parent.id,
+      depth: 2,
+      scheduled_on: "2024-03-30",
+    };
+    await openWorkspace(undefined, { ...snapshot, items: [parent, old] });
+    expect(document.querySelector(".day-counts")?.textContent).toBe(
+      "1 today: 0 need you, 1 up next · 1 rolled over",
+    );
+    expect(ageTag(parent.title)).toBeNull();
+    expect(ageTag(old.title)).toBe("4d");
+    // Collapsed or not, review mode shows the sub-item's triage buttons.
+    fireEvent.click(
+      stream().getByRole("button", { name: `Collapse ${parent.title}` }),
+    );
+    expect(stream().queryByRole("button", { name: old.title })).toBeNull();
+    fireEvent.click(
+      stream().getByRole("button", { name: "Review 1 rolled over" }),
+    );
+    expect(stream().getByRole("status").firstElementChild?.textContent).toBe(
+      "↻ Reviewing rolled over · 1 left",
+    );
+    expect(rowItem(old.title).hasAttribute("data-review")).toBe(true);
+    expect(rowItem(parent.title).hasAttribute("data-review")).toBe(false);
+    fireEvent.click(
+      within(
+        screen.getByRole("group", { name: `Review ${old.title}` }),
+      ).getByRole("button", { name: "Keep today" }),
+    );
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: old.id, scheduled_on: today },
+    });
+    TestSocket.current.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: { ...old, scheduled_on: today },
+    } as SocketMessage);
+    expect(stream().queryByRole("status")).toBeNull();
+  });
+
+  const overdueDeadline = {
+    ...task,
+    id: "deadline",
+    title: "Renew certificate",
+    scheduled_on: null,
+    time_type: "deadline",
+    time_at: "2024-03-30T09:00:00Z",
+  } as const;
+  const deferred = {
+    scheduled_on: "2024-04-05",
+    time_at: "2024-04-05T09:00:00.000Z",
+  };
+
+  it("moves an overdue time along when This week defers a rolled-over item", async () => {
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [overdueDeadline, analytics],
+    });
+    expect(ageTag(overdueDeadline.title)).toBe("4d");
+    fireEvent.click(
+      stream().getByRole("button", { name: "Review 2 rolled over" }),
+    );
+    fireEvent.click(
+      within(
+        screen.getByRole("group", { name: `Review ${overdueDeadline.title}` }),
+      ).getByRole("button", { name: "This week" }),
+    );
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: overdueDeadline.id, ...deferred },
+    });
+    TestSocket.current.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: { ...overdueDeadline, ...deferred },
+    } as SocketMessage);
+    // Out of Today, so the remaining count drops.
+    expect(
+      region("Up next today").queryByRole("button", {
+        name: overdueDeadline.title,
+      }),
+    ).toBeNull();
+    expect(ageTag(overdueDeadline.title)).toBeNull();
+    expect(stream().getByRole("status").firstElementChild?.textContent).toBe(
+      "↻ Reviewing rolled over · 1 left",
+    );
+  });
+
+  it("moves an overdue time along with the card's Move to This week", async () => {
+    await openWorkspace(undefined, { ...snapshot, items: [overdueDeadline] });
+    fireEvent.click(
+      stream().getByRole("button", { name: overdueDeadline.title }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("region", selectedRegion)).getByRole("button", {
+        name: `More actions for ${overdueDeadline.title}`,
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Move to This week" }),
+    );
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: overdueDeadline.id, ...deferred },
+    });
   });
 
   const trading = {

@@ -104,6 +104,22 @@ function localTime(instant: number, formatter: Intl.DateTimeFormat) {
   return formatter.format(instant).replace(" ", "T");
 }
 
+/**
+ * The same wall-clock time as `value`, on `date` in the workspace timezone.
+ * A time that falls in a clock change on that day moves to noon.
+ */
+export function timeOnDate(value: string, date: string, timezone: string) {
+  const instant = parseInstant(value);
+  const clock = Number.isFinite(instant)
+    ? localTime(instant, timeFormatter(timezone)).slice(11, 16)
+    : "12:00";
+  try {
+    return timeInputInstant(`${date}T${clock}`, timezone);
+  } catch {
+    return timeInputInstant(`${date}T12:00`, timezone);
+  }
+}
+
 export function timeInputInstant(value: string, timezone: string) {
   const wallTime = Date.parse(value + "Z");
   if (!Number.isFinite(wallTime)) throw new Error("Enter a date and time.");

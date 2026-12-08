@@ -228,15 +228,23 @@ function TriageBar({
   );
 }
 
+function hasRolledOver(
+  rows: StreamRow<CanvasItem>[],
+  rolledOver: ReadonlySet<string>,
+): boolean {
+  return rows.some(
+    ({ item, children }) =>
+      rolledOver.has(item.id) || hasRolledOver(children, rolledOver),
+  );
+}
+
 function Rows({
   rows,
   id: listId,
-  nested,
   ...props
 }: RowProps & {
   rows: StreamRow<CanvasItem>[];
   id?: string;
-  nested?: boolean;
 }) {
   const {
     group,
@@ -269,11 +277,14 @@ function Rows({
           item.project_id === INBOX_PROJECT_ID
             ? undefined
             : projects.get(item.project_id);
-        const expanded = !collapsed.has(item.id);
+        // Review mode opens a parent so its rolled-over sub-items can be triaged.
+        const expanded =
+          !collapsed.has(item.id) ||
+          (reviewing && hasRolledOver(children, rolledOver));
         const index = movable.indexOf(item);
         const reorderable = index >= 0 && movable.length > 1;
         const drag = ordering?.drag;
-        const rolled = !nested && rolledOver.has(item.id);
+        const rolled = rolledOver.has(item.id);
         const days = rolled ? daysInToday(item, items, calendar) : null;
         const inReview = rolled && reviewing;
         const pending = answers?.pending.get(item.id);
@@ -467,7 +478,7 @@ function Rows({
             )}
             {inReview && triage && <TriageBar item={item} triage={triage} />}
             {children.length > 0 && expanded && (
-              <Rows id={`${id}-children`} rows={children} nested {...props} />
+              <Rows id={`${id}-children`} rows={children} {...props} />
             )}
           </li>
         );
