@@ -78,9 +78,9 @@ export const RADAR_EMPTY_BAND_SHARE = 0.05;
  */
 export const RADAR_FULL_BAND_ITEMS = 3;
 /**
- * The least a band with items takes by default: room for a high-priority
- * outer bubble (twice its share of the radius, see `OUTER_TIER_SHARES`) and
- * its margins. On screen the lens uses `usedBandFloor` instead.
+ * The least a band with items takes when the radar's size on screen is not
+ * known (see `usedBandFloor`): room for a high-priority outer bubble (twice
+ * its share of the radius, see `OUTER_TIER_SHARES`) and its margins.
  */
 export const RADAR_USED_BAND_SHARE = 0.1;
 /**
@@ -113,13 +113,14 @@ const depthWeight = (index: number, focus: number) =>
  * each band holds (`true` counts as full, `false` as empty). An outer band
  * with no items is a strip, and one with fewer than `RADAR_FULL_BAND_ITEMS`
  * scales between the strip and its full share by item count, never below
- * `floor` (see `usedBandFloor`), so its bubbles and labels still fit; Today
+ * `floor` (the lens passes `usedBandFloor`), so its bubbles and labels still
+ * fit; Today
  * takes what they free.
  * An empty Today is a strip too, and the shares are then renormalised.
  */
 export function radarBandShares(
   used: readonly (boolean | number)[] = ALL_BANDS_USED,
-  floor = RADAR_USED_BAND_SHARE,
+  floor = 0,
 ) {
   const fill = RADAR_BANDS.map((_, index) => {
     const value = used[index] ?? true;
@@ -353,15 +354,19 @@ export const priorityForRadius = (radius: number) =>
 
 /**
  * Bubble radii as shares of the radar's radius on screen: low (1–3), mid (4–6)
- * and high (7–10). The outer rings take the same steps at 0.57 of the size.
+ * and high (7–10). The outer rings take smaller steps.
  */
 export const TODAY_TIER_SHARES = [0.03, 0.045, 0.065] as const;
-export const OUTER_TIER_SHARES = [0.0171, 0.02565, 0.03705] as const;
-/** The smallest tier radii, in CSS pixels, which small radars keep. */
-export const TODAY_TIER_RADII = [11, 16, 23] as const;
-export const OUTER_TIER_RADII = [6.5, 9.2, 13] as const;
-/** Above this radar radius on screen, in CSS pixels, bubbles stop growing. */
-export const TIER_MAX_RADAR_RADIUS = 760;
+export const OUTER_TIER_SHARES = [0.019, 0.0275, 0.0385] as const;
+/**
+ * The radar radius on screen, in CSS pixels, that the tiers are sized for: a
+ * smaller radar keeps the sizes at `min` (11 px for a low Today bubble), and
+ * above `max` bubbles stop growing.
+ */
+export const TIER_RADIUS_RANGE = {
+  min: 11 / TODAY_TIER_SHARES[0],
+  max: 760,
+} as const;
 /** Each tier is at least this much larger than the one below it. */
 export const TIER_MIN_STEP = 1.4;
 export const priorityTier = (priority: number) =>
@@ -369,22 +374,19 @@ export const priorityTier = (priority: number) =>
 
 /**
  * The three tier radii, in CSS pixels, for a radar `radarRadius` CSS pixels
- * from centre to rim: a share of that radius (up to `TIER_MAX_RADAR_RADIUS`),
- * never below the smallest sizes, and every step at least `TIER_MIN_STEP`.
+ * from centre to rim: a share of that radius clamped to `TIER_RADIUS_RANGE`,
+ * so every band and tier scales in proportion, and every step at least
+ * `TIER_MIN_STEP`.
  */
 export function tierRadii(
   band: RadarBand,
   radarRadius = 0,
 ): [number, number, number] {
-  const today = band === "today";
-  const shares = today ? TODAY_TIER_SHARES : OUTER_TIER_SHARES;
-  const least = today ? TODAY_TIER_RADII : OUTER_TIER_RADII;
+  const shares = band === "today" ? TODAY_TIER_SHARES : OUTER_TIER_SHARES;
   const radius = Number.isFinite(radarRadius)
-    ? clamp(radarRadius, 0, TIER_MAX_RADAR_RADIUS)
-    : TIER_MAX_RADAR_RADIUS;
-  const [low, mid, high] = shares.map((share, tier) =>
-    Math.max(least[tier], share * radius),
-  );
+    ? clamp(radarRadius, TIER_RADIUS_RANGE.min, TIER_RADIUS_RANGE.max)
+    : TIER_RADIUS_RANGE.max;
+  const [low, mid, high] = shares.map((share) => share * radius);
   const stepped = Math.max(mid, low * TIER_MIN_STEP);
   return [low, stepped, Math.max(high, stepped * TIER_MIN_STEP)];
 }
@@ -955,7 +957,8 @@ function packCell(
     // without only look for the narrowest.
     let full = false;
     for (const item of ordered) {
-      const radius = tierRadius(item.priority, cell.band, screenRadius) * unit * shrink;
+      const radius =
+        tierRadius(item.priority, cell.band, screenRadius) * unit * shrink;
       // The bubble and its badge alone, checked once for each spot.
       const bare = new Map<Slot, Footprint | null>();
       const bubbleAt = (spot: Slot) => {
@@ -984,13 +987,7 @@ function packCell(
         const size = variant ? item.label?.[variant] : undefined;
         if (variant && !size) return undefined;
         if (variant && size) {
-          const rect = labelBox(
-            spot.point,
-            radius,
-            size,
-            side,
-            unit,
-          );
+          const rect = labelBox(spot.point, radius, size, side, unit);
           if (
             !rectFits(rect) ||
             !clearOf({ circles: [], rects: [rect] }, placed)
@@ -1092,7 +1089,8 @@ function packCell(
   // the cell at a size, else there is no point trying to place them all.
   const roomFor = (shrink: number) =>
     group.reduce((sum, item) => {
-      const radius = tierRadius(item.priority, cell.band, screenRadius) * unit * shrink;
+      const radius =
+        tierRadius(item.priority, cell.band, screenRadius) * unit * shrink;
       const label = item.label?.tight;
       return (
         sum +

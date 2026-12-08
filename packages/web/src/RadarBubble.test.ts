@@ -93,9 +93,9 @@ it("draws the selection as a clean ring under the corner badge, with no dot on i
   const node = container.querySelector(".radar-node")!;
   // The gap in the card colour, then the dark ring, then the bubble, and the
   // "!" badge last, over the ring.
-  const parts = [
-    ...node.querySelectorAll(".radar-bubble > :not(title)"),
-  ].map((child) => child.getAttribute("class"));
+  const parts = [...node.querySelectorAll(".radar-bubble > :not(title)")].map(
+    (child) => child.getAttribute("class"),
+  );
   expect(parts).toEqual([
     "radar-selection-gap",
     "radar-selection",

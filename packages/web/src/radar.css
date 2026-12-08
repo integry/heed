@@ -391,7 +391,11 @@
 
 /* The outer bands alternate, a shade apart, so each reads as its own ring. */
 .radar-band:not([data-band="today"]) {
-  fill: color-mix(in srgb, var(--ring-band, var(--ring-soft)) 55%, var(--ring-today, var(--surface)));
+  fill: color-mix(
+    in srgb,
+    var(--ring-band, var(--ring-soft)) 55%,
+    var(--ring-today, var(--surface))
+  );
 }
 
 .radar-band:is([data-band="this-week"], [data-band="backlog"]) {

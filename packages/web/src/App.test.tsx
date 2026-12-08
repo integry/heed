@@ -2778,7 +2778,12 @@ it.each(RADAR_BANDS)(
         goal,
         child,
         { ...tomorrow, parent_id: null, depth: 1 },
-        { ...goal, id: "later-item", title: "Plan Q3", scheduled_on: "2024-05-20" },
+        {
+          ...goal,
+          id: "later-item",
+          title: "Plan Q3",
+          scheduled_on: "2024-05-20",
+        },
         { ...goal, id: "backlog-item", title: "Tidy docs", scheduled_on: null },
       ],
     });

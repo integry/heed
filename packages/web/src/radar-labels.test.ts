@@ -236,7 +236,12 @@ it("keeps at least 12 characters in an outer label, or shows none", () => {
   // Today labels wrap to two lines and keep their variants.
   expect(
     Object.keys(
-      itemLabelVariants("Add reconciliation checks", "today", undefined, measure),
+      itemLabelVariants(
+        "Add reconciliation checks",
+        "today",
+        undefined,
+        measure,
+      ),
     ),
   ).toEqual(["full", "short", "tight"]);
 });

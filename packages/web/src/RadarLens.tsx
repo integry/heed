@@ -1378,9 +1378,7 @@ export function RadarLens({
       if (band && projectIds.includes(item.project_id))
         used[RADAR_BANDS.indexOf(band)]++;
     }
-    return used
-      .map((count) => Math.min(count, RADAR_FULL_BAND_ITEMS))
-      .join("");
+    return used.map((count) => Math.min(count, RADAR_FULL_BAND_ITEMS)).join("");
   }, [roots, bandById, projectIds]);
   const usedBands = useMemo(() => [...usedKey].map(Number), [usedKey]);
   const loadKey = (order: readonly Project[]) =>
@@ -3283,9 +3281,7 @@ export function RadarLens({
       ...snapStart(
         point,
         cell,
-        cell
-          ? tierRadius(5, cell.band, radarPx) / viewport.scale
-          : undefined,
+        cell ? tierRadius(5, cell.band, radarPx) / viewport.scale : undefined,
       ),
       color: project && identities.get(project.id)?.color,
     };

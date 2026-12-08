@@ -505,9 +505,7 @@ it("scales the bubble tiers with the radar's radius, clamped and distinct", () =
     cell: { band: "today" as const, sector: 0, sectors: 1 },
   };
   const size = (scale: number) => {
-    const { scale: shrink } = layoutRadar([item], scale).placements.get(
-      "big",
-    )!;
+    const { scale: shrink } = layoutRadar([item], scale).placements.get("big")!;
     return bubbleRadius(9) * shrink * scale;
   };
   expect(size(1)).toBeCloseTo(tierRadius(9, "today", RADAR_RADIUS));
