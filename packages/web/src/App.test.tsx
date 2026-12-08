@@ -10643,6 +10643,38 @@ describe("phone layout", () => {
     expect(screen.getByRole("group", { name: "Quick prompts" })).toBeTruthy();
   });
 
+  it("keeps revealed prompts usable while the compact line hands focus to them", async () => {
+    mockViewport(false);
+    await openWorkspace(undefined, phoneDay);
+    const stage = document.querySelector<HTMLElement>(".attention-stage")!;
+    const bar = () => document.querySelector<HTMLElement>(".command-bar")!;
+    const line = screen.getByRole("textbox", { name: "Workspace command" });
+    const prompt = () =>
+      screen.getByRole("button", { name: "zoom into today" });
+    stage.scrollTop = 120;
+    fireEvent.scroll(stage);
+    expect(bar().dataset.compact).toBe("true");
+
+    // Pressing a revealed prompt keeps focus in the line, so it stays.
+    fireEvent.focus(line);
+    expect(fireEvent.mouseDown(prompt())).toBe(false);
+
+    // Moving focus from the line to a prompt (Tab, or a browser that
+    // focuses buttons on press) keeps the line expanded until the click.
+    const target = prompt();
+    fireEvent.blur(line, { relatedTarget: target });
+    fireEvent.focus(target);
+    expect(bar().dataset.compact).toBeUndefined();
+    expect(prompt()).toBe(target);
+    fireEvent.click(target);
+    await screen.findByText("Today in focus.");
+
+    // Leaving the prompts collapses the line again.
+    fireEvent.blur(prompt(), { relatedTarget: document.body });
+    expect(bar().dataset.compact).toBe("true");
+    expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeNull();
+  });
+
   it("compacts the text line while reviewing rolled-over items", async () => {
     mockViewport(false);
     await openWorkspace(undefined, phoneDay);

@@ -1157,6 +1157,10 @@ export function CommandBar({
   }, []);
   const hintId = useId();
   const [focused, setFocused] = useState(false);
+  // Focus on a revealed quick prompt keeps a compact line expanded, so the
+  // prompt is still there when its click lands.
+  const prompts = useRef<HTMLDivElement>(null);
+  const [promptFocused, setPromptFocused] = useState(false);
   const [lastActivity, setLastActivity] = useState(Date.now);
   const [collapsedId, setCollapsedId] = useState<number>();
 
@@ -1307,15 +1311,27 @@ export function CommandBar({
       : voice === "transcribing"
         ? "Transcribing…"
         : command.notice;
-  const condensed = compact && !focused && !command.draft;
-  const showPrompts = !replyName && !command.clarification && !condensed;
+  const promptsAllowed = !replyName && !command.clarification;
+  // A prompt that unmounts or turns disabled while focused fires no blur.
+  if (promptFocused && (!promptsAllowed || !live)) setPromptFocused(false);
+  const condensed = compact && !focused && !promptFocused && !command.draft;
+  const showPrompts = promptsAllowed && !condensed;
   return (
     <div className="command-bar" data-compact={condensed || undefined}>
       {showPrompts && (
         <div
+          ref={prompts}
           className="command-prompts"
           role="group"
           aria-label="Quick prompts"
+          // Pressing a prompt keeps focus in the line, so a compact line
+          // does not collapse before the click.
+          onMouseDown={(event) => event.preventDefault()}
+          onFocus={() => setPromptFocused(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget))
+              setPromptFocused(false);
+          }}
         >
           {commandPrompts(command.model).map((prompt) => (
             <button
@@ -1473,9 +1489,11 @@ export function CommandBar({
                 setFocused(true);
               }}
               onClick={openHistory}
-              onBlur={() => {
+              onBlur={(event) => {
                 setLastActivity(Date.now());
                 setFocused(false);
+                if (prompts.current?.contains(event.relatedTarget))
+                  setPromptFocused(true);
               }}
               onChange={(event) => {
                 reopen();

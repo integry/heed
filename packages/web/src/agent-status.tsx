@@ -15,7 +15,10 @@ export interface AgentSummary {
   state: "working" | "blocked" | "idle";
   /** The item it is working on, waiting on, or touched last. */
   item?: Item;
-  /** Its latest heartbeat, or -Infinity when it has none. */
+  /**
+   * When it was last active: the working item's heartbeat while it works,
+   * otherwise its latest heartbeat, or -Infinity when it has none.
+   */
   seenAt: number;
 }
 
@@ -54,12 +57,19 @@ export function agentSummaries(
     byName.set(key, entry);
   }
   const summaries = [...byName.values()].map(({ name, items }) => {
-    const seenAt = Math.max(-Infinity, ...items.map(heartbeat));
     const working = items
       .filter((item) => isLive(item, now))
       .sort((a, b) => heartbeat(b) - heartbeat(a))[0];
+    // A working agent ranks by the work it is doing, not by a newer
+    // heartbeat on an item it has finished.
     if (working)
-      return { name, state: "working" as const, item: working, seenAt };
+      return {
+        name,
+        state: "working" as const,
+        item: working,
+        seenAt: heartbeat(working),
+      };
+    const seenAt = Math.max(-Infinity, ...items.map(heartbeat));
     const open = items.filter(isOpen).sort((a, b) => touched(b) - touched(a));
     // A blocked item is what an idle agent waits on, so it comes first.
     const blocked = open.find(({ status }) => status === "blocked");

@@ -58,6 +58,40 @@ it("names the most recently active working agent, then +N and the count", () => 
   });
 });
 
+it("ranks working agents by their working item, not newer finished work", () => {
+  const older = item({
+    id: "older",
+    title: "Older work",
+    status: "active",
+    agent_name: "Agent A",
+    last_heartbeat_at: "2024-04-03T11:50:00Z",
+  });
+  const finished = item({
+    id: "finished",
+    title: "Finished work",
+    status: "done",
+    agent_name: "Agent A",
+    last_heartbeat_at: "2024-04-03T11:59:00Z",
+  });
+  const newer = item({
+    id: "newer",
+    title: "Newer work",
+    status: "active",
+    agent_name: "Agent B",
+    last_heartbeat_at: "2024-04-03T11:58:00Z",
+  });
+  const summaries = agentSummaries([older, finished, newer], now);
+  expect(summaries.map(({ name, item }) => [name, item?.id])).toEqual([
+    ["Agent B", "newer"],
+    ["Agent A", "older"],
+  ]);
+  expect(agentPillText(summaries)).toMatchObject({
+    lead: "Agent B",
+    what: "working on Newer work",
+    more: "+1",
+  });
+});
+
 it("shows one working agent without +N", () => {
   const summaries = agentSummaries([claude, dotQueued], now);
   expect(agentPillText(summaries, 2)).toEqual({
