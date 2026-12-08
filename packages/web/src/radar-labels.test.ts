@@ -192,6 +192,18 @@ it("offers labels as wrapped, then on one line, then cut short at a word", () =>
   expect(short.height).toBe(ITEM_LABEL.today.line + ITEM_LABEL.sub.line);
 });
 
+it("never cuts a label down to a bare ellipsis", () => {
+  // "Reconciliation" alone is wider than the narrow line.
+  const { short, tight } = itemLabelVariants(
+    "Reconciliation of ledger batches",
+    "today",
+    undefined,
+    measure,
+  );
+  expect(short.lines).toEqual(["Reconciliation…"]);
+  expect(tight).toEqual(short);
+});
+
 it("measures the bold selected label wider than the plain one", () => {
   const plain = itemLabelText("Ship it", "today", undefined, measure, 3, 160);
   const selected = itemLabelText("Ship it", "selected", undefined, measure);

@@ -75,7 +75,10 @@ import {
   HEIGHT,
   layoutGoal,
   layoutRadar,
+  labelSide,
   labelSideInLayout,
+  MORE_CHIP,
+  moreChipWidth,
   labelWidth,
   polar,
   priorityForRadius,
@@ -1556,6 +1559,7 @@ export function RadarLens({
             : itemLabelVariants(title, today ? "today" : "outer", sub, measure);
           const rollup =
             item.progress.total > 0 ? rollUpBadge(item, allItems, now) : null;
+          const state = stateBadge(item, itemRing(item, now), rollup, now);
           return [
             {
               item,
@@ -1575,8 +1579,9 @@ export function RadarLens({
                   height: texts.tight.height,
                 },
               },
-              badge:
-                stateBadge(item, itemRing(item, now), rollup, now) !== null,
+              badge: state !== null,
+              // Whose labels a crowded slice keeps first.
+              attention: state === "needs" ? 2 : state === "working" ? 1 : 0,
             },
           ];
         })
@@ -1609,15 +1614,18 @@ export function RadarLens({
               restAngle,
               weights,
               baseEdges,
-              setup.map(({ id, cell, priority, position, label, badge }) => [
-                id,
-                cell.band,
-                cell.sector,
-                priority,
-                position,
-                label,
-                badge,
-              ]),
+              setup.map(
+                ({ id, cell, priority, position, label, badge, attention }) => [
+                  id,
+                  cell.band,
+                  cell.sector,
+                  priority,
+                  position,
+                  label,
+                  badge,
+                  attention,
+                ],
+              ),
             ],
       ]),
     [
@@ -2169,8 +2177,14 @@ export function RadarLens({
   const isPickDisabled = (item: CanvasItem) =>
     Boolean(pickSource && (!isOpen(item) || excluded?.has(item.id)));
   const topLabelId = preview?.id ?? tooltip?.id ?? selectedId;
+  // The highlighted label, then the selected or previewed one, draw on top.
   const labelOrder = [
-    ...displayed.filter(({ item }) => item.id !== topLabelId),
+    ...displayed.filter(
+      ({ item }) => item.id !== topLabelId && item.id !== highlightedId,
+    ),
+    ...displayed.filter(
+      ({ item }) => item.id === highlightedId && item.id !== topLabelId,
+    ),
     ...displayed.filter(({ item }) => item.id === topLabelId),
   ];
   // Below 2× the overview draws its own labels: under Today's bubbles and
@@ -2215,10 +2229,23 @@ export function RadarLens({
         );
         if (side) return { text, side };
       }
-      return null;
+      // Always labelled: drawn over its neighbours where it has no room.
+      return { text: selected, side: restingSide(bubble) };
     }
-    if (!packed || !texts || narrowed) return null;
-    return { text: texts[packed.variant], side: packed.side };
+    if (!texts || narrowed) return null;
+    if (packed) return { text: texts[packed.variant], side: packed.side };
+    // A highlighted item whose label the slice had to hide shows it anyway,
+    // on top, cut to one narrow line.
+    if (item.id === highlightedId)
+      return { text: texts.tight, side: restingSide(bubble) };
+    return null;
+  }
+  /** The side an overview label takes for a bubble, as the packer chose it. */
+  function restingSide(bubble: Bubble) {
+    return labelSide(
+      rotatePoint(bubble.point, restAngle),
+      bubble.slot?.cell.band ?? "today",
+    );
   }
   const hoveredSlice = useRef<number | null>(null);
   /** Tints the slice under the pointer or its hovered label. */
@@ -3297,6 +3324,11 @@ export function RadarLens({
       );
       node.style.opacity = turning ? String(bubble.visibility) : "";
     }
+    // A cell's "+N" count rests with the packed layout, hidden while it turns.
+    for (const more of element.querySelectorAll<SVGGElement>(
+      "[data-radar-more]",
+    ))
+      more.style.display = turning ? "none" : "";
     for (const label of element.querySelectorAll<SVGGElement>(
       "[data-label-for]",
     )) {
@@ -4265,6 +4297,77 @@ export function RadarLens({
                     />
                   );
                 })}
+                {overviewLabels &&
+                  [...(layout.radar?.more.values() ?? [])].map((more) => {
+                    const project = projects[more.sector];
+                    if (!project) return null;
+                    const radial = bandBounds(more.band, edges);
+                    // A band narrowed by another focus shows no labels at all.
+                    if (
+                      radarBandScale(radial, bandBounds(more.band, baseEdges)) <
+                      0.85
+                    )
+                      return null;
+                    // The selected and highlighted items show theirs anyway.
+                    const hidden =
+                      more.hidden -
+                      new Set(
+                        [selectedId, highlightedId].filter((id) => {
+                          const cell = id && bubbleById.get(id)?.slot?.cell;
+                          return (
+                            cell &&
+                            cell.band === more.band &&
+                            cell.sector === more.sector &&
+                            layout.radar?.placements.get(id)?.label === null
+                          );
+                        }),
+                      ).size;
+                    if (hidden <= 0) return null;
+                    const point = cellPoint(
+                      { ...sliceCell(more), radial },
+                      more.position,
+                    );
+                    const width = moreChipWidth(hidden);
+                    const open = () => zoomToCell(project.id, more.band);
+                    return (
+                      <g
+                        key={`${more.band}:${more.sector}`}
+                        className="radar-more"
+                        data-radar-more
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${hidden} more in ${project.name}, ${RADAR_LABELS[more.band]}`}
+                        style={{ transform: radarNodeTransform(point) }}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          open();
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            open();
+                          }
+                        }}
+                      >
+                        <g transform={`scale(${1 / labelScale})`}>
+                          <rect
+                            x={-width / 2}
+                            y={-MORE_CHIP.height / 2}
+                            width={width}
+                            height={MORE_CHIP.height}
+                            rx={MORE_CHIP.height / 2}
+                          />
+                          <text
+                            textAnchor="middle"
+                            dy="0.35em"
+                            fontSize={MORE_CHIP.font}
+                          >
+                            {`+${hidden}`}
+                          </text>
+                        </g>
+                      </g>
+                    );
+                  })}
                 {childBubbles.map(({ bubble, placed }) => (
                   <RadarBubbleLabel
                     key={bubble.item.id}

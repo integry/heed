@@ -474,7 +474,30 @@ type CellItem = LayoutItem & {
   label?: Record<LabelVariant, LabelSize>;
   /** Whether the bubble carries a state badge at its upper right. */
   badge?: boolean;
+  /**
+   * What the item needs: 2 when it needs the user, 1 while an agent works on
+   * it. Its label is kept ahead of higher priorities.
+   */
+  attention?: number;
 };
+
+/**
+ * The order in which a cell keeps its labels when it cannot keep them all:
+ * items that need the user, then those an agent is working on, then the
+ * highest priorities.
+ */
+function byLabelImportance(a: CellItem, b: CellItem) {
+  return (
+    (b.attention ?? 0) - (a.attention ?? 0) ||
+    b.priority - a.priority ||
+    a.id.localeCompare(b.id)
+  );
+}
+
+/** The "+N" count a cell shows for the labels it had to hide, in CSS pixels. */
+export const MORE_CHIP = { height: 16, font: 10.5, pad: 6 } as const;
+export const moreChipWidth = (count: number) =>
+  Math.ceil(2 * MORE_CHIP.pad + `+${count}`.length * MORE_CHIP.font * 0.62);
 
 /** Clearances the packer keeps, in CSS pixels. */
 export const RADAR_CLEARANCE: Clearance = {
@@ -568,6 +591,11 @@ type Placed = {
   footprint: Footprint;
 };
 
+/** A packed cell, with its "+N" count when it had to hide labels. */
+type Packed = Placed[] & {
+  more?: { hidden: number; position?: Position; rect?: Rect };
+};
+
 /** Clearances in scene units, for `unit` scene units per CSS pixel. */
 function clearanceIn(unit: number): Clearance {
   return {
@@ -645,8 +673,10 @@ function cellGuards(
  * rule against each other, and every bubble with its whole label box stays in
  * its band, its slice and the circle. Works in screen orientation, since labels
  * stay upright while the globe turns, and in scene units: `unit` is one CSS
- * pixel. Higher priorities are placed first, so a lower one moves within the
- * cell when there is no room; failing that, its label is cut to one line.
+ * pixel. More important items are placed first (see `byLabelImportance`), so
+ * a less important one moves within the cell when there is no room; failing
+ * that, labels are cut to one line, then to a narrow one, and only then hidden,
+ * the least important first.
  */
 function packCell(
   group: readonly CellItem[],
@@ -655,13 +685,13 @@ function packCell(
   edges: readonly number[],
   turn: number,
   /**
-   * Whether every label must fit, labels may be left out, or bubbles may also
-   * shrink below three quarters of their size.
+   * Whether every label must fit, the less important labels may be left out,
+   * or bubbles may also shrink below 0.6 of their size.
    */
   mode: "labels" | "drop" | "shrink",
   /** What neighbouring cells already placed, which labels must clear too. */
   neighbours: readonly Footprint[] = [],
-): Placed[] | undefined {
+): Packed | undefined {
   const { cell } = group[0];
   const guards = cellGuards(cell, unit, pills, edges, turn);
   const { screen, gap, angleIn, circleFits, rectFits } = guards;
@@ -755,8 +785,7 @@ function packCell(
       .sort(
         (a, b) =>
           Number(Boolean(b.position)) - Number(Boolean(a.position)) ||
-          b.priority - a.priority ||
-          a.id.localeCompare(b.id),
+          byLabelImportance(a, b),
       );
   }
   const arrangements =
@@ -791,15 +820,21 @@ function packCell(
       circles.some((circle) => circleRectGap(circle, around) < 0) ||
       rects.some((rect) => rectGap(rect, around) < 0),
   );
+  /** Room kept for the cell's "+N" count while it packs around it. */
+  let reserved: Footprint[] = [];
   const clearOf = (print: Footprint, placed: readonly Placed[]) =>
     placed.every((other) => footprintsClear(print, other.footprint, gap)) &&
-    nearby.every((other) => footprintsClear(print, other, gap));
+    nearby.every((other) => footprintsClear(print, other, gap)) &&
+    reserved.every((other) => footprintsClear(print, other, gap));
   function attemptIn(
     ordered: ReturnType<typeof arrange>,
     shrink: number,
     variants: (item: CellItem) => Try[],
   ) {
     const placed: Placed[] = [];
+    // Once a label finds no room, the less important ones that may go
+    // without only look for the narrowest.
+    let full = false;
     for (const item of ordered) {
       const radius = tierRadius(item.priority, cell.band) * unit * shrink;
       // The bubble and its badge alone, checked once for each spot.
@@ -850,7 +885,12 @@ function packCell(
           footprint: { circles: print.circles, rects },
         };
       };
-      const tries = variants(item);
+      const options = variants(item);
+      const optional = options.some(({ variant }) => !variant);
+      const tries =
+        full && optional && item.label
+          ? options.filter(({ variant }) => !variant || variant === "tight")
+          : options;
       let found: Placed | undefined;
       // A bubble the person put somewhere stays there if any label fits.
       if (item.position)
@@ -868,6 +908,7 @@ function packCell(
         if (found) break;
       }
       if (!found) return undefined;
+      if (item.label && !found.label) full = true;
       placed.push(found);
     }
     return placed;
@@ -891,37 +932,200 @@ function packCell(
     return best;
   }
 
-  // Each label as wrapped, then cut to one line, then to a short line. Every
-  // variant stays inside its band, slice and circle, on its outer side.
-  const labelled = (item: CellItem): Try[] =>
-    item.label
-      ? [{ variant: "full" }, { variant: "short" }, { variant: "tight" }]
-      : [{ variant: null }];
-  for (const shrink of [1, 0.88, 0.77]) {
-    const placed = attempt(shrink, labelled);
-    if (placed) return placed;
-  }
+  // Labels drop back in steps, the least important first: every label as
+  // wrapped, then cut to one line, then to a narrow line ending in "…" after a
+  // whole word; only then do the least important go without. Every variant
+  // stays inside its band, slice and circle, on its outer side.
+  const count = group.length;
+  const labelled = group.some(({ label }) => label);
+  const importance = new Map(
+    [...group].sort(byLabelImportance).map(({ id }, index) => [id, index]),
+  );
+  const WHOLE: Try[] = [
+    { variant: "full" },
+    { variant: "short" },
+    { variant: "tight" },
+  ];
+  const ONE_LINE: Try[] = [{ variant: "short" }, { variant: "tight" }];
+  const NONE: Try[] = [{ variant: null }];
+  /**
+   * The label variants each item may take: the `wrapped` most important may
+   * wrap, the others keep one line, and those `hide` picks may go without.
+   */
+  const labels =
+    (wrapped: number, hide: (item: CellItem) => boolean) =>
+    (item: CellItem): Try[] => {
+      if (!item.label) return NONE;
+      const own = importance.get(item.id)! < wrapped ? WHOLE : ONE_LINE;
+      return hide(item) ? [...own, ...NONE] : own;
+    };
+  const all = () => true;
+  const none = () => false;
+  /** Always wrapped where they fit: the three most important. */
+  const KEEP_WRAPPED = Math.min(3, count);
+  const squeezes = labelled ? [...new Set([count, KEEP_WRAPPED])] : [0];
+  // Whether every bubble with its narrowest label could cover no more than
+  // the cell at a size, else there is no point trying to place them all.
+  const roomFor = (shrink: number) =>
+    group.reduce((sum, item) => {
+      const radius = tierRadius(item.priority, cell.band) * unit * shrink;
+      const label = item.label?.tight;
+      return (
+        sum +
+        Math.PI * radius ** 2 +
+        (label ? label.width * label.height * unit ** 2 : 0)
+      );
+    }, 0) <= area;
+  // A crowded mode follows the one before it, which already tried these.
+  for (const shrink of mode === "labels" ? [1, 0.88, 0.77] : [])
+    if (roomFor(shrink))
+      for (const wrapped of squeezes) {
+        const placed = attempt(shrink, labels(wrapped, none));
+        if (placed) return placed;
+      }
   if (mode === "labels") return undefined;
-  // Too crowded for every label: leave out those that cannot fit at all.
-  if (group.some(({ label }) => label)) {
-    const placed = attempt(0.77, (item) => [
-      ...labelled(item),
-      { variant: null },
-    ]);
-    if (placed) return placed;
+  // Too crowded for every label: smaller bubbles, and as few hidden labels as
+  // the cell allows, always the least important.
+  if (labelled) {
+    const byId = new Map(group.map((item) => [item.id, item]));
+    const hiddenIn = (placed: readonly Placed[]) =>
+      placed.filter(({ id, label }) => !label && byId.get(id)?.label).length;
+    // Items that need the user or have an agent working, and the three
+    // highest priorities.
+    const kept = new Set(
+      [
+        ...group.filter(({ attention }) => attention),
+        ...[...group]
+          .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
+          .slice(0, 3),
+      ]
+        .filter(({ label }) => label)
+        .map(({ id }) => id),
+    );
+    const optional = (item: CellItem) => !kept.has(item.id);
+    // "drop" keeps bubbles at 0.6 of their size or more; "shrink" goes below.
+    const shrinks =
+      mode === "drop"
+        ? [0.77, 0.6]
+        : Array.from({ length: 30 }, (_, step) => 0.53 * 0.88 ** step);
+    // The kept labels may go only in the last resort: once the ring labels
+    // have given way and the bubbles are as small as they get.
+    const strict = mode === "drop" || pills.length > 0;
+    const crowded = () => {
+      let best: { placed: Placed[]; hidden: number; lost: boolean } | undefined;
+      for (const shrink of shrinks) {
+        // Placed most important first, each takes the best label left for
+        // it, so the labels hidden are always the least important ones.
+        const found =
+          (kept.size < count
+            ? (attempt(shrink, labels(KEEP_WRAPPED, optional)) ??
+              attempt(shrink, labels(0, optional)))
+            : undefined) ?? attempt(shrink, labels(KEEP_WRAPPED, all));
+        if (!found) continue;
+        const lost = found.some(({ id, label }) => kept.has(id) && !label);
+        if (lost && strict) continue;
+        const hidden = hiddenIn(found);
+        if (!best || (lost !== best.lost ? !lost : hidden < best.hidden))
+          best = { placed: found, hidden, lost };
+        // Down to half size, smaller bubbles are worth a label more.
+        if (best.lost ? shrink < 0.35 : best.hidden === 0 || shrink < 0.5)
+          break;
+      }
+      return best;
+    };
+    let best = crowded();
+    if (best && best.hidden > 0) {
+      const chipAt = (hidden: number, placed: readonly Placed[]) =>
+        moreChipSpot(guards, hidden, unit, [
+          ...nearby,
+          ...placed.map(({ footprint }) => footprint),
+        ]);
+      let chip = chipAt(best.hidden, best.placed);
+      if (!chip) {
+        // No gap left for the count: keep room for it, then pack around it.
+        const room = chipAt(99, []);
+        if (room) {
+          reserved = [{ circles: [], rects: [room.rect] }];
+          const around = crowded();
+          reserved = [];
+          if (around) {
+            best = around;
+            chip = room;
+          }
+        }
+        // Smaller bubbles, or no ring labels, may leave room for it.
+        if (!chip && strict) return undefined;
+      }
+      if (best.hidden > 0)
+        return Object.assign(best.placed, {
+          more: { hidden: best.hidden, ...chip },
+        });
+    }
+    if (best) return best.placed;
   }
-  if (mode === "drop") return undefined;
+  if (mode === "drop" || labelled) return undefined;
   for (let shrink = 0.77; shrink >= 0.015; shrink *= 0.88) {
-    const placed = attempt(shrink, () => [{ variant: null }]);
+    const placed = attempt(shrink, () => NONE);
     if (placed) return placed;
   }
+}
+
+/**
+ * Where a cell shows how many of its labels it had to hide: a spot inside the
+ * cell, clear of every bubble, badge, label and ring label pill, nearest the
+ * middle of its outer edge. None when the cell has no such gap.
+ */
+function moreChipSpot(
+  { screen, gap, rectFits }: ReturnType<typeof cellGuards>,
+  hidden: number,
+  unit: number,
+  placed: readonly Footprint[],
+) {
+  const halfWidth = (moreChipWidth(hidden) / 2) * unit;
+  const halfHeight = (MORE_CHIP.height / 2) * unit;
+  const preferred = screen.point({ angle: 0.5, radius: 0.85 });
+  const spots: { position: Position; point: Point; rect: Rect }[] = [];
+  const rows = 12;
+  for (let row = 0; row < rows; row++) {
+    const radius = (row + 0.5) / rows;
+    const distance = screen.inner + radius * (screen.outer - screen.inner);
+    const columns = Math.max(
+      1,
+      Math.min(48, Math.ceil((distance * screen.span) / (5 * unit))),
+    );
+    for (let column = 0; column < columns; column++) {
+      const position = { angle: (column + 0.5) / columns, radius };
+      const point = screen.point(position);
+      spots.push({
+        position,
+        point,
+        rect: {
+          left: point.x - halfWidth,
+          right: point.x + halfWidth,
+          top: point.y - halfHeight,
+          bottom: point.y + halfHeight,
+        },
+      });
+    }
+  }
+  const distance = ({ point }: { point: Point }) =>
+    Math.hypot(point.x - preferred.x, point.y - preferred.y);
+  spots.sort((a, b) => distance(a) - distance(b));
+  const spot = spots.find(
+    ({ rect }) =>
+      rectFits(rect) &&
+      placed.every((footprint) =>
+        footprintsClear({ circles: [], rects: [rect] }, footprint, gap),
+      ),
+  );
+  return spot && { position: spot.position, rect: spot.rect };
 }
 
 function packCellAlongMidline(
   group: readonly CellItem[],
   edges: readonly number[],
   turn: number,
-): Placed[] {
+): Packed {
   const { cell } = group[0];
   const screen = screenCell(cell, edges, turn);
   const { inner, outer } = screen;
@@ -952,6 +1156,14 @@ function packCellAlongMidline(
     };
   });
 }
+
+/** A cell's count of hidden labels, and where it sits in the cell. */
+export type MoreLabels = {
+  band: RadarBand;
+  sector: number;
+  hidden: number;
+  position: Position;
+};
 
 export type RadarLayoutOptions = {
   /** The band edges to pack into, by default every band in use. */
@@ -996,6 +1208,8 @@ export function layoutRadar(
   // each cell keeps clear of what the cells before it placed.
   const neighbours: Footprint[] = [];
   const footprints = new Map<string, Footprint>();
+  /** Cells that had to hide labels: how many, and where their "+N" sits. */
+  const more = new Map<string, MoreLabels>();
   const ordered = [...groups.values()].sort(
     (a, b) =>
       RADAR_BANDS.indexOf(a[0].cell.band) -
@@ -1010,19 +1224,23 @@ export function layoutRadar(
       packCell(group, unit, ringed, edges, turn, "labels", neighbours) ??
       (ringed.length
         ? undefined
-        : packCell(group, unit, [], edges, turn, "shrink", neighbours));
+        : (packCell(group, unit, [], edges, turn, "drop", neighbours) ??
+          packCell(group, unit, [], edges, turn, "shrink", neighbours)));
     if (!packed) {
       // A crowded cell may push a ring label out, never the other way round.
       const fallback =
         packCell(group, unit, [], edges, turn, "labels", neighbours) ??
         packCell(group, unit, ringed, edges, turn, "drop", neighbours) ??
         packCell(group, unit, [], edges, turn, "drop", neighbours) ??
+        packCell(group, unit, ringed, edges, turn, "shrink", neighbours) ??
         packCell(group, unit, [], edges, turn, "shrink", neighbours) ??
         packCellAlongMidline(group, edges, turn);
       // A label is shared across sectors. Remove it everywhere if it conflicts.
       const clear = RADAR_CLEARANCE.pill * unit;
       visibleBands = visibleBands.filter((band) => {
         const [pill] = pills([band]);
+        const chip = fallback.more?.rect;
+        if (chip && rectGap(chip, pill) < clear) return false;
         return fallback.every(
           ({ footprint }) =>
             footprint.circles.every(
@@ -1043,8 +1261,32 @@ export function layoutRadar(
         scale,
         ...(labelled && { label }),
       });
+    const withLabel = new Set(
+      group.filter(({ label }) => label).map(({ id }) => id),
+    );
+    const hidden = packed.filter(
+      ({ id, label }) => !label && withLabel.has(id),
+    ).length;
+    if (hidden > 0) {
+      const chip = packed.more;
+      // Later cells keep clear of the count, as of any label.
+      if (chip?.rect) neighbours.push({ circles: [], rects: [chip.rect] });
+      const { cell } = group[0];
+      more.set(`${cell.band}:${cell.sector}`, {
+        band: cell.band,
+        sector: cell.sector,
+        hidden,
+        position: chip?.position ?? { angle: 0.5, radius: 0.5 },
+      });
+    }
   }
-  return { placements, visibleBands, footprints, pills: pills(visibleBands) };
+  return {
+    placements,
+    visibleBands,
+    footprints,
+    pills: pills(visibleBands),
+    more,
+  };
 }
 
 export type RadarLayout = ReturnType<typeof layoutRadar>;

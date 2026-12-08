@@ -318,10 +318,13 @@ export function itemLabelVariants(
   sub: string | undefined,
   measure: Measure = labelWidth,
 ): Record<"full" | "short" | "tight", ItemLabelText> {
+  const short = itemLabelText(title, kind, sub, measure, 1);
+  const tight = itemLabelText(title, kind, sub, measure, 1, ITEM_LABEL.tight);
   return {
     full: itemLabelText(title, kind, sub, measure),
-    short: itemLabelText(title, kind, sub, measure, 1),
-    tight: itemLabelText(title, kind, sub, measure, 1, ITEM_LABEL.tight),
+    short,
+    // A first word wider than the narrow line would leave only "…".
+    tight: tight.lines[0] === "…" ? short : tight,
   };
 }
 

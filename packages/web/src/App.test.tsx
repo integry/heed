@@ -4379,6 +4379,55 @@ describe("deep zoom", () => {
     expect(scale()).toBe(1);
   });
 
+  it("counts the labels a crowded cell hides and zooms to it from the count", async () => {
+    const crowd = Array.from({ length: 24 }, (_, index) => ({
+      ...own,
+      id: `crowd-${index}`,
+      title: `Reconcile ledger batch ${index + 1}`,
+      short_title: null,
+      agent_name: null,
+      priority: (index % 10) + 1,
+    }));
+    mockRadarSize(800, 760);
+    await openWorkspace(undefined, { ...data, items: crowd });
+    const region = screen.getByRole("region", { name: "Attention field" });
+    const svg = region.querySelector<SVGSVGElement>("svg.radar-svg")!;
+    const shown = crowd.filter(({ id }) =>
+      document.querySelector(`[data-label-for="${id}"]`),
+    );
+
+    // Most keep a label, the highest priorities among them.
+    expect(shown.length).toBeGreaterThanOrEqual(3);
+    for (const { id } of crowd.filter(({ priority }) => priority === 10))
+      expect(document.querySelector(`[data-label-for="${id}"]`)).not.toBeNull();
+    const more = within(region).getByRole("button", {
+      name: `${crowd.length - shown.length} more in Zupaflow, Today`,
+    });
+    expect(more.textContent).toBe(`+${crowd.length - shown.length}`);
+    // The selected item is always labelled, on top where it had no room.
+    const hidden = crowd.find((item) => !shown.includes(item))!;
+    fireEvent.click(within(region).getByRole("button", { name: hidden.title }));
+    const label = document.querySelector(`[data-label-for="${hidden.id}"]`);
+    expect(label?.getAttribute("data-kind")).toBe("selected");
+    expect(
+      [...label!.querySelectorAll(".radar-item-title tspan")]
+        .map((line) => line.textContent)
+        .join(" "),
+    ).toBe(hidden.title);
+    // ...and no longer counted as hidden.
+    const fewer = within(region).getByRole("button", {
+      name: `${crowd.length - shown.length - 1} more in Zupaflow, Today`,
+    });
+    expect(fewer.textContent).toBe(`+${crowd.length - shown.length - 1}`);
+    fireEvent.click(fewer);
+    expect(zoomTransform(svg).k).toBeGreaterThanOrEqual(2);
+    await waitFor(() =>
+      expect(
+        within(region).getByRole("group", { name: "Zoomed cell" }).textContent,
+      ).toContain("Zupaflow · Today"),
+    );
+  });
+
   it.each([0, 1, 2])(
     "captions the cell under the first zoom step, turned by %s sectors",
     async (steps) => {

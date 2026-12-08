@@ -29,6 +29,8 @@ import {
   ringLabel,
   ringLabelRect,
   labelSideInLayout,
+  MORE_CHIP,
+  moreChipWidth,
   sliceEdges,
   sliceMiddle,
   sliceWeight,
@@ -914,4 +916,92 @@ it("keeps labels in neighbouring cells clear of each other", () => {
             RADAR_CLEARANCE.labelCircle * unit - 1e-6,
           );
     }
+});
+
+it("labels the most important items in crowded slices and counts the rest", () => {
+  // 20 Goforex and 14 Zupaflow items for Today, beside a quiet Inbox.
+  const weights = [1, 20, 14].map(sliceWeight);
+  const titles = [
+    "Review the broker spread report",
+    "Fix deploy alerts",
+    "Migrate the billing ledger",
+    "Call the partner about refunds",
+    "Audit pricing",
+    "Sync onboarding copy with the dashboard",
+    "Draft invoice reminders",
+    "Chart weekly signups",
+  ];
+  const crowded = [1, 2].flatMap((sector) =>
+    Array.from({ length: sector === 1 ? 20 : 14 }, (_, index) => {
+      const item = titled(
+        `${sector}-${index}`,
+        titles[(index + sector) % titles.length],
+        (index * 7) % 10,
+        { band: "today", sector, sectors: 3, weights },
+        index % 3 === 0 ? "1/3 · due 14:00" : undefined,
+      );
+      // Two low-priority items need the user, one has an agent working.
+      const attention = index === 4 || index === 11 ? 2 : index === 7 ? 1 : 0;
+      return { ...item, badge: attention > 0, attention };
+    }),
+  );
+  const inbox = titled("inbox", "Read vendor notes", 5, {
+    band: "today",
+    sector: 0,
+    sectors: 3,
+    weights,
+  });
+  const items = [...crowded, inbox];
+  for (const scale of [0.8, 1]) {
+    const layout = layoutRadar(items, scale);
+    const placed = drawn(items, layout, scale);
+    // No label overlaps another label, bubble, badge or ring tag.
+    expectClearance(placed, layout, scale);
+    for (const sector of [1, 2]) {
+      const cell = crowded.filter((item) => item.cell.sector === sector);
+      const labelled = cell.filter(
+        ({ id }) => layout.placements.get(id)?.label,
+      );
+      const top = [...cell]
+        .sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id))
+        .slice(0, 3);
+      const needs = cell.filter(({ attention }) => attention === 2);
+      for (const { id } of [...top, ...needs])
+        expect(layout.placements.get(id)?.label).toBeTruthy();
+      // At a desktop's scale most of each slice keeps its label.
+      if (scale >= 1)
+        expect(labelled.length).toBeGreaterThanOrEqual(cell.length / 2);
+      const hidden = cell.length - labelled.length;
+      const more = layout.more.get(`today:${sector}`);
+      if (hidden) {
+        expect(more?.hidden).toBe(hidden);
+        // The count sits inside its cell, clear of every bubble and label.
+        const point = cellPoint(
+          { ...cell[0].cell, radial: bandBounds("today") },
+          more!.position,
+        );
+        const half = { x: moreChipWidth(hidden) / 2, y: MORE_CHIP.height / 2 };
+        const chip = {
+          left: point.x - half.x / scale,
+          right: point.x + half.x / scale,
+          top: point.y - half.y / scale,
+          bottom: point.y + half.y / scale,
+        };
+        for (const other of placed) {
+          for (const circle of other.circles)
+            expect(circleRectGap(circle, chip)).toBeGreaterThanOrEqual(
+              RADAR_CLEARANCE.labelCircle / scale - 1e-6,
+            );
+          for (const rect of other.rects)
+            expect(rectGap(rect, chip)).toBeGreaterThanOrEqual(
+              RADAR_CLEARANCE.label / scale - 1e-6,
+            );
+        }
+      } else expect(more).toBeUndefined();
+      // No item that needs the user or has an agent working loses its label.
+      for (const item of cell)
+        if (!layout.placements.get(item.id)?.label)
+          expect(item.attention).toBe(0);
+    }
+  }
 });
