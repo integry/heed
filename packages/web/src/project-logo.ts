@@ -18,8 +18,29 @@ export function sizedSvg(svg: string) {
   );
 }
 
-/** Logos stand where a code badge would: this tall, at most this wide. */
-export const LOGO_BADGE = { height: 18, maxWidth: 48 } as const;
+/**
+ * Every project badge, a code or a logo, is a pill in the project colour this
+ * tall and at least `minWidth` wide, so list rows and rim labels line up. A
+ * logo sits centred on a light panel inset in the pill, so any logo reads and
+ * the pill still carries the project colour.
+ */
+export const PROJECT_BADGE = {
+  height: 18,
+  minWidth: 26,
+  maxWidth: 48,
+  /** The light panel's inset from the pill's edge: 14 px tall. */
+  inset: 2,
+  /** The logo on the panel: at most this tall, with this much room each side. */
+  logoHeight: 12,
+  logoPad: 2,
+} as const;
+
+/** The box a logo is fitted in inside its pill. */
+export const LOGO_BADGE = {
+  height: PROJECT_BADGE.logoHeight,
+  maxWidth:
+    PROJECT_BADGE.maxWidth - 2 * (PROJECT_BADGE.inset + PROJECT_BADGE.logoPad),
+} as const;
 
 type Size = { width: number; height: number };
 
@@ -86,9 +107,9 @@ export function logoNaturalSize(logo: string): Size | null {
 }
 
 /**
- * The drawn size of a logo badge: the image fitted (object-fit: contain) in a
- * box 18 px tall and at most 48 px wide, so a square logo is 18 × 18 and a
- * wide wordmark 48 px wide. An unknown size fills the whole box.
+ * The drawn size of a logo in its pill: the image fitted (object-fit:
+ * contain) in a box 12 px tall and at most 40 px wide, so a square logo is
+ * 12 × 12 and a wide wordmark 40 px wide. An unknown size fills the box.
  */
 export function logoBadgeSize(natural: Size | null): Size {
   const { height, maxWidth } = LOGO_BADGE;
@@ -111,6 +132,19 @@ export function projectLogoBadgeSize(logo: string): Size {
     badgeSizes.set(logo, size);
   }
   return size;
+}
+
+/**
+ * A project badge's width in CSS pixels, the same rule for code and logo: at
+ * least `PROJECT_BADGE.minWidth`, so the slot is equal for a short code and a
+ * narrow logo, growing for a long code or a wide logo up to 48 px.
+ */
+export function projectBadgeWidth(code: string, logo?: string | null) {
+  const { minWidth, maxWidth, inset, logoPad } = PROJECT_BADGE;
+  const width = logo
+    ? projectLogoBadgeSize(logo).width + 2 * (inset + logoPad)
+    : code.length * 6.6 + 10;
+  return Math.min(maxWidth, Math.max(minWidth, width));
 }
 
 /**

@@ -6,7 +6,7 @@ import {
   type Project,
   type ProjectColor,
 } from "@heedwork/core";
-import { projectLogoBadgeSize } from "./project-logo";
+import { projectBadgeWidth, projectLogoBadgeSize } from "./project-logo";
 
 const resolved = new WeakMap<
   ReadonlyMap<string, Project>,
@@ -52,9 +52,11 @@ export function badgeProject(
 }
 
 /**
- * A project's code badge, or its logo in the same 18 px tall box (at most
- * 48 px wide). Inbox, with no colour, is neutral. `slot` puts it in a
- * fixed-width slot so titles in a list line up.
+ * A project's badge: an 18 px pill in the project colour holding its code, or
+ * its logo centred on a light panel so any logo reads and still carries the
+ * colour. Every badge is at least 26 px wide (see `projectBadgeWidth`). Inbox,
+ * with no colour, is neutral. `slot` puts it in a fixed-width slot so titles in
+ * a list line up.
  */
 export function ProjectBadge({
   project,
@@ -71,16 +73,23 @@ export function ProjectBadge({
       className="attention-project-badge"
       data-project={project.color}
       data-logo={project.logo ? "true" : undefined}
+      style={
+        project.logo
+          ? { width: projectBadgeWidth(project.code, project.logo) }
+          : undefined
+      }
       title={slot ? undefined : title}
       aria-hidden="true"
     >
       {project.logo ? (
-        <img
-          src={project.logo}
-          alt=""
-          width={size!.width}
-          height={size!.height}
-        />
+        <span className="attention-project-logo">
+          <img
+            src={project.logo}
+            alt=""
+            width={size!.width}
+            height={size!.height}
+          />
+        </span>
       ) : (
         <span>{project.code}</span>
       )}

@@ -54,6 +54,8 @@ type LayoutItem = {
   id: string;
   priority: number;
   position?: Position;
+  /** The size tier ranked in its band; `layoutRadar` sets it. */
+  tier?: PriorityTier;
 };
 
 const clamp = (value: number, min = 0, max = 1) =>
@@ -404,8 +406,8 @@ export const priorityForRadius = (radius: number) =>
   clamp(Math.round((radius - MIN_RADIUS) / RADIUS_STEP) + 1, 1, 10);
 
 /**
- * Bubble radii as shares of the radar's radius on screen: low (1–3), mid (4–6)
- * and high (7–10). The outer rings take smaller steps.
+ * Bubble radii as shares of the radar's radius on screen: small, mid and
+ * large (see `rankedTiers`). The outer rings take smaller steps.
  */
 export const TODAY_TIER_SHARES = [0.04, 0.062, 0.095] as const;
 export const OUTER_TIER_SHARES = [0.019, 0.0275, 0.0385] as const;
@@ -422,8 +424,71 @@ export const TIER_RADIUS_RANGE = {
 } as const;
 /** Each tier is at least this much larger than the one below it. */
 export const TIER_MIN_STEP = 1.45;
-export const priorityTier = (priority: number) =>
+/** A bubble's size tier: 0 small, 1 mid, 2 large. */
+export type PriorityTier = 0 | 1 | 2;
+/** The absolute tier for a priority alone: low (1–3), mid (4–6), high (7–10). */
+export const priorityTier = (priority: number): PriorityTier =>
   priority >= 7 ? 2 : priority >= 4 ? 1 : 0;
+
+/**
+ * Size tiers ranked among the items drawn in one band, so the scale means
+ * something even when most items share the default priority 5. Sorted by
+ * priority (then manual order, else ID), the top third is large, the middle
+ * third mid and the bottom third small. Items with the same priority share the
+ * higher tier, and when every item has the same priority they are all mid.
+ */
+export function rankedTiers(
+  items: readonly { id: string; priority: number; order?: number }[],
+): Map<string, PriorityTier> {
+  const tiers = new Map<string, PriorityTier>();
+  if (items.every(({ priority }) => priority === items[0].priority)) {
+    for (const { id } of items) tiers.set(id, 1);
+    return tiers;
+  }
+  const sorted = [...items].sort(
+    (a, b) =>
+      b.priority - a.priority ||
+      (a.order ?? 0) - (b.order ?? 0) ||
+      a.id.localeCompare(b.id),
+  );
+  const byPriority = new Map<number, PriorityTier>();
+  sorted.forEach(({ id, priority }, index) => {
+    let tier = byPriority.get(priority);
+    if (tier === undefined) {
+      // The third the rank's midpoint falls in: 0 for the top, 2 for the
+      // bottom, so two items are large and small and three are one of each.
+      const third = Math.min(
+        2,
+        Math.floor((3 * (index + 0.5)) / sorted.length),
+      );
+      tier = (2 - third) as PriorityTier;
+      byPriority.set(priority, tier);
+    }
+    tiers.set(id, tier);
+  });
+  return tiers;
+}
+
+/** `rankedTiers` for each band's items, keyed by item ID. */
+export function bandRankedTiers(
+  items: readonly {
+    id: string;
+    priority: number;
+    order?: number;
+    cell: { band: RadarBand };
+  }[],
+): Map<string, PriorityTier> {
+  const bands = new Map<RadarBand, (typeof items)[number][]>();
+  for (const item of items) {
+    const band = bands.get(item.cell.band);
+    if (band) band.push(item);
+    else bands.set(item.cell.band, [item]);
+  }
+  const tiers = new Map<string, PriorityTier>();
+  for (const band of bands.values())
+    for (const [id, tier] of rankedTiers(band)) tiers.set(id, tier);
+  return tiers;
+}
 
 /**
  * The three tier radii, in CSS pixels, for a radar `radarRadius` CSS pixels
@@ -963,8 +1028,13 @@ function packCell(
   /** The radar's radius on screen, which the bubble tiers scale with. */
   const screenRadius = RADAR_RADIUS / unit;
   /** A bubble's radius at a shrink, in scene units. */
-  const sized = (priority: number, shrink: number) =>
-    tierRadius(priority, cell.band, screenRadius) * unit * bandShrink * shrink;
+  const sized = (item: CellItem, shrink: number) =>
+    tierRadii(cell.band, screenRadius)[
+      item.tier ?? priorityTier(item.priority)
+    ] *
+    unit *
+    bandShrink *
+    shrink;
   const guards = cellGuards(cell, unit, pills, edges, turn, focus);
   const { screen, gap, angleIn, circleFits, rectFits } = guards;
   const { inner, outer, start, span, whole } = screen;
@@ -1142,7 +1212,7 @@ function packCell(
     // without only look for the narrowest.
     let full = false;
     for (const item of ordered) {
-      const radius = sized(item.priority, shrink);
+      const radius = sized(item, shrink);
       // The bubble and its badge alone, checked once for each spot.
       const bare = new Map<Slot, Footprint | null>();
       const bubbleAt = (spot: Slot) => {
@@ -1313,7 +1383,7 @@ function packCell(
   // the cell at a size, else there is no point trying to place them all.
   const roomFor = (shrink: number) =>
     group.reduce((sum, item) => {
-      const radius = sized(item.priority, shrink);
+      const radius = sized(item, shrink);
       const label = item.label?.tight;
       return (
         sum +
@@ -1542,8 +1612,8 @@ export function ringLabelBands(edges: readonly number[], fitScale: number) {
 
 /**
  * Places each item in its cell at the overview's scale (`fitScale` CSS pixels
- * per scene unit). Bubbles take three rigid sizes by priority, and labels keep
- * their size on screen.
+ * per scene unit). Bubbles take three rigid sizes by priority rank in their
+ * band (`rankedTiers`), and labels keep their size on screen.
  */
 export function layoutRadar(
   items: readonly CellItem[],
@@ -1582,7 +1652,11 @@ export function layoutRadar(
   const shrinkOf = (band: RadarBand) =>
     radarBandScale(bandBounds(band, edges), bandBounds(band, base));
   const groups = new Map<string, CellItem[]>();
-  for (const item of [...items].sort((a, b) => a.id.localeCompare(b.id))) {
+  // Bubble sizes rank by priority among the items drawn in each band.
+  const tiers = bandRankedTiers(items);
+  for (const item of [...items]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((item) => ({ ...item, tier: tiers.get(item.id) }))) {
     const key = `${item.cell.band}:${item.cell.sector}`;
     const group = groups.get(key);
     if (group) group.push(item);

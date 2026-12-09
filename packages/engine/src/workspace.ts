@@ -38,6 +38,7 @@ import { JudgedDetailSchema } from "@heedwork/core";
 import {
   MAX_TAG_SHAPES,
   nextProjectColor,
+  projectColorRepairs,
   projectIdentity,
   resolveProjectColors,
   TagShapesSchema,
@@ -400,6 +401,7 @@ export class Workspace<
       return new Response("Unauthorized", { status: 401 });
     }
     const [client, server] = Object.values(new WebSocketPair());
+    this.repairProjectColors();
     const snapshot = this.#snapshot();
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
@@ -1656,6 +1658,31 @@ export class Workspace<
         sockets,
       );
     }
+  }
+
+  /**
+   * Writes back, once, the colour of each project whose stored palette name
+   * duplicates an earlier project's, so the stored colour matches the one
+   * shown (see `projectColorRepairs`). Runs when a browser connects; with
+   * nothing to repair it only reads.
+   */
+  repairProjectColors(): Project[] {
+    const repairs = projectColorRepairs(this.listProjects());
+    if (!repairs.length) return [];
+    const repaired = this.ctx.storage.transactionSync(() =>
+      repairs.map(({ id, color }) =>
+        this.#sql
+          .exec<Project>(
+            "UPDATE projects SET color = ? WHERE id = ? RETURNING *",
+            color,
+            id,
+          )
+          .one(),
+      ),
+    );
+    for (const project of repaired)
+      this.#broadcast({ type: "PROJECT_UPSERT", project });
+    return repaired;
   }
 
   listProjects(): Project[] {

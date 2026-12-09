@@ -1,8 +1,6 @@
 import {
-  daysInToday,
   effectiveSchedule,
   isBlocked,
-  ROLLED_OVER_DAYS,
   workspaceCalendar,
   workspaceInstant,
   type CanvasItem,
@@ -21,6 +19,7 @@ import {
 } from "react";
 import { useItemDoubleTap } from "./SelectedItem";
 import { badgeProject, ProjectBadge } from "./ProjectBadge";
+import { AgeTag, rolledOverAge } from "./AgeTag";
 import {
   AgentState,
   agentState,
@@ -334,10 +333,8 @@ function Rows({
         const reorderable = index >= 0 && movable.length > 1;
         const drag = ordering?.drag;
         const rolled = rolledOver.has(item.id);
-        // The tag shows the true age from the day the item entered Today;
-        // it is highlighted only while the item is rolled over (not kept).
-        const age = daysInToday(item, items, calendar);
-        const days = age !== null && age >= ROLLED_OVER_DAYS ? age : null;
+        // The shared age rule: a tag only while the item is rolled over.
+        const days = rolledOverAge(item, items, calendar);
         const inReview = rolled && reviewing;
         const pending = answers?.pending.get(item.id);
         const question = group === "needs";
@@ -478,17 +475,7 @@ function Rows({
                   )}
                 </span>
               </button>
-              {days !== null && (
-                <span
-                  id={`${id}-age`}
-                  className="attention-age"
-                  data-rolled-over={rolled || undefined}
-                  title={`In Today for ${days} days`}
-                  aria-label={`In Today for ${days} days`}
-                >
-                  {days}d
-                </span>
-              )}
+              <AgeTag days={days} id={`${id}-age`} />
               {children.length > 0 && (
                 <button
                   className="text-control attention-expand"
@@ -618,9 +605,23 @@ function NeedsStrip({
 export const UP_NEXT_COMPACT_ROWS = 5;
 
 /**
+ * The compact Up next list's rows: Up next today without the open item, the
+ * first `UP_NEXT_COMPACT_ROWS` of them shown and the rest counted for
+ * "+N more". The heading's count is `shown.length + more`.
+ */
+export function upNextCompactRows(
+  rows: StreamRow<CanvasItem>[],
+  openId: string | null,
+) {
+  const all = flattenRows(rows).filter(({ id }) => id !== openId);
+  const shown = all.slice(0, UP_NEXT_COMPACT_ROWS);
+  return { shown, more: all.length - shown.length };
+}
+
+/**
  * Under the open card, in whatever room the column has left: the next few
- * Up next today rows, one tap from their cards. CSS hides it when there is
- * no room.
+ * Up next today rows, one tap from their cards, then "+N more", which closes
+ * the card and shows the full list. CSS hides it when there is no room.
  */
 function UpNextCompact({
   rows,
@@ -629,22 +630,19 @@ function UpNextCompact({
   items,
   projects,
   calendar,
-  rolledOver,
+  showAll,
 }: {
   rows: StreamRow<CanvasItem>[];
   openId: string | null;
   select: (id: string) => void;
-  rolledOver: ReadonlySet<string>;
   items: ReadonlyMap<string, CanvasItem>;
   projects: ReadonlyMap<string, Project>;
   calendar: ReturnType<typeof workspaceCalendar>;
+  showAll: () => void;
 }) {
-  const all = flattenRows(rows);
-  const shown = all
-    .filter(({ id }) => id !== openId)
-    .slice(0, UP_NEXT_COMPACT_ROWS);
+  const { shown, more } = upNextCompactRows(rows, openId);
   if (!shown.length) return null;
-  const label = `Up next · ${all.length}`;
+  const label = `Up next · ${shown.length + more}`;
   return (
     <section className="attention-up-next-compact" aria-label={label}>
       <div className="attention-card">
@@ -652,7 +650,6 @@ function UpNextCompact({
         <ul>
           {shown.map((item) => {
             const project = badgeProject(item.project_id, projects);
-            const age = daysInToday(item, items, calendar);
             return (
               <li key={item.id}>
                 <button type="button" onClick={() => select(item.id)}>
@@ -660,19 +657,23 @@ function UpNextCompact({
                     <ProjectBadge project={project} title={project.name} slot />
                   )}
                   <span className="attention-title">{item.title}</span>
-                  {age !== null && age > 0 && (
-                    <span
-                      className="attention-age"
-                      data-rolled-over={rolledOver.has(item.id) || undefined}
-                      aria-label={`In Today for ${age} ${age === 1 ? "day" : "days"}`}
-                    >
-                      {age}d
-                    </span>
-                  )}
+                  <AgeTag days={rolledOverAge(item, items, calendar)} />
                 </button>
               </li>
             );
           })}
+          {more > 0 && (
+            <li>
+              <button
+                type="button"
+                className="attention-compact-more"
+                aria-label={`Show ${more} more in Up next today`}
+                onClick={showAll}
+              >
+                +{more} more
+              </button>
+            </li>
+          )}
         </ul>
       </div>
     </section>
@@ -903,13 +904,14 @@ export function AttentionStream({
       groups[group].length > 0 || (group === "today" && rolledOver.size > 0),
   );
 
-  // "+N more" closes the card, then the lists scroll to Needs you.
-  const showNeeds = useRef(false);
+  // "+N more" closes the card, then the lists scroll to that group.
+  const showGroup = useRef<AttentionGroup | null>(null);
   useLayoutEffect(() => {
-    if (card || !showNeeds.current) return;
-    showNeeds.current = false;
+    const group = showGroup.current;
+    if (card || !group) return;
+    showGroup.current = null;
     const section = root.current?.querySelector<HTMLElement>(
-      '[data-group="needs"]',
+      `[data-group="${group}"]`,
     );
     if (!section) return;
     section
@@ -941,7 +943,7 @@ export function AttentionStream({
             openId={selectedId}
             select={select}
             showAll={() => {
-              showNeeds.current = true;
+              showGroup.current = "needs";
               closeCard?.();
             }}
           />
@@ -952,7 +954,10 @@ export function AttentionStream({
             items={items}
             projects={projects}
             calendar={calendar}
-            rolledOver={rolledOver}
+            showAll={() => {
+              showGroup.current = "today";
+              closeCard?.();
+            }}
           />
         </>
       ) : (

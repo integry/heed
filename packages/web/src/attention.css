@@ -495,14 +495,18 @@
 }
 
 /*
- * A project's code badge, the radar rim's 18 px tag. A logo takes the same
- * box: 18 px tall, at most 48 px wide, at its own aspect with no padding.
+ * A project's badge, the radar rim's 18 px tag: a pill in the project colour
+ * at least 26 px wide, holding the code or the logo. A logo sits centred on a
+ * light panel inset 2 px, at most 12 px tall, so any logo reads and the pill
+ * still carries the project colour.
  */
 .attention-project-badge {
   flex: none;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: 26px;
   height: 18px;
   padding: 0 5px;
   border-radius: 4px;
@@ -520,20 +524,31 @@
 }
 
 .attention-project-badge[data-logo] {
-  padding: 0;
-  background: none;
+  padding: 2px;
+}
+
+.attention-project-logo {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0 2px;
+  border-radius: 2px;
+  background: #fff;
 }
 
 .attention-project-badge img {
   display: block;
-  max-width: 48px;
-  max-height: 18px;
+  max-width: 40px;
+  max-height: 12px;
   object-fit: contain;
-  border-radius: 3px;
 }
 
 /*
- * List rows keep the badge in a fixed slot as wide as the widest logo, so
+ * List rows keep the badge in a fixed slot as wide as the widest badge, so
  * titles line up whether a row has a code badge, a logo or Inbox's tag.
  */
 .attention-project-slot {
@@ -687,6 +702,11 @@
 .attention-row[data-finished]:not(:hover, :focus) .attention-project-badge {
   filter: grayscale(1);
   opacity: 0.55;
+}
+
+/* Takes focus only as a fallback, when a title edit's opener has gone. */
+.item-card:focus {
+  outline: none;
 }
 
 /*
@@ -2277,6 +2297,11 @@ button.chat-chip:hover {
 
 .attention-up-next-compact .attention-age {
   padding-top: 0;
+}
+
+.attention-up-next-compact .attention-compact-more {
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 .attention-up-next-compact button:hover .attention-title {

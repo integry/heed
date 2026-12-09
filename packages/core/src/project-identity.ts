@@ -96,15 +96,18 @@ export function projectColor(
 type ResolvableProject = ProjectLike & { sort?: number };
 
 /**
- * Every project's displayed colour, keyed by ID (Inbox has none). A colour in
- * the current palette is the user's or an agent's pick, or the least-used
- * colour stored when the project was created, and is kept. Auto (null),
- * earlier-palette names and unknown values are resolved in display order
- * (sort, then name): each keeps the colour it maps to while that colour is
- * among the least used, and otherwise takes the least-used colour, so they
- * spread over all seven colours before any repeats. The palette's colours are
- * all at least CIE ΔE 23 apart in the light theme, so a near-duplicate is a
- * colour already in use. Nothing is written back.
+ * Every project's displayed colour, keyed by ID (Inbox has none). Projects are
+ * taken in display order (sort, then name, then ID). A palette name, current
+ * or from the earlier palette, is the user's or an agent's pick: the first
+ * project to name a colour keeps the colour that name maps to. Later
+ * projects whose name maps to a colour already taken, and after them Auto
+ * (null) and any other value (such as a custom hex), then take, in display
+ * order, their mapped colour while it is among the least used, and otherwise
+ * the least-used colour in palette order. So no two projects share a colour while
+ * an unused one remains, and with more projects than colours they repeat in
+ * a stable order. The palette's colours are all at least CIE ΔE 23 apart in
+ * the light theme, so a near-duplicate is a colour already in use. See
+ * `projectColorRepairs` for writing a moved duplicate back once.
  */
 export function resolveProjectColors(
   projects: Iterable<ResolvableProject>,
@@ -113,18 +116,27 @@ export function resolveProjectColors(
     PROJECT_COLORS.map((color) => [color, 0]),
   );
   const resolved = new Map<string, ProjectColor>();
-  const automatic: ResolvableProject[] = [];
-  for (const project of projects) {
-    if (project.id === INBOX_ID) continue;
-    if (isProjectColor(project.color)) {
-      resolved.set(project.id, project.color);
-      counts.set(project.color, counts.get(project.color)! + 1);
-    } else automatic.push(project);
+  const ordered = [...projects]
+    .filter((project) => project.id !== INBOX_ID)
+    .sort(
+      (a, b) =>
+        (a.sort ?? 0) - (b.sort ?? 0) ||
+        a.name.localeCompare(b.name) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
+  // Duplicates go before Auto and custom values, so a moved duplicate's
+  // colour, once written back, reserves exactly what it reserved before and
+  // the next resolution gives the same result (see `projectColorRepairs`).
+  const duplicates: ResolvableProject[] = [];
+  const unnamed: ResolvableProject[] = [];
+  for (const project of ordered) {
+    const mapped = normalizeProjectColor(project.color);
+    if (mapped && counts.get(mapped) === 0) {
+      resolved.set(project.id, mapped);
+      counts.set(mapped, 1);
+    } else (mapped ? duplicates : unnamed).push(project);
   }
-  automatic.sort(
-    (a, b) => (a.sort ?? 0) - (b.sort ?? 0) || a.name.localeCompare(b.name),
-  );
-  for (const project of automatic) {
+  for (const project of [...duplicates, ...unnamed]) {
     const fewest = Math.min(...counts.values());
     const mapped = normalizeProjectColor(project.color);
     const color =
@@ -135,6 +147,32 @@ export function resolveProjectColors(
     counts.set(color, counts.get(color)! + 1);
   }
   return resolved;
+}
+
+/**
+ * The stored colours to write back so they match what is shown: each project
+ * whose stored palette name (current or earlier palette) resolves to a
+ * different colour, because an earlier project already had it. Auto and
+ * custom values such as hex colours are left alone. Once written, the
+ * projects resolve to the same colours with nothing left to repair, so each
+ * project is written at most once: a duplicate that took an unused colour
+ * now claims it in the first pass, which only adds a count it already had
+ * before any repeat, Auto or custom project was placed, and a duplicate that
+ * took a repeat now stores a colour that is least used at its turn.
+ */
+export function projectColorRepairs(
+  projects: Iterable<ResolvableProject>,
+): { id: string; color: ProjectColor }[] {
+  const list = [...projects];
+  const resolved = resolveProjectColors(list);
+  const repairs: { id: string; color: ProjectColor }[] = [];
+  for (const project of list) {
+    const mapped = normalizeProjectColor(project.color);
+    const color = resolved.get(project.id);
+    if (mapped && color && mapped !== color)
+      repairs.push({ id: project.id, color });
+  }
+  return repairs;
 }
 
 export function projectCode(project: CodedProject): string {

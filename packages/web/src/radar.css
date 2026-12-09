@@ -1153,6 +1153,11 @@
   fill: var(--project);
 }
 
+/* A logo sits on a light panel inside the pill, so any logo reads. */
+.radar-project-badge .radar-project-logo-panel {
+  fill: #fff;
+}
+
 .radar-project-badge text {
   fill: var(--project-ink);
   font-family: var(--mono);
