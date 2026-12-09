@@ -99,11 +99,11 @@ type ResolvableProject = ProjectLike & { sort?: number };
  * Every project's displayed colour, keyed by ID (Inbox has none). Projects are
  * taken in display order (sort, then name, then ID). A palette name, current
  * or from the earlier palette, is the user's or an agent's pick: the first
- * project to name a colour keeps the colour that name maps to. A later
- * project whose name maps to a colour already taken, Auto (null) and any
- * other value (such as a custom hex) then take, in display order, their
- * mapped colour while it is among the least used, and otherwise the
- * least-used colour in palette order. So no two projects share a colour while
+ * project to name a colour keeps the colour that name maps to. Later
+ * projects whose name maps to a colour already taken, and after them Auto
+ * (null) and any other value (such as a custom hex), then take, in display
+ * order, their mapped colour while it is among the least used, and otherwise
+ * the least-used colour in palette order. So no two projects share a colour while
  * an unused one remains, and with more projects than colours they repeat in
  * a stable order. The palette's colours are all at least CIE ΔE 23 apart in
  * the light theme, so a near-duplicate is a colour already in use. See
@@ -124,15 +124,19 @@ export function resolveProjectColors(
         a.name.localeCompare(b.name) ||
         (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     );
-  const rest: ResolvableProject[] = [];
+  // Duplicates go before Auto and custom values, so a moved duplicate's
+  // colour, once written back, reserves exactly what it reserved before and
+  // the next resolution gives the same result (see `projectColorRepairs`).
+  const duplicates: ResolvableProject[] = [];
+  const unnamed: ResolvableProject[] = [];
   for (const project of ordered) {
     const mapped = normalizeProjectColor(project.color);
     if (mapped && counts.get(mapped) === 0) {
       resolved.set(project.id, mapped);
       counts.set(mapped, 1);
-    } else rest.push(project);
+    } else (mapped ? duplicates : unnamed).push(project);
   }
-  for (const project of rest) {
+  for (const project of [...duplicates, ...unnamed]) {
     const fewest = Math.min(...counts.values());
     const mapped = normalizeProjectColor(project.color);
     const color =
@@ -151,7 +155,10 @@ export function resolveProjectColors(
  * different colour, because an earlier project already had it. Auto and
  * custom values such as hex colours are left alone. Once written, the
  * projects resolve to the same colours with nothing left to repair, so each
- * project is written at most once.
+ * project is written at most once: a duplicate that took an unused colour
+ * now claims it in the first pass, which only adds a count it already had
+ * before any repeat, Auto or custom project was placed, and a duplicate that
+ * took a repeat now stores a colour that is least used at its turn.
  */
 export function projectColorRepairs(
   projects: Iterable<ResolvableProject>,
