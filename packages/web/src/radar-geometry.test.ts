@@ -684,17 +684,20 @@ function expectClearance(
           expect(across(x, y)).toBeLessThanOrEqual(span + eps);
       }
     }
-    // The ring label pills.
-    for (const pill of pills) {
-      for (const circle of item.circles)
-        expect(circleRectGap(circle, pill)).toBeGreaterThanOrEqual(
-          RADAR_CLEARANCE.pill * unit - eps,
-        );
-      for (const rect of item.rects)
-        expect(rectGap(rect, pill)).toBeGreaterThanOrEqual(
-          RADAR_CLEARANCE.pill * unit - eps,
-        );
-    }
+    // The ring label pills, except over a cell with no room at all beside
+    // the tags that stay, which those tags are drawn over.
+    const { band, sector } = item.cell;
+    if (!layout.covered.has(`${band}:${sector}`))
+      for (const pill of pills) {
+        for (const circle of item.circles)
+          expect(circleRectGap(circle, pill)).toBeGreaterThanOrEqual(
+            RADAR_CLEARANCE.pill * unit - eps,
+          );
+        for (const rect of item.rects)
+          expect(rectGap(rect, pill)).toBeGreaterThanOrEqual(
+            RADAR_CLEARANCE.pill * unit - eps,
+          );
+      }
     // Every other item, both ways round.
     for (const other of placed.slice(index + 1)) {
       for (const a of item.circles)
@@ -1232,20 +1235,17 @@ it.each(RADAR_BANDS)(
       expect(item.radius).toBeLessThanOrEqual(
         tierRadius(10, item.cell.band, RADAR_RADIUS * scale) / scale + 1e-6,
       );
-    // Today's tag stays wherever Today is thick enough for it, short of the
-    // last resort: a Today cell with no room at all for its bubbles beside
-    // the tag. Without Today's own items, nothing else takes it away.
-    if (ringLabel("today", edges, scale).fits) {
-      expect(ringLabelBands(edges, scale)).toContain("today");
-      if (!layout.visibleBands.includes("today"))
-        expect(
-          layoutRadar(
-            items.filter(({ cell }) => cell.band !== "today"),
-            scale,
-            { edges, base, focus },
-          ).visibleBands,
-        ).toContain("today");
-    }
+    // Today's tag stays wherever Today is thick enough for it, however
+    // crowded its cells, and so does the focused band's.
+    if (ringLabel("today", edges, scale).fits)
+      expect(layout.visibleBands).toContain("today");
+    if (ringLabel(focus, edges, scale).fits)
+      expect(layout.visibleBands).toContain(focus);
+    // Only a band squeezed by another focus may lack room for its bubbles
+    // beside the tags that stay; the focused band never does.
+    for (const key of layout.covered)
+      expect(key.startsWith(`${focus}:`)).toBe(false);
+    if (focus === "today") expect(layout.covered.size).toBe(0);
   },
 );
 
@@ -1356,11 +1356,59 @@ it.each(RADAR_BANDS)(
       return outer - inner;
     };
     const fitting = ringLabelBands(edges, scale);
+    // Today's tag and the focused band's stay, however crowded the slice.
+    if (fitting.includes("today"))
+      expect(layout.visibleBands).toContain("today");
+    if (fitting.includes(focus)) expect(layout.visibleBands).toContain(focus);
+    // Every tag shown is thicker than every tag hidden, Today's and the
+    // focused band's included.
     for (const hidden of fitting.filter(
       (band) => !layout.visibleBands.includes(band),
     ))
       for (const shown of layout.visibleBands)
-        if (shown !== "today" && shown !== focus)
-          expect(thickness(shown)).toBeGreaterThan(thickness(hidden));
+        expect(thickness(shown)).toBeGreaterThan(thickness(hidden));
   },
 );
+
+it("keeps the TODAY tag over a Today disc squeezed too small to clear it", () => {
+  const scale = 0.8;
+  const weights = [3, 4, 3, 3, 2].map(sliceWeight);
+  const used = [12, 6, 6, 8];
+  const floor = usedBandFloor(RADAR_RADIUS * scale);
+  const edges = radarBoundaries(RADAR_BANDS.indexOf("backlog"), used, floor);
+  const base = radarBoundaries(0, used, floor);
+  // Today, squeezed by Backlog's focus, is still thick enough for its tag.
+  expect(ringLabel("today", edges, scale).fits).toBe(true);
+  const items = weights.flatMap((_, sector) =>
+    [5, 9].map((priority, index) =>
+      titled(
+        `today-${sector}-${index}`,
+        "Review onboarding emails",
+        priority,
+        { band: "today", sector, sectors: weights.length, weights },
+        "14:00",
+        undefined,
+        "backlog",
+      ),
+    ),
+  );
+  const layout = layoutRadar(items, scale, {
+    edges,
+    base,
+    focus: "backlog",
+  });
+  // The tag stays, with every tag at least as thick as Today's.
+  expect(layout.visibleBands).toContain("today");
+  expect(layout.visibleBands).toContain("backlog");
+  // The cells it leaves no room in are named, and only those: everything
+  // else, bubbles apart included, keeps every clearance.
+  expect(layout.covered.size).toBeGreaterThan(0);
+  for (const key of layout.covered) expect(key.startsWith("today:")).toBe(true);
+  expectClearance(
+    drawn(items, layout, scale, edges),
+    layout,
+    scale,
+    edges,
+    "backlog",
+  );
+});

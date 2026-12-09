@@ -1353,6 +1353,80 @@ function moreChipSpot(
   return spot && { position: spot.position, rect: spot.rect };
 }
 
+/**
+ * Bubbles and badges alone, as small as they need to be, anywhere in their
+ * cell clear of the ring label pills that stay (Today's, the focused band's
+ * and every thicker band's), of each other and of what neighbouring cells
+ * placed: the midline first, then out to its sides. Undefined when even that
+ * leaves no room, as in a Today disc squeezed under its own pill.
+ */
+function packCellAroundPills(
+  group: readonly CellItem[],
+  edges: readonly number[],
+  turn: number,
+  unit: number,
+  pills: readonly Rect[],
+  neighbours: readonly Footprint[],
+  focus: RadarBand,
+): Packed | undefined {
+  const { cell } = group[0];
+  const screen = screenCell(cell, edges, turn);
+  const { inner, outer } = screen;
+  if (outer <= inner) return undefined;
+  const spacing = (outer - inner) / group.length;
+  const space = Math.min(
+    spacing / 2,
+    screen.whole ? Infinity : (inner + spacing / 2) * Math.sin(screen.span / 2),
+  );
+  const maxPriority = group.reduce(
+    (max, { priority }) => Math.max(max, priority),
+    1,
+  );
+  const even = space / (bubbleRadius(maxPriority) + 8);
+  const { gap, circleFits } = cellGuards(cell, unit, pills, edges, turn, focus);
+  // Spots across the cell, the midline first and then out to its sides.
+  const steps = 48;
+  const spots: Position[] = [];
+  for (let column = 0; column <= steps; column++)
+    for (let row = 0; row <= steps; row++)
+      spots.push({ angle: column / steps, radius: row / steps });
+  spots.sort(
+    (a, b) =>
+      Math.abs(a.angle - 0.5) - Math.abs(b.angle - 0.5) || a.radius - b.radius,
+  );
+  for (let shrink = 0; shrink < 40; shrink++) {
+    const scale = even * 0.85 ** shrink;
+    const found: Placed[] = [];
+    for (const { id, priority, badge } of group) {
+      const r = (bubbleRadius(priority) + 8) * scale;
+      for (const position of spots) {
+        const point = screen.point(position);
+        const circle = { ...point, r };
+        const circles = [circle];
+        // The badge keeps its size on screen, however small the bubble.
+        if (badge)
+          circles.push(
+            badgeCircle(point, bubbleRadius(priority) * scale, unit),
+          );
+        const footprint = { circles, rects: [] };
+        if (
+          circleFits(circle, true) &&
+          circles.slice(1).every((other) => circleFits(other, false)) &&
+          [...found.map((item) => item.footprint), ...neighbours].every(
+            (other) => footprintsClear(footprint, other, gap),
+          )
+        ) {
+          found.push({ id, position, scale, label: null, footprint });
+          break;
+        }
+      }
+      if (found.at(-1)?.id !== id) break;
+    }
+    if (found.length === group.length) return found;
+  }
+  return undefined;
+}
+
 function packCellAlongMidline(
   group: readonly CellItem[],
   edges: readonly number[],
@@ -1457,14 +1531,18 @@ export function layoutRadar(
     const { inner, outer } = bandBounds(band, edges);
     return outer - inner;
   };
-  // Today's pill and the focused band's never give way to a crowded cell, and
-  // nor does a band at least as thick as Today: a thicker band never loses its
-  // pill while a thinner one keeps its own.
-  const todayTagged = visibleBands.includes("today");
+  // A crowded cell never takes Today's pill, nor the focused band's, and so
+  // nor any band at least as thick as the thinner of the two: the pills kept
+  // are always the thickest, so a band never loses its pill while a thinner
+  // one keeps its own.
+  const protectedBands = visibleBands.filter(
+    (band) => band === "today" || band === focus,
+  );
+  const threshold = protectedBands.length
+    ? Math.min(...protectedBands.map(thickness)) - 1e-9
+    : Infinity;
   const keeps = (band: RadarBand) =>
-    band === "today" ||
-    band === focus ||
-    (todayTagged && thickness(band) >= thickness("today") - 1e-9);
+    visibleBands.includes(band) && thickness(band) >= threshold;
   /** How much a band's bubbles shrink against their size at 1×. */
   const shrinkOf = (band: RadarBand) =>
     radarBandScale(bandBounds(band, edges), bandBounds(band, base));
@@ -1488,6 +1566,11 @@ export function layoutRadar(
   const footprints = new Map<string, Footprint>();
   /** Cells that had to hide labels: how many, and where their "+N" sits. */
   const more = new Map<string, MoreLabels>();
+  /**
+   * Cells with no room at all for their bubbles beside the ring tags that
+   * stay, whose bubbles those tags are drawn over.
+   */
+  const covered = new Set<string>();
   const ordered = [...groups.values()].sort(
     (a, b) =>
       Number(b[0].cell.band === focus) - Number(a[0].cell.band === focus) ||
@@ -1530,24 +1613,48 @@ export function layoutRadar(
         : (pack([], "drop") ?? pack([], "shrink")));
     if (!packed) {
       // A crowded cell may push a thin band's ring label out, never the other
-      // way round, and never Today's or a thicker band's.
-      const fallback =
+      // way round, and never Today's, the focused band's or a thicker band's:
+      // their pills stay reserved to the very last resort.
+      const reserved =
         pack(kept, "labels") ??
         pack(visibleBands, "drop") ??
         pack(kept, "drop") ??
         pack(visibleBands, "shrink") ??
         pack(kept, "shrink", true) ??
-        // The last resort, for a cell with no room at all beside the pills
-        // that are kept: they give way rather than cover its bubbles.
+        // The last resorts, for a cell with no room for its labels beside
+        // the pills that are kept: its bubbles and badges alone, as small as
+        // need be.
         bare(kept) ??
+        (kept.length
+          ? packCellAroundPills(
+              group,
+              edges,
+              turn,
+              unit,
+              pills(kept),
+              neighbours,
+              focus,
+            )
+          : undefined);
+      // A cell with no room at all beside the kept pills, such as a Today
+      // disc squeezed by another focus under its own tag, is packed as if
+      // they were not there; the tags still show, drawn over its bubbles.
+      const fallback =
+        reserved ??
         pack([], "shrink", true) ??
         bare([]) ??
         packCellAlongMidline(group, edges, turn);
+      if (!reserved && kept.length) {
+        const { cell } = group[0];
+        covered.add(`${cell.band}:${cell.sector}`);
+      }
       // A label is shared across sectors. Remove it everywhere if it
       // conflicts, and with it every thinner band's, so a thicker band never
-      // goes without while a thinner one keeps its pill.
+      // goes without while a thinner one keeps its pill. The pills kept are
+      // the thickest, and never removed.
       const clear = RADAR_CLEARANCE.pill * unit;
       const conflicts = visibleBands.filter((band) => {
+        if (keeps(band)) return false;
         const [pill] = pills([band]);
         const chip = fallback.more?.rect;
         if (chip && rectGap(chip, pill) < clear) return true;
@@ -1561,9 +1668,7 @@ export function layoutRadar(
       if (conflicts.length) {
         const thickest = Math.max(...conflicts.map(thickness));
         visibleBands = visibleBands.filter(
-          (band) =>
-            !conflicts.includes(band) &&
-            (keeps(band) || thickness(band) > thickest + 1e-9),
+          (band) => keeps(band) || thickness(band) > thickest + 1e-9,
         );
       }
       packed = fallback;
@@ -1604,6 +1709,7 @@ export function layoutRadar(
     footprints,
     pills: pills(visibleBands),
     more,
+    covered,
   };
 }
 
