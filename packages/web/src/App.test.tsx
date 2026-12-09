@@ -2619,8 +2619,13 @@ it("edits a radar project through its popover and restores it from the hidden li
     socket.receive({ type: "ACK", seq: seq++, requestId });
   };
   fireEvent.click(label());
-  fireEvent.change(input(), { target: { value: " Platform " } });
-  fireEvent.keyDown(input(), { key: "Enter" });
+  const renamed = input();
+  fireEvent.change(renamed, { target: { value: " Platform " } });
+  fireEvent.keyDown(renamed, { key: "Enter" });
+  fireEvent.blur(renamed);
+  expect(socket.send).toHaveBeenCalledTimes(before + 1);
+  expect(document.activeElement).not.toBe(renamed);
+  expect(document.activeElement).toBe(label("Platform"));
   expect(socket.latestRequest()).toMatchObject({
     type: "UPDATE_PROJECT",
     project_id: engineering.id,
@@ -5420,9 +5425,17 @@ it("edits the selected card title and clears the short radar title", async () =>
   ]);
   fireEvent.change(input, { target: { value: "Cancelled edit" } });
   fireEvent.keyDown(input, { key: "Escape" });
+  expect(input.isConnected).toBe(false);
   expect(document.activeElement).toBe(
     summary.getByRole("button", { name: `Rename ${item.title}` }),
   );
+  expect(socket.send).toHaveBeenCalledTimes(sentBefore);
+
+  // Enter during IME composition only confirms the composed text.
+  const composing = edit(item.title);
+  fireEvent.keyDown(composing, { key: "Enter", isComposing: true });
+  expect(document.activeElement).toBe(composing);
+  fireEvent.keyDown(composing, { key: "Escape" });
 
   const empty = edit(item.title);
   fireEvent.change(empty, { target: { value: "  " } });
@@ -5432,7 +5445,15 @@ it("edits the selected card title and clears the short radar title", async () =>
   const rename = edit(item.title);
   fireEvent.change(rename, { target: { value: "Payment recovery" } });
   fireEvent.keyDown(rename, { key: "Enter" });
+  // Enter leaves edit mode at once and the blur that follows saves nothing.
+  fireEvent.blur(rename);
   expect(socket.send).toHaveBeenCalledTimes(sentBefore + 1);
+  expect(rename.isConnected).toBe(false);
+  expect(summary.queryByRole("textbox", { name: "Item title" })).toBeNull();
+  expect(document.activeElement).not.toBe(rename);
+  expect(document.activeElement).toBe(
+    summary.getByRole("button", { name: "Rename Payment recovery" }),
+  );
   expect(socket.latestRequest()).toMatchObject({
     type: "UPDATE_ITEM",
     input: { item_id: item.id, title: "Payment recovery" },
@@ -7900,14 +7921,33 @@ it.each(["bubble", "label"] as const)(
     expect(
       card.getByRole("button", { name: `Rename ${goal.title}` }),
     ).toBeTruthy();
+    // jsdom does not focus on click; a browser focuses the bubble.
+    const bubble = radar.getByRole("button", { name: goal.title });
+    bubble.focus();
     fireEvent.doubleClick(target);
     const next = card.getByRole("textbox", { name: "Item title" });
+    expect(document.activeElement).toBe(next);
+    const sent = TestSocket.current.send.mock.calls.length;
     fireEvent.change(next, { target: { value: "New goal title" } });
     fireEvent.keyDown(next, { key: "Enter" });
+    fireEvent.blur(next);
+    expect(TestSocket.current.send).toHaveBeenCalledTimes(sent + 1);
     expect(TestSocket.current.latestRequest()).toMatchObject({
       type: "UPDATE_ITEM",
       input: { item_id: goal.id, title: "New goal title" },
     });
+    expect(card.queryByRole("textbox", { name: "Item title" })).toBeNull();
+    // Focus goes back to the bubble that opened the editor.
+    expect(document.activeElement).toBe(bubble);
+    // Without an opener, focus falls back to the card.
+    bubble.blur();
+    fireEvent.doubleClick(target);
+    const last = card.getByRole("textbox", { name: "Item title" });
+    fireEvent.keyDown(last, { key: "Escape" });
+    expect(card.queryByRole("textbox", { name: "Item title" })).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("region", { name: "Selected item" }),
+    );
   },
 );
 

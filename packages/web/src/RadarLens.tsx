@@ -643,8 +643,11 @@ function RadarProjectEditor({
           if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           event.preventDefault();
           event.stopPropagation();
-          const name = event.currentTarget.value.trim();
+          const field = event.currentTarget;
+          const name = field.value.trim();
           if (name && name !== initialName) void update(project.id, { name });
+          // Leave the field even if the label to return to has gone.
+          field.blur();
           close(true);
         }}
       />

@@ -2006,6 +2006,13 @@ function Workspace({
                 {...inspectedCard}
                 activity={activity}
                 titleEditRequest={selectedItem?.titleEditRequest}
+                titleEditEnded={() =>
+                  updateSelectedItem((current) =>
+                    current?.titleEditRequest === undefined
+                      ? current
+                      : { ...current, titleEditRequest: undefined },
+                  )
+                }
                 rename={
                   canEdit
                     ? (title) => updateItem(inspected.id, { title })

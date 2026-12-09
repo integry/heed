@@ -704,6 +704,11 @@
   opacity: 0.55;
 }
 
+/* Takes focus only as a fallback, when a title edit's opener has gone. */
+.item-card:focus {
+  outline: none;
+}
+
 /*
  * The item card replaces the column while an item is selected. It sizes to its
  * content up to the column's height; the body scrolls and the footer stays.

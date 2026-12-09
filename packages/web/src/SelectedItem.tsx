@@ -18,6 +18,7 @@ import {
   useState,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import type { Resource } from "./api";
 import { needsReason, type DependencyLink } from "./workspace-view";
@@ -85,31 +86,82 @@ export function useItemDoubleTap() {
   };
 }
 
+/** Where focus goes when the title editor closes by Enter or Escape. */
+type TitleEditOpener = "heading" | HTMLElement | SVGElement | null;
+
 function EditableTitle({
   title,
   rename,
-  editOnMount,
+  editRequest,
+  editEnded,
+  card,
 }: {
-  editOnMount?: boolean;
+  /** A new number opens the editor, e.g. on a bubble's double-click. */
+  editRequest?: number;
+  /** Tells the owner the request is used, so a remount does not reopen it. */
+  editEnded?: () => void;
+  /** Focus falls back to the card when the opener has gone. */
+  card: RefObject<HTMLElement | null>;
   title: string;
   rename?: (title: string) => void;
 }) {
-  const [original, setOriginal] = useState<string | null>(
-    editOnMount && rename ? title : null,
-  );
+  const [original, setOriginal] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const opener = useRef<TitleEditOpener>(null);
+  // Enter and Escape end the edit before the blur that follows them, so that
+  // blur neither saves a second time nor undoes the cancel.
+  const ended = useRef(true);
   const returnFocus = useRef(false);
+
+  function open(from: TitleEditOpener) {
+    opener.current = from;
+    ended.current = false;
+    setOriginal(title);
+  }
+
+  function end(value: string | null, restoreFocus: boolean) {
+    if (ended.current || original === null) return;
+    ended.current = true;
+    returnFocus.current = restoreFocus;
+    const next = value?.trim();
+    setOriginal(null);
+    editEnded?.();
+    if (next && value !== original && next !== title) rename?.(next);
+  }
+
+  useLayoutEffect(() => {
+    if (editRequest === undefined || !rename) return;
+    const active = document.activeElement;
+    open(
+      (active instanceof HTMLElement || active instanceof SVGElement) &&
+        active !== document.body
+        ? active
+        : null,
+    );
+    // Only a new request opens the editor, not a new title or rename.
+  }, [editRequest]);
 
   useLayoutEffect(() => {
     if (original !== null) {
       input.current?.focus();
       input.current?.select();
-    } else if (returnFocus.current) {
-      returnFocus.current = false;
-      button.current?.focus();
+      return;
     }
-  }, [original]);
+    if (!returnFocus.current) return;
+    returnFocus.current = false;
+    const from = opener.current;
+    opener.current = null;
+    const target =
+      from === "heading"
+        ? button.current
+        : from?.isConnected && !from.closest("[inert]")
+          ? from
+          : card.current;
+    target?.focus({ preventScroll: true });
+    // A target that cannot take focus must not leave it on the old input.
+    if (document.activeElement !== target) card.current?.focus();
+  }, [original, card]);
 
   return (
     <h2 aria-label={title}>
@@ -119,20 +171,15 @@ function EditableTitle({
           className="selected-title-input"
           aria-label="Item title"
           defaultValue={original}
-          onBlur={(event) => {
-            const value = event.currentTarget.value;
-            const next = value.trim();
-            setOriginal(null);
-            if (next && value !== original && next !== title) rename?.(next);
-          }}
+          onBlur={(event) => end(event.currentTarget.value, false)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
             if (event.key !== "Enter" && event.key !== "Escape") return;
             event.preventDefault();
             event.stopPropagation();
-            returnFocus.current = true;
-            if (event.key === "Escape") event.currentTarget.value = original;
-            event.currentTarget.blur();
+            const field = event.currentTarget;
+            end(event.key === "Enter" ? field.value : null, true);
+            field.blur();
           }}
         />
       ) : rename ? (
@@ -141,7 +188,7 @@ function EditableTitle({
           className="selected-title"
           type="button"
           aria-label={`Rename ${title}`}
-          onClick={() => setOriginal(title)}
+          onClick={() => open("heading")}
         >
           {title}
         </button>
@@ -580,6 +627,7 @@ export function SelectedItem({
   history,
   rename,
   titleEditRequest,
+  titleEditEnded,
   openGraph,
   close,
   links,
@@ -616,6 +664,8 @@ export function SelectedItem({
   activity: Resource<Event[]>;
   history?: ReactNode;
   titleEditRequest?: number;
+  /** The title editor has closed, so the request is spent. */
+  titleEditEnded?: () => void;
   rename?: (title: string) => void;
   openGraph?: () => void;
   close: () => void;
@@ -670,10 +720,13 @@ export function SelectedItem({
     links && (links.needs.length || links.unblocks.length),
   );
   const [body, moreBelow] = useMoreBelow<HTMLDivElement>();
+  const cardRef = useRef<HTMLElement>(null);
   return (
     <section
+      ref={cardRef}
       className="item-card"
       aria-label="Selected item"
+      tabIndex={-1}
       data-scroll-shadow={moreBelow || undefined}
     >
       <div className="item-card-body" ref={body}>
@@ -695,10 +748,11 @@ export function SelectedItem({
           </button>
         </div>
         <EditableTitle
-          key={titleEditRequest ?? 0}
           title={item.title}
           rename={rename}
-          editOnMount={titleEditRequest !== undefined}
+          editRequest={titleEditRequest}
+          editEnded={titleEditEnded}
+          card={cardRef}
         />
         {(agent || state) && (
           <p className="selected-owner">
