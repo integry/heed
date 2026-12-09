@@ -6,7 +6,11 @@ import {
   type SVGProps,
 } from "react";
 import type { ItemShape, ProjectColor } from "@heedwork/core";
-import { projectLogoBadgeSize } from "./project-logo";
+import {
+  PROJECT_BADGE,
+  projectBadgeWidth,
+  projectLogoBadgeSize,
+} from "./project-logo";
 import { shapePath, shapeTop } from "./radar-shapes";
 import {
   isBlocked,
@@ -449,34 +453,35 @@ export function radarProjectBadgeWidth(
   const width = rim
     ? rimBadgeWidth(project.code, project.logo)
     : project.logo
-      ? projectLogoBadgeSize(project.logo).width
+      ? projectBadgeWidth(project.code, project.logo) * BUBBLE_BADGE_SHARE
       : project.code.length * PROJECT_BADGE_FONT * 0.68 + 10;
   return width / scale;
 }
+
+/** A bubble's badge is 14 px tall, this share of the 18 px rim and list pill. */
+const BUBBLE_BADGE_SHARE = 14 / PROJECT_BADGE.height;
 
 export function RadarProjectBadge({
   project,
   scale,
   y = 0,
-  alignLogoEnd,
   rim,
 }: {
   /** Inbox has no colour: its tag is neutral. */
   project: Omit<RadarBadgeProject, "color"> & { color?: ProjectColor };
   scale: number;
   y?: number;
-  alignLogoEnd?: boolean;
   /** The larger code tag beside a project label outside the circle. */
   rim?: boolean;
 }) {
   const font = (rim ? 10 : PROJECT_BADGE_FONT) / scale;
   const height = (rim ? RIM_LABEL.badgeHeight : 14) / scale;
   const width = radarProjectBadgeWidth(project, scale, rim);
-  // A logo stands on its own, taller than the initials pill so it is legible,
-  // drawn at its own aspect: 18 px tall, at most 48 px wide, with no padding.
-  const imageHeight = project.logo
-    ? projectLogoBadgeSize(project.logo).height / scale
-    : 0;
+  // A logo is the list badge's pill: the project colour, with the logo
+  // centred on a light panel inset in it, scaled to the badge's height.
+  const unit = height / PROJECT_BADGE.height;
+  const logo = project.logo ? projectLogoBadgeSize(project.logo) : null;
+  const inset = PROJECT_BADGE.inset * unit;
   return (
     <g
       className="radar-project-badge"
@@ -486,28 +491,35 @@ export function RadarProjectBadge({
       aria-hidden="true"
       transform={y ? `translate(0,${y})` : undefined}
     >
-      {project.logo ? (
-        <image
-          href={project.logo}
-          x={-width / 2}
-          y={-imageHeight / 2}
-          width={width}
-          height={imageHeight}
-          preserveAspectRatio={alignLogoEnd ? "xMaxYMid meet" : undefined}
-        />
-      ) : (
+      <rect
+        x={-width / 2}
+        y={-height / 2}
+        width={width}
+        height={height}
+        rx={rim || logo ? 4 * unit : height / 2}
+      />
+      {logo ? (
         <>
           <rect
-            x={-width / 2}
-            y={-height / 2}
-            width={width}
-            height={height}
-            rx={rim ? 4 / scale : height / 2}
+            className="radar-project-logo-panel"
+            x={-width / 2 + inset}
+            y={-height / 2 + inset}
+            width={width - 2 * inset}
+            height={height - 2 * inset}
+            rx={2 * unit}
           />
-          <text textAnchor="middle" dy="0.35em" fontSize={font}>
-            {project.code}
-          </text>
+          <image
+            href={project.logo!}
+            x={(-logo.width * unit) / 2}
+            y={(-logo.height * unit) / 2}
+            width={logo.width * unit}
+            height={logo.height * unit}
+          />
         </>
+      ) : (
+        <text textAnchor="middle" dy="0.35em" fontSize={font}>
+          {project.code}
+        </text>
       )}
     </g>
   );

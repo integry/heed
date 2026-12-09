@@ -9,6 +9,7 @@ import {
   projectColor,
   projectIdentity,
   readTags,
+  projectColorRepairs,
   resolveProjectColors,
 } from "./project-identity.js";
 
@@ -115,7 +116,7 @@ it("assigns the least-used colour, using all seven before repeating", () => {
   expect(nextProjectColor([...used, "blue"])).toBe("violet");
 });
 
-it("resolves Auto and legacy colours to distinct ones and keeps explicit picks", () => {
+it("resolves duplicate, Auto and legacy colours to distinct ones", () => {
   const projects = [
     { id: "inbox", name: "Inbox", color: null, sort: 0 },
     { id: "a", name: "Alpha", color: "sky", sort: 1 },
@@ -128,24 +129,99 @@ it("resolves Auto and legacy colours to distinct ones and keeps explicit picks",
   ];
   const colors = resolveProjectColors(projects);
   expect(colors.has("inbox")).toBe(false);
-  // Explicit current-palette picks are kept, even when they repeat.
-  expect(colors.get("c")).toBe("violet");
-  expect(colors.get("f")).toBe("rose");
-  expect(colors.get("g")).toBe("rose");
-  // sky keeps blue; indigo would duplicate it, so it takes the least used.
+  // The first project to name a colour keeps it, legacy names included.
   expect(colors.get("a")).toBe("blue");
-  expect(colors.get("b")).toBe("green");
-  expect(colors.get("d")).toBe("clay");
-  // lime's green is taken by then, so it moves too.
-  expect(colors.get("e")).toBe("cyan");
+  expect(colors.get("c")).toBe("violet");
+  expect(colors.get("e")).toBe("green");
+  expect(colors.get("f")).toBe("rose");
+  // Later duplicates, then Auto, take the least-used colours, in sort order.
+  expect(colors.get("b")).toBe("clay");
+  expect(colors.get("g")).toBe("cyan");
+  expect(colors.get("d")).toBe("slate");
+  expect(new Set(colors.values()).size).toBe(7);
   // The result does not depend on the input order.
   expect(resolveProjectColors([...projects].reverse())).toEqual(colors);
-  expect(projectColor(projects[2], colors)).toBe("green");
+  expect(projectColor(projects[2], colors)).toBe("clay");
   expect(projectIdentity(projects[0], colors)).toBe(null);
   expect(projectIdentity({ ...projects[4], code: "DL" }, colors)).toEqual({
-    color: "clay",
+    color: "slate",
     code: "DL",
   });
+});
+
+it("gives old violet and indigo projects two different colours", () => {
+  // Trading Game and dig.vin: both read as violet before the fix.
+  for (const [first, second] of [
+    ["violet", "indigo"],
+    ["indigo", "violet"],
+    ["violet", "violet"],
+  ]) {
+    const projects = [
+      { id: "tg", name: "Trading Game", color: "blue", sort: 0 },
+      { id: "x", name: "Other", color: first, sort: 1 },
+      { id: "dv", name: "dig.vin", color: second, sort: 2 },
+    ];
+    const colors = resolveProjectColors(projects);
+    expect(new Set(colors.values()).size).toBe(3);
+    expect(colors.get("tg")).toBe("blue");
+  }
+  expect(
+    resolveProjectColors([
+      { id: "tg", name: "Trading Game", color: "violet", sort: 0 },
+      { id: "dv", name: "dig.vin", color: "indigo", sort: 1 },
+    ]),
+  ).toEqual(
+    new Map([
+      ["tg", "violet"],
+      ["dv", "blue"],
+    ]),
+  );
+});
+
+it("writes back only moved palette names, once, and leaves hex alone", () => {
+  const projects = [
+    { id: "a", name: "A", color: "violet", sort: 0 },
+    { id: "b", name: "B", color: "violet", sort: 1 },
+    { id: "c", name: "C", color: "indigo", sort: 2 },
+    { id: "d", name: "D", color: "#123456", sort: 3 },
+    { id: "e", name: "E", color: null, sort: 4 },
+    { id: "f", name: "F", color: "sky", sort: 5 },
+  ];
+  const repairs = projectColorRepairs(projects);
+  // a keeps violet; c's indigo keeps blue; f's sky is a duplicate of blue.
+  expect(repairs).toEqual([
+    { id: "b", color: "rose" },
+    { id: "f", color: "green" },
+  ]);
+  const repaired = projects.map((project) => ({
+    ...project,
+    color: repairs.find(({ id }) => id === project.id)?.color ?? project.color,
+  }));
+  expect(resolveProjectColors(repaired)).toEqual(
+    resolveProjectColors(projects),
+  );
+  expect(projectColorRepairs(repaired)).toEqual([]);
+});
+
+it("repeats in a stable order once every colour is used", () => {
+  const projects = Array.from({ length: 9 }, (_, n) => ({
+    id: `p${n}`,
+    name: `P${n}`,
+    color: "violet",
+    sort: n,
+  }));
+  const colors = resolveProjectColors(projects);
+  expect([...projects].map(({ id }) => colors.get(id))).toEqual([
+    "violet",
+    "blue",
+    "rose",
+    "green",
+    "clay",
+    "cyan",
+    "slate",
+    "violet",
+    "blue",
+  ]);
 });
 
 it("spreads Auto projects over the palette before repeating", () => {
@@ -158,4 +234,54 @@ it("spreads Auto projects over the palette before repeating", () => {
   const colors = [...resolveProjectColors(projects).values()];
   expect(new Set(colors.slice(0, 7)).size).toBe(7);
   expect(colors.slice(7)).toEqual(["blue", "violet"]);
+});
+
+it("reaches a fixed point with Auto and more projects than colours", () => {
+  const projects = Array.from({ length: 9 }, (_, n) => ({
+    id: `p${n}`,
+    name: `P${n}`,
+    color: n === 1 ? null : "blue",
+    sort: n,
+  }));
+  const ids = projects.map(({ id }) => id);
+  const colors = resolveProjectColors(projects);
+  const repairs = projectColorRepairs(projects);
+  expect(repairs.map(({ id }) => id)).not.toContain("p1");
+  const repaired = projects.map((project) => ({
+    ...project,
+    color: repairs.find(({ id }) => id === project.id)?.color ?? project.color,
+  }));
+  const after = resolveProjectColors(repaired);
+  expect(ids.map((id) => after.get(id))).toEqual(
+    ids.map((id) => colors.get(id)),
+  );
+  expect(projectColorRepairs(repaired)).toEqual([]);
+  // Every named project now stores the colour it shows.
+  for (const project of repaired)
+    if (project.color) expect(after.get(project.id)).toBe(project.color);
+  expect(new Set(ids.slice(0, 8).map((id) => after.get(id))).size).toBe(7);
+});
+
+it("repairs to a fixed point for many mixes of names, Auto and hex", () => {
+  const values = [null, "#123456", "blue", "violet", "indigo", "sky", "rose"];
+  let seed = 7;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31);
+  for (let run = 0; run < 300; run += 1) {
+    const projects = Array.from({ length: 3 + (next() % 14) }, (_, n) => ({
+      id: `p${n}`,
+      name: `P${n}`,
+      color: values[next() % values.length],
+      sort: n,
+    }));
+    const repairs = projectColorRepairs(projects);
+    const repaired = projects.map((project) => ({
+      ...project,
+      color:
+        repairs.find(({ id }) => id === project.id)?.color ?? project.color,
+    }));
+    expect(resolveProjectColors(repaired)).toEqual(
+      resolveProjectColors(projects),
+    );
+    expect(projectColorRepairs(repaired)).toEqual([]);
+  }
 });

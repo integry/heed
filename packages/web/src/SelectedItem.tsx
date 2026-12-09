@@ -32,6 +32,7 @@ import {
 } from "./agent-state";
 import { eventSummary } from "./ItemActivity";
 import { ProjectBadge } from "./ProjectBadge";
+import { AgeTag } from "./AgeTag";
 
 export function safeLink(value: string) {
   const url = URL.parse(value);
@@ -570,7 +571,6 @@ export function SelectedItem({
   project,
   band,
   age,
-  rolledOver = false,
   agent,
   question,
   block,
@@ -604,10 +604,8 @@ export function SelectedItem({
   };
   /** "Today", "This week", "Later", "Backlog" or "Done". */
   band?: string;
-  /** Days in Today, once three or more: the true age, kept or not. */
+  /** Days in Today while rolled over (`rolledOverAge`), else null. */
   age?: number | null;
-  /** The rolled-over predicate: highlights the age tag. */
-  rolledOver?: boolean;
   agent?: AgentStateText | null;
   question?: CardQuestion;
   /** Present while the item is blocked: why, and the Unblock action. */
@@ -685,16 +683,7 @@ export function SelectedItem({
             <span>
               {[project?.name ?? "Inbox", band].filter(Boolean).join(" · ")}
             </span>
-            {age !== null && age !== undefined && (
-              <span
-                className="attention-age"
-                data-rolled-over={rolledOver || undefined}
-                title={`In Today for ${age} days`}
-                aria-label={`In Today for ${age} days`}
-              >
-                {age}d
-              </span>
-            )}
+            <AgeTag days={age ?? null} />
           </span>
           <button
             className="item-card-close"

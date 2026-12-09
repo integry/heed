@@ -30,5 +30,8 @@ export default defineProject({
   test: {
     name: "engine",
     include: ["src/**/*.test.ts"],
+    // workerd tests share isolates and cold-start Durable Objects; on small
+    // CI runners several take well over Vitest's 5s default under load.
+    testTimeout: 30_000,
   },
 });

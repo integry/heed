@@ -31,6 +31,8 @@ import {
   TIER_MIN_STEP,
   TIER_RADIUS_RANGE,
   tierRadii,
+  rankedTiers,
+  bandRankedTiers,
   ringLabel,
   ringLabelRect,
   labelSideInLayout,
@@ -534,9 +536,60 @@ it("scales the bubble tiers with the radar's radius, clamped and distinct", () =
     const { scale: shrink } = layoutRadar([item], scale).placements.get("big")!;
     return bubbleRadius(9) * shrink * scale;
   };
-  expect(size(1)).toBeCloseTo(tierRadius(9, "today", RADAR_RADIUS));
-  expect(size(2)).toBeCloseTo(tierRadius(9, "today", 2 * RADAR_RADIUS));
+  // A lone item has no other priority to rank against: the mid tier.
+  expect(size(1)).toBeCloseTo(tierRadii("today", RADAR_RADIUS)[1]);
+  expect(size(2)).toBeCloseTo(tierRadii("today", 2 * RADAR_RADIUS)[1]);
   expect(size(2) / size(1)).toBeGreaterThan(1.5);
+});
+
+it("ranks bubble sizes by priority within a band, in thirds", () => {
+  const items = (priorities: number[]) =>
+    priorities.map((priority, index) => ({ id: `i${index}`, priority }));
+  const tiers = (priorities: number[]) => {
+    const ranked = rankedTiers(items(priorities));
+    return priorities.map((_, index) => ranked.get(`i${index}`));
+  };
+  // Tertiles: the top third large, the middle mid, the bottom small.
+  expect(tiers([9, 8, 7, 6, 5, 4, 3, 2, 1])).toEqual([
+    2, 2, 2, 1, 1, 1, 0, 0, 0,
+  ]);
+  expect(tiers([1, 2, 3])).toEqual([0, 1, 2]);
+  // Ties share the higher tier.
+  expect(tiers([5, 5, 5, 5, 5, 3])).toEqual([2, 2, 2, 2, 2, 0]);
+  expect(tiers([8, 5, 5, 5, 5, 5])).toEqual([2, 2, 2, 2, 2, 2]);
+  expect(tiers([8, 8, 5, 5, 3, 3])).toEqual([2, 2, 1, 1, 0, 0]);
+  expect(tiers([8, 5, 5, 5, 3, 3])).toEqual([2, 2, 2, 2, 0, 0]);
+  // All equal, whatever the priority: every bubble is mid.
+  expect(tiers([5, 5, 5, 5])).toEqual([1, 1, 1, 1]);
+  expect(tiers([10, 10])).toEqual([1, 1]);
+  expect(tiers([2])).toEqual([1]);
+  // Ranked per band: Today's priorities do not size the outer rings.
+  const ranked = bandRankedTiers([
+    { id: "a", priority: 9, cell: { band: "today" } },
+    { id: "b", priority: 1, cell: { band: "today" } },
+    { id: "c", priority: 1, cell: { band: "later" } },
+    { id: "d", priority: 1, cell: { band: "later" } },
+  ]);
+  expect(Object.fromEntries(ranked)).toEqual({ a: 2, b: 0, c: 1, d: 1 });
+  // The packer draws the ranks.
+  const cell = { band: "today" as const, sector: 0, sectors: 1 };
+  const layoutItems = [7, 6, 5, 5, 4, 3].map((priority, index) => ({
+    id: `p${index}`,
+    priority,
+    cell,
+  }));
+  const layout = layoutRadar(layoutItems, 1);
+  const [small, mid, large] = tierRadii("today", RADAR_RADIUS);
+  expect(
+    layoutItems.map(
+      ({ id, priority }) =>
+        bubbleRadius(priority) * layout.placements.get(id)!.scale,
+    ),
+  ).toEqual(
+    [large, large, mid, mid, small, small].map((radius) =>
+      expect.closeTo(radius, 3),
+    ),
+  );
 });
 
 /** Rebuilds what the packer placed, in scene units, as drawn at rest. */
@@ -905,7 +958,7 @@ it("hides an outer label too short to read and counts it in the +N", () => {
   for (const { id, priority } of items)
     expect(
       bubbleRadius(priority) * layout.placements.get(id)!.scale,
-    ).toBeCloseTo(tierRadius(priority, "backlog", RADAR_RADIUS));
+    ).toBeCloseTo(tierRadii("backlog", RADAR_RADIUS)[1]);
   expectClearance(drawn(items, layout, 1), layout, 1);
 });
 

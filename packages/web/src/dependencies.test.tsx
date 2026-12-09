@@ -159,7 +159,7 @@ it("keeps ready and waiting work out of the headline and the Today count", async
   const headline = screen.getByRole("heading", { level: 1 }).textContent;
   expect(headline).not.toMatch(/ready|waiting/);
   const counts = document.querySelector(".day-counts")?.textContent;
-  expect(counts).toMatch(/^\d+ today: 0 need you, \d+ up next$/);
+  expect(counts).toMatch(/^\d+ today: \d+ up next$/);
 });
 
 it("draws waiting bubbles faded with ⧗ and ready ones with a ready sub-line and no ring", async () => {
