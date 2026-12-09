@@ -10,6 +10,7 @@ import {
   PROJECT_BADGE,
   projectBadgeWidth,
   projectLogoBadgeSize,
+  useLogoMark,
 } from "./project-logo";
 import { shapePath, shapeTop } from "./radar-shapes";
 import {
@@ -491,9 +492,11 @@ export function RadarProjectBadge({
   const height = (rim ? RIM_LABEL.badgeHeight : 14) / scale;
   const width = radarProjectBadgeWidth(project, scale, rim);
   // A logo is the list badge's pill: the project colour, with the logo in
-  // the badge's ink, scaled to the badge's height.
+  // the badge's ink when it is a one-colour transparent mark, otherwise in
+  // its own colours, scaled to the badge's height.
   const unit = height / PROJECT_BADGE.height;
   const logo = project.logo ? projectLogoBadgeSize(project.logo) : null;
+  const mark = useLogoMark(project.logo);
   return (
     <g
       className="radar-project-badge"
@@ -513,6 +516,7 @@ export function RadarProjectBadge({
       {logo ? (
         <image
           className="radar-project-logo"
+          data-mark={mark || undefined}
           href={project.logo!}
           x={(-logo.width * unit) / 2}
           y={(-logo.height * unit) / 2}

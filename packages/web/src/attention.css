@@ -496,9 +496,11 @@
 
 /*
  * A project's badge, the radar rim's 18 px tag: a solid pill in the project
- * colour at least 26 px wide, holding the code or the logo. A logo is drawn
- * in the badge's ink (--project-logo-filter), at most 12 px tall, so a logo
- * badge reads like a code badge.
+ * colour at least 26 px wide, holding the code or the logo, at most 12 px
+ * tall. A one-colour transparent mark is drawn in the badge's ink
+ * (--project-logo-filter), so it reads like a code badge; any other logo, such
+ * as one on an opaque background, keeps its own colours so it stays
+ * recognisable.
  */
 .attention-project-badge {
   flex: none;
@@ -532,6 +534,11 @@
   max-width: 40px;
   max-height: 12px;
   object-fit: contain;
+  border-radius: 2px;
+}
+
+.attention-project-logo[data-mark] {
+  border-radius: 0;
   filter: var(--project-logo-filter);
 }
 

@@ -5,6 +5,7 @@ import {
   projectBadgeWidth,
   logoBadgeSize,
   logoNaturalSize,
+  isMonochromeMark,
   opaqueBounds,
   projectLogoBadgeSize,
   sizedSvg,
@@ -167,4 +168,75 @@ it("finds a logo's visible pixels inside its transparent margins", () => {
   pixels.fill(0);
   pixels[3] = 5;
   expect(opaqueBounds(pixels, 6, 3)).toBeNull();
+});
+
+describe("isMonochromeMark", () => {
+  const size = 16;
+  const paint = (
+    fill: (x: number, y: number) => [number, number, number, number],
+  ) => {
+    const pixels = new Uint8ClampedArray(size * size * 4);
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) pixels.set(fill(x, y), (y * size + x) * 4);
+    return pixels;
+  };
+  const symbol = (x: number, y: number) => x >= 4 && x < 12 && y >= 4 && y < 12;
+
+  it("rejects a symbol on an opaque background", () => {
+    // Dark on white, every pixel opaque: an ink filter would flatten it.
+    expect(
+      isMonochromeMark(
+        paint((x, y) =>
+          symbol(x, y) ? [16, 32, 64, 255] : [255, 255, 255, 255],
+        ),
+        size,
+        size,
+      ),
+    ).toBe(false);
+    // Light on a dark opaque background, too.
+    expect(
+      isMonochromeMark(
+        paint((x, y) => (symbol(x, y) ? [250, 250, 250, 255] : [0, 0, 0, 255])),
+        size,
+        size,
+      ),
+    ).toBe(false);
+  });
+
+  it("accepts a one-colour symbol on a transparent background", () => {
+    expect(
+      isMonochromeMark(
+        paint((x, y) => (symbol(x, y) ? [16, 32, 64, 255] : [0, 0, 0, 0])),
+        size,
+        size,
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects a transparent mark whose solid pixels contrast", () => {
+    // A dark disc with a white letter in it, on transparency.
+    expect(
+      isMonochromeMark(
+        paint((x, y) =>
+          !symbol(x, y)
+            ? [0, 0, 0, 0]
+            : x >= 6 && x < 10
+              ? [255, 255, 255, 255]
+              : [10, 10, 10, 255],
+        ),
+        size,
+        size,
+      ),
+    ).toBe(false);
+  });
+
+  it("rejects an empty image", () => {
+    expect(
+      isMonochromeMark(
+        paint(() => [0, 0, 0, 0]),
+        size,
+        size,
+      ),
+    ).toBe(false);
+  });
 });

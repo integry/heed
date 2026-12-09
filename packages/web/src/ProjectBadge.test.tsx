@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
-import { render } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { act, render, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import { ProjectBadge } from "./ProjectBadge";
 import { RadarProjectBadge, radarProjectBadgeWidth } from "./RadarBubble";
-import { projectBadgeWidth } from "./project-logo";
+import { projectBadgeWidth, setLogoMark } from "./project-logo";
 
 /** A PNG data URL with only the header's size, as `logoNaturalSize` reads. */
 function png(width: number, height: number) {
@@ -78,7 +78,7 @@ it("draws a radar logo badge as the same pill, with no panel", () => {
   );
 });
 
-it("draws logos in the badge's ink in both themes", () => {
+it("draws one-colour marks in the badge's ink in both themes", () => {
   const tokens = css("tokens.css");
   const light = tokens.indexOf("@media (prefers-color-scheme: light)");
   const filter = (block: string) =>
@@ -87,12 +87,138 @@ it("draws logos in the badge's ink in both themes", () => {
   expect(filter(tokens.slice(0, light))).toBe("brightness(0)");
   expect(filter(tokens.slice(light))).toBe("brightness(0) invert(1)");
   expect(css("attention.css")).toMatch(
-    /\.attention-project-logo \{[^}]*filter: var\(--project-logo-filter\)/,
+    /\.attention-project-logo\[data-mark\] \{[^}]*filter: var\(--project-logo-filter\)/,
   );
   expect(css("radar.css")).toMatch(
-    /\.radar-project-badge \.radar-project-logo \{[^}]*filter: var\(--project-logo-filter\)/,
+    /\.radar-project-badge \.radar-project-logo\[data-mark\] \{[^}]*filter: var\(--project-logo-filter\)/,
   );
   // No light panel is left anywhere.
   expect(css("attention.css")).not.toMatch(/background: #fff/);
   expect(css("radar.css")).not.toMatch(/logo-panel/);
+});
+
+it("filters only logos that are one-colour marks, in no badge else", () => {
+  // Every rule that flattens a logo to one colour, through the variable or
+  // a literal filter, applies to marks only, so a logo on an opaque
+  // background is never turned into a solid block.
+  for (const sheet of ["attention.css", "radar.css"]) {
+    const rules =
+      css(sheet).match(
+        /[^{}]*\{[^}]*filter:\s*(?:var\(--project-logo-filter\)|brightness)[^}]*\}/g,
+      ) ?? [];
+    expect(rules.length).toBeGreaterThan(0);
+    for (const rule of rules) expect(rule).toMatch(/logo\[data-mark\]/);
+  }
+});
+
+/** An RGBA buffer: `paint(x, y)` gives each pixel's colour and alpha. */
+function pixelsOf(
+  width: number,
+  height: number,
+  paint: (x: number, y: number) => [number, number, number, number],
+) {
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++)
+      pixels.set(paint(x, y), (y * width + x) * 4);
+  return pixels;
+}
+
+/** Makes jsdom "decode" every image to `pixels`, as a browser canvas would. */
+function decodeImagesAs(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+) {
+  vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(
+    width,
+  );
+  vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(
+    height,
+  );
+  Object.defineProperty(HTMLImageElement.prototype, "decode", {
+    configurable: true,
+    value: () => Promise.resolve(),
+  });
+  const getImageData = vi.fn(() => ({ data: pixels, width, height }));
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage() {},
+    getImageData,
+  } as unknown as CanvasRenderingContext2D);
+  return getImageData;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  delete (HTMLImageElement.prototype as { decode?: unknown }).decode;
+});
+
+function renderBadges(logo: string) {
+  return render(
+    <>
+      <ProjectBadge
+        project={{ name: "Acme", code: "AC", color: "rose", logo }}
+      />
+      <svg>
+        <RadarProjectBadge
+          project={{ code: "AC", color: "rose", logo }}
+          scale={1}
+        />
+        <RadarProjectBadge
+          project={{ code: "AC", color: "rose", logo }}
+          scale={1}
+          rim
+        />
+      </svg>
+    </>,
+  );
+}
+
+const logoImages = (container: HTMLElement) => [
+  ...container.querySelectorAll(".attention-project-logo, .radar-project-logo"),
+];
+
+it("keeps an opaque logo's own colours in list, bubble and rim badges", async () => {
+  // A dark square symbol on a white, fully opaque background: an ink filter
+  // would turn the whole rectangle one colour.
+  const pixels = pixelsOf(12, 12, (x, y) =>
+    x >= 3 && x < 9 && y >= 3 && y < 9
+      ? [20, 20, 20, 255]
+      : [255, 255, 255, 255],
+  );
+  const read = decodeImagesAs(pixels, 12, 12);
+  const opaque = `${png(12, 12)}#opaque`;
+  const { container } = renderBadges(opaque);
+  const images = logoImages(container);
+  expect(images).toHaveLength(3);
+  // Checked, and still drawn in its own colours.
+  await waitFor(() => expect(read).toHaveBeenCalled());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  for (const image of logoImages(container))
+    expect(image.hasAttribute("data-mark")).toBe(false);
+});
+
+it("draws a transparent one-colour mark in the badge's ink", async () => {
+  // A dark symbol with transparent surroundings: drawn as a mark.
+  const pixels = pixelsOf(12, 12, (x, y) =>
+    x >= 3 && x < 9 && y >= 3 && y < 9 ? [20, 20, 20, 255] : [0, 0, 0, 0],
+  );
+  decodeImagesAs(pixels, 12, 12);
+  const transparent = `${png(12, 12)}#mark`;
+  const { container } = renderBadges(transparent);
+  await waitFor(() => {
+    for (const image of logoImages(container))
+      expect(image.getAttribute("data-mark")).toBe("true");
+  });
+  expect(logoImages(container)).toHaveLength(3);
+});
+
+it("draws an unchecked logo in its own colours until it is known to be a mark", () => {
+  const unchecked = `${png(12, 12)}#unchecked`;
+  const { container } = renderBadges(unchecked);
+  for (const image of logoImages(container))
+    expect(image.hasAttribute("data-mark")).toBe(false);
+  act(() => setLogoMark(unchecked, true));
+  for (const image of logoImages(container))
+    expect(image.getAttribute("data-mark")).toBe("true");
 });

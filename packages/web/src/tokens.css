@@ -56,7 +56,7 @@
   --project-cyan: #5fd0ec;
   --project-slate: #a7b0c4;
   --project-ink: #0d1422;
-  /* Draws a logo in --project-ink, as a code is: near-black here. */
+  /* Draws a one-colour logo mark in --project-ink, as a code is: near-black here. */
   --project-logo-filter: brightness(0);
   --done: #79869f;
   --border: #2a3550;
@@ -107,7 +107,7 @@
     --project-cyan: #0b7d98;
     --project-slate: #5b6478;
     --project-ink: #ffffff;
-    /* A logo in white, like the code on the same pill. */
+    /* A one-colour logo mark in white, like the code on the same pill. */
     --project-logo-filter: brightness(0) invert(1);
     --border: #d3cbb9;
     --primary-ink: #ffffff;

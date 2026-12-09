@@ -1178,13 +1178,16 @@
   fill: var(--project);
 }
 
-/* A logo is drawn in the badge's ink, as a code is. */
-.radar-project-badge .radar-project-logo {
+/*
+ * A one-colour transparent mark is drawn in the badge's ink, as a code is.
+ * Any other logo keeps its own colours so it stays recognisable.
+ */
+.radar-project-badge .radar-project-logo[data-mark] {
   filter: var(--project-logo-filter);
 }
 
-/* The rim's codes are white in both themes, and so are its logos. */
-.radar-project-badge[data-rim] .radar-project-logo {
+/* The rim's codes are white in both themes, and so are its marks. */
+.radar-project-badge[data-rim] .radar-project-logo[data-mark] {
   filter: brightness(0) invert(1);
 }
 

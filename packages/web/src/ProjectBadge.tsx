@@ -6,7 +6,11 @@ import {
   type Project,
   type ProjectColor,
 } from "@heedwork/core";
-import { projectBadgeWidth, projectLogoBadgeSize } from "./project-logo";
+import {
+  projectBadgeWidth,
+  projectLogoBadgeSize,
+  useLogoMark,
+} from "./project-logo";
 
 const resolved = new WeakMap<
   ReadonlyMap<string, Project>,
@@ -53,8 +57,9 @@ export function badgeProject(
 
 /**
  * A project's badge: an 18 px solid pill in the project colour holding its
- * code, or its logo drawn in the same ink as a code (a CSS filter), so every
- * badge reads alike. Every badge is at least 26 px wide (see
+ * code, or its logo: a one-colour transparent mark drawn in the same ink as a
+ * code (a CSS filter), so every badge reads alike, and any other logo in its
+ * own colours so it stays recognisable (see `isMonochromeMark`). Every badge is at least 26 px wide (see
  * `projectBadgeWidth`). Inbox, with no colour, is neutral. `slot` puts it in a
  * fixed-width slot so titles in a list line up.
  */
@@ -68,6 +73,7 @@ export function ProjectBadge({
   title?: string;
 }) {
   const size = project.logo ? projectLogoBadgeSize(project.logo) : undefined;
+  const mark = useLogoMark(project.logo);
   const badge = (
     <span
       className="attention-project-badge"
@@ -84,6 +90,7 @@ export function ProjectBadge({
       {project.logo ? (
         <img
           className="attention-project-logo"
+          data-mark={mark || undefined}
           src={project.logo}
           alt=""
           width={size!.width}
