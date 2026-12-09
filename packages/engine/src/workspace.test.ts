@@ -279,13 +279,14 @@ it("writes a duplicate palette colour back once and leaves hex alone", async () 
     sort: 3,
   });
   const repaired = await stub.repairProjectColors();
-  expect(repaired).toEqual([{ ...dv, color: "blue" }]);
+  // Blue looks like violet: the first distinct colour instead.
+  expect(repaired).toEqual([{ ...dv, color: "rose" }]);
   expect(await stub.repairProjectColors()).toEqual([]);
   const stored = new Map(
     (await stub.listProjects()).map(({ id, color }) => [id, color]),
   );
   expect(stored.get(tg.id)).toBe("violet");
-  expect(stored.get(dv.id)).toBe("blue");
+  expect(stored.get(dv.id)).toBe("rose");
   expect(stored.get(custom.id)).toBe("#0033ff");
 });
 

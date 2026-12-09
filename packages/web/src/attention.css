@@ -495,10 +495,12 @@
 }
 
 /*
- * A project's badge, the radar rim's 18 px tag: a pill in the project colour
- * at least 26 px wide, holding the code or the logo. A logo sits centred on a
- * light panel inset 2 px, at most 12 px tall, so any logo reads and the pill
- * still carries the project colour.
+ * A project's badge, the radar rim's 18 px tag: a solid pill in the project
+ * colour at least 26 px wide, holding the code or the logo, at most 12 px
+ * tall. A one-colour transparent mark is drawn in the badge's ink
+ * (--project-logo-filter), so it reads like a code badge; any other logo, such
+ * as one on an opaque background, keeps its own colours so it stays
+ * recognisable.
  */
 .attention-project-badge {
   flex: none;
@@ -524,27 +526,20 @@
 }
 
 .attention-project-badge[data-logo] {
-  padding: 2px;
+  padding: 0 4px;
 }
 
 .attention-project-logo {
-  box-sizing: border-box;
-  display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: center;
-  align-self: stretch;
-  min-width: 0;
-  padding: 0 2px;
-  border-radius: 2px;
-  background: #fff;
-}
-
-.attention-project-badge img {
   display: block;
   max-width: 40px;
   max-height: 12px;
   object-fit: contain;
+  border-radius: 2px;
+}
+
+.attention-project-logo[data-mark] {
+  border-radius: 0;
+  filter: var(--project-logo-filter);
 }
 
 /*

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 /**
  * An SVG with only a viewBox renders at the browser's 300 × 150 default,
@@ -19,18 +19,19 @@ export function sizedSvg(svg: string) {
 }
 
 /**
- * Every project badge, a code or a logo, is a pill in the project colour this
- * tall and at least `minWidth` wide, so list rows and rim labels line up. A
- * logo sits centred on a light panel inset in the pill, so any logo reads and
- * the pill still carries the project colour.
+ * Every project badge, a code or a logo, is a solid pill in the project colour
+ * this tall and at least `minWidth` wide, so list rows and rim labels line up.
+ * A one-colour mark on a transparent background is drawn in the badge's ink,
+ * as a code is (see `--project-ink`); any other logo keeps its own colours
+ * (see `isMonochromeMark`). Never on a light panel.
  */
 export const PROJECT_BADGE = {
   height: 18,
   minWidth: 26,
   maxWidth: 48,
-  /** The light panel's inset from the pill's edge: 14 px tall. */
+  /** With `logoPad`, the room between the pill's edge and its logo. */
   inset: 2,
-  /** The logo on the panel: at most this tall, with this much room each side. */
+  /** The logo: at most this tall, with this much more room each side. */
   logoHeight: 12,
   logoPad: 2,
 } as const;
@@ -174,38 +175,101 @@ export function opaqueBounds(
 }
 
 /**
- * A logo with its transparent margins cut away, so a badge drawn at the
- * image's aspect has no empty space before the project's name. Returns the
- * logo unchanged when it has no such margin or cannot be decoded here.
+ * Whether a logo is a one-colour mark on a transparent background, so it can
+ * be drawn in a badge's ink (a CSS filter that turns every visible pixel one
+ * colour) and still read. A logo with an opaque background, or with visible
+ * pixels in contrasting colours, would become a featureless shape: it keeps
+ * its own colours instead.
  */
-export async function trimLogo(logo: string): Promise<string> {
+export function isMonochromeMark(
+  pixels: ArrayLike<number>,
+  width: number,
+  height: number,
+) {
+  const total = width * height;
+  if (!(total > 0)) return false;
+  let transparent = 0;
+  let solid = 0;
+  const histograms = [0, 1, 2].map(() => new Uint32Array(256));
+  for (let index = 0; index < total; index++) {
+    const alpha = pixels[index * 4 + 3];
+    if (alpha <= 8) transparent++;
+    else if (alpha >= 128) {
+      solid++;
+      for (let channel = 0; channel < 3; channel++)
+        histograms[channel][pixels[index * 4 + channel]]++;
+    }
+  }
+  // An opaque background: the mark is whatever sits on it.
+  if (transparent < total * 0.1 || solid === 0) return false;
+  // The solid pixels' typical colour, channel by channel (the median), and
+  // how many solid pixels stand clearly apart from it. A contrasting detail,
+  // however small a share of the mark (a thin white cross in a dark disc), is
+  // what makes the logo recognisable, so a handful of such pixels is enough
+  // to keep its colours; only a stray pixel or two is ignored.
+  const median = histograms.map((histogram) => {
+    let value = 0;
+    for (let seen = histogram[0]; seen * 2 < solid;) seen += histogram[++value];
+    return value;
+  });
+  let apart = 0;
+  const allowed = Math.max(2, solid * 0.005);
+  for (let index = 0; index < total; index++) {
+    if (pixels[index * 4 + 3] < 128) continue;
+    for (let channel = 0; channel < 3; channel++)
+      if (Math.abs(pixels[index * 4 + channel] - median[channel]) > 48) {
+        if (++apart > allowed) return false;
+        break;
+      }
+  }
+  return true;
+}
+
+type Decoded = {
+  canvas: HTMLCanvasElement;
+  pixels: Uint8ClampedArray;
+  width: number;
+  height: number;
+};
+
+/** A logo's RGBA pixels, or null when it cannot be decoded here. */
+async function decodeLogo(logo: string): Promise<Decoded | null> {
   if (typeof document === "undefined" || typeof Image === "undefined")
-    return logo;
+    return null;
   const image = new Image();
   image.src = logo;
   try {
     await image.decode();
   } catch {
-    return logo;
+    return null;
   }
   const { naturalWidth: width, naturalHeight: height } = image;
-  if (!(width > 0 && height > 0)) return logo;
+  if (!(width > 0 && height > 0)) return null;
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   let context: CanvasRenderingContext2D | null;
   try {
     context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, width, height).data;
+    return { canvas, pixels, width, height };
   } catch {
-    return logo;
+    return null;
   }
-  if (!context) return logo;
-  context.drawImage(image, 0, 0);
-  const bounds = opaqueBounds(
-    context.getImageData(0, 0, width, height).data,
-    width,
-    height,
-  );
+}
+
+/**
+ * A logo with its transparent margins cut away, so a badge drawn at the
+ * image's aspect has no empty space before the project's name. Returns the
+ * logo unchanged when it has no such margin or cannot be decoded here.
+ */
+export async function trimLogo(logo: string): Promise<string> {
+  const decoded = await decodeLogo(logo);
+  if (!decoded) return logo;
+  const { canvas, pixels, width, height } = decoded;
+  const bounds = opaqueBounds(pixels, width, height);
   // Leave a logo alone unless a margin of at least ~4% (or 2 px) goes.
   if (
     !bounds ||
@@ -278,4 +342,69 @@ export function useTrimmedLogos<P extends { logo?: string | null }>(
     }
     return changed ? next : projects;
   }, [projects, version]);
+}
+
+const marks = new Map<string, boolean>();
+const marking = new Set<string>();
+const markListeners = new Set<() => void>();
+/** How many mounted badges show each logo; their checks are never evicted. */
+const marksShown = new Map<string, number>();
+
+/** Records whether `logo` is a one-colour mark, as `useLogoMark` reads. */
+export function setLogoMark(logo: string, mark: boolean) {
+  if (marks.get(logo) === mark) return;
+  // Bound the cache by forgetting logos no badge shows any more: a mounted
+  // badge's check stays, since nothing would check its logo again.
+  if (!marks.has(logo) && marks.size >= 200)
+    for (const known of marks.keys())
+      if (!marksShown.has(known)) marks.delete(known);
+  marks.set(logo, mark);
+  for (const listener of markListeners) listener();
+}
+
+function showLogo(logo: string) {
+  marksShown.set(logo, (marksShown.get(logo) ?? 0) + 1);
+  return () => {
+    const count = (marksShown.get(logo) ?? 1) - 1;
+    if (count > 0) marksShown.set(logo, count);
+    else marksShown.delete(logo);
+  };
+}
+
+function subscribeMarks(listener: () => void) {
+  markListeners.add(listener);
+  return () => {
+    markListeners.delete(listener);
+  };
+}
+
+/**
+ * Whether a badge may draw `logo` in its ink (see `isMonochromeMark`). False
+ * until the logo has been checked, and wherever it cannot be: a logo keeps
+ * its own colours unless it is known to be a one-colour transparent mark.
+ */
+export function useLogoMark(logo?: string | null): boolean {
+  const mark = useSyncExternalStore(
+    subscribeMarks,
+    () => (logo ? (marks.get(logo) ?? false) : false),
+    () => false,
+  );
+  useEffect(() => {
+    if (!logo) return;
+    const hide = showLogo(logo);
+    if (!marks.has(logo) && !marking.has(logo)) {
+      marking.add(logo);
+      void decodeLogo(logo).then((decoded) => {
+        marking.delete(logo);
+        setLogoMark(
+          logo,
+          decoded
+            ? isMonochromeMark(decoded.pixels, decoded.width, decoded.height)
+            : false,
+        );
+      });
+    }
+    return hide;
+  }, [logo]);
+  return mark;
 }

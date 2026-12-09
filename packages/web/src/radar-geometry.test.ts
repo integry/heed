@@ -60,7 +60,11 @@ import {
   type Circle,
   type Rect,
 } from "./radar-packing";
-import { itemLabelVariants, MIN_LABEL_CHARS } from "./radar-labels";
+import {
+  itemLabelVariants,
+  MIN_LABEL_CHARS,
+  type Measure,
+} from "./radar-labels";
 import { goal, now } from "./workspace-fixtures";
 
 it("keeps stored fractions when an existing radar position has only one coordinate", () => {
@@ -636,6 +640,14 @@ function expectOutward(item: ReturnType<typeof drawn>[number], inward = false) {
     const outward = item.point.x >= CENTER.x ? "right" : "left";
     const side = item.placement.label!.side;
     if (!inward) expect(side).toBe(outward);
+    // Where neither side has room: centred above or below the bubble.
+    if (side === "above" || side === "below") {
+      expect((rect.left + rect.right) / 2).toBeCloseTo(item.point.x);
+      if (side === "above")
+        expect(rect.bottom).toBeLessThan(item.point.y - item.radius);
+      else expect(rect.top).toBeGreaterThan(item.point.y + item.radius);
+      continue;
+    }
     if (side === "right")
       expect(rect.left).toBeGreaterThan(item.point.x + item.radius);
     else {
@@ -809,11 +821,13 @@ function titled(
   sub?: string,
   position?: { angle: number; radius: number },
   focus: (typeof RADAR_BANDS)[number] = "today",
+  measure?: Measure,
 ) {
   const texts = itemLabelVariants(
     title,
     cell.band === focus ? "today" : "outer",
     cell.band === focus ? sub : undefined,
+    measure,
   );
   return {
     id,
@@ -887,7 +901,8 @@ it("keeps labels clear of every other bubble and label in a crowded slice", () =
   // The packer keeps labels: most items show one.
   expect(placed.filter(({ rects }) => rects.length).length).toBeGreaterThan(8);
   for (const item of placed)
-    if (item.placement.label) expect(item.placement.label.side).toBe("below");
+    if (item.placement.label)
+      expect(["below", "above"]).toContain(item.placement.label.side);
   expectClearance(placed, layout, scale);
 });
 
@@ -1097,7 +1112,7 @@ it("labels every outer bubble with room beside it, on the sides too", () => {
   expectLabelledWhereRoom(items, layout, scale);
   // One quiet item a cell: all but the longest cut, which no straight line
   // of an eighth slice holds at three and nine o'clock, are named, some of
-  // them inward where the rim leaves no room outward.
+  // them inward where the rim leaves no room outward, or above or below.
   const named = items.filter(({ id }) => layout.placements.get(id)?.label);
   expect(named.length).toBeGreaterThanOrEqual(items.length - 6);
   for (const { id, title } of items)
@@ -1197,8 +1212,10 @@ it("cuts a label to one line before giving up its place", () => {
     },
   };
   const { placements } = layoutRadar([item], scale);
-  expect(placements.get("only")?.label?.variant).not.toBe("full");
-  expect(placements.get("only")?.label).toBeTruthy();
+  const label = placements.get("only")?.label;
+  expect(label).toBeTruthy();
+  // Whole only above the bubble, where the slice is wider; never under it.
+  if (label?.variant === "full") expect(label.side).toBe("above");
 });
 
 it("puts outer-ring labels beside their bubble on the outer side", () => {
@@ -1416,7 +1433,8 @@ it.each(RADAR_BANDS)(
     const labelled = focused.filter(({ placement }) => placement.label);
     expect(labelled.length).toBeGreaterThanOrEqual(0.6 * focused.length);
     for (const item of labelled) {
-      expect(item.placement.label!.side).toBe("below");
+      // Under the bubble, or above it where only that keeps it whole.
+      expect(["below", "above"]).toContain(item.placement.label!.side);
       const { texts } = items.find(({ id }) => id === item.id)!;
       expect(texts[item.placement.label!.variant]!.kind).toBe("today");
     }
@@ -1679,3 +1697,129 @@ it.each(RADAR_BANDS)(
     );
   },
 );
+
+it("keeps a title whole on two lines with its sub-line in an empty cell", () => {
+  // "trading game + zupaflow integration" with its "1/1" progress: the
+  // sub-line has its own room in the label box and costs no title line.
+  // The overview's scale at 1920×1080: a radar about 357 px in radius.
+  const scale = 1.1;
+  const used = [8, 0, 0, 9];
+  const edges = lensBoundaries(0, used, scale);
+  const weights = [2, 1, 2, 1, 2, 1, 1].map(sliceWeight);
+  const title = "trading game + zupaflow integration";
+  for (const sector of weights.keys())
+    for (const position of [
+      undefined,
+      // Placed by Today's edge.
+      { angle: 0.5, radius: 0.95 },
+    ]) {
+      const item = titled(
+        "tg",
+        title,
+        5,
+        { band: "today", sector, sectors: weights.length, weights },
+        "1/1",
+        position,
+      );
+      expect(item.texts.full!.lines).toEqual([
+        "trading game +",
+        "zupaflow integration",
+      ]);
+      const layout = layoutRadar([item], scale, { edges });
+      const label = layout.placements.get("tg")?.label;
+      expect(["full", "narrow"]).toContain(label?.variant);
+      const text = item.texts[label!.variant]!;
+      expect(text.lines).toHaveLength(2);
+      expect(text.lines.join(" ")).toBe(title);
+      expect(text.sub).toBe("1/1");
+      expect(text.height).toBe(2 * 14 + 13);
+      expectClearance(
+        drawn([item], layout, scale, edges),
+        layout,
+        scale,
+        edges,
+      );
+    }
+});
+
+it("labels every outer bubble in the live 0.4.39 overview", () => {
+  // Seven projects, eight Today items at priority 5 and nine backlog items:
+  // Goforex one, mcptest and dig.vin two each, the others one. Titles are
+  // measured about as Hanken Grotesk sets them, not with the wider estimate.
+  const scale = 1.1;
+  const hanken: Measure = (text, size) => text.length * size * 0.52;
+  const edges = lensBoundaries(0, [8, 0, 0, 9], scale);
+  // Slices clockwise from twelve o'clock, as drawn: dig.vin, Goforex, Heed,
+  // mcptest, ProPR, Trading Game and Zupaflow, one open Today item each
+  // (ProPR's second is done) and the backlog spread over all seven.
+  const today = [1, 1, 1, 1, 1, 1, 1];
+  const backlog = [2, 1, 1, 2, 1, 1, 1];
+  const weights = today.map(sliceWeight);
+  const titles = [
+    "Scrape auction data",
+    "Price history chart",
+    "Broker API migration",
+    "Export to CSV",
+    "Fuzz the transport",
+    "Document the fixtures",
+    "Billing page",
+    "Leaderboard",
+    "SSO login",
+  ];
+  const cell = (band: (typeof RADAR_BANDS)[number], sector: number): Cell => ({
+    band,
+    sector,
+    sectors: weights.length,
+    weights,
+  });
+  let next = 0;
+  const items = [
+    ...today.flatMap((count, sector) =>
+      Array.from({ length: count }, (_, index) =>
+        titled(
+          `t-${sector}-${index}`,
+          `Today work ${sector}.${index}`,
+          5,
+          cell("today", sector),
+          undefined,
+          undefined,
+          "today",
+          hanken,
+        ),
+      ),
+    ),
+    ...backlog.flatMap((count, sector) =>
+      Array.from({ length: count }, (_, index) =>
+        titled(
+          `b-${sector}-${index}`,
+          titles[next++],
+          5,
+          cell("backlog", sector),
+          undefined,
+          undefined,
+          "today",
+          hanken,
+        ),
+      ),
+    ),
+  ];
+  for (const rotation of [0]) {
+    const layout = layoutRadar(items, scale, { edges, rotation });
+    const outer = items.filter(({ cell }) => cell.band === "backlog");
+    expect(outer).toHaveLength(9);
+    expect([
+      rotation,
+      outer
+        .filter(({ id }) => !layout.placements.get(id)?.label)
+        .map(({ id }) => id),
+    ]).toEqual([rotation, []]);
+    // Some only above or below their bubble, where neither side has room.
+    expect(
+      outer.some(({ id }) =>
+        ["above", "below"].includes(layout.placements.get(id)!.label!.side),
+      ),
+    ).toBe(true);
+    if (rotation === 0)
+      expectClearance(drawn(items, layout, scale, edges), layout, scale, edges);
+  }
+});

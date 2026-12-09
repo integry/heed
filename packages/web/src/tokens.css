@@ -56,6 +56,8 @@
   --project-cyan: #5fd0ec;
   --project-slate: #a7b0c4;
   --project-ink: #0d1422;
+  /* Draws a one-colour logo mark in --project-ink, as a code is: near-black here. */
+  --project-logo-filter: brightness(0);
   --done: #79869f;
   --border: #2a3550;
   --display: "Bricolage Grotesque", "Trebuchet MS", sans-serif;
@@ -105,6 +107,8 @@
     --project-cyan: #0b7d98;
     --project-slate: #5b6478;
     --project-ink: #ffffff;
+    /* A one-colour logo mark in white, like the code on the same pill. */
+    --project-logo-filter: brightness(0) invert(1);
     --border: #d3cbb9;
     --primary-ink: #ffffff;
     --shadow: 0 1px 2px rgb(40 30 10 / 8%), 0 6px 24px rgb(40 30 10 / 10%);

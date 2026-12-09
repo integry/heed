@@ -5,6 +5,7 @@ import {
   projectBadgeWidth,
   logoBadgeSize,
   logoNaturalSize,
+  isMonochromeMark,
   opaqueBounds,
   projectLogoBadgeSize,
   sizedSvg,
@@ -167,4 +168,110 @@ it("finds a logo's visible pixels inside its transparent margins", () => {
   pixels.fill(0);
   pixels[3] = 5;
   expect(opaqueBounds(pixels, 6, 3)).toBeNull();
+});
+
+describe("isMonochromeMark", () => {
+  const size = 16;
+  const paint = (
+    fill: (x: number, y: number) => [number, number, number, number],
+  ) => {
+    const pixels = new Uint8ClampedArray(size * size * 4);
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) pixels.set(fill(x, y), (y * size + x) * 4);
+    return pixels;
+  };
+  const symbol = (x: number, y: number) => x >= 4 && x < 12 && y >= 4 && y < 12;
+
+  it("rejects a symbol on an opaque background", () => {
+    // Dark on white, every pixel opaque: an ink filter would flatten it.
+    expect(
+      isMonochromeMark(
+        paint((x, y) =>
+          symbol(x, y) ? [16, 32, 64, 255] : [255, 255, 255, 255],
+        ),
+        size,
+        size,
+      ),
+    ).toBe(false);
+    // Light on a dark opaque background, too.
+    expect(
+      isMonochromeMark(
+        paint((x, y) => (symbol(x, y) ? [250, 250, 250, 255] : [0, 0, 0, 255])),
+        size,
+        size,
+      ),
+    ).toBe(false);
+  });
+
+  it("accepts a one-colour symbol on a transparent background", () => {
+    expect(
+      isMonochromeMark(
+        paint((x, y) => (symbol(x, y) ? [16, 32, 64, 255] : [0, 0, 0, 0])),
+        size,
+        size,
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects a transparent mark whose solid pixels contrast", () => {
+    // A dark disc with a white letter in it, on transparency.
+    expect(
+      isMonochromeMark(
+        paint((x, y) =>
+          !symbol(x, y)
+            ? [0, 0, 0, 0]
+            : x >= 6 && x < 10
+              ? [255, 255, 255, 255]
+              : [10, 10, 10, 255],
+        ),
+        size,
+        size,
+      ),
+    ).toBe(false);
+  });
+
+  it("rejects a mark with a thin contrasting detail", () => {
+    // A tightly cropped dark disc with a one-pixel white cross: the cross is
+    // under 2% of the solid pixels, and the disc's corners are transparent.
+    const side = 64;
+    const centre = side / 2;
+    const pixels = new Uint8ClampedArray(side * side * 4);
+    let solid = 0;
+    let cross = 0;
+    for (let y = 0; y < side; y++)
+      for (let x = 0; x < side; x++) {
+        const inside =
+          (x + 0.5 - centre) ** 2 + (y + 0.5 - centre) ** 2 <= centre ** 2;
+        if (!inside) continue;
+        solid++;
+        const onCross =
+          (x === centre && Math.abs(y - centre) <= 10) ||
+          (y === centre && Math.abs(x - centre) <= 10);
+        if (onCross) cross++;
+        pixels.set(
+          onCross ? [255, 255, 255, 255] : [20, 24, 32, 255],
+          (y * side + x) * 4,
+        );
+      }
+    expect(cross / solid).toBeLessThan(0.02);
+    expect(isMonochromeMark(pixels, side, side)).toBe(false);
+    // The same disc without the cross is a one-colour mark, even with a
+    // stray light pixel.
+    for (let y = 0; y < side; y++)
+      for (let x = 0; x < side; x++)
+        if (pixels[(y * side + x) * 4] === 255)
+          pixels.set([20, 24, 32, 255], (y * side + x) * 4);
+    pixels.set([255, 255, 255, 255], (centre * side + centre) * 4);
+    expect(isMonochromeMark(pixels, side, side)).toBe(true);
+  });
+
+  it("rejects an empty image", () => {
+    expect(
+      isMonochromeMark(
+        paint(() => [0, 0, 0, 0]),
+        size,
+        size,
+      ),
+    ).toBe(false);
+  });
 });
