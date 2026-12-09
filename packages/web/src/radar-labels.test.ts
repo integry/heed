@@ -11,6 +11,7 @@ import {
   ITEM_LABEL,
   itemLabelText,
   itemLabelVariants,
+  minimumLabelText,
   isLabelStub,
   MIN_LABEL_CHARS,
   radarRimViewport,
@@ -214,7 +215,7 @@ it("never cuts a label down to a bare ellipsis", () => {
   expect(tight).toEqual(short);
 });
 
-it("keeps at least 12 characters in an outer label, or shows none", () => {
+it("keeps at least 12 characters in an outer label, cut after a whole word", () => {
   expect(MIN_LABEL_CHARS).toBe(12);
   expect(isLabelStub(["Add…"])).toBe(true);
   expect(isLabelStub(["Add the bill…"])).toBe(false);
@@ -236,10 +237,29 @@ it("keeps at least 12 characters in an outer label, or shows none", () => {
   expect(kept.tight).toEqual(kept.short);
   for (const text of Object.values(kept))
     expect(isLabelStub(text!.lines)).toBe(false);
-  // Only "Add…" would fit: no label at all, which the cell's "+N" counts.
+  // Only "Add…" would fit the line: the label is the shortest readable cut
+  // instead, a little wider than the line, never a stub and never none.
+  const minimum = itemLabelVariants(
+    "Add reconciliation checks",
+    "outer",
+    undefined,
+    measure,
+  );
+  for (const variant of ["full", "short", "tight"] as const)
+    expect(minimum[variant]?.lines).toEqual(["Add reconciliation…"]);
+  expect(minimum.full!.width).toBeGreaterThan(ITEM_LABEL.outer.width);
+  expect(minimum.full!.width).toBe(
+    Math.ceil(measure("Add reconciliation…", ITEM_LABEL.outer.font)),
+  );
+  // It never ends on a joining word: "Fix pricing &…" keeps going.
   expect(
-    itemLabelVariants("Add reconciliation checks", "outer", undefined, measure),
-  ).toEqual({});
+    minimumLabelText("Fix pricing & refunds for partners", "outer", measure)
+      .lines,
+  ).toEqual(["Fix pricing & refunds…"]);
+  // A short title stays whole.
+  expect(minimumLabelText("Ship it", "outer", measure).lines).toEqual([
+    "Ship it",
+  ]);
   // Today labels wrap to two lines and keep their variants.
   expect(
     Object.keys(
@@ -253,9 +273,8 @@ it("keeps at least 12 characters in an outer label, or shows none", () => {
   ).toEqual(["full", "short", "tight"]);
 });
 
-it("gives a highlighted outer item with no variant a readable label", () => {
+it("gives a highlighted outer item a readable label", () => {
   const title = "Add reconciliation checks";
-  expect(itemLabelVariants(title, "outer", undefined, measure)).toEqual({});
   const text = highlightedLabelText(title, "outer", undefined, measure);
   expect(text.kind).toBe("outer");
   expect(text.lines).toEqual(["Add reconciliation…"]);
@@ -348,4 +367,41 @@ it("clips a rim name at a character and ends it with an ellipsis", () => {
   const cut = clipRimName("Goforexchart", 60, measure);
   expect(cut).toMatch(/^Gofo.*…$/);
   expect(measure(cut, RIM_LABEL.font)).toBeLessThanOrEqual(60);
+});
+
+it("balances a wrapped title and offers a long line on two narrow ones", () => {
+  // Two lines as narrow as they go, never one long and one short.
+  const { full } = itemLabelVariants(
+    "Twitter publish release notes",
+    "today",
+    undefined,
+    measure,
+  );
+  expect(full?.lines).toEqual(["Twitter publish", "release notes"]);
+  expect(full!.width).toBeLessThan(ITEM_LABEL.today.width);
+  // Up to two lines of about 22 characters each hold these whole.
+  for (const title of [
+    "Twitter publish release notes",
+    "add google analytics",
+    "trading game + zupaflow integration",
+  ])
+    expect(
+      itemLabelVariants(title, "today", undefined, measure).full?.lines.join(
+        " ",
+      ),
+    ).toBe(title);
+  // A long one-line title may also go on two narrower lines, whole.
+  const long = itemLabelVariants(
+    "add google analytics",
+    "today",
+    undefined,
+    measure,
+  );
+  expect(long.full?.lines).toEqual(["add google analytics"]);
+  expect(long.narrow?.lines).toEqual(["add google", "analytics"]);
+  expect(long.narrow!.width).toBeLessThan(long.full!.width);
+  // A short one stays on one line only.
+  expect(
+    itemLabelVariants("Ship the page", "today", undefined, measure).narrow,
+  ).toBeUndefined();
 });

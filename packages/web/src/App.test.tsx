@@ -49,6 +49,7 @@ import {
   RADAR_BANDS,
   RADAR_LABELS,
   RADAR_RADIUS,
+  RING_PILL_MIN_BAND,
   sliceEdges,
   sliceMiddle,
   sliceWeight,
@@ -56,23 +57,27 @@ import {
   type Cell,
   type Position,
 } from "./radar-geometry";
+import { RIM_LABEL } from "./radar-labels";
 import { rotationGrid } from "./radar-rotation";
 import { ITEM_DOUBLE_TAP_MS } from "./SelectedItem";
 import { child, goal, project, snapshot, tomorrow } from "./workspace-fixtures";
 
 /**
  * The band edges the radar on screen uses: empty bands are thin strips and
- * nearly empty ones narrower. The key holds each band's item count, and the
- * floor the least share a band with items keeps.
+ * nearly empty ones narrower. The key holds each band's item count, the
+ * floor the least share a band with items keeps, and the Today floor the
+ * least share a Today disc with items keeps at any focus.
  */
 function radarEdges(focus = 0) {
   const chart = document.querySelector<HTMLElement>(".radar-chart");
   const key = chart?.dataset.bands;
   const floor = chart?.dataset.bandFloor;
+  const todayFloor = chart?.dataset.todayFloor;
   return radarBoundaries(
     focus,
     key ? [...key].map(Number) : undefined,
     floor ? Number(floor) : undefined,
+    todayFloor ? Number(todayFloor) : undefined,
   );
 }
 
@@ -2426,6 +2431,15 @@ it.each(["#item-missing", "#graph-missing", "#item-%E0"])(
   },
 );
 
+/**
+ * Keeps these projects' radar slices though nothing of theirs is drawn, as
+ * Show on "Name (empty)" in the "N hidden" popover does, for fixtures with
+ * empty projects that test something else.
+ */
+function keepEmptySlices(...ids: string[]) {
+  localStorage.setItem("heed.shownEmptyProjects", JSON.stringify(ids));
+}
+
 function mockRadarSize(width: number, height: number) {
   let resize: (width: number, height: number) => void;
   vi.stubGlobal(
@@ -2504,6 +2518,7 @@ it.each([
   async (width, chartWidth, chartHeight) => {
     mockViewport(width >= 768);
     mockRadarSize(chartWidth, chartHeight);
+    keepEmptySlices("engineering");
     const { container } = await openWorkspace(undefined, {
       ...snapshot,
       projects: [
@@ -2579,6 +2594,7 @@ it.each([
 
 it("edits a radar project through its popover and restores it from the hidden list", async () => {
   const engineering = { ...project, id: "engineering", name: "Engineering" };
+  keepEmptySlices(engineering.id);
   await openWorkspace(undefined, {
     ...snapshot,
     projects: [project, engineering],
@@ -2728,6 +2744,10 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
   mockViewport(false);
   const resize = mockRadarSize(360, 300);
   const titles = ["Review payment retries", "Test failover alerts"];
+  // Sixteen slices, all but one empty but kept, make the crowded cell thin.
+  keepEmptySlices(
+    ...Array.from({ length: 15 }, (_, index) => `project-${index + 1}`),
+  );
   const { container } = await openWorkspace(undefined, {
     ...snapshot,
     projects: Array.from({ length: 16 }, (_, sort) => ({
@@ -2748,9 +2768,9 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
   });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
   const labels = () =>
-    [...container.querySelectorAll(".radar-band-label")].map(
-      (label) => label.textContent,
-    );
+    [...container.querySelectorAll<SVGGElement>(".radar-band-label")]
+      .filter((label) => label.style.display !== "none")
+      .map((label) => label.textContent);
   // On a small phone the empty bands are strips without labels, and This
   // week's label gives way to its crowded cell.
   expect(labels()).toEqual([]);
@@ -2769,10 +2789,43 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
     a.radius + b.radius,
   );
 
-  // On a desktop every band is wide enough for its label, but This week's
-  // still gives way: both items sit on the top spoke in a narrow slice.
+  // On a desktop the empty Today is a disc thick enough for its tag (at
+  // least the tag's height and 3 px either side), so TODAY shows. A thicker
+  // band never goes without while a thinner one keeps its tag, so This week
+  // keeps its own too, and its two bubbles on the top spoke move clear of it.
   resize(800, 655);
-  expect(labels()).toEqual(["TODAY", "LATER", "BACKLOG"]);
+  const [, , viewWidth] = container
+    .querySelector(".radar-svg")!
+    .getAttribute("viewBox")!
+    .split(" ")
+    .map(Number);
+  const todayDisc = bandBounds("today", radarEdges(0)).outer;
+  expect(todayDisc * (800 / viewWidth)).toBeGreaterThanOrEqual(
+    RING_PILL_MIN_BAND,
+  );
+  expect(labels()).toEqual(["TODAY", "THIS WEEK", "LATER", "BACKLOG"]);
+  // With every tag drawn, no Time bands control stands in for one.
+  expect(radar.queryByRole("group", { name: "Time bands" })).toBeNull();
+  const week = container.querySelector<SVGGElement>(
+    '.radar-band-label[data-band="this-week"]',
+  )!;
+  const [px, py] = week
+    .getAttribute("transform")!
+    .slice("translate(".length, -1)
+    .split(",")
+    .map(Number);
+  const pill = week.querySelector(".radar-band-pill")!;
+  const [left, top, width, height] = ["x", "y", "width", "height"].map((name) =>
+    Number(pill.getAttribute(name)),
+  );
+  for (const name of titles) {
+    const { x, y, radius } = radarBubbleGeometry(
+      radar.getByRole("button", { name }),
+    );
+    const dx = Math.max(px + left - x, 0, x - (px + left + width));
+    const dy = Math.max(py + top - y, 0, y - (py + top + height));
+    expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(radius);
+  }
 });
 
 it.each(RADAR_BANDS)(
@@ -2916,10 +2969,10 @@ it.each([
   },
 );
 
-it("keeps packed bubbles separated in their original slots as another band takes focus", async () => {
+it("packs bubbles again in their band, with compact labels, as another band takes focus", async () => {
   mockRadarSize(1350, 1350);
   const titles = ["Audit retries", "Check alerts"];
-  await openWorkspace(undefined, {
+  const { container } = await openWorkspace(undefined, {
     ...snapshot,
     items: titles.map((title, index) => ({
       ...goal,
@@ -2940,23 +2993,36 @@ it("keeps packed bubbles separated in their original slots as another band takes
     );
   const [before] = geometry();
   expect(before.radius).toBeGreaterThan(0);
-  const oldRadius = Math.hypot(before.x - CENTER.x, before.y - CENTER.y);
-  const oldBand = bandBounds("this-week", radarEdges(0));
-  const fraction =
-    (oldRadius - oldBand.inner) / (oldBand.outer - oldBand.inner);
+  const kinds = () =>
+    titles.map(
+      (_, index) =>
+        container
+          .querySelector(`[data-label-for="week-${index}"]`)
+          ?.getAttribute("data-kind") ?? null,
+    );
+  // In the outer rings at Today's focus, so compact.
+  expect(kinds()).not.toContain("today");
 
+  // Packed again for the new focus: each bubble keeps its band and stays
+  // apart, and the narrowed This week keeps compact labels beside them.
   fireEvent.click(radar.getByRole("button", { name: "Backlog" }));
   const [a, b] = geometry();
   const newBand = bandBounds("this-week", radarEdges(3));
-  expect(Math.hypot(a.x - CENTER.x, a.y - CENTER.y)).toBeCloseTo(
-    newBand.inner + fraction * (newBand.outer - newBand.inner),
-  );
-  expect(Math.atan2(a.y - CENTER.y, a.x - CENTER.x)).toBeCloseTo(
-    Math.atan2(before.y - CENTER.y, before.x - CENTER.x),
-  );
+  for (const bubble of [a, b]) {
+    const distance = Math.hypot(bubble.x - CENTER.x, bubble.y - CENTER.y);
+    expect(distance - bubble.radius).toBeGreaterThanOrEqual(
+      newBand.inner - 1e-6,
+    );
+    expect(distance + bubble.radius).toBeLessThanOrEqual(newBand.outer + 1e-6);
+  }
   expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(
     a.radius + b.radius,
   );
+  expect(kinds()).not.toContain("today");
+
+  // Focused, This week's own labels take the full treatment.
+  fireEvent.click(radar.getByRole("button", { name: "This week" }));
+  expect(kinds()).toEqual(["today", "today"]);
 });
 
 it("keeps radar positions on status updates and toggles completed ghosts", async () => {
@@ -4231,6 +4297,7 @@ it("zooms the radar where a command response points, once", async () => {
 
 it("waits for a command's project to reach the browser before zooming", async () => {
   mockRadarSize(800, 760);
+  keepEmptySlices("acme");
   const { send } = await openCommandBar(
     commandResult("Zoomed into Acme today.", {
       zoom: { band: "today", project_id: "acme" },
@@ -4289,6 +4356,7 @@ describe("deep zoom", () => {
 
   async function open() {
     const resize = mockRadarSize(800, 760);
+    keepEmptySlices(project.id, design.id);
     const view = await openWorkspace(undefined, data);
     const region = screen.getByRole("region", { name: "Attention field" });
     const svg = region.querySelector<SVGSVGElement>("svg.radar-svg")!;
@@ -4390,7 +4458,7 @@ describe("deep zoom", () => {
     expect(scale()).toBe(1);
   });
 
-  it("counts the labels a crowded cell hides and zooms to it from the count", async () => {
+  it("shows no +N beside a crowded cell's bubbles, all of which are drawn", async () => {
     const crowd = Array.from({ length: 24 }, (_, index) => ({
       ...own,
       id: `crowd-${index}`,
@@ -4422,10 +4490,14 @@ describe("deep zoom", () => {
     expect(shown.length).toBeGreaterThanOrEqual(3);
     for (const { id } of crowd.filter(({ priority }) => priority === 10))
       expect(document.querySelector(`[data-label-for="${id}"]`)).not.toBeNull();
-    const more = within(region).getByRole("button", {
-      name: `${crowd.length - shown.length} more in Zupaflow, Today`,
-    });
-    expect(more.textContent).toBe(`+${crowd.length - shown.length}`);
+    // Every bubble is drawn, so no "+N" claims more items: an unlabelled
+    // bubble is simply a dot.
+    for (const { id } of crowd)
+      expect(svg.querySelector(`[data-radar-bubble="${id}"]`)).not.toBeNull();
+    expect(svg.querySelector("[data-radar-more]")).toBeNull();
+    expect(
+      within(region).queryByRole("button", { name: /more in/ }),
+    ).toBeNull();
     // The selected item is always labelled, on top where it had no room.
     const hidden = crowd.find((item) => !shown.includes(item))!;
     fireEvent.click(within(region).getByRole("button", { name: hidden.title }));
@@ -4436,18 +4508,6 @@ describe("deep zoom", () => {
         .map((line) => line.textContent)
         .join(" "),
     ).toBe(hidden.title);
-    // ...and no longer counted as hidden.
-    const fewer = within(region).getByRole("button", {
-      name: `${crowd.length - shown.length - 1} more in Zupaflow, Today`,
-    });
-    expect(fewer.textContent).toBe(`+${crowd.length - shown.length - 1}`);
-    fireEvent.click(fewer);
-    expect(zoomTransform(svg).k).toBeGreaterThanOrEqual(2);
-    await waitFor(() =>
-      expect(
-        within(region).getByRole("group", { name: "Zoomed cell" }).textContent,
-      ).toContain("Zupaflow · Today"),
-    );
   });
 
   it.each([0, 1, 2])(
@@ -4791,6 +4851,7 @@ it("uses the keyboard and buttons to magnify the focused band and leave a goal",
 
 it("pans at magnification and restores rotation drag at 1×", async () => {
   mockViewport(true, true);
+  keepEmptySlices(...rotationProjects.map(({ id }) => id));
   const { container } = await openWorkspace(undefined, {
     ...snapshot,
     projects: rotationProjects,
@@ -4863,64 +4924,109 @@ it("projects the rings and mounted bubbles at fractional focus during an animate
 });
 
 it.each([false, true])(
-  "keeps the compressed Today label clear and selectable (animated: %s)",
+  "hands focus from a ring tag too small to draw to its Time bands control (animated: %s)",
   async (animated) => {
     if (animated) mockViewport(true);
-    mockRadarSize(800, 700);
-    // At the top, just inside the Today label once Today is compressed.
-    const position = { angle: 0.5, radius: 0.78 };
+    mockRadarSize(500, 500);
+    // At the top, where Today's tag sits.
     const item = {
       ...goal,
       priority: 1,
       progress: { done: 0, total: 0 },
-      layout_pos: JSON.stringify({ radar: position }),
+      layout_pos: JSON.stringify({ radar: { angle: 0.5, radius: 0.78 } }),
     };
-    await openWorkspace(undefined, { ...snapshot, items: [item] });
+    // Every band holds items, so focusing Backlog compresses This week and
+    // Today the most.
+    const outer = [tomorrow.scheduled_on, "2024-05-20", null].flatMap(
+      (scheduled_on, band) =>
+        [0, 1, 2].map((index) => ({
+          ...goal,
+          id: `outer-${band}-${index}`,
+          title: `Outer ${band}.${index}`,
+          priority: 3,
+          progress: { done: 0, total: 0 },
+          scheduled_on,
+          layout_pos: JSON.stringify({
+            radar: { angle: 0.2 + 0.3 * index, radius: 0.5 },
+          }),
+        })),
+    );
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [item, ...outer],
+    });
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
     );
+    const week = radar.getByRole("button", { name: "This week" });
     const today = radar.getByRole("button", { name: "Today" });
     const bubble = radar.getByRole("button", { name: item.title });
     const initial = radarBubbleGeometry(bubble);
-    expect(initial.x).toBeCloseTo(CENTER.x);
-    expect(initial.y).toBeCloseTo(
-      CENTER.y - position.radius * radarEdges(0)[1],
-    );
-    today.focus();
+    expect(week.style.display).toBe("");
+    week.focus();
 
     vi.spyOn(performance, "now").mockReturnValue(100);
     const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
     fireEvent.click(radar.getByRole("button", { name: "Backlog" }));
     if (animated) {
+      // Through the turn the bubble keeps its slot.
       act(() => frame.mock.lastCall![0](260));
-      expect(today.style.display).toBe("none");
       expect(radarBubbleGeometry(bubble)).toEqual(initial);
       act(() => frame.mock.lastCall![0](420));
     }
 
+    // Packed again in the compressed Today, smaller and inside it.
     const compressed = radarBubbleGeometry(bubble);
-    expect(compressed.y).toBeCloseTo(
-      CENTER.y - position.radius * radarEdges(3)[1],
-    );
+    const disc = bandBounds("today", radarEdges(3));
     expect(compressed.radius).toBeLessThan(initial.radius);
-    expect(today.style.display).toBe("none");
+    expect(
+      Math.hypot(compressed.x - CENTER.x, compressed.y - CENTER.y) +
+        compressed.radius,
+    ).toBeLessThanOrEqual(disc.outer + 1e-6);
+    const [, , viewWidth] = document
+      .querySelector(".radar-svg")!
+      .getAttribute("viewBox")!
+      .split(" ")
+      .map(Number);
+    // The Today disc keeps room for its tag, which stays.
+    expect(disc.outer * (500 / viewWidth)).toBeGreaterThanOrEqual(
+      RING_PILL_MIN_BAND,
+    );
+    expect(today.style.display).toBe("");
+    // This week is now thinner than its tag and 3 px either side: the Time
+    // bands control stands in for it and takes the keyboard focus.
+    const thin = bandBounds("this-week", radarEdges(3));
+    expect((thin.outer - thin.inner) * (500 / viewWidth)).toBeLessThan(
+      RING_PILL_MIN_BAND,
+    );
+    expect(week.style.display).toBe("none");
     const fallback = within(
       radar.getByRole("group", { name: "Time bands" }),
-    ).getByRole("button", { name: "Today" });
+    ).getByRole("button", { name: "This week" });
     expect(fallback).toBe(document.activeElement);
-    expect(radar.getByRole("button", { name: "Today" })).toBe(fallback);
+    expect(radar.getByRole("button", { name: "This week" })).toBe(fallback);
+    expect(screen.getByText("Focused: Backlog")).toBeTruthy();
 
+    // Focusing This week again widens it: its tag returns, with the focus.
     fireEvent.click(fallback);
+    if (animated) act(() => frame.mock.lastCall![0](420));
+    expect(
+      radar.getByRole("button", { name: "This week", pressed: true }),
+    ).toBe(week);
+    expect(week.style.display).toBe("");
+    expect(document.activeElement).toBe(week);
+
+    fireEvent.click(today);
     if (animated) act(() => frame.mock.lastCall![0](420));
     expect(radar.getByRole("button", { name: "Today", pressed: true })).toBe(
       today,
     );
-    expect(document.activeElement).toBe(today);
     expect(radarBubbleGeometry(bubble)).toEqual(initial);
+    expect(screen.getByText("Focused: Today").hidden).toBe(true);
   },
 );
 
-it("checks a spoke label at its projected position during a turn", async () => {
+it("keeps every shown ring tag clear of the bubbles at each focus, the focused one emphasised", async () => {
   mockViewport(true);
   mockRadarSize(800, 700);
   const item = {
@@ -4931,20 +5037,125 @@ it("checks a spoke label at its projected position during a turn", async () => {
     // Just clockwise of the top, where the slice is centred.
     layout_pos: '{"radar":{"angle":0.585,"radius":0.5}}',
   };
-  await openWorkspace(undefined, { ...snapshot, items: [item] });
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    items: [item],
+  });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
-  const label = radar.getByRole("button", { name: "This week" });
-  expect(label.tagName).toBe("g");
-  vi.spyOn(performance, "now").mockReturnValue(100);
-  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
-  fireEvent.click(radar.getByRole("button", { name: "Backlog" }));
-  act(() => frame.mock.lastCall![0](340));
-  expect(label.style.display).toBe("none");
-  expect(radar.getByRole("button", { name: "This week" }).tagName).toBe(
-    "BUTTON",
-  );
-  act(() => frame.mock.lastCall![0](420));
-  expect(label.style.display).toBe("none");
+  const bubble = radar.getByRole("button", { name: item.title });
+  const tags = () =>
+    [...container.querySelectorAll<SVGGElement>(".radar-band-label")].filter(
+      (tag) => tag.style.display !== "none",
+    );
+  // The Time bands controls, hidden while every tag is drawn.
+  const controls = () => [
+    ...container.querySelectorAll<HTMLButtonElement>(
+      ".radar-band-controls button",
+    ),
+  ];
+  for (const band of RADAR_BANDS) {
+    fireEvent.click(
+      controls().find((control) => control.dataset.band === band)!,
+    );
+    const { x, y, radius } = radarBubbleGeometry(bubble);
+    for (const tag of tags()) {
+      const [tx, ty] = tag
+        .getAttribute("transform")!
+        .slice("translate(".length, -1)
+        .split(",")
+        .map(Number);
+      const pill = tag.querySelector("rect")!;
+      const left = tx + Number(pill.getAttribute("x"));
+      const top = ty + Number(pill.getAttribute("y"));
+      const gap = Math.hypot(
+        Math.max(0, left - x, x - left - Number(pill.getAttribute("width"))),
+        Math.max(0, top - y, y - top - Number(pill.getAttribute("height"))),
+      );
+      expect(gap).toBeGreaterThanOrEqual(radius);
+    }
+    // The focused band's tag, when drawn, is the emphasised one.
+    for (const tag of tags())
+      expect(tag.hasAttribute("data-focused")).toBe(tag.dataset.band === band);
+    // A tag not drawn has its Time bands control instead.
+    for (const control of controls())
+      expect(control.hidden).toBe(
+        tags().some((tag) => tag.dataset.band === control.dataset.band),
+      );
+  }
+});
+
+it("keeps the fitted drawing centred, and unmoved, whichever band is in focus", async () => {
+  mockRadarSize(980, 560);
+  const delivery = { ...project, id: "delivery", name: "Delivery", sort: 1 };
+  const design = { ...project, id: "design", name: "Design", sort: 2 };
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    projects: [project, delivery, design],
+    // Today, This week and Backlog hold items, so their tags differ by focus.
+    items: [
+      goal,
+      {
+        ...goal,
+        id: "week",
+        title: "Week",
+        scheduled_on: tomorrow.scheduled_on,
+      },
+      {
+        ...goal,
+        id: "backlog",
+        title: "Someday",
+        project_id: "delivery",
+        scheduled_on: null,
+      },
+    ],
+  });
+  const svg = container.querySelector<SVGSVGElement>(".radar-svg")!;
+  // The Time bands controls and the focus caption sit in the toolbar under
+  // the drawing, never above it, so showing them cannot move it.
+  const controls = container.querySelector(".radar-band-controls")!;
+  expect(controls.closest(".radar-footer")).not.toBeNull();
+  /** Space above and below the globe and its rim labels, in CSS pixels. */
+  const margins = () => {
+    const [x, y, width, height] = svg
+      .getAttribute("viewBox")!
+      .split(" ")
+      .map(Number);
+    const scale = 560 / height;
+    let top = CENTER.y - RADAR_RADIUS;
+    let bottom = CENTER.y + RADAR_RADIUS;
+    for (const rim of container.querySelectorAll(
+      ".radar-project-rim > g[transform]",
+    )) {
+      const [, labelY] = rim
+        .getAttribute("transform")!
+        .slice("translate(".length, -1)
+        .split(",")
+        .map(Number);
+      top = Math.min(top, labelY - RIM_LABEL.badgeHeight / 2 / scale);
+      bottom = Math.max(bottom, labelY + RIM_LABEL.badgeHeight / 2 / scale);
+    }
+    return {
+      viewBox: [x, y, width, height],
+      top: (top - y) * scale,
+      bottom: (y + height - bottom) * scale,
+    };
+  };
+  const rest = margins();
+  expect(Math.abs(rest.top - rest.bottom)).toBeLessThan(2);
+  for (const band of RADAR_BANDS) {
+    fireEvent.click(
+      [...controls.querySelectorAll<HTMLButtonElement>("button")].find(
+        (button) => button.dataset.band === band,
+      )!,
+    );
+    const focused = margins();
+    expect(focused).toEqual(rest);
+    const caption = container.querySelector<HTMLElement>(
+      ".radar-focus-caption",
+    )!;
+    expect(caption.textContent).toBe(`Focused: ${RADAR_LABELS[band]}`);
+    expect(caption.hidden).toBe(band === "today");
+  }
 });
 
 it("offers a registered Dependencies lens for the focused goal", async () => {
@@ -7066,6 +7277,7 @@ async function openStartRadar(
   projects = [project, digvin, zupaflow],
 ) {
   const bodies: { text: string; selected_item_id?: string }[] = [];
+  keepEmptySlices(...projects.map(({ id }) => id));
   fetchSession.mockImplementation(
     async (path: string, options?: RequestInit) => {
       if (path === "/api/me")
@@ -8080,6 +8292,7 @@ const rotationProjects = [
 
 describe("project order on the radar rim", () => {
   async function openRim(projects = rotationProjects) {
+    keepEmptySlices(...projects.map(({ id }) => id));
     const view = await openWorkspace(undefined, { ...evenSnapshot, projects });
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
@@ -8634,7 +8847,7 @@ it("dims the host's dimmed items and rings its highlighted one", async () => {
   expect(getComputedStyle(node("needs")).filter).toBe("opacity(0.5)");
 });
 
-it("labels a highlighted outer item whose title has no readable variant", async () => {
+it("labels outer items whose line would cut their title to a stub", async () => {
   mockRadarSize(800, 655);
   const radar = lensRegistry[0];
   const Radar = radar.component;
@@ -8657,16 +8870,18 @@ it("labels a highlighted outer item whose title has no readable variant", async 
     ],
   });
   const svg = container.querySelector(".radar-svg")!;
-  // Both sit unscheduled in Backlog, where every packed cut would be a stub
-  // like "Add…": the ordinary one is hidden.
-  expect(svg.querySelector('[data-label-for="plain"]')).toBeNull();
-  // The highlighted one is labelled anyway, with a readable cut of its title.
-  const label = svg.querySelector('[data-label-for="stub"]');
-  expect(label?.getAttribute("data-kind")).toBe("outer");
-  const text = [...label!.querySelectorAll(".radar-item-title tspan")]
-    .map((line) => line.textContent)
-    .join(" ");
-  expect(text.startsWith("Add reconciliation")).toBe(true);
+  // Both sit unscheduled in Backlog, where the line's cut would be a stub
+  // like "Add…": each shows its shortest readable cut instead, highlighted
+  // or not, and no "+N" stands in for a label.
+  for (const id of ["stub", "plain"]) {
+    const label = svg.querySelector(`[data-label-for="${id}"]`);
+    expect(label?.getAttribute("data-kind")).toBe("outer");
+    const text = [...label!.querySelectorAll(".radar-item-title tspan")]
+      .map((line) => line.textContent)
+      .join(" ");
+    expect(text).toBe("Add reconciliation…");
+  }
+  expect(svg.querySelector("[data-radar-more]")).toBeNull();
 });
 
 it("rolls a blocked or working descendant's badge up past a reopened one", async () => {
@@ -8755,7 +8970,8 @@ it("labels projects outside the circle as badge, name and count, Inbox with IN",
     name: "Zupaflow",
     count: "· 2",
   });
-  expect(read(byName.get("Design")!).count).toBe("· 0");
+  // Design has nothing on the radar: no slice and no rim label.
+  expect(byName.has("Design")).toBe(false);
   // The same format on every side, the leader in the project's colour.
   const zupa = byName.get("Zupaflow")!;
   // Stored as "lime", from the earlier palette.
@@ -8767,10 +8983,10 @@ it("labels projects outside the circle as badge, name and count, Inbox with IN",
       .querySelector(".radar-project-badge")!
       .hasAttribute("data-project"),
   ).toBe(false);
-  // Zupaflow has two Today items, so its slice is the widest.
+  // Zupaflow has two Today items, so its slice is the wider.
   const spans = radarWeights();
+  expect(spans).toHaveLength(2);
   expect(spans[1]).toBeGreaterThan(spans[0]);
-  expect(spans[1]).toBeGreaterThan(spans[2]);
   // Hovering a label tints its whole slice.
   fireEvent.pointerEnter(zupa);
   const slice = (sector: number) =>
@@ -8779,6 +8995,73 @@ it("labels projects outside the circle as badge, name and count, Inbox with IN",
   expect(slice(0).hasAttribute("data-hover")).toBe(false);
   fireEvent.pointerLeave(zupa);
   expect(slice(1).hasAttribute("data-hover")).toBe(false);
+});
+
+it("leaves empty projects off the radar and lists them as hidden", async () => {
+  mockViewport(true, true);
+  mockRadarSize(800, 655);
+  const zupaflow = { ...project, id: "zupaflow", name: "Zupaflow", sort: 1 };
+  const acme = { ...project, id: "acme", name: "Acme", sort: 2 };
+  const design = { ...project, id: "design", name: "Design", sort: 3 };
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    projects: [project, zupaflow, acme, design],
+    items: [
+      { ...goal, id: "z1", title: "Plan it", project_id: zupaflow.id },
+      { ...goal, id: "z2", title: "Ship it", project_id: zupaflow.id },
+      {
+        ...goal,
+        id: "d1",
+        title: "Sketch it",
+        project_id: design.id,
+        scheduled_on: null,
+      },
+    ],
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  const rimNames = () =>
+    [...svg.querySelectorAll(".radar-project-rim .radar-project-name")].map(
+      (name) => name.textContent,
+    );
+  // Inbox and Acme have nothing drawn: no slice, no rim label, no leader.
+  expect(rimNames()).toEqual(["Zupaflow", "Design"]);
+  expect(radarWeights()).toHaveLength(2);
+  const weights = [sliceWeight(2), sliceWeight(0)];
+  const total = weights[0] + weights[1];
+  for (const [index, span] of radarWeights().entries())
+    expect(span).toBeCloseTo((2 * Math.PI * weights[index]) / total);
+
+  // Rotation snaps to the boundaries that remain.
+  const chart = svg.parentElement!;
+  const angle = () =>
+    parseFloat(chart.style.getPropertyValue("--radar-rotation"));
+  rotationEvent(svg, "pointerDown", "mouse", 0, 0);
+  rotationEvent(svg, "pointerMove", "mouse", 30, 200);
+  rotationEvent(svg, "pointerUp", "mouse", 30, 350);
+  const grid = rotationGrid(weights);
+  expect(angle()).toBeCloseTo(grid.angleOf(1));
+  expect(angle()).not.toBeCloseTo(
+    rotationGrid([EMPTY_SLICE_WEIGHT, ...weights, EMPTY_SLICE_WEIGHT]).angleOf(
+      1,
+    ),
+  );
+
+  // The header counts them as hidden, and its popover lists each with Show.
+  fireEvent.click(screen.getByRole("button", { name: "2 hidden" }));
+  const popover = within(screen.getByRole("dialog", { name: "Hidden" }));
+  expect(
+    popover
+      .getAllByRole("listitem")
+      .map((row) => row.querySelector(".hidden-popover-name")!.textContent),
+  ).toEqual(["Acme (empty)", "Inbox (empty)"]);
+  fireEvent.click(popover.getByRole("button", { name: "Show Inbox (empty)" }));
+  // Shown on this device: Inbox takes a thin slice and its "· 0" label again.
+  expect(rimNames()).toEqual(["Inbox", "Zupaflow", "Design"]);
+  expect(radarWeights()).toHaveLength(3);
+  expect(screen.getByRole("button", { name: "1 hidden" })).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem("heed.shownEmptyProjects")!)).toEqual([
+    "inbox",
+  ]);
 });
 
 it("frames the radar with its key and zoom group, and counts hidden projects in the header", async () => {
@@ -8829,6 +9112,7 @@ it.each([false, true])(
     mockRadarSize(800, 655);
     const delivery = rotationProjects[1];
     const design = rotationProjects[2];
+    keepEmptySlices(project.id, design.id);
     const { container } = await openWorkspace(undefined, {
       ...snapshot,
       projects: [project, delivery, design],

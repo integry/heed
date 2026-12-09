@@ -464,6 +464,34 @@ function Workspace({
     () => radarTree(tree, showGhosts),
     [tree, showGhosts],
   );
+  // Empty projects the person chose to show anyway, on this device.
+  const [shownEmpty, setShownEmpty] =
+    useState<ReadonlySet<string>>(readShownEmpty);
+  const showEmptyProject = (id: string) => {
+    const next = new Set(shownEmpty).add(id);
+    setShownEmpty(next);
+    try {
+      localStorage.setItem(SHOWN_EMPTY_KEY, JSON.stringify([...next]));
+    } catch {
+      // The choice lasts for this visit without browser storage.
+    }
+  };
+  // Visible projects with no item drawn on the radar get no slice there and
+  // are listed as hidden; with nothing drawn at all, every slice stays.
+  const emptyProjects = useMemo(() => {
+    const drawn = new Set(radarRows.roots.map(({ item }) => item.project_id));
+    if (!drawn.size) return [];
+    return projects
+      .filter(
+        ({ id, hidden }) =>
+          hidden === 0 && !drawn.has(id) && !shownEmpty.has(id),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [radarRows, projects, shownEmpty]);
+  const emptyProjectIds = useMemo(
+    () => new Set(emptyProjects.map(({ id }) => id)),
+    [emptyProjects],
+  );
   // The item views on the way to what is shown, outermost first.
   const inGraph = lens.id === "dependencies";
   const radarViews =
@@ -978,7 +1006,12 @@ function Workspace({
       item.status !== "cancelled",
   );
 
-  const counts = countParts(derived.counts);
+  // The count and the popover share their entries, empty projects included.
+  const allCounts = {
+    ...derived.counts,
+    hidden: derived.counts.hidden + emptyProjects.length,
+  };
+  const counts = countParts(allCounts);
   // On a phone the list and the radar are tabs, and scrolling the list
   // collapses the header and the text line.
   const phone = usePhone();
@@ -1780,7 +1813,7 @@ function Workspace({
           </div>
         </details>
         {phone && listScrolled && (
-          <p className="phone-summary">{compactCounts(derived.counts)}</p>
+          <p className="phone-summary">{compactCounts(allCounts)}</p>
         )}
         <div className="attention-meta">
           <AgentStatus
@@ -1846,8 +1879,9 @@ function Workspace({
                   {" · "}
                   <HiddenPopover
                     label={counts.hidden}
-                    hidden={derived.hidden}
+                    hidden={{ ...derived.hidden, empty: emptyProjects }}
                     projects={view.projects}
+                    showEmptyProject={showEmptyProject}
                     showProject={
                       canEdit
                         ? (id) =>
@@ -1901,6 +1935,7 @@ function Workspace({
               timezone={timezone}
               live={live}
               showGhosts={showGhosts}
+              emptyProjectIds={emptyProjectIds}
               goalId={focusedGoal}
               chainId={chainId}
               focusGoal={focusGoal}
@@ -2358,6 +2393,7 @@ function Workspace({
 }
 
 const SHOW_GHOSTS_KEY = "heed.showGhosts";
+const SHOWN_EMPTY_KEY = "heed.shownEmptyProjects";
 /** How long an answer to a question waits, with Undo, before it is sent. */
 export const ANSWER_DELAY_MS = 5_000;
 
@@ -2394,6 +2430,19 @@ function questionChanged(
 }
 /** How long a command zoom waits for its project to reach this browser. */
 const COMMAND_ZOOM_WAIT_MS = 5_000;
+
+function readShownEmpty(): ReadonlySet<string> {
+  try {
+    const stored = JSON.parse(localStorage.getItem(SHOWN_EMPTY_KEY) ?? "[]");
+    return new Set(
+      Array.isArray(stored)
+        ? stored.filter((id): id is string => typeof id === "string")
+        : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
 
 function readShowGhosts() {
   try {

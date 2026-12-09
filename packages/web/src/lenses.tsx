@@ -40,6 +40,11 @@ export interface LensProps {
   timezone: string;
   live: boolean;
   showGhosts: boolean;
+  /**
+   * Visible projects with no item drawn in the radar overview: they get no
+   * slice and no rim label, and the header's "N hidden" lists them.
+   */
+  emptyProjectIds?: ReadonlySet<string>;
   goalId: string | null;
   /** Outside a goal, the item whose chain the Dependencies lens shows. */
   chainId?: string | null;

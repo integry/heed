@@ -100,6 +100,29 @@ export function segmentRectGap(a: Point, b: Point, rect: Rect) {
   );
 }
 
+/** The box around everything a footprint occupies. */
+export function footprintBox({ circles, rects }: Footprint): Rect {
+  const box = {
+    left: Infinity,
+    top: Infinity,
+    right: -Infinity,
+    bottom: -Infinity,
+  };
+  for (const { x, y, r } of circles) {
+    box.left = Math.min(box.left, x - r);
+    box.top = Math.min(box.top, y - r);
+    box.right = Math.max(box.right, x + r);
+    box.bottom = Math.max(box.bottom, y + r);
+  }
+  for (const rect of rects) {
+    box.left = Math.min(box.left, rect.left);
+    box.top = Math.min(box.top, rect.top);
+    box.right = Math.max(box.right, rect.right);
+    box.bottom = Math.max(box.bottom, rect.bottom);
+  }
+  return box;
+}
+
 /** Whether two items' footprints keep every required clearance. */
 export function footprintsClear(a: Footprint, b: Footprint, gap: Clearance) {
   for (const circle of a.circles) {
