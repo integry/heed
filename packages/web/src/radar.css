@@ -1,19 +1,9 @@
-.radar-toolbar,
 .radar-breadcrumb,
 .radar-zoom-controls {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 7px;
-}
-
-.radar-toolbar {
-  padding-bottom: 4px;
-  gap: 8px 14px;
-}
-
-.radar-toolbar:not(:has(:not([hidden]))) {
-  display: none;
 }
 
 /* The radar's panel: the drawing above its key and zoom controls. */
@@ -57,6 +47,66 @@
 }
 
 .radar-key-toggle {
+  display: none;
+}
+
+/* "Focused: Backlog", and the Time bands controls standing in for ring tags
+   too thin to draw. They sit in the toolbar, so they never move the drawing. */
+.radar-focus {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.radar-focus-caption {
+  flex: none;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.radar-focus-caption[hidden],
+.radar-focus:not(:has(:not([hidden]))) {
+  display: none;
+}
+
+.radar-focus .radar-band-controls {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.radar-focus .radar-band-controls button {
+  flex: none;
+  color: var(--muted);
+}
+
+.radar-focus .radar-band-controls button[aria-pressed="true"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* A band too thin for its tag is named beside the pointer while hovered. */
+.radar-band-hint {
+  position: absolute;
+  z-index: 2;
+  padding: 1px 6px;
+  border: 1px solid var(--border, var(--ring));
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.radar-band-hint[hidden] {
   display: none;
 }
 
@@ -223,10 +273,6 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-}
-
-.radar-toolbar {
-  flex: none;
 }
 
 .radar-picker {
@@ -541,6 +587,18 @@
 
 .radar-band-label:is(:hover, :focus-visible) .radar-band-pill {
   stroke: var(--muted);
+}
+
+/* The focused band's tag: bold, on a stronger pill. */
+.radar-band-label[data-focused] text {
+  fill: var(--text);
+  font-weight: 750;
+}
+
+.radar-band-label[data-focused] .radar-band-pill {
+  fill: var(--radar-card);
+  stroke: var(--text);
+  stroke-width: 1.25px;
 }
 
 .radar-band-controls {
@@ -1046,7 +1104,8 @@
 .radar-band-label,
 .radar-child-count,
 .radar-time-badge,
-.radar-toolbar {
+.radar-focus,
+.radar-band-hint {
   font-family: var(--mono);
 }
 

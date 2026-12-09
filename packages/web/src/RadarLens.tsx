@@ -1271,6 +1271,7 @@ export function RadarLens({
   const chart = useRef<HTMLDivElement>(null);
   const scene = useRef<SVGGElement>(null);
   const ringLabels = useRef<SVGGElement>(null);
+  const bandHint = useRef<HTMLDivElement>(null);
   const bandControls = useRef<HTMLDivElement>(null);
   const rim = useRef<RadarRim>(null);
   const rotateArrows = useRef<() => void>(null);
@@ -1587,6 +1588,11 @@ export function RadarLens({
   );
   const baseEdges = useMemo(() => boundsFor(0), [boundsFor]);
   const edges = useMemo(() => boundsFor(layoutFocus), [boundsFor, layoutFocus]);
+  /**
+   * The band in focus once a turn settles. Its labels take Today's full
+   * treatment, and every other band's the compact one.
+   */
+  const focusedBand = RADAR_BANDS[layoutFocus];
 
   const allItems = useMemo(() => [...items.values()], [items]);
   // Ready items, as a stable key so the set only changes when they do.
@@ -1603,7 +1609,7 @@ export function RadarLens({
     () => new Set(readyKey ? readyKey.split("\n") : []),
     [readyKey],
   );
-  /** What a Today label shows under the title: progress, time, ready. */
+  /** What a full label shows under the title: progress, time, ready. */
   const subLine = useCallback(
     (item: CanvasItem) => {
       const { done, total } = item.progress;
@@ -1633,11 +1639,12 @@ export function RadarLens({
           const band = bandById.get(item.id)!;
           const measure = measureLabel ?? labelWidth;
           const title = item.short_title ?? item.title;
-          const today = band === "today";
-          const sub = today ? subLine(item) : undefined;
+          // The focused band's labels are full, the others' compact.
+          const full = band === focusedBand;
+          const sub = full ? subLine(item) : undefined;
           const texts = goal
             ? undefined
-            : itemLabelVariants(title, today ? "today" : "outer", sub, measure);
+            : itemLabelVariants(title, full ? "today" : "outer", sub, measure);
           const rollup =
             item.progress.total > 0 ? rollUpBadge(item, allItems, now) : null;
           const state = stateBadge(item, itemRing(item, now), rollup, now);
@@ -1673,6 +1680,7 @@ export function RadarLens({
       bandById,
       sliceCell,
       goal,
+      focusedBand,
       measureLabel,
       subLine,
       allItems,
@@ -1694,6 +1702,8 @@ export function RadarLens({
               restAngle,
               weights,
               baseEdges,
+              edges,
+              focusedBand,
               setup.map(
                 ({ id, cell, priority, position, label, badge, attention }) => [
                   id,
@@ -1717,16 +1727,24 @@ export function RadarLens({
       restAngle,
       weights,
       baseEdges,
+      edges,
+      focusedBand,
     ],
+  );
+  // Packed for the settled focus, so the focused band gets the full labels
+  // and the room they need, whichever band it is.
+  const packing = useMemo(
+    () => ({
+      edges,
+      base: baseEdges,
+      rotation: restAngle,
+      focus: focusedBand,
+    }),
+    [edges, baseEdges, restAngle, focusedBand],
   );
   const buildLayout = () => ({
     signature,
-    radar: goal
-      ? undefined
-      : layoutRadar(setup, viewport.scale, {
-          edges: baseEdges,
-          rotation: restAngle,
-        }),
+    radar: goal ? undefined : layoutRadar(setup, viewport.scale, packing),
     packed: goal ? layoutGoal(setup) : undefined,
   });
   const [layout, setLayout] = useState(buildLayout);
@@ -1759,17 +1777,22 @@ export function RadarLens({
     () => bandsFor(allItems, items, now, timezone),
     [allItems, items, now, timezone],
   );
-  // Slots as packed at 1×. Zooming never changes them.
+  // Slots as packed at 1× for the settled focus. Zooming never changes them.
   const packedBubbles = useMemo(() => {
     return setup.flatMap(({ item, cell, position }) => {
       const packed = layout.packed?.get(item.id);
       const plotted = layout.radar?.placements.get(item.id);
       if (!packed && !plotted) return [];
+      // The packer sized the bubble for its band at this focus; the slot keeps
+      // its size at Today's focus, so a turn shrinks it with its band from
+      // there and never grows it past its size at 1×.
+      const base = bandBounds(cell.band, baseEdges);
       const slot = plotted && {
         cell,
         position: plotted.position,
-        scale: plotted.scale,
-        base: bandBounds(cell.band, baseEdges),
+        scale:
+          plotted.scale / radarBandScale(bandBounds(cell.band, edges), base),
+        base,
       };
       const scale = (packed ?? plotted)!.scale;
       const radius = bubbleRadius(item.priority) * scale;
@@ -2282,22 +2305,18 @@ export function RadarLens({
   function overviewLabel(bubble: Bubble) {
     const { item, slot } = bubble;
     if (!slot) return null;
-    const today = slot.cell.band === "today";
+    // The focused band's labels are full, the others' compact (see `setup`).
+    const full = slot.cell.band === focusedBand;
     const packed = layout.radar?.placements.get(item.id)?.label;
     const texts = labelTexts.get(item.id);
-    // A band narrowed by another focus keeps its bubbles but not their labels.
-    const base = slot.base ?? bandBounds(slot.cell.band, baseEdges);
-    const narrowed =
-      radarBandScale(bandBounds(slot.cell.band, edges), base) < 0.85;
     if (item.id === selectedId) {
       const selected = itemLabelText(
         item.short_title ?? item.title,
         "selected",
-        today ? subLine(item) : undefined,
+        full ? subLine(item) : undefined,
         measureLabel ?? labelWidth,
       );
-      if (narrowed || !layout.radar)
-        return { text: selected, side: "below" as const };
+      if (!layout.radar) return { text: selected, side: "below" as const };
       // The selected label grows where it has room, and never covers another
       // item: otherwise it keeps the largest packed variant that fits.
       for (const text of [
@@ -2312,14 +2331,14 @@ export function RadarLens({
           slot.cell,
           text,
           viewport.scale,
-          { edges: baseEdges, rotation: restAngle },
+          packing,
         );
         if (side) return { text, side };
       }
       // Always labelled: drawn over its neighbours where it has no room.
       return { text: selected, side: restingSide(bubble) };
     }
-    if (!texts || narrowed) return null;
+    if (!texts) return null;
     const text = packed && texts[packed.variant];
     if (packed && text) return { text, side: packed.side };
     // A highlighted item whose label the slice had to hide shows it anyway,
@@ -2331,8 +2350,8 @@ export function RadarLens({
           texts.tight ??
           highlightedLabelText(
             item.short_title ?? item.title,
-            today ? "today" : "outer",
-            today ? subLine(item) : undefined,
+            full ? "today" : "outer",
+            full ? subLine(item) : undefined,
             measureLabel ?? labelWidth,
           ),
         side: restingSide(bubble),
@@ -2343,7 +2362,8 @@ export function RadarLens({
   function restingSide(bubble: Bubble) {
     return labelSide(
       rotatePoint(bubble.point, restAngle),
-      bubble.slot?.cell.band ?? "today",
+      bubble.slot?.cell.band ?? focusedBand,
+      focusedBand,
     );
   }
   const hoveredSlice = useRef<number | null>(null);
@@ -2359,6 +2379,38 @@ export function RadarLens({
         path.dataset.sector === String(sector),
       );
   }, []);
+  /**
+   * Names the band under the pointer when it is too thin for its ring tag, in
+   * a small label beside the pointer.
+   */
+  const paintBandHint = (
+    band: RadarBand | null,
+    event?: { clientX: number; clientY: number },
+  ) => {
+    const hint = bandHint.current;
+    const frame = chart.current;
+    if (!hint || !frame) return;
+    const tagged =
+      band !== null &&
+      [
+        ...(ringLabels.current?.querySelectorAll<SVGGElement>(
+          ".radar-band-label",
+        ) ?? []),
+      ].some(
+        (label) =>
+          label.dataset.band === band && label.style.display !== "none",
+      );
+    if (band === null || tagged || !event) {
+      hint.hidden = true;
+      return;
+    }
+    const rect = frame.getBoundingClientRect();
+    hint.textContent = RADAR_LABELS[band];
+    hint.dataset.band = band;
+    hint.style.left = `${event.clientX - rect.left + 12}px`;
+    hint.style.top = `${event.clientY - rect.top + 14}px`;
+    hint.hidden = false;
+  };
   const bubbleById = new Map(
     [...displayed, ...childBubbles.map(({ bubble }) => bubble)].map(
       (bubble) => [bubble.item.id, bubble],
@@ -3347,15 +3399,13 @@ export function RadarLens({
         )
       : displayed;
 
-    // Retain the zoom fallback when the packed slots crowd a band label.
-    // Use the resting rotation the slots were packed for, so turning alone
-    // cannot hide a label.
+    // A tag shows while its band is thick enough for it (see `ringLabel`), and
+    // at rest the packer has kept the tags it shows clear of every bubble; a
+    // tag a crowded cell pushed out stays out through a turn. Magnified, a tag
+    // that a grown bubble covers gives way. The Time bands controls stand in
+    // for the tags that are not shown.
     const toolbar = bandControls.current!;
-    const slotBubbles = turning
-      ? packedBubbles.map((bubble) =>
-          bubble.slot ? projectBubble(bubble, frameEdges, value) : bubble,
-        )
-      : packedBubbles;
+    const magnified = !turning && zoom.k > 1;
     const labelByBand = new Map(
       Array.from(
         ringLabels.current!.querySelectorAll<SVGGElement>("[data-band]"),
@@ -3371,17 +3421,21 @@ export function RadarLens({
       const band = button.dataset.band as RadarBand;
       const label = labelByBand.get(band);
       const bounds = ringLabel(band, frameEdges, labelScale);
+      const crowded =
+        !visibleBands.includes(band) && ringLabel(band, edges, labelScale).fits;
       const clear =
         label !== undefined &&
         bounds.fits &&
-        slotBubbles.every(
-          ({ point, radius }) =>
-            ringLabelClearance(
-              rotatePoint(point, restAngle),
-              viewport.scale,
-              bounds,
-            ) >= radius,
-        );
+        !crowded &&
+        (!magnified ||
+          bubbles.every(
+            ({ point, radius }) =>
+              ringLabelClearance(
+                rotatePoint(point, restAngle),
+                labelScale,
+                bounds,
+              ) >= radius,
+          ));
       hasFallback ||= !clear;
       button.hidden = clear;
       if (!label) continue;
@@ -3920,29 +3974,6 @@ export function RadarLens({
           )}
         </nav>
       )}
-      <div className="radar-toolbar">
-        {!goal && (
-          <div
-            ref={bandControls}
-            className="radar-band-controls"
-            role="group"
-            aria-label="Time bands"
-          >
-            {RADAR_BANDS.map((band) => (
-              <button
-                key={band}
-                className="subtle"
-                type="button"
-                data-band={band}
-                aria-pressed={RADAR_BANDS[focus] === band}
-                onClick={() => focusBand(band)}
-              >
-                {RADAR_LABELS[band]}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
       <div className="radar-frame">
         <div
           ref={chart}
@@ -3997,10 +4028,11 @@ export function RadarLens({
                 event.pointerType === "mouse" &&
                 !event.buttons &&
                 !(event.target as Element).closest(".radar-project-rim")
-              )
-                paintSliceHover(
-                  cellAt(scenePoint(event), edges)?.sector ?? null,
-                );
+              ) {
+                const cell = cellAt(scenePoint(event), edges);
+                paintSliceHover(cell?.sector ?? null);
+                paintBandHint(cell?.band ?? null, event);
+              } else paintBandHint(null);
               moveRotation(event);
               const result = dragPreview(event, drag.movement(event));
               if (result) {
@@ -4019,7 +4051,10 @@ export function RadarLens({
               }
               release(event);
             }}
-            onPointerLeave={() => paintSliceHover(null)}
+            onPointerLeave={() => {
+              paintSliceHover(null);
+              paintBandHint(null);
+            }}
             onPointerCancel={(event) => {
               drag.handlers.onPointerCancel(event);
               if (rotating.current?.id === event.pointerId) endRotation(true);
@@ -4383,12 +4418,6 @@ export function RadarLens({
                     const project = projects[more.sector];
                     if (!project) return null;
                     const radial = bandBounds(more.band, edges);
-                    // A band narrowed by another focus shows no labels at all.
-                    if (
-                      radarBandScale(radial, bandBounds(more.band, baseEdges)) <
-                      0.85
-                    )
-                      return null;
                     // The selected and highlighted items show theirs anyway.
                     const hidden =
                       more.hidden -
@@ -4403,7 +4432,7 @@ export function RadarLens({
                           );
                         }),
                       ).size;
-                    if (hidden <= 0) return null;
+                    if (hidden <= 0 || !more.position) return null;
                     const point = cellPoint(
                       { ...sliceCell(more), radial },
                       more.position,
@@ -4469,9 +4498,11 @@ export function RadarLens({
               </g>
               {!goal && (
                 <g ref={ringLabels} className="radar-ring-labels">
-                  {visibleBands.map((band) => {
+                  {/* Every band's tag is mounted, so keyboard focus can move
+                      between a tag and its Time bands control; `paintFocus`
+                      hides those not drawn. */}
+                  {RADAR_BANDS.map((band) => {
                     const label = ringLabel(band, edges, labelScale);
-                    if (!label.fits) return null;
                     // No opacity: the tag's text keeps AA contrast on its pill.
                     const halfWidth = label.halfWidth / labelScale;
                     const halfHeight = label.halfHeight / labelScale;
@@ -4480,6 +4511,7 @@ export function RadarLens({
                         key={band}
                         transform={translate(label.point)}
                         data-band={band}
+                        data-focused={RADAR_BANDS[focus] === band || undefined}
                         className="radar-band-label"
                         role="button"
                         tabIndex={0}
@@ -4632,6 +4664,14 @@ export function RadarLens({
           {tooltip && !preview && !picking && (
             <p className="radar-tooltip">{tooltip.text}</p>
           )}
+          {!goal && (
+            <div
+              ref={bandHint}
+              className="radar-band-hint"
+              aria-hidden="true"
+              hidden
+            />
+          )}
         </div>
         <div className="radar-footer" data-key-open={keyOpen || undefined}>
           <button
@@ -4672,6 +4712,35 @@ export function RadarLens({
               low · mid · high priority
             </li>
           </ul>
+          {!goal && (
+            // The focused band's name, and the Time bands controls that stand
+            // in for the ring tags not drawn. In the toolbar, so showing them
+            // never moves or resizes the drawing.
+            <div className="radar-focus">
+              <span className="radar-focus-caption" hidden={focus === 0}>
+                Focused: {RADAR_LABELS[RADAR_BANDS[focus]]}
+              </span>
+              <div
+                ref={bandControls}
+                className="radar-band-controls"
+                role="group"
+                aria-label="Time bands"
+              >
+                {RADAR_BANDS.map((band) => (
+                  <button
+                    key={band}
+                    className="subtle"
+                    type="button"
+                    data-band={band}
+                    aria-pressed={RADAR_BANDS[focus] === band}
+                    onClick={() => focusBand(band)}
+                  >
+                    {RADAR_LABELS[band]}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {goal && openDependencies && (
             <button
               className="radar-footer-action"

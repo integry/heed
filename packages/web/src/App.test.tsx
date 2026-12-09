@@ -56,6 +56,7 @@ import {
   type Cell,
   type Position,
 } from "./radar-geometry";
+import { RIM_LABEL } from "./radar-labels";
 import { rotationGrid } from "./radar-rotation";
 import { ITEM_DOUBLE_TAP_MS } from "./SelectedItem";
 import { child, goal, project, snapshot, tomorrow } from "./workspace-fixtures";
@@ -2743,9 +2744,9 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
   });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
   const labels = () =>
-    [...container.querySelectorAll(".radar-band-label")].map(
-      (label) => label.textContent,
-    );
+    [...container.querySelectorAll<SVGGElement>(".radar-band-label")]
+      .filter((label) => label.style.display !== "none")
+      .map((label) => label.textContent);
   // On a small phone the empty bands are strips without labels, and This
   // week's label gives way to its crowded cell.
   expect(labels()).toEqual([]);
@@ -2764,10 +2765,19 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
     a.radius + b.radius,
   );
 
-  // On a desktop every band is wide enough for its label, but This week's
-  // still gives way: both items sit on the top spoke in a narrow slice.
+  // On a desktop This week is thick enough for its label, but it still gives
+  // way: both items sit on the top spoke in a narrow slice. A thicker band
+  // never goes without while a thinner one keeps its tag, so the empty strips
+  // drop theirs too (and an empty Today is a disc too small for its tag), and
+  // the Time bands controls stand in for them.
   resize(800, 655);
-  expect(labels()).toEqual(["TODAY", "LATER", "BACKLOG"]);
+  expect(labels()).toEqual([]);
+  expect(
+    within(radar.getByRole("group", { name: "Time bands" })).getByRole(
+      "button",
+      { name: "This week" },
+    ).hidden,
+  ).toBe(false);
 });
 
 it.each(RADAR_BANDS)(
@@ -2911,10 +2921,10 @@ it.each([
   },
 );
 
-it("keeps packed bubbles separated in their original slots as another band takes focus", async () => {
+it("packs bubbles again in their band, with compact labels, as another band takes focus", async () => {
   mockRadarSize(1350, 1350);
   const titles = ["Audit retries", "Check alerts"];
-  await openWorkspace(undefined, {
+  const { container } = await openWorkspace(undefined, {
     ...snapshot,
     items: titles.map((title, index) => ({
       ...goal,
@@ -2935,23 +2945,36 @@ it("keeps packed bubbles separated in their original slots as another band takes
     );
   const [before] = geometry();
   expect(before.radius).toBeGreaterThan(0);
-  const oldRadius = Math.hypot(before.x - CENTER.x, before.y - CENTER.y);
-  const oldBand = bandBounds("this-week", radarEdges(0));
-  const fraction =
-    (oldRadius - oldBand.inner) / (oldBand.outer - oldBand.inner);
+  const kinds = () =>
+    titles.map(
+      (_, index) =>
+        container
+          .querySelector(`[data-label-for="week-${index}"]`)
+          ?.getAttribute("data-kind") ?? null,
+    );
+  // In the outer rings at Today's focus, so compact.
+  expect(kinds()).not.toContain("today");
 
+  // Packed again for the new focus: each bubble keeps its band and stays
+  // apart, and the narrowed This week keeps compact labels beside them.
   fireEvent.click(radar.getByRole("button", { name: "Backlog" }));
   const [a, b] = geometry();
   const newBand = bandBounds("this-week", radarEdges(3));
-  expect(Math.hypot(a.x - CENTER.x, a.y - CENTER.y)).toBeCloseTo(
-    newBand.inner + fraction * (newBand.outer - newBand.inner),
-  );
-  expect(Math.atan2(a.y - CENTER.y, a.x - CENTER.x)).toBeCloseTo(
-    Math.atan2(before.y - CENTER.y, before.x - CENTER.x),
-  );
+  for (const bubble of [a, b]) {
+    const distance = Math.hypot(bubble.x - CENTER.x, bubble.y - CENTER.y);
+    expect(distance - bubble.radius).toBeGreaterThanOrEqual(
+      newBand.inner - 1e-6,
+    );
+    expect(distance + bubble.radius).toBeLessThanOrEqual(newBand.outer + 1e-6);
+  }
   expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThanOrEqual(
     a.radius + b.radius,
   );
+  expect(kinds()).not.toContain("today");
+
+  // Focused, This week's own labels take the full treatment.
+  fireEvent.click(radar.getByRole("button", { name: "This week" }));
+  expect(kinds()).toEqual(["today", "today"]);
 });
 
 it("keeps radar positions on status updates and toggles completed ghosts", async () => {
@@ -4858,52 +4881,72 @@ it("projects the rings and mounted bubbles at fractional focus during an animate
 });
 
 it.each([false, true])(
-  "keeps the compressed Today label clear and selectable (animated: %s)",
+  "hands focus from a TODAY tag too small to draw to its Time bands control (animated: %s)",
   async (animated) => {
     if (animated) mockViewport(true);
-    mockRadarSize(800, 700);
-    // At the top, just inside the Today label once Today is compressed.
-    const position = { angle: 0.5, radius: 0.78 };
+    mockRadarSize(500, 500);
+    // At the top, where Today's tag sits.
     const item = {
       ...goal,
       priority: 1,
       progress: { done: 0, total: 0 },
-      layout_pos: JSON.stringify({ radar: position }),
+      layout_pos: JSON.stringify({ radar: { angle: 0.5, radius: 0.78 } }),
     };
-    await openWorkspace(undefined, { ...snapshot, items: [item] });
+    // Every band holds items, so focusing Backlog compresses Today the most.
+    const outer = [tomorrow.scheduled_on, "2024-05-20", null].flatMap(
+      (scheduled_on, band) =>
+        [0, 1, 2].map((index) => ({
+          ...goal,
+          id: `outer-${band}-${index}`,
+          title: `Outer ${band}.${index}`,
+          priority: 3,
+          progress: { done: 0, total: 0 },
+          scheduled_on,
+          layout_pos: JSON.stringify({
+            radar: { angle: 0.2 + 0.3 * index, radius: 0.5 },
+          }),
+        })),
+    );
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [item, ...outer],
+    });
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
     );
     const today = radar.getByRole("button", { name: "Today" });
     const bubble = radar.getByRole("button", { name: item.title });
     const initial = radarBubbleGeometry(bubble);
-    expect(initial.x).toBeCloseTo(CENTER.x);
-    expect(initial.y).toBeCloseTo(
-      CENTER.y - position.radius * radarEdges(0)[1],
-    );
+    expect(today.style.display).toBe("");
     today.focus();
 
     vi.spyOn(performance, "now").mockReturnValue(100);
     const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
     fireEvent.click(radar.getByRole("button", { name: "Backlog" }));
     if (animated) {
+      // Through the turn the bubble keeps its slot.
       act(() => frame.mock.lastCall![0](260));
-      expect(today.style.display).toBe("none");
       expect(radarBubbleGeometry(bubble)).toEqual(initial);
       act(() => frame.mock.lastCall![0](420));
     }
 
+    // Packed again in the compressed Today, smaller and inside it.
     const compressed = radarBubbleGeometry(bubble);
-    expect(compressed.y).toBeCloseTo(
-      CENTER.y - position.radius * radarEdges(3)[1],
-    );
+    const disc = bandBounds("today", radarEdges(3));
     expect(compressed.radius).toBeLessThan(initial.radius);
+    expect(
+      Math.hypot(compressed.x - CENTER.x, compressed.y - CENTER.y) +
+        compressed.radius,
+    ).toBeLessThanOrEqual(disc.outer + 1e-6);
+    // Today is now a disc too small for its tag: the Time bands control
+    // stands in for it and takes the keyboard focus.
     expect(today.style.display).toBe("none");
     const fallback = within(
       radar.getByRole("group", { name: "Time bands" }),
     ).getByRole("button", { name: "Today" });
     expect(fallback).toBe(document.activeElement);
     expect(radar.getByRole("button", { name: "Today" })).toBe(fallback);
+    expect(screen.getByText("Focused: Backlog")).toBeTruthy();
 
     fireEvent.click(fallback);
     if (animated) act(() => frame.mock.lastCall![0](420));
@@ -4912,10 +4955,11 @@ it.each([false, true])(
     );
     expect(document.activeElement).toBe(today);
     expect(radarBubbleGeometry(bubble)).toEqual(initial);
+    expect(screen.getByText("Focused: Today").hidden).toBe(true);
   },
 );
 
-it("checks a spoke label at its projected position during a turn", async () => {
+it("keeps every shown ring tag clear of the bubbles at each focus, the focused one emphasised", async () => {
   mockViewport(true);
   mockRadarSize(800, 700);
   const item = {
@@ -4926,20 +4970,125 @@ it("checks a spoke label at its projected position during a turn", async () => {
     // Just clockwise of the top, where the slice is centred.
     layout_pos: '{"radar":{"angle":0.585,"radius":0.5}}',
   };
-  await openWorkspace(undefined, { ...snapshot, items: [item] });
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    items: [item],
+  });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
-  const label = radar.getByRole("button", { name: "This week" });
-  expect(label.tagName).toBe("g");
-  vi.spyOn(performance, "now").mockReturnValue(100);
-  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
-  fireEvent.click(radar.getByRole("button", { name: "Backlog" }));
-  act(() => frame.mock.lastCall![0](340));
-  expect(label.style.display).toBe("none");
-  expect(radar.getByRole("button", { name: "This week" }).tagName).toBe(
-    "BUTTON",
-  );
-  act(() => frame.mock.lastCall![0](420));
-  expect(label.style.display).toBe("none");
+  const bubble = radar.getByRole("button", { name: item.title });
+  const tags = () =>
+    [...container.querySelectorAll<SVGGElement>(".radar-band-label")].filter(
+      (tag) => tag.style.display !== "none",
+    );
+  // The Time bands controls, hidden while every tag is drawn.
+  const controls = () => [
+    ...container.querySelectorAll<HTMLButtonElement>(
+      ".radar-band-controls button",
+    ),
+  ];
+  for (const band of RADAR_BANDS) {
+    fireEvent.click(
+      controls().find((control) => control.dataset.band === band)!,
+    );
+    const { x, y, radius } = radarBubbleGeometry(bubble);
+    for (const tag of tags()) {
+      const [tx, ty] = tag
+        .getAttribute("transform")!
+        .slice("translate(".length, -1)
+        .split(",")
+        .map(Number);
+      const pill = tag.querySelector("rect")!;
+      const left = tx + Number(pill.getAttribute("x"));
+      const top = ty + Number(pill.getAttribute("y"));
+      const gap = Math.hypot(
+        Math.max(0, left - x, x - left - Number(pill.getAttribute("width"))),
+        Math.max(0, top - y, y - top - Number(pill.getAttribute("height"))),
+      );
+      expect(gap).toBeGreaterThanOrEqual(radius);
+    }
+    // The focused band's tag, when drawn, is the emphasised one.
+    for (const tag of tags())
+      expect(tag.hasAttribute("data-focused")).toBe(tag.dataset.band === band);
+    // A tag not drawn has its Time bands control instead.
+    for (const control of controls())
+      expect(control.hidden).toBe(
+        tags().some((tag) => tag.dataset.band === control.dataset.band),
+      );
+  }
+});
+
+it("keeps the fitted drawing centred, and unmoved, whichever band is in focus", async () => {
+  mockRadarSize(980, 560);
+  const delivery = { ...project, id: "delivery", name: "Delivery", sort: 1 };
+  const design = { ...project, id: "design", name: "Design", sort: 2 };
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    projects: [project, delivery, design],
+    // Today, This week and Backlog hold items, so their tags differ by focus.
+    items: [
+      goal,
+      {
+        ...goal,
+        id: "week",
+        title: "Week",
+        scheduled_on: tomorrow.scheduled_on,
+      },
+      {
+        ...goal,
+        id: "backlog",
+        title: "Someday",
+        project_id: "delivery",
+        scheduled_on: null,
+      },
+    ],
+  });
+  const svg = container.querySelector<SVGSVGElement>(".radar-svg")!;
+  // The Time bands controls and the focus caption sit in the toolbar under
+  // the drawing, never above it, so showing them cannot move it.
+  const controls = container.querySelector(".radar-band-controls")!;
+  expect(controls.closest(".radar-footer")).not.toBeNull();
+  /** Space above and below the globe and its rim labels, in CSS pixels. */
+  const margins = () => {
+    const [x, y, width, height] = svg
+      .getAttribute("viewBox")!
+      .split(" ")
+      .map(Number);
+    const scale = 560 / height;
+    let top = CENTER.y - RADAR_RADIUS;
+    let bottom = CENTER.y + RADAR_RADIUS;
+    for (const rim of container.querySelectorAll(
+      ".radar-project-rim > g[transform]",
+    )) {
+      const [, labelY] = rim
+        .getAttribute("transform")!
+        .slice("translate(".length, -1)
+        .split(",")
+        .map(Number);
+      top = Math.min(top, labelY - RIM_LABEL.badgeHeight / 2 / scale);
+      bottom = Math.max(bottom, labelY + RIM_LABEL.badgeHeight / 2 / scale);
+    }
+    return {
+      viewBox: [x, y, width, height],
+      top: (top - y) * scale,
+      bottom: (y + height - bottom) * scale,
+    };
+  };
+  const rest = margins();
+  expect(Math.abs(rest.top - rest.bottom)).toBeLessThan(2);
+  for (const band of RADAR_BANDS) {
+    fireEvent.click(
+      [...controls.querySelectorAll<HTMLButtonElement>("button")].find(
+        (button) => button.dataset.band === band,
+      )!,
+    );
+    const focused = margins();
+    expect(focused).toEqual(rest);
+    const caption = container.querySelector<HTMLElement>(
+      ".radar-focus-caption",
+    )!;
+    expect(caption.textContent).toBe(`Focused: ${RADAR_LABELS[band]}`);
+    expect(caption.hidden).toBe(band === "today");
+  }
 });
 
 it("offers a registered Dependencies lens for the focused goal", async () => {

@@ -493,9 +493,12 @@ export function radarViewport(width: number, height: number, goal: boolean) {
 }
 
 /** Ring label pills: mono capitals, 7.4 px a character plus padding. */
-const RING_PILL_HEIGHT = 19;
-/** A band narrower than this on screen is a strip without a label. */
-export const RING_PILL_MIN_BAND = 20;
+export const RING_PILL_HEIGHT = 19;
+/**
+ * A band thinner than this on screen at twelve o'clock carries no pill: the
+ * pill's height and 3 px above and below it.
+ */
+export const RING_PILL_MIN_BAND = RING_PILL_HEIGHT + 6;
 /** How far the Today pill sits inside Today's outer edge, in CSS pixels. */
 const TODAY_PILL_INSET = 18;
 
@@ -503,9 +506,12 @@ export const ringLabelText = (band: RadarBand) =>
   RADAR_LABELS[band].toUpperCase();
 
 /**
- * A band's pill on the upward axis, which stays upright on screen: Today's
- * near its outer edge, the others in the middle of their band. The point is
- * in scene units and the half sizes in CSS pixels.
+ * A band's pill on the upward axis, which stays upright on screen: the others
+ * centred in their band, Today's near its outer edge. Today is a disc, so its
+ * pill sits no higher than its corners stay 3 px inside the disc, and it fits
+ * only above the centre: a Today too small for that (narrowed by another
+ * focus) would leave its slices no room for bubbles beside the pill. The point
+ * is in scene units and the half sizes in CSS pixels.
  */
 export function ringLabel(
   band: RadarBand,
@@ -514,18 +520,29 @@ export function ringLabel(
 ) {
   const text = ringLabelText(band);
   const { inner, outer } = bandBounds(band, edges);
-  const middle = (inner + outer) / 2;
-  const radius =
-    band === "today"
-      ? Math.max(middle, outer - TODAY_PILL_INSET / scale)
-      : middle;
+  const halfWidth = (text.length * 7.4 + 14) / 2;
+  const halfHeight = RING_PILL_HEIGHT / 2;
+  const margin = (RING_PILL_MIN_BAND - RING_PILL_HEIGHT) / 2;
+  const thick = (outer - inner) * scale >= RING_PILL_MIN_BAND;
+  if (band !== "today")
+    return {
+      text,
+      point: polar(START, (inner + outer) / 2),
+      halfWidth,
+      halfHeight,
+      /** Whether the band is thick enough on screen to carry its pill. */
+      fits: thick,
+    };
+  // In CSS pixels from the centre: where the pill's top corners meet the disc.
+  const rim = outer * scale - margin;
+  const reach = Math.sqrt(Math.max(0, rim ** 2 - halfWidth ** 2)) - halfHeight;
+  const centre = Math.min(outer * scale - TODAY_PILL_INSET, reach);
   return {
     text,
-    point: polar(START, radius),
-    halfWidth: (text.length * 7.4 + 14) / 2,
-    halfHeight: RING_PILL_HEIGHT / 2,
-    /** Whether the band is wide enough on screen to carry its pill. */
-    fits: (outer - inner) * scale >= RING_PILL_MIN_BAND,
+    point: polar(START, Math.max(0, centre) / scale),
+    halfWidth,
+    halfHeight,
+    fits: thick && centre - halfHeight >= margin,
   };
 }
 
@@ -656,10 +673,36 @@ export const LABEL_GAP_BELOW = 3;
 export const LABEL_GAP_SIDE = 5;
 export const STATE_BADGE_RADIUS = 9;
 
-/** Which side of its bubble a label takes, from the bubble's place on screen. */
-export function labelSide(point: Point, band: RadarBand): LabelSide {
-  if (band === "today") return "below";
+/**
+ * Which side of its bubble a label takes, from the bubble's place on screen:
+ * the focused band's under it, every other band's beside it, outward.
+ */
+export function labelSide(
+  point: Point,
+  band: RadarBand,
+  focus: RadarBand = "today",
+): LabelSide {
+  if (band === focus) return "below";
   return point.x >= CENTER.x ? "right" : "left";
+}
+
+/**
+ * Where a band's labels may run, radially: the focused band's stay inside it,
+ * and the compact labels of the other bands inside the run of unfocused bands
+ * on their side of it (between Today and the rim at Today's focus), since a
+ * straight label rarely fits inside one thin curved band.
+ */
+export function labelBounds(
+  band: RadarBand,
+  edges: readonly number[] = boundaries,
+  focus: RadarBand = "today",
+): RadialBounds {
+  const index = RADAR_BANDS.indexOf(band);
+  const focused = RADAR_BANDS.indexOf(focus);
+  if (index === focused) return bandBounds(band, edges);
+  return index < focused
+    ? { inner: edges[0], outer: edges[focused] }
+    : { inner: edges[focused + 1], outer: edges[RADAR_BANDS.length] };
 }
 
 /** A label's box around a bubble at `point` with radius `radius`. */
@@ -759,6 +802,7 @@ function cellGuards(
   pills: readonly Rect[],
   edges: readonly number[],
   turn: number,
+  focus: RadarBand,
 ) {
   const screen = screenCell(cell, edges, turn);
   const { inner, outer, start, span, whole, rays } = screen;
@@ -786,16 +830,18 @@ function cellGuards(
     return pills.every((pill) => circleRectGap(circle, pill) >= gap.pill);
   }
 
-  // An outer ring's label may run across the other outer rings: a straight
-  // label rarely fits inside one thin curved band where it runs up and down,
-  // and its own band alone would leave only "+N" chips. It still keeps out of
-  // Today, inside the rim and its slice, and clear of other bubbles and labels.
-  const labelInner =
-    cell.band === "today" ? inner : bandBounds("this-week", edges).inner;
-  const labelOuter =
-    cell.band === "today" ? outer : bandBounds("backlog", edges).outer;
+  // An unfocused band's label may run across the unfocused bands on its side
+  // of the focused one: a straight label rarely fits inside one thin curved
+  // band where it runs up and down, and its own band alone would leave only
+  // "+N" chips. It still keeps out of the focused band, inside the rim and its
+  // slice, and clear of other bubbles and labels.
+  const { inner: labelInner, outer: labelOuter } = labelBounds(
+    cell.band,
+    edges,
+    focus,
+  );
 
-  /** A label box stays in its band (the outer rings), its slice and the circle. */
+  /** A label box stays in its band (or run of bands), slice and the circle. */
   function rectFits(rect: Rect) {
     const margin = LABEL_EDGE_MARGIN * unit;
     const corners = [
@@ -845,11 +891,26 @@ function packCell(
   mode: "labels" | "drop" | "shrink",
   /** What neighbouring cells already placed, which labels must clear too. */
   neighbours: readonly Footprint[] = [],
+  {
+    focus = "today",
+    shrink: bandShrink = 1,
+    final = false,
+  }: {
+    /** The band whose labels hang under their bubbles, as Today's do. */
+    focus?: RadarBand;
+    /** How much the band's bubbles shrink against their size at 1×. */
+    shrink?: number;
+    /** The last try: the kept labels may go even with ring labels in place. */
+    final?: boolean;
+  } = {},
 ): Packed | undefined {
   const { cell } = group[0];
   /** The radar's radius on screen, which the bubble tiers scale with. */
   const screenRadius = RADAR_RADIUS / unit;
-  const guards = cellGuards(cell, unit, pills, edges, turn);
+  /** A bubble's radius at a shrink, in scene units. */
+  const sized = (priority: number, shrink: number) =>
+    tierRadius(priority, cell.band, screenRadius) * unit * bandShrink * shrink;
+  const guards = cellGuards(cell, unit, pills, edges, turn, focus);
   const { screen, gap, angleIn, circleFits, rectFits } = guards;
   const { inner, outer, start, span, whole } = screen;
 
@@ -910,8 +971,8 @@ function packCell(
   function spread(item: CellItem): Position {
     const index = automatic.indexOf(item);
     const angle = 0.12 + (0.76 * (index + 1)) / (automatic.length + 1);
-    if (cell.band !== "today") return { angle, radius: 0.5 };
-    // The outer part of Today has the longest arc; more items alternate.
+    if (cell.band !== focus) return { angle, radius: 0.5 };
+    // The outer part of the band has the longest arc; more items alternate.
     return {
       angle,
       radius: automatic.length > 3 && index % 2 ? 0.42 : 0.7,
@@ -992,8 +1053,7 @@ function packCell(
     // without only look for the narrowest.
     let full = false;
     for (const item of ordered) {
-      const radius =
-        tierRadius(item.priority, cell.band, screenRadius) * unit * shrink;
+      const radius = sized(item.priority, shrink);
       // The bubble and its badge alone, checked once for each spot.
       const bare = new Map<Slot, Footprint | null>();
       const bubbleAt = (spot: Slot) => {
@@ -1016,8 +1076,8 @@ function packCell(
       const place = (spot: Slot, { variant }: Try) => {
         const print = bubbleAt(spot);
         if (!print) return undefined;
-        // Today hangs under its bubble; outer rings always face outward.
-        const side = labelSide(spot.point, cell.band);
+        // The focused band hangs under its bubble; the others face outward.
+        const side = labelSide(spot.point, cell.band, focus);
         let rects: Rect[] = [];
         const size = variant ? item.label?.[variant] : undefined;
         if (variant && !size) return undefined;
@@ -1124,8 +1184,7 @@ function packCell(
   // the cell at a size, else there is no point trying to place them all.
   const roomFor = (shrink: number) =>
     group.reduce((sum, item) => {
-      const radius =
-        tierRadius(item.priority, cell.band, screenRadius) * unit * shrink;
+      const radius = sized(item.priority, shrink);
       const label = item.label?.tight;
       return (
         sum +
@@ -1172,7 +1231,7 @@ function packCell(
         : Array.from({ length: 30 }, (_, step) => 0.53 * 0.88 ** step);
     // The kept labels may go only in the last resort: once the ring labels
     // have given way and the bubbles are as small as they get.
-    const strict = mode === "drop" || pills.length > 0;
+    const strict = mode === "drop" || (pills.length > 0 && !final);
     const crowded = () => {
       let best: { placed: Placed[]; hidden: number; lost: boolean } | undefined;
       for (const shrink of shrinks) {
@@ -1324,7 +1383,11 @@ export type MoreLabels = {
   band: RadarBand;
   sector: number;
   hidden: number;
-  position: Position;
+  /**
+   * Where the "+N" sits, clear of every bubble and label; none when a cell
+   * squeezed by another focus has no such gap, and so shows no count.
+   */
+  position?: Position;
 };
 
 export type RadarLayoutOptions = {
@@ -1332,7 +1395,30 @@ export type RadarLayoutOptions = {
   edges?: readonly number[];
   /** The globe's resting rotation in degrees, clockwise. */
   rotation?: number;
+  /**
+   * The band in focus, which `edges` widen: its labels hang under their
+   * bubbles, up to two lines with a sub-line, and every other band's sit
+   * beside them on one line. Today by default.
+   */
+  focus?: RadarBand;
+  /**
+   * The edges at Today's focus that bubbles take their size at: a band
+   * narrowed by the focus shrinks its bubbles, and a widened one never grows
+   * them. By default `edges`.
+   */
+  base?: readonly number[];
 };
+
+/**
+ * Which ring label pills show, from the bands' thickness at twelve o'clock:
+ * a band carries its pill when it is at least `RING_PILL_MIN_BAND` thick on
+ * screen, so pills never touch.
+ */
+export function ringLabelBands(edges: readonly number[], fitScale: number) {
+  return fitScale >= MIN_FIELD_SCALE
+    ? RADAR_BANDS.filter((band) => ringLabel(band, edges, fitScale).fits)
+    : [];
+}
 
 /**
  * Places each item in its cell at the overview's scale (`fitScale` CSS pixels
@@ -1342,18 +1428,35 @@ export type RadarLayoutOptions = {
 export function layoutRadar(
   items: readonly CellItem[],
   fitScale = 1,
-  { edges = boundaries, rotation = 0 }: RadarLayoutOptions = {},
+  {
+    edges = boundaries,
+    rotation = 0,
+    focus = "today",
+    base = edges,
+  }: RadarLayoutOptions = {},
 ) {
   const unit = 1 / fitScale;
   const turn = (rotation * Math.PI) / 180;
-  let visibleBands: RadarBand[] =
-    fitScale >= MIN_FIELD_SCALE
-      ? RADAR_BANDS.filter((band) => ringLabel(band, edges, fitScale).fits)
-      : [];
+  let visibleBands: RadarBand[] = ringLabelBands(edges, fitScale);
   const pills = (bands: readonly RadarBand[]) =>
     bands.map((band) =>
       ringLabelRect(ringLabel(band, edges, fitScale), fitScale),
     );
+  const thickness = (band: RadarBand) => {
+    const { inner, outer } = bandBounds(band, edges);
+    return outer - inner;
+  };
+  // Today's pill and the focused band's never give way to a crowded cell, and
+  // nor does a band at least as thick as Today: a thicker band never loses its
+  // pill while a thinner one keeps its own.
+  const todayTagged = visibleBands.includes("today");
+  const keeps = (band: RadarBand) =>
+    band === "today" ||
+    band === focus ||
+    (todayTagged && thickness(band) >= thickness("today") - 1e-9);
+  /** How much a band's bubbles shrink against their size at 1×. */
+  const shrinkOf = (band: RadarBand) =>
+    radarBandScale(bandBounds(band, edges), bandBounds(band, base));
   const groups = new Map<string, CellItem[]>();
   for (const item of [...items].sort((a, b) => a.id.localeCompare(b.id))) {
     const key = `${item.cell.band}:${item.cell.sector}`;
@@ -1366,50 +1469,92 @@ export function layoutRadar(
     string,
     { position: Position; scale: number; label?: PackedLabel | null }
   >();
-  // Today first, then outward, so the busiest band places its labels first;
-  // each cell keeps clear of what the cells before it placed.
+  // The focused band first, so the band with the full labels places them
+  // first, then the others from Today outward, so a small band places its
+  // bubbles before the labels of the bands around it may run across it. Each
+  // cell keeps clear of what the cells before it placed.
   const neighbours: Footprint[] = [];
   const footprints = new Map<string, Footprint>();
   /** Cells that had to hide labels: how many, and where their "+N" sits. */
   const more = new Map<string, MoreLabels>();
   const ordered = [...groups.values()].sort(
     (a, b) =>
+      Number(b[0].cell.band === focus) - Number(a[0].cell.band === focus) ||
       RADAR_BANDS.indexOf(a[0].cell.band) -
         RADAR_BANDS.indexOf(b[0].cell.band) ||
       a[0].cell.sector - b[0].cell.sector,
   );
   for (const group of ordered) {
+    const { band } = group[0].cell;
+    const pack = (
+      bands: readonly RadarBand[],
+      mode: "labels" | "drop" | "shrink",
+      final = false,
+    ) =>
+      packCell(group, unit, pills(bands), edges, turn, mode, neighbours, {
+        focus,
+        shrink: shrinkOf(band),
+        final,
+      });
+    // A band squeezed by another focus may have no room for its labels at
+    // all: its bubbles and badges alone, still apart.
+    const bare = (bands: readonly RadarBand[]) =>
+      packCell(
+        group.map((item) => ({ ...item, label: undefined })),
+        unit,
+        pills(bands),
+        edges,
+        turn,
+        "shrink",
+        neighbours,
+        { focus, shrink: shrinkOf(band), final: true },
+      );
     // Every label and full-size bubble with the ring labels in place, else
     // without the ring labels in the way, and only then crowded.
-    const ringed = pills(visibleBands);
+    const kept = visibleBands.filter(keeps);
     let packed =
-      packCell(group, unit, ringed, edges, turn, "labels", neighbours) ??
-      (ringed.length
+      pack(visibleBands, "labels") ??
+      (visibleBands.length
         ? undefined
-        : (packCell(group, unit, [], edges, turn, "drop", neighbours) ??
-          packCell(group, unit, [], edges, turn, "shrink", neighbours)));
+        : (pack([], "drop") ?? pack([], "shrink")));
     if (!packed) {
-      // A crowded cell may push a ring label out, never the other way round.
+      // A crowded cell may push a thin band's ring label out, never the other
+      // way round, and never Today's or a thicker band's.
       const fallback =
-        packCell(group, unit, [], edges, turn, "labels", neighbours) ??
-        packCell(group, unit, ringed, edges, turn, "drop", neighbours) ??
-        packCell(group, unit, [], edges, turn, "drop", neighbours) ??
-        packCell(group, unit, ringed, edges, turn, "shrink", neighbours) ??
-        packCell(group, unit, [], edges, turn, "shrink", neighbours) ??
+        pack(kept, "labels") ??
+        pack(visibleBands, "drop") ??
+        pack(kept, "drop") ??
+        pack(visibleBands, "shrink") ??
+        pack(kept, "shrink", true) ??
+        // The last resort, for a cell with no room at all beside the pills
+        // that are kept: they give way rather than cover its bubbles.
+        bare(kept) ??
+        pack([], "shrink", true) ??
+        bare([]) ??
         packCellAlongMidline(group, edges, turn);
-      // A label is shared across sectors. Remove it everywhere if it conflicts.
+      // A label is shared across sectors. Remove it everywhere if it
+      // conflicts, and with it every thinner band's, so a thicker band never
+      // goes without while a thinner one keeps its pill.
       const clear = RADAR_CLEARANCE.pill * unit;
-      visibleBands = visibleBands.filter((band) => {
+      const conflicts = visibleBands.filter((band) => {
         const [pill] = pills([band]);
         const chip = fallback.more?.rect;
-        if (chip && rectGap(chip, pill) < clear) return false;
-        return fallback.every(
+        if (chip && rectGap(chip, pill) < clear) return true;
+        return !fallback.every(
           ({ footprint }) =>
             footprint.circles.every(
               (circle) => circleRectGap(circle, pill) >= clear,
             ) && footprint.rects.every((rect) => rectGap(rect, pill) >= clear),
         );
       });
+      if (conflicts.length) {
+        const thickest = Math.max(...conflicts.map(thickness));
+        visibleBands = visibleBands.filter(
+          (band) =>
+            !conflicts.includes(band) &&
+            (keeps(band) || thickness(band) > thickest + 1e-9),
+        );
+      }
       packed = fallback;
     }
     const labelled = group.some(({ label }) => label);
@@ -1438,7 +1583,7 @@ export function layoutRadar(
         band: cell.band,
         sector: cell.sector,
         hidden,
-        position: chip?.position ?? { angle: 0.5, radius: 0.5 },
+        ...(chip?.position && { position: chip.position }),
       });
     }
   }
@@ -1465,14 +1610,25 @@ export function labelSideInLayout(
   cell: Cell,
   size: LabelSize,
   fitScale = 1,
-  { edges = boundaries, rotation = 0 }: RadarLayoutOptions = {},
+  {
+    edges = boundaries,
+    rotation = 0,
+    focus = "today",
+  }: RadarLayoutOptions = {},
 ) {
   const own = layout.footprints.get(id)?.circles[0];
   if (!own) return null;
   const unit = 1 / fitScale;
   const turn = (rotation * Math.PI) / 180;
-  const { gap, rectFits } = cellGuards(cell, unit, layout.pills, edges, turn);
-  const side = labelSide(own, cell.band);
+  const { gap, rectFits } = cellGuards(
+    cell,
+    unit,
+    layout.pills,
+    edges,
+    turn,
+    focus,
+  );
+  const side = labelSide(own, cell.band, focus);
   const rect = labelBox(own, own.r, size, side, unit);
   if (!rectFits(rect)) return null;
   const print = { circles: [], rects: [rect] };
