@@ -202,19 +202,27 @@ export function isMonochromeMark(
   }
   // An opaque background: the mark is whatever sits on it.
   if (transparent < total * 0.1 || solid === 0) return false;
-  // The spread of each channel across the solid pixels, ignoring the 5%
-  // at either end (anti-aliasing, a stray pixel).
-  const cut = solid * 0.05;
-  const spread = (histogram: Uint32Array) => {
-    let low = 0;
-    let high = 255;
-    for (let seen = 0; low < 255 && seen + histogram[low] <= cut; low++)
-      seen += histogram[low];
-    for (let seen = 0; high > 0 && seen + histogram[high] <= cut; high--)
-      seen += histogram[high];
-    return high - low;
-  };
-  return histograms.every((histogram) => spread(histogram) <= 64);
+  // The solid pixels' typical colour, channel by channel (the median), and
+  // how many solid pixels stand clearly apart from it. A contrasting detail,
+  // however small a share of the mark (a thin white cross in a dark disc), is
+  // what makes the logo recognisable, so a handful of such pixels is enough
+  // to keep its colours; only a stray pixel or two is ignored.
+  const median = histograms.map((histogram) => {
+    let value = 0;
+    for (let seen = histogram[0]; seen * 2 < solid;) seen += histogram[++value];
+    return value;
+  });
+  let apart = 0;
+  const allowed = Math.max(2, solid * 0.005);
+  for (let index = 0; index < total; index++) {
+    if (pixels[index * 4 + 3] < 128) continue;
+    for (let channel = 0; channel < 3; channel++)
+      if (Math.abs(pixels[index * 4 + channel] - median[channel]) > 48) {
+        if (++apart > allowed) return false;
+        break;
+      }
+  }
+  return true;
 }
 
 type Decoded = {
@@ -339,13 +347,28 @@ export function useTrimmedLogos<P extends { logo?: string | null }>(
 const marks = new Map<string, boolean>();
 const marking = new Set<string>();
 const markListeners = new Set<() => void>();
+/** How many mounted badges show each logo; their checks are never evicted. */
+const marksShown = new Map<string, number>();
 
 /** Records whether `logo` is a one-colour mark, as `useLogoMark` reads. */
 export function setLogoMark(logo: string, mark: boolean) {
   if (marks.get(logo) === mark) return;
-  if (marks.size > 200) marks.clear();
+  // Bound the cache by forgetting logos no badge shows any more: a mounted
+  // badge's check stays, since nothing would check its logo again.
+  if (!marks.has(logo) && marks.size >= 200)
+    for (const known of marks.keys())
+      if (!marksShown.has(known)) marks.delete(known);
   marks.set(logo, mark);
   for (const listener of markListeners) listener();
+}
+
+function showLogo(logo: string) {
+  marksShown.set(logo, (marksShown.get(logo) ?? 0) + 1);
+  return () => {
+    const count = (marksShown.get(logo) ?? 1) - 1;
+    if (count > 0) marksShown.set(logo, count);
+    else marksShown.delete(logo);
+  };
 }
 
 function subscribeMarks(listener: () => void) {
@@ -367,17 +390,21 @@ export function useLogoMark(logo?: string | null): boolean {
     () => false,
   );
   useEffect(() => {
-    if (!logo || marks.has(logo) || marking.has(logo)) return;
-    marking.add(logo);
-    void decodeLogo(logo).then((decoded) => {
-      marking.delete(logo);
-      setLogoMark(
-        logo,
-        decoded
-          ? isMonochromeMark(decoded.pixels, decoded.width, decoded.height)
-          : false,
-      );
-    });
+    if (!logo) return;
+    const hide = showLogo(logo);
+    if (!marks.has(logo) && !marking.has(logo)) {
+      marking.add(logo);
+      void decodeLogo(logo).then((decoded) => {
+        marking.delete(logo);
+        setLogoMark(
+          logo,
+          decoded
+            ? isMonochromeMark(decoded.pixels, decoded.width, decoded.height)
+            : false,
+        );
+      });
+    }
+    return hide;
   }, [logo]);
   return mark;
 }

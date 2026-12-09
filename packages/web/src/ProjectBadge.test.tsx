@@ -222,3 +222,22 @@ it("draws an unchecked logo in its own colours until it is known to be a mark", 
   for (const image of logoImages(container))
     expect(image.getAttribute("data-mark")).toBe("true");
 });
+
+it("keeps a mounted badge's check when many other logos are checked", () => {
+  const kept = `${png(12, 12)}#kept`;
+  const { container } = renderBadges(kept);
+  act(() => setLogoMark(kept, true));
+  // Far more logos than the cache holds are checked while it stays mounted.
+  act(() => {
+    for (let index = 0; index < 450; index++)
+      setLogoMark(`${png(12, 12)}#other-${index}`, false);
+  });
+  for (const image of logoImages(container))
+    expect(image.getAttribute("data-mark")).toBe("true");
+  // A remount still finds the check, so it is not decoded again.
+  const read = decodeImagesAs(new Uint8ClampedArray(12 * 12 * 4), 12, 12);
+  const again = renderBadges(kept);
+  for (const image of logoImages(again.container))
+    expect(image.getAttribute("data-mark")).toBe("true");
+  expect(read).not.toHaveBeenCalled();
+});

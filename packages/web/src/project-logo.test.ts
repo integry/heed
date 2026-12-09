@@ -230,6 +230,41 @@ describe("isMonochromeMark", () => {
     ).toBe(false);
   });
 
+  it("rejects a mark with a thin contrasting detail", () => {
+    // A tightly cropped dark disc with a one-pixel white cross: the cross is
+    // under 2% of the solid pixels, and the disc's corners are transparent.
+    const side = 64;
+    const centre = side / 2;
+    const pixels = new Uint8ClampedArray(side * side * 4);
+    let solid = 0;
+    let cross = 0;
+    for (let y = 0; y < side; y++)
+      for (let x = 0; x < side; x++) {
+        const inside =
+          (x + 0.5 - centre) ** 2 + (y + 0.5 - centre) ** 2 <= centre ** 2;
+        if (!inside) continue;
+        solid++;
+        const onCross =
+          (x === centre && Math.abs(y - centre) <= 10) ||
+          (y === centre && Math.abs(x - centre) <= 10);
+        if (onCross) cross++;
+        pixels.set(
+          onCross ? [255, 255, 255, 255] : [20, 24, 32, 255],
+          (y * side + x) * 4,
+        );
+      }
+    expect(cross / solid).toBeLessThan(0.02);
+    expect(isMonochromeMark(pixels, side, side)).toBe(false);
+    // The same disc without the cross is a one-colour mark, even with a
+    // stray light pixel.
+    for (let y = 0; y < side; y++)
+      for (let x = 0; x < side; x++)
+        if (pixels[(y * side + x) * 4] === 255)
+          pixels.set([20, 24, 32, 255], (y * side + x) * 4);
+    pixels.set([255, 255, 255, 255], (centre * side + centre) * 4);
+    expect(isMonochromeMark(pixels, side, side)).toBe(true);
+  });
+
   it("rejects an empty image", () => {
     expect(
       isMonochromeMark(
