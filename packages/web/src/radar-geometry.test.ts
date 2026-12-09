@@ -1232,9 +1232,20 @@ it.each(RADAR_BANDS)(
       expect(item.radius).toBeLessThanOrEqual(
         tierRadius(10, item.cell.band, RADAR_RADIUS * scale) / scale + 1e-6,
       );
-    // Today's tag stays wherever Today is thick enough for it.
-    if (ringLabel("today", edges, scale).fits)
-      expect(layout.visibleBands).toContain("today");
+    // Today's tag stays wherever Today is thick enough for it, short of the
+    // last resort: a Today cell with no room at all for its bubbles beside
+    // the tag. Without Today's own items, nothing else takes it away.
+    if (ringLabel("today", edges, scale).fits) {
+      expect(ringLabelBands(edges, scale)).toContain("today");
+      if (!layout.visibleBands.includes("today"))
+        expect(
+          layoutRadar(
+            items.filter(({ cell }) => cell.band !== "today"),
+            scale,
+            { edges, base, focus },
+          ).visibleBands,
+        ).toContain("today");
+    }
   },
 );
 
@@ -1259,7 +1270,7 @@ it.each([0.6, 0.8, 1.2, 2])(
           // A band thinner than the tag and 3 px either side has none.
           if ((outer - inner) * scale < RING_PILL_MIN_BAND)
             expect(bands).not.toContain(band);
-          else if (band !== "today") expect(bands).toContain(band);
+          else expect(bands).toContain(band);
         }
         // Every tag inside its band, 3 px clear of its edges.
         for (const band of bands) {
@@ -1268,11 +1279,11 @@ it.each([0.6, 0.8, 1.2, 2])(
           const margin = 3 / scale - 1e-6;
           expect(CENTER.y - rect.top).toBeLessThanOrEqual(outer - margin);
           const corner = Math.hypot(rect.right - CENTER.x, rect.top - CENTER.y);
-          if (band === "today")
-            expect(corner).toBeLessThanOrEqual(outer - margin);
-          expect(CENTER.y - rect.bottom).toBeGreaterThanOrEqual(
-            inner + (band === "today" ? margin : margin),
-          );
+          // Today's corners stay inside the disc, unless the disc is too
+          // small for that: then the pill sits as low as it goes.
+          if (band === "today" && corner > outer - margin)
+            expect((CENTER.y - rect.bottom) * scale).toBeCloseTo(3, 6);
+          expect(CENTER.y - rect.bottom).toBeGreaterThanOrEqual(inner + margin);
         }
         // No two tags overlap, and each keeps 4 px from the next.
         const rects = bands.map((band) =>
@@ -1284,6 +1295,28 @@ it.each([0.6, 0.8, 1.2, 2])(
               RADAR_CLEARANCE.pill - 1e-6,
             );
       }
+  },
+);
+
+it.each([25, 28, 30, 33, 36])(
+  "keeps the TODAY tag on a %s px Today disc, too small for its corners",
+  (today) => {
+    const scale = 1;
+    const edges = [0, today, today + 40, today + 80, today + 120].map(
+      (edge) => edge / scale,
+    );
+    const label = ringLabel("today", edges, scale);
+    expect(label.fits).toBe(true);
+    expect(ringLabelBands(edges, scale)).toContain("today");
+    const rect = ringLabelRect(label, scale);
+    // On the axis, 3 px clear of the centre and of Today's edge.
+    expect((CENTER.y - rect.bottom) * scale).toBeGreaterThanOrEqual(3 - 1e-6);
+    expect((CENTER.y - rect.top) * scale).toBeLessThanOrEqual(today - 3 + 1e-6);
+    // And 4 px clear of THIS WEEK's tag.
+    const week = ringLabelRect(ringLabel("this-week", edges, scale), scale);
+    expect(rectGap(rect, week) * scale).toBeGreaterThanOrEqual(
+      RADAR_CLEARANCE.pill - 1e-6,
+    );
   },
 );
 

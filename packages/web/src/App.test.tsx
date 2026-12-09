@@ -49,6 +49,7 @@ import {
   RADAR_BANDS,
   RADAR_LABELS,
   RADAR_RADIUS,
+  RING_PILL_MIN_BAND,
   sliceEdges,
   sliceMiddle,
   sliceWeight,
@@ -2765,19 +2766,43 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
     a.radius + b.radius,
   );
 
-  // On a desktop This week is thick enough for its label, but it still gives
-  // way: both items sit on the top spoke in a narrow slice. A thicker band
-  // never goes without while a thinner one keeps its tag, so the empty strips
-  // drop theirs too (and an empty Today is a disc too small for its tag), and
-  // the Time bands controls stand in for them.
+  // On a desktop the empty Today is a disc thick enough for its tag (at
+  // least the tag's height and 3 px either side), so TODAY shows. A thicker
+  // band never goes without while a thinner one keeps its tag, so This week
+  // keeps its own too, and its two bubbles on the top spoke move clear of it.
   resize(800, 655);
-  expect(labels()).toEqual([]);
-  expect(
-    within(radar.getByRole("group", { name: "Time bands" })).getByRole(
-      "button",
-      { name: "This week" },
-    ).hidden,
-  ).toBe(false);
+  const [, , viewWidth] = container
+    .querySelector(".radar-svg")!
+    .getAttribute("viewBox")!
+    .split(" ")
+    .map(Number);
+  const todayDisc = bandBounds("today", radarEdges(0)).outer;
+  expect(todayDisc * (800 / viewWidth)).toBeGreaterThanOrEqual(
+    RING_PILL_MIN_BAND,
+  );
+  expect(labels()).toEqual(["TODAY", "THIS WEEK", "LATER", "BACKLOG"]);
+  // With every tag drawn, no Time bands control stands in for one.
+  expect(radar.queryByRole("group", { name: "Time bands" })).toBeNull();
+  const week = container.querySelector<SVGGElement>(
+    '.radar-band-label[data-band="this-week"]',
+  )!;
+  const [px, py] = week
+    .getAttribute("transform")!
+    .slice("translate(".length, -1)
+    .split(",")
+    .map(Number);
+  const pill = week.querySelector(".radar-band-pill")!;
+  const [left, top, width, height] = ["x", "y", "width", "height"].map((name) =>
+    Number(pill.getAttribute(name)),
+  );
+  for (const name of titles) {
+    const { x, y, radius } = radarBubbleGeometry(
+      radar.getByRole("button", { name }),
+    );
+    const dx = Math.max(px + left - x, 0, x - (px + left + width));
+    const dy = Math.max(py + top - y, 0, y - (py + top + height));
+    expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(radius);
+  }
 });
 
 it.each(RADAR_BANDS)(
@@ -4884,7 +4909,7 @@ it.each([false, true])(
   "hands focus from a TODAY tag too small to draw to its Time bands control (animated: %s)",
   async (animated) => {
     if (animated) mockViewport(true);
-    mockRadarSize(500, 500);
+    mockRadarSize(380, 380);
     // At the top, where Today's tag sits.
     const item = {
       ...goal,
@@ -4938,8 +4963,14 @@ it.each([false, true])(
       Math.hypot(compressed.x - CENTER.x, compressed.y - CENTER.y) +
         compressed.radius,
     ).toBeLessThanOrEqual(disc.outer + 1e-6);
-    // Today is now a disc too small for its tag: the Time bands control
-    // stands in for it and takes the keyboard focus.
+    // Today is now a disc thinner than its tag and 3 px either side: the
+    // Time bands control stands in for it and takes the keyboard focus.
+    const [, , viewWidth] = document
+      .querySelector(".radar-svg")!
+      .getAttribute("viewBox")!
+      .split(" ")
+      .map(Number);
+    expect(disc.outer * (380 / viewWidth)).toBeLessThan(RING_PILL_MIN_BAND);
     expect(today.style.display).toBe("none");
     const fallback = within(
       radar.getByRole("group", { name: "Time bands" }),

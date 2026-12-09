@@ -508,10 +508,12 @@ export const ringLabelText = (band: RadarBand) =>
 /**
  * A band's pill on the upward axis, which stays upright on screen: the others
  * centred in their band, Today's near its outer edge. Today is a disc, so its
- * pill sits no higher than its corners stay 3 px inside the disc, and it fits
- * only above the centre: a Today too small for that (narrowed by another
- * focus) would leave its slices no room for bubbles beside the pill. The point
- * is in scene units and the half sizes in CSS pixels.
+ * pill sits no higher than its corners stay 3 px inside the disc, and always
+ * above the centre. Like every band, Today carries its pill whenever it is at
+ * least `RING_PILL_MIN_BAND` thick on screen: a disc too small for the corners
+ * (narrowed by another focus) drops the pill to 3 px above the centre, still
+ * 3 px clear of the edge on the axis. The point is in scene units and the
+ * half sizes in CSS pixels.
  */
 export function ringLabel(
   band: RadarBand,
@@ -536,13 +538,22 @@ export function ringLabel(
   // In CSS pixels from the centre: where the pill's top corners meet the disc.
   const rim = outer * scale - margin;
   const reach = Math.sqrt(Math.max(0, rim ** 2 - halfWidth ** 2)) - halfHeight;
-  const centre = Math.min(outer * scale - TODAY_PILL_INSET, reach);
+  // A disc too small for the corners keeps its pill on the axis, 3 px clear
+  // of both the centre and the edge: as low as it goes, so the corners stay
+  // as far inside the disc as they can.
+  const centre = Math.max(
+    halfHeight + margin,
+    Math.min(outer * scale - TODAY_PILL_INSET, reach),
+  );
   return {
     text,
-    point: polar(START, Math.max(0, centre) / scale),
+    point: polar(
+      START,
+      Math.max(0, Math.min(centre, rim - halfHeight)) / scale,
+    ),
     halfWidth,
     halfHeight,
-    fits: thick && centre - halfHeight >= margin,
+    fits: thick,
   };
 }
 
