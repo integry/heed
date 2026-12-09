@@ -105,6 +105,22 @@ export function usedBandFloor(screenRadius: number) {
 }
 const ALL_BANDS_USED = RADAR_BANDS.map(() => true);
 
+/**
+ * How large, in CSS pixels, the Today disc stays when another band is in
+ * focus and Today holds items: room for its tag where it usually sits, near
+ * the disc's edge, with the bubbles and badges of the slice under it below
+ * the tag and clear of it.
+ */
+export const TODAY_DISC_PX = 72;
+
+/**
+ * The least share of the radius a Today disc with items keeps at any focus,
+ * on a radar `screenRadius` CSS pixels in radius (see `TODAY_DISC_PX`).
+ */
+export function todayDiscFloor(screenRadius: number) {
+  return screenRadius > 0 ? TODAY_DISC_PX / screenRadius : 0;
+}
+
 const depthWeight = (index: number, focus: number) =>
   1 / (1 + 1.6 * RADAR_DEPTH * Math.abs(index - focus) ** 1.15);
 
@@ -165,6 +181,11 @@ export function radarBoundaries(
   used: readonly (boolean | number)[] = ALL_BANDS_USED,
   /** The least share a band with items takes; see `usedBandFloor`. */
   floor?: number,
+  /**
+   * The least share a Today disc with items keeps at any focus, never more
+   * than its share at Today's focus; see `todayDiscFloor`.
+   */
+  todayFloor = 0,
 ) {
   const base = radarBandShares(used, floor);
   const weights = RADAR_BANDS.map(
@@ -178,7 +199,19 @@ export function radarBoundaries(
     cumulative += weight;
     edges.push((RADAR_RADIUS * cumulative) / total);
   }
-  return [...edges, RADAR_RADIUS];
+  edges.push(RADAR_RADIUS);
+  // A Today disc squeezed by another focus keeps room for its tag and the
+  // bubbles beside it; the outer bands give up that room in proportion.
+  const today = used[0] ?? true;
+  const least = (typeof today === "number" ? today > 0 : today)
+    ? Math.min(todayFloor, base[0]) * RADAR_RADIUS
+    : 0;
+  if (edges[1] < least) {
+    const squeeze = (RADAR_RADIUS - least) / (RADAR_RADIUS - edges[1]);
+    for (let index = 1; index < edges.length - 1; index++)
+      edges[index] = RADAR_RADIUS - (RADAR_RADIUS - edges[index]) * squeeze;
+  }
+  return edges;
 }
 
 // Pack slots once in the base geometry, then project their fractions onto
@@ -1566,11 +1599,6 @@ export function layoutRadar(
   const footprints = new Map<string, Footprint>();
   /** Cells that had to hide labels: how many, and where their "+N" sits. */
   const more = new Map<string, MoreLabels>();
-  /**
-   * Cells with no room at all for their bubbles beside the ring tags that
-   * stay, whose bubbles those tags are drawn over.
-   */
-  const covered = new Set<string>();
   const ordered = [...groups.values()].sort(
     (a, b) =>
       Number(b[0].cell.band === focus) - Number(a[0].cell.band === focus) ||
@@ -1636,25 +1664,21 @@ export function layoutRadar(
               focus,
             )
           : undefined);
-      // A cell with no room at all beside the kept pills, such as a Today
-      // disc squeezed by another focus under its own tag, is packed as if
-      // they were not there; the tags still show, drawn over its bubbles.
+      // A tag is never drawn over a bubble or badge. The Today disc keeps
+      // room beside its tag (see `todayDiscFloor`), so a cell with no room
+      // at all beside the kept pills is one too crowded to draw at any size:
+      // only then is it packed without them, and the tags in its way go.
       const fallback =
         reserved ??
-        pack([], "shrink", true) ??
-        bare([]) ??
+        (kept.length ? (pack([], "shrink", true) ?? bare([])) : undefined) ??
         packCellAlongMidline(group, edges, turn);
-      if (!reserved && kept.length) {
-        const { cell } = group[0];
-        covered.add(`${cell.band}:${cell.sector}`);
-      }
       // A label is shared across sectors. Remove it everywhere if it
       // conflicts, and with it every thinner band's, so a thicker band never
       // goes without while a thinner one keeps its pill. The pills kept are
-      // the thickest, and never removed.
+      // the thickest, and stay unless the cell found no room beside them.
       const clear = RADAR_CLEARANCE.pill * unit;
       const conflicts = visibleBands.filter((band) => {
-        if (keeps(band)) return false;
+        if (reserved && keeps(band)) return false;
         const [pill] = pills([band]);
         const chip = fallback.more?.rect;
         if (chip && rectGap(chip, pill) < clear) return true;
@@ -1668,7 +1692,8 @@ export function layoutRadar(
       if (conflicts.length) {
         const thickest = Math.max(...conflicts.map(thickness));
         visibleBands = visibleBands.filter(
-          (band) => keeps(band) || thickness(band) > thickest + 1e-9,
+          (band) =>
+            (reserved && keeps(band)) || thickness(band) > thickest + 1e-9,
         );
       }
       packed = fallback;
@@ -1709,7 +1734,6 @@ export function layoutRadar(
     footprints,
     pills: pills(visibleBands),
     more,
-    covered,
   };
 }
 

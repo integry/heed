@@ -27,6 +27,8 @@ import {
   labelBounds,
   ringLabelBands,
   RING_PILL_MIN_BAND,
+  TODAY_DISC_PX,
+  todayDiscFloor,
   usedBandFloor,
   RADAR_CLEARANCE,
   RADAR_EMPTY_BAND_SHARE,
@@ -584,6 +586,24 @@ function expectOutward(item: ReturnType<typeof drawn>[number]) {
   }
 }
 
+/**
+ * The band edges the lens draws at `scale` CSS pixels per scene unit: bands
+ * with items keep their floor, and a Today disc with items its own.
+ */
+function lensBoundaries(
+  focus: number,
+  used: readonly (boolean | number)[],
+  scale: number,
+) {
+  const radarPx = RADAR_RADIUS * scale;
+  return radarBoundaries(
+    focus,
+    used,
+    usedBandFloor(radarPx),
+    todayDiscFloor(radarPx),
+  );
+}
+
 function drawn(
   items: readonly {
     id: string;
@@ -684,20 +704,17 @@ function expectClearance(
           expect(across(x, y)).toBeLessThanOrEqual(span + eps);
       }
     }
-    // The ring label pills, except over a cell with no room at all beside
-    // the tags that stay, which those tags are drawn over.
-    const { band, sector } = item.cell;
-    if (!layout.covered.has(`${band}:${sector}`))
-      for (const pill of pills) {
-        for (const circle of item.circles)
-          expect(circleRectGap(circle, pill)).toBeGreaterThanOrEqual(
-            RADAR_CLEARANCE.pill * unit - eps,
-          );
-        for (const rect of item.rects)
-          expect(rectGap(rect, pill)).toBeGreaterThanOrEqual(
-            RADAR_CLEARANCE.pill * unit - eps,
-          );
-      }
+    // The ring label pills: a tag is never drawn over a bubble or badge.
+    for (const pill of pills) {
+      for (const circle of item.circles)
+        expect(circleRectGap(circle, pill)).toBeGreaterThanOrEqual(
+          RADAR_CLEARANCE.pill * unit - eps,
+        );
+      for (const rect of item.rects)
+        expect(rectGap(rect, pill)).toBeGreaterThanOrEqual(
+          RADAR_CLEARANCE.pill * unit - eps,
+        );
+    }
     // Every other item, both ways round.
     for (const other of placed.slice(index + 1)) {
       for (const a of item.circles)
@@ -1176,9 +1193,8 @@ it.each(RADAR_BANDS)(
     const scale = 0.8;
     // Every band holds items in every slice, as in a busy workspace.
     const used = [12, 6, 6, 8];
-    const floor = usedBandFloor(RADAR_RADIUS * scale);
-    const edges = radarBoundaries(RADAR_BANDS.indexOf(focus), used, floor);
-    const base = radarBoundaries(0, used, floor);
+    const edges = lensBoundaries(RADAR_BANDS.indexOf(focus), used, scale);
+    const base = lensBoundaries(0, used, scale);
     const weights = [3, 4, 3, 3, 2].map(sliceWeight);
     const titles = [
       "Review onboarding emails",
@@ -1241,11 +1257,6 @@ it.each(RADAR_BANDS)(
       expect(layout.visibleBands).toContain("today");
     if (ringLabel(focus, edges, scale).fits)
       expect(layout.visibleBands).toContain(focus);
-    // Only a band squeezed by another focus may lack room for its bubbles
-    // beside the tags that stay; the focused band never does.
-    for (const key of layout.covered)
-      expect(key.startsWith(`${focus}:`)).toBe(false);
-    if (focus === "today") expect(layout.covered.size).toBe(0);
   },
 );
 
@@ -1259,11 +1270,7 @@ it.each([0.6, 0.8, 1.2, 2])(
       [0, 3, 3, 3],
     ] as const)
       for (const focus of RADAR_BANDS.keys()) {
-        const edges = radarBoundaries(
-          focus,
-          [...used],
-          usedBandFloor(RADAR_RADIUS * scale),
-        );
+        const edges = lensBoundaries(focus, [...used], scale);
         const bands = ringLabelBands(edges, scale);
         for (const band of RADAR_BANDS) {
           const { inner, outer } = bandBounds(band, edges);
@@ -1327,9 +1334,8 @@ it.each(RADAR_BANDS)(
     // A crowded slice centred on twelve o'clock, under every tag.
     const weights = [14, 1, 1].map(sliceWeight);
     const used = [14, 14, 14, 14];
-    const floor = usedBandFloor(RADAR_RADIUS * scale);
-    const edges = radarBoundaries(RADAR_BANDS.indexOf(focus), used, floor);
-    const base = radarBoundaries(0, used, floor);
+    const edges = lensBoundaries(RADAR_BANDS.indexOf(focus), used, scale);
+    const base = lensBoundaries(0, used, scale);
     const items = RADAR_BANDS.flatMap((band) =>
       Array.from({ length: 14 }, (_, index) =>
         titled(
@@ -1370,15 +1376,10 @@ it.each(RADAR_BANDS)(
   },
 );
 
-it("keeps the TODAY tag over a Today disc squeezed too small to clear it", () => {
+/** The compressed Today of a busy workspace with Backlog in focus. */
+function squeezedToday(edges: (scale: number) => number[]) {
   const scale = 0.8;
   const weights = [3, 4, 3, 3, 2].map(sliceWeight);
-  const used = [12, 6, 6, 8];
-  const floor = usedBandFloor(RADAR_RADIUS * scale);
-  const edges = radarBoundaries(RADAR_BANDS.indexOf("backlog"), used, floor);
-  const base = radarBoundaries(0, used, floor);
-  // Today, squeezed by Backlog's focus, is still thick enough for its tag.
-  expect(ringLabel("today", edges, scale).fits).toBe(true);
   const items = weights.flatMap((_, sector) =>
     [5, 9].map((priority, index) =>
       titled(
@@ -1392,6 +1393,20 @@ it("keeps the TODAY tag over a Today disc squeezed too small to clear it", () =>
       ),
     ),
   );
+  return { scale, items, edges: edges(scale) };
+}
+
+const SQUEEZED_USED = [12, 6, 6, 8];
+
+it("keeps the TODAY tag clear of a Today disc squeezed by another focus", () => {
+  const { scale, items, edges } = squeezedToday((scale) =>
+    lensBoundaries(RADAR_BANDS.indexOf("backlog"), SQUEEZED_USED, scale),
+  );
+  const base = lensBoundaries(0, SQUEEZED_USED, scale);
+  // Backlog's focus squeezes Today, which keeps room around its tag.
+  expect(edges[1]).toBeLessThan(base[1]);
+  expect(edges[1] * scale).toBeCloseTo(TODAY_DISC_PX, 6);
+  expect(ringLabel("today", edges, scale).fits).toBe(true);
   const layout = layoutRadar(items, scale, {
     edges,
     base,
@@ -1400,10 +1415,8 @@ it("keeps the TODAY tag over a Today disc squeezed too small to clear it", () =>
   // The tag stays, with every tag at least as thick as Today's.
   expect(layout.visibleBands).toContain("today");
   expect(layout.visibleBands).toContain("backlog");
-  // The cells it leaves no room in are named, and only those: everything
-  // else, bubbles apart included, keeps every clearance.
-  expect(layout.covered.size).toBeGreaterThan(0);
-  for (const key of layout.covered) expect(key.startsWith("today:")).toBe(true);
+  // And no tag is drawn over a bubble or badge: every clearance holds, the
+  // pills' included, in every cell.
   expectClearance(
     drawn(items, layout, scale, edges),
     layout,
@@ -1412,3 +1425,67 @@ it("keeps the TODAY tag over a Today disc squeezed too small to clear it", () =>
     "backlog",
   );
 });
+
+it("never draws a kept tag over a cell with no room beside it", () => {
+  // Without its floor, the disc is too small to hold the slice under its
+  // tag at any size beside the tag.
+  const { scale, items, edges } = squeezedToday((scale) =>
+    radarBoundaries(
+      RADAR_BANDS.indexOf("backlog"),
+      SQUEEZED_USED,
+      usedBandFloor(RADAR_RADIUS * scale),
+    ),
+  );
+  expect(edges[1] * scale).toBeLessThan(TODAY_DISC_PX);
+  expect(ringLabel("today", edges, scale).fits).toBe(true);
+  const layout = layoutRadar(items, scale, {
+    edges,
+    base: radarBoundaries(
+      0,
+      SQUEEZED_USED,
+      usedBandFloor(RADAR_RADIUS * scale),
+    ),
+    focus: "backlog",
+  });
+  // The tag in the way gives way rather than covering the cell's bubbles.
+  expect(layout.visibleBands).not.toContain("today");
+  const unit = 1 / scale;
+  for (const item of drawn(items, layout, scale, edges))
+    for (const pill of layout.pills)
+      for (const circle of item.circles)
+        expect(circleRectGap(circle, pill)).toBeGreaterThanOrEqual(
+          RADAR_CLEARANCE.pill * unit - 1e-6,
+        );
+});
+
+it.each(RADAR_BANDS)(
+  "keeps a Today disc with items at least its floor with %s in focus",
+  (band) => {
+    const focus = RADAR_BANDS.indexOf(band);
+    const floor = todayDiscFloor(RADAR_RADIUS * 0.8);
+    for (const used of [
+      [12, 6, 6, 8],
+      [true, true, true, true],
+      [3, 14, 14, 14],
+    ]) {
+      const plain = radarBoundaries(focus, used, 0.15);
+      const edges = radarBoundaries(focus, used, 0.15, floor);
+      const base = radarBoundaries(0, used, 0.15);
+      expect(edges[1]).toBeCloseTo(Math.max(plain[1], floor * RADAR_RADIUS));
+      // Never more than its share at Today's focus.
+      expect(edges[1]).toBeLessThanOrEqual(base[1] + 1e-9);
+      // The outer bands give up the room in proportion, in order.
+      expect(edges[4]).toBe(RADAR_RADIUS);
+      const outer = (list: readonly number[], index: number) =>
+        (list[index + 1] - list[index]) / (RADAR_RADIUS - list[1]);
+      for (const index of [1, 2, 3]) {
+        expect(edges[index + 1]).toBeGreaterThan(edges[index]);
+        expect(outer(edges, index)).toBeCloseTo(outer(plain, index), 9);
+      }
+    }
+    // An empty Today is a strip at every focus.
+    expect(radarBoundaries(focus, [0, 6, 6, 8], 0.15, floor)).toEqual(
+      radarBoundaries(focus, [0, 6, 6, 8], 0.15),
+    );
+  },
+);

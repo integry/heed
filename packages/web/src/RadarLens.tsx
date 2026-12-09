@@ -91,6 +91,7 @@ import {
   radarBandScale,
   radarBoundaries,
   RADAR_FULL_BAND_ITEMS,
+  todayDiscFloor,
   usedBandFloor,
   radarVisibility,
   RADAR_DEPTH,
@@ -1582,9 +1583,11 @@ export function RadarLens({
   const radarPx = RADAR_RADIUS * viewport.scale;
   // A band with items keeps room on screen for its bubbles and labels.
   const bandFloor = usedBandFloor(radarPx);
+  // A Today disc squeezed by another focus keeps room beside its tag.
+  const todayFloor = todayDiscFloor(radarPx);
   const boundsFor = useCallback(
-    (value: number) => radarBoundaries(value, usedBands, bandFloor),
-    [usedBands, bandFloor],
+    (value: number) => radarBoundaries(value, usedBands, bandFloor, todayFloor),
+    [usedBands, bandFloor, todayFloor],
   );
   const baseEdges = useMemo(() => boundsFor(0), [boundsFor]);
   const edges = useMemo(() => boundsFor(layoutFocus), [boundsFor, layoutFocus]);
@@ -3985,6 +3988,7 @@ export function RadarLens({
           // Which bands hold items, and so have their full width.
           data-bands={goal ? undefined : usedKey}
           data-band-floor={goal ? undefined : bandFloor}
+          data-today-floor={goal ? undefined : todayFloor}
           // Everything but the selected item dims while one is selected.
           data-selecting={
             (selectedId !== null && bubbleById.has(selectedId)) || undefined
