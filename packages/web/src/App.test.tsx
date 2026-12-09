@@ -2433,7 +2433,7 @@ it.each(["#item-missing", "#graph-missing", "#item-%E0"])(
 
 /**
  * Keeps these projects' radar slices though nothing of theirs is drawn, as
- * Show on "Name (empty)" in the "N hidden" popover does, for fixtures with
+ * Show on "Name (empty)" in the Hidden items panel does, for fixtures with
  * empty projects that test something else.
  */
 function keepEmptySlices(...ids: string[]) {
@@ -6647,7 +6647,7 @@ it("groups the day and shows an item summary that follows selection in both dire
     "One thing needs you.",
   );
   expect(document.querySelector(".day-counts")?.textContent).toBe(
-    "3 today: 1 needs you, 2 up next",
+    "1 needs you · 3 left today · 1 done",
   );
   expect(
     within(stream.getByRole("region", { name: "Up next today" }))
@@ -8997,7 +8997,7 @@ it("labels projects outside the circle as badge, name and count, Inbox with IN",
   expect(slice(1).hasAttribute("data-hover")).toBe(false);
 });
 
-it("leaves empty projects off the radar and lists them as hidden", async () => {
+it("leaves empty projects off the radar without counting them as hidden", async () => {
   mockViewport(true, true);
   mockRadarSize(800, 655);
   const zupaflow = { ...project, id: "zupaflow", name: "Zupaflow", sort: 1 };
@@ -9046,19 +9046,26 @@ it("leaves empty projects off the radar and lists them as hidden", async () => {
     ),
   );
 
-  // The header counts them as hidden, and its popover lists each with Show.
-  fireEvent.click(screen.getByRole("button", { name: "2 hidden" }));
-  const popover = within(screen.getByRole("dialog", { name: "Hidden" }));
+  // Nothing is hidden: the header has no "N hidden". The Hidden items panel
+  // lists them as empty, each with Show.
+  expect(screen.queryByRole("button", { name: /hidden/ })).toBeNull();
+  expect(document.querySelector(".day-counts")?.textContent).not.toMatch(
+    /hidden/,
+  );
+  await sendCommand("hidden items");
+  const panel = within(
+    within(screen.getByRole("dialog", { name: "Hidden items" })).getByRole(
+      "region",
+      { name: "Empty projects" },
+    ),
+  );
   expect(
-    popover
-      .getAllByRole("listitem")
-      .map((row) => row.querySelector(".hidden-popover-name")!.textContent),
+    panel.getAllByRole("listitem").map((row) => row.firstChild!.textContent),
   ).toEqual(["Acme (empty)", "Inbox (empty)"]);
-  fireEvent.click(popover.getByRole("button", { name: "Show Inbox (empty)" }));
+  fireEvent.click(panel.getByRole("button", { name: "Show Inbox (empty)" }));
   // Shown on this device: Inbox takes a thin slice and its "· 0" label again.
   expect(rimNames()).toEqual(["Inbox", "Zupaflow", "Design"]);
   expect(radarWeights()).toHaveLength(3);
-  expect(screen.getByRole("button", { name: "1 hidden" })).toBeTruthy();
   expect(JSON.parse(localStorage.getItem("heed.shownEmptyProjects")!)).toEqual([
     "inbox",
   ]);
@@ -9083,7 +9090,6 @@ it("frames the radar with its key and zoom group, and counts hidden projects in 
     "!needs you",
     "agent working",
     "blocked",
-    "size = priority rank",
   ]);
   const zoom = footer.getByRole("group", { name: "Radar zoom" });
   expect(
@@ -9786,7 +9792,7 @@ describe("right column", () => {
   it("counts the day in one line that adds up, with hidden and rolled over", async () => {
     await openWorkspace(undefined, day);
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "5 today: 2 need you, 3 up next · 1 hidden · 3 rolled over",
+      "2 need you · 5 left today · 0 done · 1 hidden · 3 rolled over",
     );
     expect(region("Needs you").getByRole("heading").textContent).toBe(
       "Needs you · 2",
@@ -9813,7 +9819,7 @@ describe("right column", () => {
   it("omits rolled over from the count line when nothing is rolled over", async () => {
     await openWorkspace(undefined, { ...snapshot, items: [call] });
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "1 today: 1 needs you, 0 up next",
+      "1 needs you · 1 left today · 0 done",
     );
     expect(screen.queryByText(/rolled over/)).toBeNull();
   });
@@ -10059,7 +10065,7 @@ describe("right column", () => {
     // Nothing left: review mode ends by itself.
     expect(bar()).toBeNull();
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "3 today: 1 needs you, 2 up next · 1 hidden",
+      "1 needs you · 3 left today · 0 done · 1 hidden",
     );
   });
 
@@ -10101,7 +10107,7 @@ describe("right column", () => {
     await openWorkspace(undefined, { ...snapshot, items: [parent, old] });
     // The sub-item is one of Today's, so the rolled-over count never exceeds it.
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "2 today: 2 up next · 1 rolled over",
+      "2 left today · 0 done · 1 rolled over",
     );
     expect(region("Up next today").getByRole("heading").textContent).toBe(
       "Up next today · 2",
@@ -10583,7 +10589,7 @@ describe("right column", () => {
         .map(({ textContent }) => textContent);
     // The header, the section heading and the strip all count three questions.
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "3 today: 3 need you, 0 up next · 1 rolled over",
+      "3 need you · 3 left today · 0 done · 1 rolled over",
     );
     expect(
       within(stream().getByRole("region", { name: "Needs you" })).getByRole(
@@ -11024,7 +11030,7 @@ describe("right column", () => {
     });
     // A reload: the keep came back from the server, and the schedule is as it was.
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "5 today: 2 need you, 3 up next · 1 hidden · 2 rolled over",
+      "2 need you · 5 left today · 0 done · 1 hidden · 2 rolled over",
     );
     expect(ageTag(analytics.title)).toBeNull();
     expect(rowItem(analytics.title).hasAttribute("data-rolled-over")).toBe(
@@ -11043,7 +11049,7 @@ describe("right column", () => {
       items: [kept, tucked],
     });
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "1 today: 1 up next · 1 hidden · 1 rolled over",
+      "1 left today · 0 done · 1 hidden · 1 rolled over",
     );
     expect(ageTag(analytics.title)).toBe("9d");
     expect(rowItem(analytics.title).hasAttribute("data-rolled-over")).toBe(
@@ -11485,4 +11491,56 @@ describe("phone layout", () => {
     fireEvent.click(screen.getByRole("button", { name: "Done reviewing" }));
     expect(bar().dataset.compact).toBeUndefined();
   });
+});
+
+it.each([
+  ["every item at one priority", [5, 5, 5], false],
+  ["two priorities in a band", [5, 5, 8], true],
+])(
+  "shows the size key only when two sizes are drawn (%s)",
+  async (_, priorities, shown) => {
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: priorities.map((priority, index) => ({
+        ...goal,
+        id: `size-${index}`,
+        title: `Sized ${index}`,
+        priority,
+      })),
+    });
+    const key = within(screen.getByRole("list", { name: "Key" }));
+    expect(
+      key
+        .queryAllByRole("listitem")
+        .some((item) => item.textContent === "size = priority rank"),
+    ).toBe(shown);
+  },
+);
+
+it("shows the Time bands shortcuts as ring pills with counts, none for the band in focus", async () => {
+  mockViewport(true, true);
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    items: [
+      { ...goal, id: "now", title: "Now" },
+      { ...goal, id: "someday", title: "Someday", scheduled_on: null },
+    ],
+  });
+  const controls = container.querySelector<HTMLElement>(
+    ".radar-band-controls",
+  )!;
+  const pill = (band: string) =>
+    controls.querySelector<HTMLButtonElement>(`[data-band="${band}"]`)!;
+  // Styled as a pill with its count; an empty band's is muted.
+  expect(pill("this-week").className).toBe("radar-band-shortcut");
+  expect(pill("this-week").textContent).toBe("This week · 0");
+  expect(pill("this-week").hasAttribute("data-empty")).toBe(true);
+  expect(pill("backlog").textContent).toBe("Backlog · 1");
+  expect(pill("backlog").hasAttribute("data-empty")).toBe(false);
+  // A click focuses the band, like its ring tag, and hides its own pill.
+  fireEvent.click(pill("later"));
+  await waitFor(() =>
+    expect(screen.getByText("Focused: Later").hidden).toBe(false),
+  );
+  await waitFor(() => expect(pill("later").hidden).toBe(true));
 });

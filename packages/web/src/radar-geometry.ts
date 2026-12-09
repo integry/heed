@@ -491,6 +491,29 @@ export function bandRankedTiers(
 }
 
 /**
+ * How many bubble sizes the items drawn show: the overview's size tiers,
+ * ranked in each band (`bandRankedTiers`), or inside a goal, where bubbles
+ * are sized by priority, the distinct priorities. The key's "size = priority
+ * rank" shows only when this is at least two, since items that all share a
+ * priority are drawn the same size.
+ */
+export function drawnSizeCount(
+  items: readonly {
+    id: string;
+    priority: number;
+    order?: number;
+    cell: { band: RadarBand };
+  }[],
+  ranked = true,
+) {
+  return new Set(
+    ranked
+      ? bandRankedTiers(items).values()
+      : items.map(({ priority }) => priority),
+  ).size;
+}
+
+/**
  * The three tier radii, in CSS pixels, for a radar `radarRadius` CSS pixels
  * from centre to rim: a share of that radius clamped to `TIER_RADIUS_RANGE`,
  * so every band and tier scales in proportion, and every step at least
@@ -728,8 +751,11 @@ export type LabelSize = { width: number; height: number };
  * cell); cut to one line; and cut to a narrow line.
  */
 export type LabelVariant = "full" | "narrow" | "short" | "tight";
-/** Today labels sit under their bubble; outer ones beside it, outward. */
-export type LabelSide = "below" | "left" | "right";
+/**
+ * Today labels sit under their bubble; outer ones beside it, outward, else
+ * inward, else above or below it.
+ */
+export type LabelSide = "below" | "left" | "right" | "above";
 export type PackedLabel = { variant: LabelVariant; side: LabelSide };
 
 type CellItem = LayoutItem & {
@@ -797,7 +823,8 @@ export function labelSide(
  * The sides a label may take, best first: under its bubble in the focused
  * band; beside it elsewhere, outward, or inward where the outer side has no
  * room (on the sides of the globe a straight label outward soon meets the
- * rim).
+ * rim), then above or below it, where a horizontal line runs along the band
+ * (the sides of the globe, where neither side has room across it).
  */
 export function labelSides(
   point: Point,
@@ -805,8 +832,22 @@ export function labelSides(
   focus: RadarBand = "today",
 ): LabelSide[] {
   const side = labelSide(point, band, focus);
-  if (side === "below") return [side];
-  return [side, side === "right" ? "left" : "right"];
+  // In the focused band a label that has no room under its bubble, such as
+  // a title on two lines with its sub-line by the band's edge, goes above it
+  // whole rather than cut.
+  if (side === "below") return ["below", "above"];
+  return [side, side === "right" ? "left" : "right", "above", "below"];
+}
+
+/**
+ * How far above a bubble's centre a label above it ends, in CSS pixels at
+ * `unit` 1: clear of the bubble and of its state badge at the upper right.
+ */
+export function labelAboveOffset(radius: number, unit = 1) {
+  return (
+    Math.max(radius, radius * 0.78 + (2 + STATE_BADGE_RADIUS) * unit) +
+    LABEL_GAP_BELOW * unit
+  );
 }
 
 /**
@@ -843,6 +884,15 @@ export function labelBox(
       right: point.x + (size.width / 2) * unit,
       top,
       bottom: top + size.height * unit,
+    };
+  }
+  if (side === "above") {
+    const bottom = point.y - labelAboveOffset(radius, unit);
+    return {
+      left: point.x - (size.width / 2) * unit,
+      right: point.x + (size.width / 2) * unit,
+      top: bottom - size.height * unit,
+      bottom,
     };
   }
   const near = radius + LABEL_GAP_SIDE * unit;
@@ -1233,14 +1283,14 @@ function packCell(
         return print;
       };
       /**
-       * The bubble at `spot` with the label variant, on its first side (under
-       * it in the focused band, outward elsewhere) or, `inward`, the other.
+       * The bubble at `spot` with the label variant, on its `turn`th side
+       * (see `labelSides`): under it in the focused band; outward, inward,
+       * above or below elsewhere.
        */
-      const place = (spot: Slot, { variant }: Try, inward = false) => {
+      const place = (spot: Slot, { variant }: Try, turn = 0) => {
         const print = bubbleAt(spot);
         if (!print) return undefined;
-        const sides = labelSides(spot.point, cell.band, focus);
-        const side = inward ? sides[1] : sides[0];
+        const side = labelSides(spot.point, cell.band, focus)[turn];
         if (!side) return undefined;
         let rects: Rect[] = [];
         const size = variant ? item.label?.[variant] : undefined;
@@ -1270,24 +1320,37 @@ function packCell(
           : options;
       let found: Placed | undefined;
       // A label beside its bubble faces outward wherever any variant has
-      // room, and turns inward only where none has: then the bubble goes
-      // without only if that side has no room either.
-      const turns = item.label && cell.band !== focus ? [false, true] : [false];
-      const sided = (inward: boolean) =>
-        inward ? tries.filter(({ variant }) => variant) : tries;
+      // room, and turns inward only where none has, then above or below it:
+      // the bubble goes without only if no side has room.
+      // Going without a label comes after every side. In the focused band
+      // a variant goes above its bubble before the next, shorter one is
+      // tried under it; elsewhere every variant tries one side before the
+      // next side.
+      const labelled = tries.filter(({ variant }) => variant);
+      const unlabelled = tries.filter(({ variant }) => !variant);
+      const passes = [
+        ...(!item.label
+          ? []
+          : cell.band === focus
+            ? labelled.flatMap((option) =>
+                [0, 1].map((turn) => ({ turn, options: [option] })),
+              )
+            : [0, 1, 2, 3].map((turn) => ({ turn, options: labelled }))),
+        ...(unlabelled.length ? [{ turn: 0, options: unlabelled }] : []),
+      ];
       // A bubble the person put somewhere stays there if any label fits.
       if (item.position)
-        place: for (const inward of turns)
-          for (const option of sided(inward)) {
-            found = place(item.preferred, option, inward);
+        place: for (const { turn, options } of passes)
+          for (const option of options) {
+            found = place(item.preferred, option, turn);
             if (found) break place;
           }
       // Otherwise the best label anywhere in the cell, nearest first.
-      search: for (const inward of found ? [] : turns)
-        for (const option of sided(inward)) {
-          found = place(item.preferred, option, inward);
+      search: for (const { turn, options } of found ? [] : passes)
+        for (const option of options) {
+          found = place(item.preferred, option, turn);
           for (const candidate of found ? [] : item.nearby()) {
-            found = place(candidate, option, inward);
+            found = place(candidate, option, turn);
             if (found) break;
           }
           if (found) break search;
@@ -1890,7 +1953,7 @@ export function layoutRadar(
       at(
         own,
         size,
-        placement.label
+        placement.label && item.cell.band !== focus
           ? [placement.label.side]
           : labelSides(own, item.cell.band, focus),
         footprint.circles,

@@ -52,11 +52,11 @@ export function badgeProject(
 }
 
 /**
- * A project's badge: an 18 px pill in the project colour holding its code, or
- * its logo centred on a light panel so any logo reads and still carries the
- * colour. Every badge is at least 26 px wide (see `projectBadgeWidth`). Inbox,
- * with no colour, is neutral. `slot` puts it in a fixed-width slot so titles in
- * a list line up.
+ * A project's badge: an 18 px solid pill in the project colour holding its
+ * code, or its logo drawn in the same ink as a code (a CSS filter), so every
+ * badge reads alike. Every badge is at least 26 px wide (see
+ * `projectBadgeWidth`). Inbox, with no colour, is neutral. `slot` puts it in a
+ * fixed-width slot so titles in a list line up.
  */
 export function ProjectBadge({
   project,
@@ -82,14 +82,13 @@ export function ProjectBadge({
       aria-hidden="true"
     >
       {project.logo ? (
-        <span className="attention-project-logo">
-          <img
-            src={project.logo}
-            alt=""
-            width={size!.width}
-            height={size!.height}
-          />
-        </span>
+        <img
+          className="attention-project-logo"
+          src={project.logo}
+          alt=""
+          width={size!.width}
+          height={size!.height}
+        />
       ) : (
         <span>{project.code}</span>
       )}

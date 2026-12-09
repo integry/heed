@@ -19,18 +19,18 @@ export function sizedSvg(svg: string) {
 }
 
 /**
- * Every project badge, a code or a logo, is a pill in the project colour this
- * tall and at least `minWidth` wide, so list rows and rim labels line up. A
- * logo sits centred on a light panel inset in the pill, so any logo reads and
- * the pill still carries the project colour.
+ * Every project badge, a code or a logo, is a solid pill in the project colour
+ * this tall and at least `minWidth` wide, so list rows and rim labels line up.
+ * A logo is drawn in the badge's ink, as a code is (see `--project-ink`): a
+ * one-colour mark on the pill, never a light panel.
  */
 export const PROJECT_BADGE = {
   height: 18,
   minWidth: 26,
   maxWidth: 48,
-  /** The light panel's inset from the pill's edge: 14 px tall. */
+  /** With `logoPad`, the room between the pill's edge and its logo. */
   inset: 2,
-  /** The logo on the panel: at most this tall, with this much room each side. */
+  /** The logo: at most this tall, with this much more room each side. */
   logoHeight: 12,
   logoPad: 2,
 } as const;

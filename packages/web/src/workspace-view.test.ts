@@ -129,12 +129,15 @@ it("counts the header line from the same lists, hidden and rolled over included"
     today: 6,
     needs: 2,
     upNext: 4,
+    done: 0,
     hidden: 2,
     rolledOver: 3,
   });
   expect(view.counts.today).toBe(view.counts.needs + view.counts.upNext);
   expect(countParts(view.counts)).toEqual({
-    today: "6 today: 2 need you, 4 up next",
+    needs: "2 need you",
+    today: "6 left today",
+    done: "0 done",
     hidden: "2 hidden",
     rolledOver: "3 rolled over",
   });
@@ -150,7 +153,9 @@ it("counts the header line from the same lists, hidden and rolled over included"
 it("omits rolled over and hidden when there are none", () => {
   const view = workspaceOf([{ ...base, id: "one", handoff: 1 }]);
   expect(countParts(view.counts)).toEqual({
-    today: "1 today: 1 needs you, 0 up next",
+    needs: "1 needs you",
+    today: "1 left today",
+    done: "0 done",
     hidden: null,
     rolledOver: null,
   });
@@ -158,16 +163,31 @@ it("omits rolled over and hidden when there are none", () => {
 
 it("drops the need-you part when nothing needs the person", () => {
   expect(
-    countParts({ today: 8, needs: 0, upNext: 8, hidden: 1, rolledOver: 5 }),
+    countParts({
+      today: 8,
+      needs: 0,
+      upNext: 8,
+      done: 2,
+      hidden: 1,
+      rolledOver: 5,
+    }),
   ).toEqual({
-    today: "8 today: 8 up next",
+    needs: null,
+    today: "8 left today",
+    done: "2 done",
     hidden: "1 hidden",
     rolledOver: "5 rolled over",
   });
   expect(
-    countParts({ today: 9, needs: 1, upNext: 8, hidden: 0, rolledOver: 0 })
-      .today,
-  ).toBe("9 today: 1 needs you, 8 up next");
+    countParts({
+      today: 9,
+      needs: 1,
+      upNext: 8,
+      done: 0,
+      hidden: 0,
+      rolledOver: 0,
+    }).needs,
+  ).toBe("1 needs you");
 });
 
 it("counts an old sub-item under a fresh parent as rolled over", () => {
@@ -292,4 +312,63 @@ it("counts every hidden entry the popover lists, shown or not", () => {
   // None of them is shown.
   for (const { id } of view.hidden.items)
     expect(view.visibleIds.has(id)).toBe(false);
+});
+
+it("counts the live 0.4.39 workspace: done items are done, not hidden", () => {
+  // Eight Today items at priority 5, one done today and one with a single
+  // done child; nine backlog items across seven projects; an empty Inbox.
+  const projects: Project[] = Array.from({ length: 7 }, (_, n) => ({
+    ...project,
+    id: `p${n}`,
+    name: `Project ${n}`,
+    sort: n + 1,
+  }));
+  const inbox: Project = { ...project, id: "inbox", name: "Inbox", sort: 0 };
+  const today: CanvasItem[] = Array.from({ length: 8 }, (_, n) => ({
+    ...base,
+    id: `t${n}`,
+    project_id: `p${n % 7}`,
+    priority: 5,
+    // Five carried over from earlier days.
+    scheduled_on: n < 5 ? "2024-03-20" : "2024-04-03",
+  }));
+  today[7] = {
+    ...today[7],
+    project_id: "p6",
+    status: "done",
+    completed_at: "2024-04-03T09:00:00Z",
+  };
+  const child: CanvasItem = {
+    ...base,
+    id: "child",
+    project_id: "p0",
+    parent_id: "t0",
+    depth: 2,
+    status: "done",
+    completed_at: "2024-04-01T09:00:00Z",
+  };
+  const backlog: CanvasItem[] = Array.from({ length: 9 }, (_, n) => ({
+    ...base,
+    id: `b${n}`,
+    project_id: `p${n % 7}`,
+    scheduled_on: null,
+  }));
+  const items = [...today, child, ...backlog];
+  const view = workspaceOf(items, [inbox, ...projects]);
+  expect(view.counts).toMatchObject({
+    today: 7,
+    needs: 0,
+    upNext: 7,
+    done: 1,
+    hidden: 0,
+    rolledOver: 5,
+  });
+  const parts = countParts(view.counts);
+  expect(
+    [parts.needs, parts.today, parts.done, parts.hidden, parts.rolledOver]
+      .filter(Boolean)
+      .join(" · "),
+  ).toBe("7 left today · 1 done · 5 rolled over");
+  // Each number once: no "7 today: 7 up next".
+  expect(Object.values(parts).join(" ")).not.toMatch(/up next/);
 });

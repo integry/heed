@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import { PROJECT_COLOR_HEX, PROJECT_COLORS } from "@heedwork/core";
 import { describe, expect, it } from "vitest";
 
 const css = readFileSync(`${import.meta.dirname}/tokens.css`, "utf8");
@@ -89,4 +90,16 @@ describe("dark theme surfaces", () => {
       luminance(hex(dark, "--surface")),
     );
   });
+});
+
+it("compares project colours as tokens.css draws them", () => {
+  // Core resolves colours by how alike they look, from its own copy.
+  for (const color of PROJECT_COLORS) {
+    expect(hex(dark, `--project-${color}`).toLowerCase()).toBe(
+      PROJECT_COLOR_HEX.dark[color],
+    );
+    expect(hex(light, `--project-${color}`).toLowerCase()).toBe(
+      PROJECT_COLOR_HEX.light[color],
+    );
+  }
 });

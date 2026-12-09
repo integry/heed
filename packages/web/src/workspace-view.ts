@@ -86,28 +86,33 @@ export function rowCount(rows: readonly StreamRow<unknown>[]): number {
 
 /** The header's count line. Every number comes from the lists' selectors. */
 export interface AttentionCounts {
-  /** Needs you plus Up next today. */
+  /** Needs you plus Up next today: what is left today. */
   today: number;
   needs: number;
   upNext: number;
-  /** Hidden projects plus hidden open top-level items. */
+  /** Rows in Done today. */
+  done: number;
+  /**
+   * What the person hid: hidden projects plus hidden open top-level items.
+   * Done items and projects with nothing drawn are not hidden.
+   */
   hidden: number;
   /** Rows in Needs you and Up next today that are rolled over. */
   rolledOver: number;
 }
 
 /**
- * "8 today: 2 need you, 6 up next", "1 hidden", "6 rolled over". With nothing
- * needing the person the headline already says so, and the line drops the
- * "0 need you" part: "8 today: 8 up next".
+ * "2 need you", "8 left today", "1 done", "1 hidden", "6 rolled over", each
+ * number once: "N need you" leads only when someone needs the person, and the
+ * hidden and rolled-over counts are left out at zero. "Left today" counts
+ * every open Today row, those that need the person included.
  */
 export function countParts(counts: AttentionCounts) {
-  const { today, needs, upNext, hidden, rolledOver } = counts;
+  const { today, needs, done, hidden, rolledOver } = counts;
   return {
-    today:
-      needs > 0
-        ? `${today} today: ${needs} ${needs === 1 ? "needs" : "need"} you, ${upNext} up next`
-        : `${today} today: ${upNext} up next`,
+    needs: needs > 0 ? `${needs} ${needs === 1 ? "needs" : "need"} you` : null,
+    today: `${today} left today`,
+    done: `${done} done`,
     hidden: hidden > 0 ? `${hidden} hidden` : null,
     rolledOver: rolledOver > 0 ? `${rolledOver} rolled over` : null,
   };
@@ -340,6 +345,7 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
     today: needsCount + upNextCount,
     needs: needsCount,
     upNext: upNextCount,
+    done: rowCount(groups.done),
     hidden: hidden.projects.length + hidden.items.length,
     rolledOver: rolledOver.size,
   };

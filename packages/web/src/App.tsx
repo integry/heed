@@ -978,7 +978,7 @@ function Workspace({
   );
 
   // The same selector as the header's hidden count.
-  const hidden = panel === "hidden" ? derived.hidden : undefined;
+  const hidden = derived.hidden;
   const date = new Intl.DateTimeFormat(undefined, {
     weekday: "short",
     month: "short",
@@ -1006,12 +1006,9 @@ function Workspace({
       item.status !== "cancelled",
   );
 
-  // The count and the popover share their entries, empty projects included.
-  const allCounts = {
-    ...derived.counts,
-    hidden: derived.counts.hidden + emptyProjects.length,
-  };
-  const counts = countParts(allCounts);
+  // "N hidden" counts what the person hid; its popover also lists the
+  // projects left off the radar for having nothing drawn.
+  const counts = countParts(derived.counts);
   // On a phone the list and the radar are tabs, and scrolling the list
   // collapses the header and the text line.
   const phone = usePhone();
@@ -1813,7 +1810,7 @@ function Workspace({
           </div>
         </details>
         {phone && listScrolled && (
-          <p className="phone-summary">{compactCounts(allCounts)}</p>
+          <p className="phone-summary">{compactCounts(derived.counts)}</p>
         )}
         <div className="attention-meta">
           <AgentStatus
@@ -1873,7 +1870,9 @@ function Workspace({
               {derived.sentence.attention}
             </h1>
             <p className="day-counts">
+              {counts.needs && `${counts.needs} · `}
               {counts.today}
+              {` · ${counts.done}`}
               {counts.hidden && (
                 <>
                   {" · "}
@@ -2211,7 +2210,9 @@ function Workspace({
       )}
       {panel === "hidden" && (
         <Panel title="Hidden items" close={closePanel}>
-          {!hidden?.projects.length && !hidden?.items.length ? (
+          {!hidden.projects.length &&
+          !hidden.items.length &&
+          !emptyProjects.length ? (
             <p className="empty">No hidden items.</p>
           ) : (
             <>
@@ -2242,9 +2243,33 @@ function Workspace({
                   </ul>
                 </section>
               )}
+              {emptyProjects.length > 0 && (
+                // Left off the radar for having nothing drawn, not hidden:
+                // Show gives one back its slice on this device.
+                <section aria-label="Empty projects">
+                  <h3>Empty projects</h3>
+                  <ul className="item-list hidden-list">
+                    {emptyProjects.map((project) => (
+                      <li key={project.id}>
+                        <span>{project.name} (empty)</span>
+                        <button
+                          className="subtle"
+                          type="button"
+                          aria-label={`Show ${project.name} (empty)`}
+                          onClick={() => showEmptyProject(project.id)}
+                        >
+                          Show
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
               {hidden.items.length > 0 && (
                 <section aria-label="Hidden items">
-                  {hidden.projects.length > 0 && <h3>Items</h3>}
+                  {(hidden.projects.length > 0 || emptyProjects.length > 0) && (
+                    <h3>Items</h3>
+                  )}
                   <ul className="item-list hidden-list">
                     {hidden.items.map((item) => (
                       <li key={item.id}>

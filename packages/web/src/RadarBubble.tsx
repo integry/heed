@@ -24,6 +24,7 @@ import {
   badgeCircle,
   LABEL_GAP_BELOW,
   LABEL_GAP_SIDE,
+  labelAboveOffset,
   labelWidth,
   RADAR_LABEL_FONT,
   STATE_BADGE_RADIUS,
@@ -331,7 +332,8 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
 
 /**
  * An overview label: Today's under its bubble, up to two lines with a mono
- * sub-line; the outer rings' beside it on the outer side, one muted line. Drawn
+ * sub-line; the outer rings' beside it, one muted line, or where neither side
+ * has room, above or below it. Drawn
  * with a halo in the band's colour instead of a box.
  */
 export const RadarItemLabel = memo(function RadarItemLabel({
@@ -360,10 +362,15 @@ export const RadarItemLabel = memo(function RadarItemLabel({
 }) {
   const radius = bubble.radius * scale;
   const style = ITEM_LABEL[text.kind];
-  const below = side === "below";
-  const top = radius + LABEL_GAP_BELOW;
+  // Centred under or above the bubble, or beside it.
+  const below = side === "below" || side === "above";
+  const top =
+    side === "above"
+      ? -labelAboveOffset(radius) - text.height
+      : radius + LABEL_GAP_BELOW;
   const x = below ? 0 : (side === "right" ? 1 : -1) * (radius + LABEL_GAP_SIDE);
-  // Baselines: lines stack under the bubble, or one line beside its middle.
+  // Baselines: lines stack under or above the bubble, or one line beside its
+  // middle.
   const baseline = (line: number) =>
     below
       ? top + line * style.line + style.line * 0.78
@@ -450,11 +457,17 @@ export function radarProjectBadgeWidth(
   scale: number,
   rim = false,
 ) {
+  // A logo badge is as wide as the code badge it stands for, growing only
+  // for a wide logo.
+  const code = project.code.length * PROJECT_BADGE_FONT * 0.68 + 10;
   const width = rim
     ? rimBadgeWidth(project.code, project.logo)
     : project.logo
-      ? projectBadgeWidth(project.code, project.logo) * BUBBLE_BADGE_SHARE
-      : project.code.length * PROJECT_BADGE_FONT * 0.68 + 10;
+      ? Math.max(
+          code,
+          projectBadgeWidth(project.code, project.logo) * BUBBLE_BADGE_SHARE,
+        )
+      : code;
   return width / scale;
 }
 
@@ -477,11 +490,10 @@ export function RadarProjectBadge({
   const font = (rim ? 10 : PROJECT_BADGE_FONT) / scale;
   const height = (rim ? RIM_LABEL.badgeHeight : 14) / scale;
   const width = radarProjectBadgeWidth(project, scale, rim);
-  // A logo is the list badge's pill: the project colour, with the logo
-  // centred on a light panel inset in it, scaled to the badge's height.
+  // A logo is the list badge's pill: the project colour, with the logo in
+  // the badge's ink, scaled to the badge's height.
   const unit = height / PROJECT_BADGE.height;
   const logo = project.logo ? projectLogoBadgeSize(project.logo) : null;
-  const inset = PROJECT_BADGE.inset * unit;
   return (
     <g
       className="radar-project-badge"
@@ -496,26 +508,17 @@ export function RadarProjectBadge({
         y={-height / 2}
         width={width}
         height={height}
-        rx={rim || logo ? 4 * unit : height / 2}
+        rx={rim ? 4 * unit : height / 2}
       />
       {logo ? (
-        <>
-          <rect
-            className="radar-project-logo-panel"
-            x={-width / 2 + inset}
-            y={-height / 2 + inset}
-            width={width - 2 * inset}
-            height={height - 2 * inset}
-            rx={2 * unit}
-          />
-          <image
-            href={project.logo!}
-            x={(-logo.width * unit) / 2}
-            y={(-logo.height * unit) / 2}
-            width={logo.width * unit}
-            height={logo.height * unit}
-          />
-        </>
+        <image
+          className="radar-project-logo"
+          href={project.logo!}
+          x={(-logo.width * unit) / 2}
+          y={(-logo.height * unit) / 2}
+          width={logo.width * unit}
+          height={logo.height * unit}
+        />
       ) : (
         <text textAnchor="middle" dy="0.35em" fontSize={font}>
           {project.code}

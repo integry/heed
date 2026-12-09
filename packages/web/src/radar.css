@@ -80,14 +80,39 @@
   scrollbar-width: none;
 }
 
-.radar-focus .radar-band-controls button {
+/*
+ * The Time bands shortcuts: compact ring pills like the ring tags they stand
+ * in for, with the band's item count ("THIS WEEK · 0"), muted when empty.
+ */
+.radar-focus .radar-band-controls .radar-band-shortcut {
   flex: none;
+  min-height: 0;
+  padding: 1px 8px;
+  border: 1px solid var(--border, var(--ring));
+  border-radius: 999px;
+  background: var(--surface);
   color: var(--muted);
+  font: 600 10px / 16px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.radar-focus .radar-band-controls button[aria-pressed="true"] {
+.radar-focus
+  .radar-band-controls
+  .radar-band-shortcut:is(:hover, :focus-visible) {
+  border-color: var(--muted);
   color: var(--text);
-  font-weight: 600;
+}
+
+.radar-focus .radar-band-controls .radar-band-shortcut[data-empty] {
+  color: var(--faint);
+  border-style: dashed;
+}
+
+.radar-focus .radar-band-controls .radar-band-shortcut[hidden] {
+  display: none;
 }
 
 /* A band too thin for its tag is named beside the pointer while hovered. */
@@ -1153,9 +1178,14 @@
   fill: var(--project);
 }
 
-/* A logo sits on a light panel inside the pill, so any logo reads. */
-.radar-project-badge .radar-project-logo-panel {
-  fill: #fff;
+/* A logo is drawn in the badge's ink, as a code is. */
+.radar-project-badge .radar-project-logo {
+  filter: var(--project-logo-filter);
+}
+
+/* The rim's codes are white in both themes, and so are its logos. */
+.radar-project-badge[data-rim] .radar-project-logo {
+  filter: brightness(0) invert(1);
 }
 
 .radar-project-badge text {

@@ -84,6 +84,7 @@ import {
   snapStart,
   tierRadii,
   bandRankedTiers,
+  drawnSizeCount,
   RADAR_BANDS,
   RADAR_LABELS,
   RADAR_RADIUS,
@@ -1757,6 +1758,27 @@ export function RadarLens({
   if (layout.signature !== signature) setLayout(buildLayout());
 
   const visibleBands = layout.radar?.visibleBands ?? [];
+  // The size key promises a difference only where one is drawn.
+  const showSizeKey = useMemo(
+    () =>
+      drawnSizeCount(
+        setup.filter(
+          ({ id }) =>
+            layout.packed?.has(id) || layout.radar?.placements.has(id),
+        ),
+        !goal,
+      ) >= 2,
+    [setup, layout, goal],
+  );
+  /** Top-level items in each band, for the Time bands controls. */
+  const bandCounts = useMemo(() => {
+    const counts = new Map<RadarBand, number>(
+      RADAR_BANDS.map((band) => [band, 0]),
+    );
+    for (const { cell } of setup)
+      counts.set(cell.band, counts.get(cell.band)! + 1);
+    return counts;
+  }, [setup]);
   // Items that became ready while the page is open pulse once. The first
   // live view (and each resync) only sets the baseline.
   const seenReady = useRef<ReadonlySet<string> | null>(null);
@@ -3458,12 +3480,14 @@ export function RadarLens({
                 bounds,
               ) >= radius,
           ));
-      hasFallback ||= !clear;
-      button.hidden = clear;
+      // The focused band needs no shortcut: the caption names it.
+      const shortcut = !clear && band !== RADAR_BANDS[Math.round(value)];
+      hasFallback ||= shortcut;
+      button.hidden = !shortcut;
       if (!label) continue;
 
       label.style.display = clear ? "" : "none";
-      if (!clear && active === label) focusReplacement = button;
+      if (!clear && active === label && shortcut) focusReplacement = button;
       if (clear && active === button) focusReplacement = label;
       // Ring tags stay at full strength through a turn, for contrast.
       if (repaint)
@@ -3472,6 +3496,27 @@ export function RadarLens({
           : "";
     }
     toolbar.hidden = !hasFallback;
+    // A shortcut clicked hides once its band is in focus: focus moves on to
+    // the next shortcut shown, or to Reset.
+    const lost =
+      active instanceof HTMLButtonElement
+        ? toolbar.contains(active) && active.hidden
+        : active instanceof SVGGElement &&
+          active.dataset.band !== undefined &&
+          labelByBand.get(active.dataset.band) === active &&
+          active.style.display === "none";
+    // Mid-turn the band's own tag may still come back and take the focus.
+    if (!focusReplacement && lost && !turning)
+      focusReplacement =
+        [...toolbar.querySelectorAll<HTMLButtonElement>("button")].find(
+          (button) => !button.hidden,
+        ) ??
+        chart.current
+          ?.closest(".radar-frame")
+          ?.querySelector<HTMLButtonElement>(
+            '.radar-zoom-controls [aria-label="Reset view"]',
+          ) ??
+        undefined;
     focusReplacement?.focus({ preventScroll: true });
 
     if (!repaint) return;
@@ -4652,18 +4697,20 @@ export function RadarLens({
                 {KEY_NAMES[state]}
               </li>
             ))}
-            <li>
-              <svg
-                viewBox="0 -9 40 18"
-                aria-hidden="true"
-                className="radar-key-sizes"
-              >
-                <circle cx={5} r={4} />
-                <circle cx={16} r={5.5} />
-                <circle cx={31} r={7.5} />
-              </svg>
-              size = priority rank
-            </li>
+            {showSizeKey && (
+              <li>
+                <svg
+                  viewBox="0 -9 40 18"
+                  aria-hidden="true"
+                  className="radar-key-sizes"
+                >
+                  <circle cx={5} r={4} />
+                  <circle cx={16} r={5.5} />
+                  <circle cx={31} r={7.5} />
+                </svg>
+                size = priority rank
+              </li>
+            )}
           </ul>
           {!goal && (
             // The focused band's name, and the Time bands controls that stand
@@ -4679,18 +4726,26 @@ export function RadarLens({
                 role="group"
                 aria-label="Time bands"
               >
-                {RADAR_BANDS.map((band) => (
-                  <button
-                    key={band}
-                    className="subtle"
-                    type="button"
-                    data-band={band}
-                    aria-pressed={RADAR_BANDS[focus] === band}
-                    onClick={() => focusBand(band)}
-                  >
-                    {RADAR_LABELS[band]}
-                  </button>
-                ))}
+                {RADAR_BANDS.map((band) => {
+                  // A compact ring pill with the band's item count, muted
+                  // when empty; a click focuses the band like its ring tag.
+                  const count = bandCounts.get(band) ?? 0;
+                  return (
+                    <button
+                      key={band}
+                      className="radar-band-shortcut"
+                      type="button"
+                      data-band={band}
+                      data-empty={count === 0 || undefined}
+                      title={`${RADAR_LABELS[band]}: ${count} ${count === 1 ? "item" : "items"}`}
+                      aria-pressed={RADAR_BANDS[focus] === band}
+                      onClick={() => focusBand(band)}
+                    >
+                      {RADAR_LABELS[band]}
+                      <span aria-hidden="true"> · {count}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
