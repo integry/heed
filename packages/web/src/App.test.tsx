@@ -2431,6 +2431,15 @@ it.each(["#item-missing", "#graph-missing", "#item-%E0"])(
   },
 );
 
+/**
+ * Keeps these projects' radar slices though nothing of theirs is drawn, as
+ * Show on "Name (empty)" in the "N hidden" popover does, for fixtures with
+ * empty projects that test something else.
+ */
+function keepEmptySlices(...ids: string[]) {
+  localStorage.setItem("heed.shownEmptyProjects", JSON.stringify(ids));
+}
+
 function mockRadarSize(width: number, height: number) {
   let resize: (width: number, height: number) => void;
   vi.stubGlobal(
@@ -2509,6 +2518,7 @@ it.each([
   async (width, chartWidth, chartHeight) => {
     mockViewport(width >= 768);
     mockRadarSize(chartWidth, chartHeight);
+    keepEmptySlices("engineering");
     const { container } = await openWorkspace(undefined, {
       ...snapshot,
       projects: [
@@ -2584,6 +2594,7 @@ it.each([
 
 it("edits a radar project through its popover and restores it from the hidden list", async () => {
   const engineering = { ...project, id: "engineering", name: "Engineering" };
+  keepEmptySlices(engineering.id);
   await openWorkspace(undefined, {
     ...snapshot,
     projects: [project, engineering],
@@ -2728,6 +2739,10 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
   mockViewport(false);
   const resize = mockRadarSize(360, 300);
   const titles = ["Review payment retries", "Test failover alerts"];
+  // Sixteen slices, all but one empty but kept, make the crowded cell thin.
+  keepEmptySlices(
+    ...Array.from({ length: 15 }, (_, index) => `project-${index + 1}`),
+  );
   const { container } = await openWorkspace(undefined, {
     ...snapshot,
     projects: Array.from({ length: 16 }, (_, sort) => ({
@@ -4277,6 +4292,7 @@ it("zooms the radar where a command response points, once", async () => {
 
 it("waits for a command's project to reach the browser before zooming", async () => {
   mockRadarSize(800, 760);
+  keepEmptySlices("acme");
   const { send } = await openCommandBar(
     commandResult("Zoomed into Acme today.", {
       zoom: { band: "today", project_id: "acme" },
@@ -4335,6 +4351,7 @@ describe("deep zoom", () => {
 
   async function open() {
     const resize = mockRadarSize(800, 760);
+    keepEmptySlices(project.id, design.id);
     const view = await openWorkspace(undefined, data);
     const region = screen.getByRole("region", { name: "Attention field" });
     const svg = region.querySelector<SVGSVGElement>("svg.radar-svg")!;
@@ -4436,7 +4453,7 @@ describe("deep zoom", () => {
     expect(scale()).toBe(1);
   });
 
-  it("counts the labels a crowded cell hides and zooms to it from the count", async () => {
+  it("shows no +N beside a crowded cell's bubbles, all of which are drawn", async () => {
     const crowd = Array.from({ length: 24 }, (_, index) => ({
       ...own,
       id: `crowd-${index}`,
@@ -4468,10 +4485,14 @@ describe("deep zoom", () => {
     expect(shown.length).toBeGreaterThanOrEqual(3);
     for (const { id } of crowd.filter(({ priority }) => priority === 10))
       expect(document.querySelector(`[data-label-for="${id}"]`)).not.toBeNull();
-    const more = within(region).getByRole("button", {
-      name: `${crowd.length - shown.length} more in Zupaflow, Today`,
-    });
-    expect(more.textContent).toBe(`+${crowd.length - shown.length}`);
+    // Every bubble is drawn, so no "+N" claims more items: an unlabelled
+    // bubble is simply a dot.
+    for (const { id } of crowd)
+      expect(svg.querySelector(`[data-radar-bubble="${id}"]`)).not.toBeNull();
+    expect(svg.querySelector("[data-radar-more]")).toBeNull();
+    expect(
+      within(region).queryByRole("button", { name: /more in/ }),
+    ).toBeNull();
     // The selected item is always labelled, on top where it had no room.
     const hidden = crowd.find((item) => !shown.includes(item))!;
     fireEvent.click(within(region).getByRole("button", { name: hidden.title }));
@@ -4482,18 +4503,6 @@ describe("deep zoom", () => {
         .map((line) => line.textContent)
         .join(" "),
     ).toBe(hidden.title);
-    // ...and no longer counted as hidden.
-    const fewer = within(region).getByRole("button", {
-      name: `${crowd.length - shown.length - 1} more in Zupaflow, Today`,
-    });
-    expect(fewer.textContent).toBe(`+${crowd.length - shown.length - 1}`);
-    fireEvent.click(fewer);
-    expect(zoomTransform(svg).k).toBeGreaterThanOrEqual(2);
-    await waitFor(() =>
-      expect(
-        within(region).getByRole("group", { name: "Zoomed cell" }).textContent,
-      ).toContain("Zupaflow · Today"),
-    );
   });
 
   it.each([0, 1, 2])(
@@ -4837,6 +4846,7 @@ it("uses the keyboard and buttons to magnify the focused band and leave a goal",
 
 it("pans at magnification and restores rotation drag at 1×", async () => {
   mockViewport(true, true);
+  keepEmptySlices(...rotationProjects.map(({ id }) => id));
   const { container } = await openWorkspace(undefined, {
     ...snapshot,
     projects: rotationProjects,
@@ -7246,6 +7256,7 @@ async function openStartRadar(
   projects = [project, digvin, zupaflow],
 ) {
   const bodies: { text: string; selected_item_id?: string }[] = [];
+  keepEmptySlices(...projects.map(({ id }) => id));
   fetchSession.mockImplementation(
     async (path: string, options?: RequestInit) => {
       if (path === "/api/me")
@@ -8241,6 +8252,7 @@ const rotationProjects = [
 
 describe("project order on the radar rim", () => {
   async function openRim(projects = rotationProjects) {
+    keepEmptySlices(...projects.map(({ id }) => id));
     const view = await openWorkspace(undefined, { ...evenSnapshot, projects });
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
@@ -8795,7 +8807,7 @@ it("dims the host's dimmed items and rings its highlighted one", async () => {
   expect(getComputedStyle(node("needs")).filter).toBe("opacity(0.5)");
 });
 
-it("labels a highlighted outer item whose title has no readable variant", async () => {
+it("labels outer items whose line would cut their title to a stub", async () => {
   mockRadarSize(800, 655);
   const radar = lensRegistry[0];
   const Radar = radar.component;
@@ -8818,16 +8830,18 @@ it("labels a highlighted outer item whose title has no readable variant", async 
     ],
   });
   const svg = container.querySelector(".radar-svg")!;
-  // Both sit unscheduled in Backlog, where every packed cut would be a stub
-  // like "Add…": the ordinary one is hidden.
-  expect(svg.querySelector('[data-label-for="plain"]')).toBeNull();
-  // The highlighted one is labelled anyway, with a readable cut of its title.
-  const label = svg.querySelector('[data-label-for="stub"]');
-  expect(label?.getAttribute("data-kind")).toBe("outer");
-  const text = [...label!.querySelectorAll(".radar-item-title tspan")]
-    .map((line) => line.textContent)
-    .join(" ");
-  expect(text.startsWith("Add reconciliation")).toBe(true);
+  // Both sit unscheduled in Backlog, where the line's cut would be a stub
+  // like "Add…": each shows its shortest readable cut instead, highlighted
+  // or not, and no "+N" stands in for a label.
+  for (const id of ["stub", "plain"]) {
+    const label = svg.querySelector(`[data-label-for="${id}"]`);
+    expect(label?.getAttribute("data-kind")).toBe("outer");
+    const text = [...label!.querySelectorAll(".radar-item-title tspan")]
+      .map((line) => line.textContent)
+      .join(" ");
+    expect(text).toBe("Add reconciliation…");
+  }
+  expect(svg.querySelector("[data-radar-more]")).toBeNull();
 });
 
 it("rolls a blocked or working descendant's badge up past a reopened one", async () => {
@@ -8916,7 +8930,8 @@ it("labels projects outside the circle as badge, name and count, Inbox with IN",
     name: "Zupaflow",
     count: "· 2",
   });
-  expect(read(byName.get("Design")!).count).toBe("· 0");
+  // Design has nothing on the radar: no slice and no rim label.
+  expect(byName.has("Design")).toBe(false);
   // The same format on every side, the leader in the project's colour.
   const zupa = byName.get("Zupaflow")!;
   // Stored as "lime", from the earlier palette.
@@ -8928,10 +8943,10 @@ it("labels projects outside the circle as badge, name and count, Inbox with IN",
       .querySelector(".radar-project-badge")!
       .hasAttribute("data-project"),
   ).toBe(false);
-  // Zupaflow has two Today items, so its slice is the widest.
+  // Zupaflow has two Today items, so its slice is the wider.
   const spans = radarWeights();
+  expect(spans).toHaveLength(2);
   expect(spans[1]).toBeGreaterThan(spans[0]);
-  expect(spans[1]).toBeGreaterThan(spans[2]);
   // Hovering a label tints its whole slice.
   fireEvent.pointerEnter(zupa);
   const slice = (sector: number) =>
@@ -8940,6 +8955,73 @@ it("labels projects outside the circle as badge, name and count, Inbox with IN",
   expect(slice(0).hasAttribute("data-hover")).toBe(false);
   fireEvent.pointerLeave(zupa);
   expect(slice(1).hasAttribute("data-hover")).toBe(false);
+});
+
+it("leaves empty projects off the radar and lists them as hidden", async () => {
+  mockViewport(true, true);
+  mockRadarSize(800, 655);
+  const zupaflow = { ...project, id: "zupaflow", name: "Zupaflow", sort: 1 };
+  const acme = { ...project, id: "acme", name: "Acme", sort: 2 };
+  const design = { ...project, id: "design", name: "Design", sort: 3 };
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    projects: [project, zupaflow, acme, design],
+    items: [
+      { ...goal, id: "z1", title: "Plan it", project_id: zupaflow.id },
+      { ...goal, id: "z2", title: "Ship it", project_id: zupaflow.id },
+      {
+        ...goal,
+        id: "d1",
+        title: "Sketch it",
+        project_id: design.id,
+        scheduled_on: null,
+      },
+    ],
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  const rimNames = () =>
+    [...svg.querySelectorAll(".radar-project-rim .radar-project-name")].map(
+      (name) => name.textContent,
+    );
+  // Inbox and Acme have nothing drawn: no slice, no rim label, no leader.
+  expect(rimNames()).toEqual(["Zupaflow", "Design"]);
+  expect(radarWeights()).toHaveLength(2);
+  const weights = [sliceWeight(2), sliceWeight(0)];
+  const total = weights[0] + weights[1];
+  for (const [index, span] of radarWeights().entries())
+    expect(span).toBeCloseTo((2 * Math.PI * weights[index]) / total);
+
+  // Rotation snaps to the boundaries that remain.
+  const chart = svg.parentElement!;
+  const angle = () =>
+    parseFloat(chart.style.getPropertyValue("--radar-rotation"));
+  rotationEvent(svg, "pointerDown", "mouse", 0, 0);
+  rotationEvent(svg, "pointerMove", "mouse", 30, 200);
+  rotationEvent(svg, "pointerUp", "mouse", 30, 350);
+  const grid = rotationGrid(weights);
+  expect(angle()).toBeCloseTo(grid.angleOf(1));
+  expect(angle()).not.toBeCloseTo(
+    rotationGrid([EMPTY_SLICE_WEIGHT, ...weights, EMPTY_SLICE_WEIGHT]).angleOf(
+      1,
+    ),
+  );
+
+  // The header counts them as hidden, and its popover lists each with Show.
+  fireEvent.click(screen.getByRole("button", { name: "2 hidden" }));
+  const popover = within(screen.getByRole("dialog", { name: "Hidden" }));
+  expect(
+    popover
+      .getAllByRole("listitem")
+      .map((row) => row.querySelector(".hidden-popover-name")!.textContent),
+  ).toEqual(["Acme (empty)", "Inbox (empty)"]);
+  fireEvent.click(popover.getByRole("button", { name: "Show Inbox (empty)" }));
+  // Shown on this device: Inbox takes a thin slice and its "· 0" label again.
+  expect(rimNames()).toEqual(["Inbox", "Zupaflow", "Design"]);
+  expect(radarWeights()).toHaveLength(3);
+  expect(screen.getByRole("button", { name: "1 hidden" })).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem("heed.shownEmptyProjects")!)).toEqual([
+    "inbox",
+  ]);
 });
 
 it("frames the radar with its key and zoom group, and counts hidden projects in the header", async () => {
@@ -8990,6 +9072,7 @@ it.each([false, true])(
     mockRadarSize(800, 655);
     const delivery = rotationProjects[1];
     const design = rotationProjects[2];
+    keepEmptySlices(project.id, design.id);
     const { container } = await openWorkspace(undefined, {
       ...snapshot,
       projects: [project, delivery, design],

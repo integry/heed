@@ -3,8 +3,9 @@ import { useEffect, useId, useRef, useState } from "react";
 
 /**
  * The count line's "N hidden": a button that opens a popover listing every
- * hidden project and item, each with Show. The count and the list come from
- * the same entries, so they always agree.
+ * hidden project and item, and every project left off the radar for having
+ * nothing on it ("Inbox (empty)"), each with Show. The count and the list
+ * come from the same entries, so they always agree.
  */
 export function HiddenPopover({
   label,
@@ -12,15 +13,18 @@ export function HiddenPopover({
   projects,
   showProject,
   showItem,
+  showEmptyProject,
   openItem,
 }: {
   /** "2 hidden". */
   label: string;
-  hidden: { projects: Project[]; items: CanvasItem[] };
+  hidden: { projects: Project[]; items: CanvasItem[]; empty?: Project[] };
   projects: ReadonlyMap<string, Project>;
   /** Absent while the workspace can't be edited. */
   showProject?: (id: string) => void;
   showItem?: (id: string) => void;
+  /** Gives an empty project its radar slice back, on this device. */
+  showEmptyProject?: (id: string) => void;
   /** Opens a hidden item's card. */
   openItem: (id: string) => void;
 }) {
@@ -55,7 +59,21 @@ export function HiddenPopover({
   }, [open]);
 
   // Showing the last entry leaves nothing to list.
-  const empty = !hidden.projects.length && !hidden.items.length;
+  const emptyProjects = hidden.empty ?? [];
+  const empty =
+    !hidden.projects.length && !hidden.items.length && !emptyProjects.length;
+  const projectRows = [
+    ...hidden.projects.map((project) => ({
+      project,
+      name: project.name,
+      show: showProject,
+    })),
+    ...emptyProjects.map((project) => ({
+      project,
+      name: `${project.name} (empty)`,
+      show: showEmptyProject,
+    })),
+  ];
   useEffect(() => {
     if (empty) setOpen(false);
   }, [empty]);
@@ -80,18 +98,18 @@ export function HiddenPopover({
           role="dialog"
           aria-label="Hidden"
         >
-          {hidden.projects.length > 0 && (
+          {projectRows.length > 0 && (
             <section aria-label="Hidden projects">
               <h3>Projects</h3>
               <ul>
-                {hidden.projects.map((project) => (
+                {projectRows.map(({ project, name, show }) => (
                   <li key={project.id}>
-                    <span className="hidden-popover-name">{project.name}</span>
+                    <span className="hidden-popover-name">{name}</span>
                     <button
                       type="button"
-                      aria-label={`Show ${project.name}`}
-                      disabled={!showProject}
-                      onClick={() => showProject?.(project.id)}
+                      aria-label={`Show ${name}`}
+                      disabled={!show}
+                      onClick={() => show?.(project.id)}
                     >
                       Show
                     </button>

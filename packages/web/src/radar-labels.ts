@@ -308,8 +308,54 @@ export const RADAR_LINE = LINE_HEIGHT;
 const DANGLING =
   /^(?:[&+/:,;\-–—|·]+|a|an|the|and|or|of|to|for|in|on|at|by|with|from|per|via|into|vs\.?)$/i;
 
+/** Wraps words greedily at `width`, each line as long as it goes. */
+function greedyLines(
+  words: readonly string[],
+  width: number,
+  fontSize: number,
+  measure: Measure,
+) {
+  const lines: string[][] = [];
+  for (const word of words) {
+    const line = lines[lines.length - 1];
+    if (line && measure([...line, word].join(" "), fontSize) <= width)
+      line.push(word);
+    else lines.push([word]);
+  }
+  return lines;
+}
+
 /**
- * Wraps a title on word boundaries into at most `maxLines` lines. When it
+ * A whole title on as few lines as greedy wrapping takes, but as narrow as
+ * that many lines allow: "Twitter publish / release notes" rather than
+ * "Twitter publish release / notes", so the box fits more places.
+ */
+function balanced(
+  words: readonly string[],
+  lines: string[][],
+  width: number,
+  fontSize: number,
+  measure: Measure,
+) {
+  let best = lines;
+  if (lines.length > 1) {
+    let low = Math.max(...words.map((word) => measure(word, fontSize)));
+    let high = width;
+    for (let step = 0; step < 12 && high - low > 0.5; step++) {
+      const middle = (low + high) / 2;
+      const tried = greedyLines(words, middle, fontSize, measure);
+      if (tried.length <= lines.length) {
+        best = tried;
+        high = middle;
+      } else low = middle;
+    }
+  }
+  return best.map((line) => line.join(" "));
+}
+
+/**
+ * Wraps a title on word boundaries into at most `maxLines` lines, balanced
+ * so a whole title takes the narrowest box on that many lines. When it
  * still does not fit, whole words are dropped from the last line and it ends
  * with "…"; a word is never cut. A word wider than the line ends the label
  * there, so every line, the ellipsis included, stays within `width`; a title
@@ -323,19 +369,14 @@ export function wrapWords(
   measure: Measure = labelWidth,
 ) {
   const words = title.trim().split(/\s+/).filter(Boolean);
-  const lines: string[][] = [];
-  for (const word of words) {
-    const line = lines[lines.length - 1];
-    if (line && measure([...line, word].join(" "), fontSize) <= width)
-      line.push(word);
-    else lines.push([word]);
-  }
+  const lines = greedyLines(words, width, fontSize, measure);
   // Only a line holding one word can be too wide: the label stops before it.
   const wide = lines.findIndex(
     (line) => measure(line.join(" "), fontSize) > width,
   );
   const end = Math.min(maxLines, wide < 0 ? lines.length : wide);
-  if (end === lines.length) return lines.map((line) => line.join(" "));
+  if (end === lines.length)
+    return balanced(words, lines, width, fontSize, measure);
   const kept = lines.slice(0, Math.max(1, end));
   if (end === 0) kept[0] = [];
   const last = kept[kept.length - 1];
@@ -350,7 +391,8 @@ export function wrapWords(
 
 /** Item labels in the overview, in CSS pixels. */
 export const ITEM_LABEL = {
-  today: { font: 12, line: 14, width: 124, lines: 2 },
+  /** Two lines of about 22 characters. */
+  today: { font: 12, line: 14, width: 148, lines: 2 },
   outer: { font: 11, line: 13, width: 112, lines: 1 },
   selected: { font: 12, line: 14, width: 160, lines: 3 },
   /** A label cut to fit a narrow slice: room for `MIN_LABEL_CHARS`. */
@@ -417,7 +459,7 @@ export function isLabelStub(lines: readonly string[]) {
 }
 
 export type ItemLabelVariants = Partial<
-  Record<"full" | "short" | "tight", ItemLabelText>
+  Record<"full" | "narrow" | "short" | "tight", ItemLabelText>
 >;
 
 /**
@@ -444,12 +486,70 @@ export function highlightedLabelText(
   );
 }
 
+/** The narrowest width that wraps a title onto at most `maxLines` lines. */
+function narrowestWidth(
+  title: string,
+  maxLines: number,
+  fontSize: number,
+  measure: Measure,
+) {
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  let low = Math.max(...words.map((word) => measure(word, fontSize)));
+  let high = measure(words.join(" "), fontSize);
+  if (greedyLines(words, low, fontSize, measure).length <= maxLines) return low;
+  for (let step = 0; step < 14 && high - low > 0.5; step++) {
+    const middle = (low + high) / 2;
+    if (greedyLines(words, middle, fontSize, measure).length <= maxLines)
+      high = middle;
+    else low = middle;
+  }
+  return Math.ceil(high);
+}
+
+/** A text's length in characters as read (graphemes). */
+const readLength = (text: string) =>
+  graphemes
+    ? Array.from(graphemes.segment(text)).length
+    : Array.from(text).length;
+
+/**
+ * The shortest readable cut of a title on one line: whole words until at
+ * least `MIN_LABEL_CHARS` characters, never ending on a joining word, then
+ * "…"; the whole title when that is all of it. Its width is what it measures.
+ */
+export function minimumLabelText(
+  title: string,
+  kind: Exclude<ItemLabelKind, "selected">,
+  measure: Measure = labelWidth,
+): ItemLabelText {
+  const style = ITEM_LABEL[kind];
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  let count = 0;
+  while (
+    count < words.length &&
+    (readLength(words.slice(0, count).join(" ")) < MIN_LABEL_CHARS ||
+      DANGLING.test(words[count - 1]))
+  )
+    count++;
+  const text =
+    count >= words.length
+      ? words.join(" ")
+      : `${words.slice(0, count).join(" ")}…`;
+  return {
+    kind,
+    lines: [text],
+    width: Math.ceil(measure(text, style.font)),
+    height: style.line,
+  };
+}
+
 /**
  * The overview label variants the packer chooses from, best first: as wrapped,
  * cut to one line, then cut to a narrow line. The cuts end in a word-boundary
  * ellipsis. In the outer rings, a cut that would be a stub (see `isLabelStub`)
- * gives way to the longer variant, and with no variant long enough the item
- * has none: its label is hidden and counted in its cell's "+N".
+ * gives way to the longer variant, and with no variant long enough the label
+ * is the shortest readable cut (see `minimumLabelText`), a little wider than
+ * the line, so every outer bubble with room beside it is named.
  */
 export function itemLabelVariants(
   title: string,
@@ -460,16 +560,37 @@ export function itemLabelVariants(
   const full = itemLabelText(title, kind, sub, measure);
   const short = itemLabelText(title, kind, sub, measure, 1);
   const tight = itemLabelText(title, kind, sub, measure, 1, ITEM_LABEL.tight);
-  if (kind === "today")
+  if (kind === "today") {
+    // A long whole line (past three quarters of the width, about 16
+    // characters) may also go on two balanced lines: a narrower box, which a
+    // small cell tries before cutting it.
+    const style = ITEM_LABEL[kind];
+    const words = title.trim().split(/\s+/).length;
+    const long =
+      full.lines.length === 1 &&
+      !full.lines[0].endsWith("…") &&
+      words > 1 &&
+      measure(full.lines[0], style.font) > 0.75 * style.width;
     return {
       full,
+      ...(long && {
+        narrow: itemLabelText(
+          title,
+          kind,
+          sub,
+          measure,
+          2,
+          narrowestWidth(title, 2, style.font, measure),
+        ),
+      }),
       short,
       // A first word wider than the narrow line would leave only "…".
       tight: tight.lines[0] === "…" ? short : tight,
     };
+  }
   const readable = (text: ItemLabelText) =>
     isLabelStub(text.lines) ? undefined : text;
-  const outerFull = readable(full);
+  const outerFull = readable(full) ?? minimumLabelText(title, kind, measure);
   const outerShort = readable(short) ?? outerFull;
   const outerTight = readable(tight) ?? outerShort;
   return {

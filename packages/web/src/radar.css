@@ -849,33 +849,6 @@
   fill: var(--muted);
 }
 
-/* How many labels a crowded cell had to hide; pressing it zooms to the cell. */
-.radar-more {
-  pointer-events: auto;
-  cursor: pointer;
-  outline: none;
-}
-
-.radar-more rect {
-  fill: var(--surface);
-  stroke: var(--border, var(--ring));
-  vector-effect: non-scaling-stroke;
-}
-
-.radar-more text {
-  fill: var(--muted);
-  font-family: var(--mono);
-  font-weight: 600;
-}
-
-.radar-more:is(:hover, :focus-visible) rect {
-  stroke: var(--muted);
-}
-
-.radar-more:is(:hover, :focus-visible) text {
-  fill: var(--text);
-}
-
 .radar-item-sub {
   fill: var(--muted);
   font-family: var(--mono);

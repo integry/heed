@@ -78,8 +78,6 @@ import {
   layoutRadar,
   labelSide,
   labelSideInLayout,
-  MORE_CHIP,
-  moreChipWidth,
   labelWidth,
   polar,
   priorityForRadius,
@@ -1134,6 +1132,7 @@ export function RadarLens({
   timezone,
   live,
   showGhosts,
+  emptyProjectIds,
   select,
   editTitle,
   radarZoom,
@@ -1314,9 +1313,14 @@ export function RadarLens({
     slot?: { cell: Cell; position: Position };
   } | null>(null);
   const arrowId = useId();
+  // An empty project takes no slice: the others share the circle, and the
+  // rotation snaps to their boundaries.
   const savedProjects = useMemo(
-    () => allProjects.filter(({ hidden }) => hidden === 0),
-    [allProjects],
+    () =>
+      allProjects.filter(
+        ({ id, hidden }) => hidden === 0 && !emptyProjectIds?.has(id),
+      ),
+    [allProjects, emptyProjectIds],
   );
   const savedIds = useMemo(
     () => savedProjects.map(({ id }) => id),
@@ -2324,9 +2328,10 @@ export function RadarLens({
       // item: otherwise it keeps the largest packed variant that fits.
       for (const text of [
         selected,
-        ...(texts ? [texts.full, texts.short, texts.tight] : []).filter(
-          (text) => text !== undefined,
-        ),
+        ...(texts
+          ? [texts.full, texts.narrow, texts.short, texts.tight]
+          : []
+        ).filter((text) => text !== undefined),
       ]) {
         const side = labelSideInLayout(
           layout.radar,
@@ -3483,11 +3488,6 @@ export function RadarLens({
       );
       node.style.opacity = turning ? String(bubble.visibility) : "";
     }
-    // A cell's "+N" count rests with the packed layout, hidden while it turns.
-    for (const more of element.querySelectorAll<SVGGElement>(
-      "[data-radar-more]",
-    ))
-      more.style.display = turning ? "none" : "";
     for (const label of element.querySelectorAll<SVGGElement>(
       "[data-label-for]",
     )) {
@@ -4417,71 +4417,6 @@ export function RadarLens({
                     />
                   );
                 })}
-                {overviewLabels &&
-                  [...(layout.radar?.more.values() ?? [])].map((more) => {
-                    const project = projects[more.sector];
-                    if (!project) return null;
-                    const radial = bandBounds(more.band, edges);
-                    // The selected and highlighted items show theirs anyway.
-                    const hidden =
-                      more.hidden -
-                      new Set(
-                        [selectedId, highlightedId].filter((id) => {
-                          const cell = id && bubbleById.get(id)?.slot?.cell;
-                          return (
-                            cell &&
-                            cell.band === more.band &&
-                            cell.sector === more.sector &&
-                            layout.radar?.placements.get(id)?.label === null
-                          );
-                        }),
-                      ).size;
-                    if (hidden <= 0 || !more.position) return null;
-                    const point = cellPoint(
-                      { ...sliceCell(more), radial },
-                      more.position,
-                    );
-                    const width = moreChipWidth(hidden);
-                    const open = () => zoomToCell(project.id, more.band);
-                    return (
-                      <g
-                        key={`${more.band}:${more.sector}`}
-                        className="radar-more"
-                        data-radar-more
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`${hidden} more in ${project.name}, ${RADAR_LABELS[more.band]}`}
-                        style={{ transform: radarNodeTransform(point) }}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          open();
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            open();
-                          }
-                        }}
-                      >
-                        <g transform={`scale(${1 / labelScale})`}>
-                          <rect
-                            x={-width / 2}
-                            y={-MORE_CHIP.height / 2}
-                            width={width}
-                            height={MORE_CHIP.height}
-                            rx={MORE_CHIP.height / 2}
-                          />
-                          <text
-                            textAnchor="middle"
-                            dy="0.35em"
-                            fontSize={MORE_CHIP.font}
-                          >
-                            {`+${hidden}`}
-                          </text>
-                        </g>
-                      </g>
-                    );
-                  })}
                 {childBubbles.map(({ bubble, placed }) => (
                   <RadarBubbleLabel
                     key={bubble.item.id}

@@ -40,8 +40,6 @@ import {
   ringLabel,
   ringLabelRect,
   labelSideInLayout,
-  MORE_CHIP,
-  moreChipWidth,
   sliceEdges,
   sliceMiddle,
   sliceWeight,
@@ -51,6 +49,7 @@ import {
   tierRadius,
   type Cell,
   type LabelSize,
+  type LabelVariant,
 } from "./radar-geometry";
 import {
   circleGap,
@@ -265,6 +264,8 @@ it.each([false, true])(
       }
     }
   },
+  // Every band of a busy workspace, packed for each focus: a heavy layout.
+  20_000,
 );
 
 it("makes the largest priority three times the smallest", () => {
@@ -573,16 +574,22 @@ function expectInBand(
   );
 }
 
-/** An outer-ring label sits beside its bubble, on the side away from the axis. */
-function expectOutward(item: ReturnType<typeof drawn>[number]) {
+/**
+ * A compact label sits beside its bubble, level with it: on the outer side,
+ * or with `inward` allowed, on the inner side where the outer one had no room.
+ */
+function expectOutward(item: ReturnType<typeof drawn>[number], inward = false) {
   for (const rect of item.rects) {
-    if (item.point.x >= CENTER.x) {
-      expect(item.placement.label!.side).toBe("right");
+    const outward = item.point.x >= CENTER.x ? "right" : "left";
+    const side = item.placement.label!.side;
+    if (!inward) expect(side).toBe(outward);
+    if (side === "right")
       expect(rect.left).toBeGreaterThan(item.point.x + item.radius);
-    } else {
-      expect(item.placement.label!.side).toBe("left");
+    else {
+      expect(side).toBe("left");
       expect(rect.right).toBeLessThan(item.point.x - item.radius);
     }
+    expect((rect.top + rect.bottom) / 2).toBeCloseTo(item.point.y);
   }
 }
 
@@ -609,7 +616,7 @@ function drawn(
     id: string;
     priority: number;
     cell: Cell;
-    label?: Partial<Record<"full" | "short" | "tight", LabelSize>>;
+    label?: Partial<Record<LabelVariant, LabelSize>>;
     badge?: boolean;
   }[],
   layout: ReturnType<typeof layoutRadar>,
@@ -767,9 +774,33 @@ function titled(
         variant,
         { width, height },
       ]),
-    ) as Partial<Record<"full" | "short" | "tight", LabelSize>>,
+    ) as Partial<Record<LabelVariant, LabelSize>>,
     badge: priority % 3 === 0,
   };
+}
+
+/**
+ * A bubble goes without a label only where none fits: not even its narrowest
+ * variant has room beside it, as packed. Labels are never hidden to make room
+ * for a count, and no "+N" stands for them.
+ */
+function expectLabelledWhereRoom(
+  items: readonly ReturnType<typeof titled>[],
+  layout: ReturnType<typeof layoutRadar>,
+  scale: number,
+  options: { edges?: number[]; focus?: (typeof RADAR_BANDS)[number] } = {},
+) {
+  expect(layout).not.toHaveProperty("more");
+  for (const item of items) {
+    if (layout.placements.get(item.id)?.label) continue;
+    for (const variant of ["full", "short", "tight"] as const) {
+      const size = item.label[variant];
+      if (size)
+        expect(
+          labelSideInLayout(layout, item.id, item.cell, size, scale, options),
+        ).toBeNull();
+    }
+  }
 }
 
 it("keeps labels clear of every other bubble and label in a crowded slice", () => {
@@ -893,15 +924,12 @@ it("fits a long title in the narrow Inbox slice beside the BACKLOG tag", () => {
   const placed = drawn(items, layout, scale);
   expectClearance(placed, layout, scale);
   // Where it is cut, a label is one line ending in "…" after a whole word,
-  // and an outer one keeps at least 12 characters before it. A label that
-  // cannot is hidden, never a stub like "Katja…", and its cell counts it.
+  // and an outer one keeps at least 12 characters before it, never a stub
+  // like "Katja…". A bubble goes without only where no variant has room.
+  expectLabelledWhereRoom(items, layout, scale);
   for (const item of items) {
     const label = layout.placements.get(item.id)?.label;
-    if (!label) {
-      const more = layout.more.get(`${item.cell.band}:${item.cell.sector}`);
-      expect(more?.hidden).toBeGreaterThan(0);
-      continue;
-    }
+    if (!label) continue;
     const { lines } = item.texts[label.variant]!;
     if (label.variant !== "full") expect(lines).toHaveLength(1);
     const shown = lines.join(" ");
@@ -916,18 +944,144 @@ it("fits a long title in the narrow Inbox slice beside the BACKLOG tag", () => {
   // rather than overlap; where it stays, expectClearance holds it 4 px clear.
 });
 
-it("hides an outer label too short to read and counts it in the +N", () => {
+const OPEN_TITLES = [
+  "Twitter publish release notes",
+  "add google analytics",
+  "trading game + zupaflow integration",
+];
+
+it.each(RADAR_BANDS)(
+  "shows whole titles in an otherwise empty cell of the focused band (%s)",
+  (focus) => {
+    const scale = 1;
+    const used = [3, 3, 3, 3];
+    const edges = lensBoundaries(RADAR_BANDS.indexOf(focus), used, scale);
+    const base = lensBoundaries(0, used, scale);
+    const weights = [3, 1, 1].map(sliceWeight);
+    const items = OPEN_TITLES.map((title, index) =>
+      titled(
+        `open-${index}`,
+        title,
+        [3, 5, 8][index],
+        { band: focus, sector: 0, sectors: 3, weights },
+        undefined,
+        undefined,
+        focus,
+      ),
+    );
+    // Two lines of about 22 characters hold each title whole.
+    for (const { texts, title } of items)
+      expect(texts.full!.lines.join(" ")).toBe(title);
+    const layout = layoutRadar(items, scale, { edges, base, focus });
+    // Nothing near them, so nothing is cut.
+    for (const { id } of items)
+      expect(layout.placements.get(id)?.label?.variant).toBe("full");
+    expectClearance(
+      drawn(items, layout, scale, edges),
+      layout,
+      scale,
+      edges,
+      focus,
+    );
+  },
+);
+
+it("keeps whole titles in an open Today cell beside crowded ones", () => {
+  const scale = 1;
+  // The open slice, half the circle, between two crowded ones.
+  const weights = [1, 2, 1];
+  const open = OPEN_TITLES.map((title, index) =>
+    titled(`open-${index}`, title, [3, 5, 8][index], {
+      band: "today",
+      sector: 1,
+      sectors: 3,
+      weights,
+    }),
+  );
+  const crowded = [0, 2].flatMap((sector) =>
+    Array.from({ length: 12 }, (_, index) =>
+      titled(
+        `crowd-${sector}-${index}`,
+        "Reconcile the ledger batches for the quarter",
+        (index % 10) + 1,
+        { band: "today", sector, sectors: 3, weights },
+        "1/3",
+      ),
+    ),
+  );
+  const items = [...open, ...crowded];
+  const layout = layoutRadar(items, scale);
+  expectLabelledWhereRoom(items, layout, scale);
+  for (const { id } of open)
+    expect(layout.placements.get(id)?.label?.variant).toBe("full");
+  expectClearance(drawn(items, layout, scale), layout, scale);
+  expectLabelledWhereRoom(items, layout, scale);
+});
+
+it("labels every outer bubble with room beside it, on the sides too", () => {
+  const scale = 1;
+  // Eight slices: outer bubbles at every hour, where a line outward soon
+  // meets the rim.
+  const weights = Array.from({ length: 8 }, () => 1);
+  const titles = [
+    "Client repo & builds",
+    "Renew the domain",
+    "Refactor the billing module",
+    "Katja onboarding",
+  ];
+  const items = (["this-week", "later", "backlog"] as const).flatMap((band) =>
+    weights.map((_, sector) =>
+      titled(`${band}-${sector}`, titles[sector % titles.length], 5, {
+        band,
+        sector,
+        sectors: 8,
+        weights,
+      }),
+    ),
+  );
+  const layout = layoutRadar(items, scale);
+  expectClearance(drawn(items, layout, scale), layout, scale);
+  expectLabelledWhereRoom(items, layout, scale);
+  // One quiet item a cell: all but the longest cut, which no straight line
+  // of an eighth slice holds at three and nine o'clock, are named, some of
+  // them inward where the rim leaves no room outward.
+  const named = items.filter(({ id }) => layout.placements.get(id)?.label);
+  expect(named.length).toBeGreaterThanOrEqual(items.length - 6);
+  for (const { id, title } of items)
+    if (title !== "Refactor the billing module")
+      expect(layout.placements.get(id)?.label).toBeTruthy();
+  expect(
+    named.some(({ id, cell }) => {
+      const point = cellPoint(
+        { ...cell, radial: bandBounds(cell.band) },
+        layout.placements.get(id)!.position,
+      );
+      const side = layout.placements.get(id)!.label!.side;
+      return side !== (point.x >= CENTER.x ? "right" : "left");
+    }),
+  ).toBe(true);
+  // A bubble with no room for its label keeps its size: shrinking it would
+  // not name it.
+  for (const { id, priority, cell } of items)
+    if (!layout.placements.get(id)?.label)
+      expect(
+        bubbleRadius(priority) * layout.placements.get(id)!.scale,
+      ).toBeCloseTo(tierRadius(priority, cell.band, RADAR_RADIUS));
+});
+
+it("labels an outer bubble whose line would cut its title to a stub", () => {
   const cell: Cell = { band: "backlog", sector: 0, sectors: 2 };
   const items = [
     titled("stub", "Add reconciliation checks", 5, cell),
     titled("named", "Renew domain", 5, cell),
   ];
-  // Its only cut would be "Add…", so it has no label variant to show.
-  expect(items[0].label).toEqual({});
+  // Its cut at the line's width would be "Add…": it takes the shortest
+  // readable cut instead, and with room beside it shows it.
+  expect(items[0].texts.tight?.lines).toEqual(["Add reconciliation…"]);
   const layout = layoutRadar(items, 1);
-  expect(layout.placements.get("stub")?.label).toBeNull();
+  expect(layout.placements.get("stub")?.label).toBeTruthy();
   expect(layout.placements.get("named")?.label).toBeTruthy();
-  expect(layout.more.get("backlog:0")?.hidden).toBe(1);
+  expectLabelledWhereRoom(items, layout, 1);
   // The cell is not crowded, so the bubbles keep their full size.
   for (const { id, priority } of items)
     expect(
@@ -1028,8 +1182,9 @@ it("puts outer-ring labels beside their bubble on the outer side", () => {
     expectInBand(rect, "later");
   }
 
-  // At three o'clock the band is too thin for a line on the outer side. The
-  // label never turns inward or crosses into another band: it goes instead.
+  // At three o'clock the band is too thin for a line on the outer side, which
+  // soon meets the rim: the label turns inward, across the unfocused bands
+  // inside it, rather than leave its bubble unnamed.
   const side = {
     id: "side",
     priority: 2,
@@ -1043,8 +1198,8 @@ it("puts outer-ring labels beside their bubble on the outer side", () => {
   };
   const [east] = drawn([side], layoutRadar([side], scale), scale);
   expect(east.point.x).toBeGreaterThan(CENTER.x);
-  expect(east.placement.label?.side).not.toBe("left");
-  expectOutward(east);
+  expect(east.placement.label?.side).toBe("left");
+  expectOutward(east, true);
   for (const rect of east.rects) expectInBand(rect, "backlog");
 
   // Today's labels hang under their bubble instead.
@@ -1076,7 +1231,7 @@ it("keeps labels in neighbouring cells clear of each other", () => {
   );
   const placed = drawn(items, layoutRadar(items, scale), scale);
   for (const item of placed) {
-    expectOutward(item);
+    expectOutward(item, true);
     for (const rect of item.rects) expectInBand(rect, item.cell.band);
   }
   for (const [index, item] of placed.entries())
@@ -1099,7 +1254,7 @@ it("keeps labels in neighbouring cells clear of each other", () => {
     }
 });
 
-it("labels the most important items in crowded slices and counts the rest", () => {
+it("labels the most important items in crowded slices, with no +N for the rest", () => {
   // 20 Goforex and 14 Zupaflow items for Today, beside a quiet Inbox.
   const weights = [1, 20, 14].map(sliceWeight);
   const titles = [
@@ -1138,6 +1293,8 @@ it("labels the most important items in crowded slices and counts the rest", () =
     const placed = drawn(items, layout, scale);
     // No label overlaps another label, bubble, badge or ring tag.
     expectClearance(placed, layout, scale);
+    // A label goes only where none fits, and no "+N" counts it.
+    expectLabelledWhereRoom(items, layout, scale);
     for (const sector of [1, 2]) {
       const cell = crowded.filter((item) => item.cell.sector === sector);
       const labelled = cell.filter(
@@ -1152,33 +1309,6 @@ it("labels the most important items in crowded slices and counts the rest", () =
       // At a desktop's scale most of each slice keeps its label.
       if (scale >= 1)
         expect(labelled.length).toBeGreaterThanOrEqual(cell.length / 2);
-      const hidden = cell.length - labelled.length;
-      const more = layout.more.get(`today:${sector}`);
-      if (hidden) {
-        expect(more?.hidden).toBe(hidden);
-        // The count sits inside its cell, clear of every bubble and label.
-        const point = cellPoint(
-          { ...cell[0].cell, radial: bandBounds("today") },
-          more!.position!,
-        );
-        const half = { x: moreChipWidth(hidden) / 2, y: MORE_CHIP.height / 2 };
-        const chip = {
-          left: point.x - half.x / scale,
-          right: point.x + half.x / scale,
-          top: point.y - half.y / scale,
-          bottom: point.y + half.y / scale,
-        };
-        for (const other of placed) {
-          for (const circle of other.circles)
-            expect(circleRectGap(circle, chip)).toBeGreaterThanOrEqual(
-              RADAR_CLEARANCE.labelCircle / scale - 1e-6,
-            );
-          for (const rect of other.rects)
-            expect(rectGap(rect, chip)).toBeGreaterThanOrEqual(
-              RADAR_CLEARANCE.label / scale - 1e-6,
-            );
-        }
-      } else expect(more).toBeUndefined();
       // No item that needs the user or has an agent working loses its label.
       for (const item of cell)
         if (!layout.placements.get(item.id)?.label)
@@ -1237,10 +1367,13 @@ it.each(RADAR_BANDS)(
       const { texts } = items.find(({ id }) => id === item.id)!;
       expect(texts[item.placement.label!.variant]!.kind).toBe("today");
     }
-    // The others' labels are compact: one line beside the bubble, outward.
+    // A bubble goes without a label only where none fits beside it.
+    expectLabelledWhereRoom(items, layout, scale, { edges, focus });
+    // The others' labels are compact: one line beside the bubble, outward or,
+    // where that side has no room, inward.
     for (const item of placed)
       if (item.cell.band !== focus && item.placement.label) {
-        expectOutward(item);
+        expectOutward(item, true);
         const { texts } = items.find(({ id }) => id === item.id)!;
         const text = texts[item.placement.label.variant]!;
         expect(text.lines).toHaveLength(1);
@@ -1258,6 +1391,8 @@ it.each(RADAR_BANDS)(
     if (ringLabel(focus, edges, scale).fits)
       expect(layout.visibleBands).toContain(focus);
   },
+  // Every band of a busy workspace, packed for each focus: a heavy layout.
+  20_000,
 );
 
 it.each([0.6, 0.8, 1.2, 2])(
@@ -1374,6 +1509,8 @@ it.each(RADAR_BANDS)(
       for (const shown of layout.visibleBands)
         expect(thickness(shown)).toBeGreaterThan(thickness(hidden));
   },
+  // Four bands of 14 items crowded under every tag: the heaviest packing.
+  20_000,
 );
 
 /** The compressed Today of a busy workspace with Backlog in focus. */
