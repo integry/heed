@@ -261,6 +261,34 @@ it("creates, lists, updates and deletes projects", async () => {
   });
 });
 
+it("writes a duplicate palette colour back once and leaves hex alone", async () => {
+  const stub = newWorkspace();
+  const tg = await stub.createProject({
+    name: "Trading Game",
+    color: "violet",
+    sort: 1,
+  });
+  const dv = await stub.createProject({
+    name: "dig.vin",
+    color: "violet",
+    sort: 2,
+  });
+  const custom = await stub.createProject({
+    name: "Custom",
+    color: "#0033ff",
+    sort: 3,
+  });
+  const repaired = await stub.repairProjectColors();
+  expect(repaired).toEqual([{ ...dv, color: "blue" }]);
+  expect(await stub.repairProjectColors()).toEqual([]);
+  const stored = new Map(
+    (await stub.listProjects()).map(({ id, color }) => [id, color]),
+  );
+  expect(stored.get(tg.id)).toBe("violet");
+  expect(stored.get(dv.id)).toBe("blue");
+  expect(stored.get(custom.id)).toBe("#0033ff");
+});
+
 it("rejects duplicate project names and protects Inbox", async () => {
   const stub = newWorkspace();
   const dev = await stub.createProject({ name: "Dev" });

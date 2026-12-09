@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   LOGO_BADGE,
+  PROJECT_BADGE,
+  projectBadgeWidth,
   logoBadgeSize,
   logoNaturalSize,
   opaqueBounds,
@@ -100,32 +102,47 @@ describe("logo badges", () => {
     expect(logoNaturalSize("not a logo")).toBe(null);
   });
 
-  it("fits logos 18 px tall and at most 48 px wide", () => {
-    expect(LOGO_BADGE).toEqual({ height: 18, maxWidth: 48 });
-    expect(logoBadgeSize({ width: 48, height: 48 })).toEqual({
-      width: 18,
+  it("fits logos 12 px tall and at most 40 px wide inside the pill", () => {
+    expect(PROJECT_BADGE).toMatchObject({
       height: 18,
+      minWidth: 26,
+      maxWidth: 48,
+    });
+    expect(LOGO_BADGE).toEqual({ height: 12, maxWidth: 40 });
+    expect(logoBadgeSize({ width: 48, height: 48 })).toEqual({
+      width: 12,
+      height: 12,
     });
     expect(logoBadgeSize({ width: 96, height: 48 })).toEqual({
-      width: 36,
-      height: 18,
+      width: 24,
+      height: 12,
     });
-    // A wide wordmark stops at 48 px and keeps its aspect (contain).
-    expect(logoBadgeSize({ width: 144, height: 48 })).toEqual({
-      width: 48,
-      height: 16,
+    // A wide wordmark stops at 40 px and keeps its aspect (contain).
+    expect(logoBadgeSize({ width: 160, height: 32 })).toEqual({
+      width: 40,
+      height: 8,
     });
-    expect(logoBadgeSize(null)).toEqual({ width: 48, height: 18 });
+    expect(logoBadgeSize(null)).toEqual({ width: 40, height: 12 });
     expect(projectLogoBadgeSize(png(48, 48))).toEqual({
-      width: 18,
-      height: 18,
+      width: 12,
+      height: 12,
     });
   });
 
-  it("leaves no gap between a rim logo and the name", () => {
-    // The name starts one badge spacing after the logo's drawn width.
-    expect(rimBadgeWidth("HE", png(48, 48))).toBe(18);
-    expect(rimBadgeWidth("HE", png(144, 48))).toBe(48);
+  it("gives code and logo badges the same slot width", () => {
+    // A narrow logo and a short code both take the minimum width, so rows
+    // and rim labels line up.
+    expect(projectBadgeWidth("PR", png(48, 48))).toBe(26);
+    expect(projectBadgeWidth("PR", png(10, 48))).toBe(26);
+    expect(projectBadgeWidth("TG")).toBe(26);
+    expect(projectBadgeWidth("PR", png(48, 48))).toBe(projectBadgeWidth("TG"));
+    // Wider ones grow, the logo to its panel plus the inset, up to 48 px.
+    expect(projectBadgeWidth("PR", png(144, 48))).toBe(44);
+    expect(projectBadgeWidth("PR", png(480, 48))).toBe(48);
+    expect(projectBadgeWidth("ABCD")).toBeCloseTo(36.4);
+    // The rim uses the same width.
+    expect(rimBadgeWidth("HE", png(48, 48))).toBe(26);
+    expect(rimBadgeWidth("HE", png(144, 48))).toBe(44);
     expect(rimBadgeWidth("HE")).toBe(26);
   });
 });

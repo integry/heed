@@ -84,7 +84,8 @@ import {
   polar,
   priorityForRadius,
   snapStart,
-  tierRadius,
+  tierRadii,
+  bandRankedTiers,
   RADAR_BANDS,
   RADAR_LABELS,
   RADAR_RADIUS,
@@ -940,12 +941,7 @@ function RadarProjectLabels({
                     : undefined
                 }
               >
-                <RadarProjectBadge
-                  project={label.badge}
-                  scale={scale}
-                  rim
-                  alignLogoEnd={!place.right}
-                />
+                <RadarProjectBadge project={label.badge} scale={scale} rim />
               </g>
               <text
                 x={(label.badgeWidth + RIM_LABEL.spacing) * px}
@@ -2243,6 +2239,21 @@ export function RadarLens({
       ),
     [bubbles, selectedId],
   );
+  // A priority resize previews the size its new rank in the band would take.
+  const previewTier = (() => {
+    if (preview?.priority === undefined) return null;
+    const tiers = bandRankedTiers(
+      setup.map((entry) =>
+        entry.id === preview.id
+          ? { ...entry, priority: preview.priority! }
+          : entry,
+      ),
+    );
+    const current = bandRankedTiers(setup);
+    const next = tiers.get(preview.id);
+    const now = current.get(preview.id);
+    return next === undefined || now === undefined ? null : { next, now };
+  })();
   const displayed = drawOrder.map((bubble) => {
     if (preview?.id !== bubble.item.id) return bubble;
     return {
@@ -2251,11 +2262,11 @@ export function RadarLens({
       radius:
         preview.priority === undefined
           ? bubble.radius
-          : bubble.slot
-            ? // The overview's tiers: the new tier's size at the same shrink.
+          : bubble.slot && previewTier
+            ? // The overview's tiers: the new rank's size at the same shrink.
               (bubble.radius *
-                tierRadius(preview.priority, bubble.slot.cell.band, radarPx)) /
-              tierRadius(bubble.item.priority, bubble.slot.cell.band, radarPx)
+                tierRadii(bubble.slot.cell.band, radarPx)[previewTier.next]) /
+              tierRadii(bubble.slot.cell.band, radarPx)[previewTier.now]
             : bubbleRadius(preview.priority) * bubble.scale,
     };
   });
@@ -3320,11 +3331,11 @@ export function RadarLens({
       : null;
     const point = slot && cell ? cellPoint(cell, slot.position) : start.point;
     return {
-      // A new item starts at priority 5: the overview's mid tier.
+      // A new item starts at priority 5, drawn at the overview's mid tier.
       ...snapStart(
         point,
         cell,
-        cell ? tierRadius(5, cell.band, radarPx) / viewport.scale : undefined,
+        cell ? tierRadii(cell.band, radarPx)[1] / viewport.scale : undefined,
       ),
       color: project && identities.get(project.id)?.color,
     };
@@ -4669,7 +4680,7 @@ export function RadarLens({
                 <circle cx={16} r={5.5} />
                 <circle cx={31} r={7.5} />
               </svg>
-              low · mid · high priority
+              size = priority rank
             </li>
           </ul>
           {goal && openDependencies && (

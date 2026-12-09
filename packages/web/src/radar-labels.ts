@@ -11,7 +11,7 @@ import {
   RADAR_RADIUS,
   type Point,
 } from "./radar-geometry";
-import { projectLogoBadgeSize } from "./project-logo";
+import { projectBadgeWidth } from "./project-logo";
 import { shapeContains } from "./radar-shapes";
 
 export const RADAR_LABEL_WIDTH = 132;
@@ -41,13 +41,11 @@ const FRAME_MARGIN = 14;
 export const MIN_GLOBE_SHARE = 0.55;
 
 /**
- * The width of a rim badge: a code tag, or a logo at its drawn width (18 px
- * tall, at most 48 px wide), so the name follows it with the badge's gap.
+ * The width of a rim badge, the same pill as in the lists (see
+ * `projectBadgeWidth`), so the name follows it with the badge's gap.
  */
 export function rimBadgeWidth(code: string, logo?: string | null) {
-  return logo
-    ? projectLogoBadgeSize(logo).width
-    : Math.max(26, code.length * 6.6 + 10);
+  return projectBadgeWidth(code, logo);
 }
 
 /** A project label's angle on screen (radians) and its width in CSS pixels. */

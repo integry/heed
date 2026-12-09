@@ -156,6 +156,20 @@ it("omits rolled over and hidden when there are none", () => {
   });
 });
 
+it("drops the need-you part when nothing needs the person", () => {
+  expect(
+    countParts({ today: 8, needs: 0, upNext: 8, hidden: 1, rolledOver: 5 }),
+  ).toEqual({
+    today: "8 today: 8 up next",
+    hidden: "1 hidden",
+    rolledOver: "5 rolled over",
+  });
+  expect(
+    countParts({ today: 9, needs: 1, upNext: 8, hidden: 0, rolledOver: 0 })
+      .today,
+  ).toBe("9 today: 1 needs you, 8 up next");
+});
+
 it("counts an old sub-item under a fresh parent as rolled over", () => {
   const parent: CanvasItem = {
     ...base,

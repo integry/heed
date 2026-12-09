@@ -55,5 +55,7 @@ export function compactCounts({
   needs,
   upNext,
 }: Pick<AttentionCounts, "needs" | "upNext">) {
-  return `${needs} ${needs === 1 ? "needs" : "need"} you · ${upNext} up next`;
+  return needs > 0
+    ? `${needs} ${needs === 1 ? "needs" : "need"} you · ${upNext} up next`
+    : `${upNext} up next`;
 }

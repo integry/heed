@@ -15,11 +15,8 @@ import {
   interpretCommand,
   band as itemBand,
   bandName,
-  daysInToday,
   effectiveSchedule,
   firstDayOfBand,
-  isRolledOver,
-  ROLLED_OVER_DAYS,
   projectCode,
   projectColor,
   streamOrder,
@@ -68,6 +65,7 @@ import {
 import { AgentsPanel } from "./AgentsPanel";
 import { AgentStatus } from "./agent-status";
 import { projectColorsOf } from "./ProjectBadge";
+import { rolledOverAge } from "./AgeTag";
 import {
   compactCounts,
   readPhoneTab,
@@ -1025,11 +1023,7 @@ function Workspace({
             : placed && placed !== "done-today"
               ? bandName(placed)
               : undefined,
-      age: (() => {
-        const days = daysInToday(item, view.items, dates);
-        return days !== null && days >= ROLLED_OVER_DAYS ? days : null;
-      })(),
-      rolledOver: isRolledOver(item, view.items, dates),
+      age: rolledOverAge(item, view.items, dates),
       agent: agentState(item, now),
       now,
       question: hasOpenHandoff(item)

@@ -96,11 +96,18 @@ export interface AttentionCounts {
   rolledOver: number;
 }
 
-/** "8 today: 2 need you, 6 up next", "1 hidden", "6 rolled over". */
+/**
+ * "8 today: 2 need you, 6 up next", "1 hidden", "6 rolled over". With nothing
+ * needing the person the headline already says so, and the line drops the
+ * "0 need you" part: "8 today: 8 up next".
+ */
 export function countParts(counts: AttentionCounts) {
   const { today, needs, upNext, hidden, rolledOver } = counts;
   return {
-    today: `${today} today: ${needs} ${needs === 1 ? "needs" : "need"} you, ${upNext} up next`,
+    today:
+      needs > 0
+        ? `${today} today: ${needs} ${needs === 1 ? "needs" : "need"} you, ${upNext} up next`
+        : `${today} today: ${upNext} up next`,
     hidden: hidden > 0 ? `${hidden} hidden` : null,
     rolledOver: rolledOver > 0 ? `${rolledOver} rolled over` : null,
   };

@@ -8760,7 +8760,7 @@ it("frames the radar with its key and zoom group, and counts hidden projects in 
     "!needs you",
     "agent working",
     "blocked",
-    "low · mid · high priority",
+    "size = priority rank",
   ]);
   const zoom = footer.getByRole("group", { name: "Radar zoom" });
   expect(
@@ -9715,12 +9715,8 @@ describe("right column", () => {
     expect(bar()?.textContent).toBe("↻ Reviewing rolled over · 2 left");
     upsert({ ...analytics, kept_on: today });
     expect(bar()?.textContent).toBe("↻ Reviewing rolled over · 2 left");
-    expect(ageTag(analytics.title)).toBe("6d");
-    expect(
-      rowItem(analytics.title)
-        .querySelector(".attention-age")
-        ?.hasAttribute("data-rolled-over"),
-    ).toBe(false);
+    // Kept, it is no longer rolled over, so it shows no age tag.
+    expect(ageTag(analytics.title)).toBeNull();
 
     triage(twitter.title, "This week");
     expect(socket.latestRequest()).toMatchObject({
@@ -9781,7 +9777,7 @@ describe("right column", () => {
     await openWorkspace(undefined, { ...snapshot, items: [parent, old] });
     // The sub-item is one of Today's, so the rolled-over count never exceeds it.
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "2 today: 0 need you, 2 up next · 1 rolled over",
+      "2 today: 2 up next · 1 rolled over",
     );
     expect(region("Up next today").getByRole("heading").textContent).toBe(
       "Up next today · 2",
@@ -10336,8 +10332,8 @@ describe("right column", () => {
     );
   });
 
-  it("lists up to five Up next rows under the open card", async () => {
-    const queued = Array.from({ length: 7 }, (_, index) => ({
+  it("lists up to five Up next rows under the open card, then +N more", async () => {
+    const queued = Array.from({ length: 8 }, (_, index) => ({
       ...task,
       id: `next-${index}`,
       title: `Next ${index + 1}`,
@@ -10352,17 +10348,68 @@ describe("right column", () => {
     expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
       "Next 1",
     );
+    // Eight in Up next, less the open one: five rows and "+2 more".
     const compact = stream().getByRole("region", { name: "Up next · 7" });
-    // The open item is left out; the next five follow in list order.
+    const rows = within(compact)
+      .getAllByRole("button")
+      .filter((row) => row.querySelector(".attention-title"));
     expect(
-      within(compact)
-        .getAllByRole("button")
-        .map((row) => row.querySelector(".attention-title")?.textContent),
+      rows.map((row) => row.querySelector(".attention-title")?.textContent),
     ).toEqual(["Next 2", "Next 3", "Next 4", "Next 5", "Next 6"]);
+    const more = within(compact).getByRole("button", {
+      name: "Show 2 more in Up next today",
+    });
+    expect(more.textContent).toBe("+2 more");
+    expect(within(compact).getByRole("heading").textContent).toBe(
+      `Up next · ${rows.length + 2}`,
+    );
     fireEvent.click(within(compact).getByRole("button", { name: "Next 3" }));
     expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
       "Next 3",
     );
+
+    const scrolled = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrolled;
+    try {
+      fireEvent.click(
+        stream().getByRole("button", { name: "Show 2 more in Up next today" }),
+      );
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    }
+    // The card closes and the column scrolls to the full Up next list.
+    expect(screen.queryByRole("region", selectedRegion)).toBeNull();
+    expect(scrolled.mock.contexts[0]).toBe(
+      stream().getByRole("region", { name: "Up next today" }),
+    );
+  });
+
+  it("shows the age tag by one rule in the full and compact Up next lists", async () => {
+    // Analytics and Twitter are rolled over (6 and 7 days in Today); Chart
+    // has been in Today one day, and a kept item is old but not rolled over.
+    const kept = {
+      ...task,
+      id: "kept",
+      title: "Kept for today",
+      scheduled_on: "2024-03-25",
+      kept_on: today,
+      sort_key: 4,
+    };
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [call, analytics, twitter, chart, kept],
+    });
+    const titles = [analytics.title, twitter.title, chart.title, kept.title];
+    const fullTags = titles.map(ageTag);
+    expect(fullTags).toEqual(["6d", "7d", null, null]);
+    // Open Needs you's question, so all four Up next rows show compactly.
+    fireEvent.click(stream().getByRole("button", { name: call.title }));
+    const compact = stream().getByRole("region", { name: "Up next · 4" });
+    const compactTag = (title: string) =>
+      within(compact)
+        .getByRole("button", { name: new RegExp(title) })
+        .querySelector(".attention-age")?.textContent ?? null;
+    expect(titles.map(compactTag)).toEqual(fullTags);
   });
 
   it("says why a Needs you row with no question needs the user", async () => {
@@ -10655,7 +10702,7 @@ describe("right column", () => {
     expect(document.querySelector(".day-counts")?.textContent).toBe(
       "5 today: 2 need you, 3 up next · 1 hidden · 2 rolled over",
     );
-    expect(ageTag(analytics.title)).toBe("6d");
+    expect(ageTag(analytics.title)).toBeNull();
     expect(rowItem(analytics.title).hasAttribute("data-rolled-over")).toBe(
       false,
     );
@@ -10672,7 +10719,7 @@ describe("right column", () => {
       items: [kept, tucked],
     });
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "1 today: 0 need you, 1 up next · 1 hidden · 1 rolled over",
+      "1 today: 1 up next · 1 hidden · 1 rolled over",
     );
     expect(ageTag(analytics.title)).toBe("9d");
     expect(rowItem(analytics.title).hasAttribute("data-rolled-over")).toBe(
