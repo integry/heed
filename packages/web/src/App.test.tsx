@@ -68,6 +68,7 @@ import {
   liveSnapshot,
   live041Items,
   live041Snapshot,
+  live043Snapshot,
   project,
   snapshot,
   tomorrow,
@@ -12273,5 +12274,68 @@ describe("the live 0.4.41 workspace", () => {
     expect(container.querySelector(".day-counts")?.textContent).toBe(
       "9 left today (2 need you) · 1 hidden · 5 rolled over",
     );
+  });
+});
+
+describe("the live 0.4.43 workspace", () => {
+  const todayIds = [
+    "russian",
+    "solv-admin",
+    "analytics",
+    "twitter",
+    "katja",
+    "zupaflow",
+    "ios",
+    "handoff-trading",
+    "handoff-goforex",
+  ];
+  /** Each Today bubble's radius as drawn. */
+  const radii = (container: HTMLElement) =>
+    todayIds.map((id) =>
+      Number(
+        container
+          .querySelector(`[data-radar-bubble="${id}"] .radar-disc`)!
+          .getAttribute("r"),
+      ),
+    );
+  const sizeKey = () =>
+    within(screen.getByRole("list", { name: "Key" }))
+      .queryAllByRole("listitem")
+      .some((item) => item.textContent === "size = priority rank");
+
+  it.each([
+    [820, 754],
+    [900, 830],
+    [960, 880],
+  ])(
+    "draws Today's default-priority bubbles at one size, with no size key (%ix%i)",
+    async (width, height) => {
+      // Live regression: in a crowded radar the slices that shrank their
+      // bubbles to keep titles whole drew them about a quarter smaller than
+      // the others' (34 px against 26 px across), and the key, rightly, had
+      // no size entry, since every rank is the same.
+      mockViewport(true, true);
+      mockRadarSize(width, height);
+      const { container } = await openWorkspace(undefined, live043Snapshot);
+      expect(new Set(radii(container)).size).toBe(1);
+      expect(sizeKey()).toBe(false);
+    },
+  );
+
+  it("shows the size key when ranks differ, and one size for each rank", async () => {
+    mockViewport(true, true);
+    mockRadarSize(820, 754);
+    const { container } = await openWorkspace(undefined, {
+      ...live043Snapshot,
+      items: live043Snapshot.items.map((item) =>
+        item.id === "analytics" ? { ...item, priority: 3 } : item,
+      ),
+    });
+    const drawn = radii(container);
+    const small = drawn[todayIds.indexOf("analytics")];
+    const others = drawn.filter((_, index) => todayIds[index] !== "analytics");
+    expect(new Set(others).size).toBe(1);
+    expect(small).toBeLessThan(others[0]);
+    expect(sizeKey()).toBe(true);
   });
 });
