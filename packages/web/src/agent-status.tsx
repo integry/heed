@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
   isLive,
+  needsMe,
   workspaceInstant,
   type ConnectedApp,
   type Item,
@@ -117,6 +118,24 @@ export function agentPillText(
   };
 }
 
+/**
+ * How loud the header's agents trigger is: "working" while an agent works,
+ * "needs" while an open item an agent reports on needs the user, otherwise
+ * undefined, a flat borderless trigger.
+ */
+export function agentPillTone(
+  items: Iterable<Item>,
+  summaries: readonly AgentSummary[],
+  now: number,
+): "working" | "needs" | undefined {
+  for (const item of items)
+    if (item.agent_name && !item.hidden && isOpen(item) && needsMe(item, now))
+      return "needs";
+  return summaries.some(({ state }) => state === "working")
+    ? "working"
+    : undefined;
+}
+
 /** A popover row's second line. */
 export function agentActivity(summary: AgentSummary, now: number) {
   const { state, item, seenAt } = summary;
@@ -170,6 +189,7 @@ export function AgentStatus({
   const connected = useConnectedNames(open && showConnections, connectedCount);
   const summaries = agentSummaries(items.values(), now, connected);
   const pill = agentPillText(summaries, connectedCount);
+  const tone = agentPillTone(items.values(), summaries, now);
 
   useEffect(() => {
     if (!open) return;
@@ -213,6 +233,7 @@ export function AgentStatus({
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
         data-live={(live && pill.live) || undefined}
+        data-tone={tone}
         onClick={() => setOpen(!open)}
       >
         <span
