@@ -104,11 +104,15 @@ import {
   sliceMiddle,
   sliceWeight,
   EMPTY_SLICE_WEIGHT,
+  overviewSliceNeed,
+  reservedSliceWeights,
+  sectorAt,
   targetCell,
   WIDTH,
   type Cell,
   type Point,
   type Position,
+  type RimTags,
 } from "./radar-geometry";
 import { CANVAS_HOLD_MS, useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasZoom, useRadarZoom } from "./use-canvas-zoom";
@@ -145,6 +149,7 @@ import {
   RIM_LABEL,
   rimBadgeWidth,
   rimLabelPlace,
+  rimTags as rimTagsFor,
   useRadarLabelMeasure,
   wrapRadarLabel,
 } from "./radar-labels";
@@ -1408,201 +1413,6 @@ export function RadarLens({
   );
   const measureLabel = useRadarLabelMeasure();
 
-  // The overview's shape: bands without items shrink to a strip, nearly empty
-  // ones part way (see `radarBandShares`), and each project's slice widens
-  // with its Today load. One digit a band: its items, up to a full band.
-  const usedKey = useMemo(() => {
-    const used = RADAR_BANDS.map(() => 0);
-    for (const { item } of roots) {
-      const band = bandById.get(item.id);
-      if (band && projectIds.includes(item.project_id))
-        used[RADAR_BANDS.indexOf(band)]++;
-    }
-    return used.map((count) => Math.min(count, RADAR_FULL_BAND_ITEMS)).join("");
-  }, [roots, bandById, projectIds]);
-  const usedBands = useMemo(() => [...usedKey].map(Number), [usedKey]);
-  // Each project's Today load, or "e" when it has no items in the overview.
-  const loadKey = (order: readonly Project[]) =>
-    order
-      .map(({ id }) => {
-        const own = roots.filter(({ item }) => item.project_id === id);
-        return own.length
-          ? own.filter(({ item }) => bandById.get(item.id) === "today").length
-          : "e";
-      })
-      .join(",");
-  const weightsFrom = (key: string) =>
-    key
-      ? key
-          .split(",")
-          .map((count) =>
-            count === "e" ? EMPTY_SLICE_WEIGHT : sliceWeight(Number(count)),
-          )
-      : [];
-  const weightsKey = loadKey(projects);
-  const savedWeightsKey = loadKey(savedProjects);
-  const weights = useMemo(() => weightsFrom(weightsKey), [weightsKey]);
-  const savedWeights = useMemo(
-    () => weightsFrom(savedWeightsKey),
-    [savedWeightsKey],
-  );
-  // Rotation steps rest on the saved order's slices, so a label drag's
-  // preview never turns the globe.
-  const grid = useMemo(() => rotationGrid(savedWeights), [savedWeights]);
-  /** A cell of the overview's slices. */
-  const sliceCell = useCallback(
-    (cell: Omit<Cell, "sectors" | "weights">): Cell => ({
-      ...cell,
-      sectors: projects.length,
-      weights,
-    }),
-    [projects.length, weights],
-  );
-  const cellAt = (point: Point, bounds: readonly number[]) =>
-    targetCell(point, projects.length, bounds, weights);
-  // The resting angle, which labels and the frame are laid out for.
-  const [restAngle, setRestAngle] = useState(0);
-
-  const projectCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const { item } of roots)
-      counts.set(item.project_id, (counts.get(item.project_id) ?? 0) + 1);
-    return counts;
-  }, [roots]);
-  const hasRimLabels =
-    !goal &&
-    (projects.length > 1 ||
-      (projects[0] && projects[0].id !== INBOX_PROJECT_ID));
-  const rimLabels = useMemo(() => {
-    const measure = measureLabel ?? labelWidth;
-    const turn = (restAngle * Math.PI) / 180;
-    const parts = savedProjects.map((project, sector) => {
-      const identity = projectIdentity(project, projectColors);
-      const badge =
-        project.id === INBOX_PROJECT_ID || !identity
-          ? { code: "IN" }
-          : {
-              code: identity.code,
-              color: identity.color,
-              logo: project.logo,
-            };
-      const badgeWidth = rimBadgeWidth(badge.code, badge.logo);
-      const count = projectCounts.get(project.id) ?? 0;
-      const countWidth = `· ${count}`.length * RIM_LABEL.countFont * 0.6;
-      return {
-        project,
-        badge,
-        badgeWidth,
-        count,
-        countWidth,
-        angle: sliceMiddle(sector, savedProjects.length, savedWeights) + turn,
-        fixed: badgeWidth + 2 * RIM_LABEL.spacing + countWidth,
-      };
-    });
-    // Only drawn labels take room; a lone Inbox has none.
-    const drawn = parts.filter(
-      ({ project }) =>
-        !(savedProjects.length === 1 && project.id === INBOX_PROJECT_ID),
-    );
-    const names = hasRimLabels
-      ? fitRimNames(
-          width,
-          height,
-          drawn.map(({ angle, fixed, project }) => ({
-            angle,
-            fixed,
-            name: project.name,
-          })),
-          measure,
-        )
-      : [];
-    const fitted = new Map(
-      drawn.map(({ project }, index) => [project.id, names[index]]),
-    );
-    return new Map(
-      parts.map(
-        ({
-          project,
-          badge,
-          badgeWidth,
-          count,
-          countWidth,
-        }): [string, RimLabel] => {
-          const name =
-            fitted.get(project.id) ??
-            clipRimName(project.name, RIM_LABEL.nameWidth, measure);
-          return [
-            project.id,
-            {
-              name,
-              count,
-              badge,
-              badgeWidth,
-              width: Math.ceil(
-                badgeWidth +
-                  RIM_LABEL.spacing +
-                  measure(name, RIM_LABEL.font) +
-                  RIM_LABEL.spacing +
-                  countWidth,
-              ),
-            },
-          ];
-        },
-      ),
-    );
-  }, [
-    savedProjects,
-    projectColors,
-    savedWeights,
-    projectCounts,
-    measureLabel,
-    width,
-    height,
-    restAngle,
-    hasRimLabels,
-  ]);
-  const viewport = useMemo(() => {
-    if (!hasRimLabels) return radarViewport(width, height, inGoal);
-    const turn = (restAngle * Math.PI) / 180;
-    return radarRimViewport(
-      width,
-      height,
-      savedProjects.flatMap(({ id }, sector) => {
-        const label = rimLabels.get(id);
-        if (!label || (savedProjects.length === 1 && id === INBOX_PROJECT_ID))
-          return [];
-        return [
-          {
-            angle:
-              sliceMiddle(sector, savedProjects.length, savedWeights) + turn,
-            width: label.width,
-          },
-        ];
-      }),
-    );
-  }, [
-    hasRimLabels,
-    width,
-    height,
-    inGoal,
-    restAngle,
-    savedProjects,
-    savedWeights,
-    rimLabels,
-  ]);
-  const labelScale = viewport.scale * zoom.k;
-  /** The radar's radius on screen at 1×, which the bubble tiers scale with. */
-  const radarPx = RADAR_RADIUS * viewport.scale;
-  // A band with items keeps room on screen for its bubbles and labels.
-  const bandFloor = usedBandFloor(radarPx);
-  // A Today disc squeezed by another focus keeps room beside its tag.
-  const todayFloor = todayDiscFloor(radarPx);
-  const boundsFor = useCallback(
-    (value: number) => radarBoundaries(value, usedBands, bandFloor, todayFloor),
-    [usedBands, bandFloor, todayFloor],
-  );
-  const baseEdges = useMemo(() => boundsFor(0), [boundsFor]);
-  const edges = useMemo(() => boundsFor(layoutFocus), [boundsFor, layoutFocus]);
   /**
    * The band in focus once a turn settles. Its labels take Today's full
    * treatment, and every other band's the compact one.
@@ -1636,7 +1446,9 @@ export function RadarLens({
       }),
     [timeFormatter, readyIds],
   );
-  const setup = useMemo(
+  // Each item with its labels measured, in its cell; the slices' weights
+  // come after, since they make room for these labels (see `sliceNeeds`).
+  const labelled = useMemo(
     () =>
       entries
         .flatMap(({ item }) => {
@@ -1684,7 +1496,7 @@ export function RadarLens({
               id: item.id,
               priority: item.priority,
               position: readRadarPosition(item.layout_pos, item.id, layoutKey),
-              cell: sliceCell({ band, sector }),
+              cell: { band, sector },
               texts,
               fallback,
               // A variant too short to read is left out (see
@@ -1713,7 +1525,6 @@ export function RadarLens({
       projectIds,
       layoutKey,
       bandById,
-      sliceCell,
       goal,
       focusedBand,
       measureLabel,
@@ -1725,8 +1536,312 @@ export function RadarLens({
       tagShapes,
     ],
   );
+  // The overview's shape: bands without items shrink to a strip, nearly empty
+  // ones part way (see `radarBandShares`), and each project's slice widens
+  // with its Today load. One digit a band: its items, up to a full band.
+  const usedKey = useMemo(() => {
+    const used = RADAR_BANDS.map(() => 0);
+    for (const { item } of roots) {
+      const band = bandById.get(item.id);
+      if (band && projectIds.includes(item.project_id))
+        used[RADAR_BANDS.indexOf(band)]++;
+    }
+    return used.map((count) => Math.min(count, RADAR_FULL_BAND_ITEMS)).join("");
+  }, [roots, bandById, projectIds]);
+  const usedBands = useMemo(() => [...usedKey].map(Number), [usedKey]);
+  // Each project's Today load, or "e" when it has no items in the overview.
+  const loadKey = (order: readonly Project[]) =>
+    order
+      .map(({ id }) => {
+        const own = roots.filter(({ item }) => item.project_id === id);
+        return own.length
+          ? own.filter(({ item }) => bandById.get(item.id) === "today").length
+          : "e";
+      })
+      .join(",");
+  const weightsFrom = (key: string) =>
+    key
+      ? key
+          .split(",")
+          .map((count) =>
+            count === "e" ? EMPTY_SLICE_WEIGHT : sliceWeight(Number(count)),
+          )
+      : [];
+  const weightsKey = loadKey(projects);
+  const savedWeightsKey = loadKey(savedProjects);
+  // The slices' weights by load alone, before any slice reserves room for its
+  // Today labels (see `sliceNeeds`).
+  const loadWeights = useMemo(() => weightsFrom(weightsKey), [weightsKey]);
+  const savedLoadWeights = useMemo(
+    () => weightsFrom(savedWeightsKey),
+    [savedWeightsKey],
+  );
+  // The resting angle, which labels and the frame are laid out for.
+  const [restAngle, setRestAngle] = useState(0);
+
+  const projectCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const { item } of roots)
+      counts.set(item.project_id, (counts.get(item.project_id) ?? 0) + 1);
+    return counts;
+  }, [roots]);
+  const hasRimLabels =
+    !goal &&
+    (projects.length > 1 ||
+      (projects[0] && projects[0].id !== INBOX_PROJECT_ID));
+  /** The project labels on the rim, for slices of these weights. */
+  const rimLabelsFor = useCallback(
+    (sliceWeights: readonly number[]) => {
+      const measure = measureLabel ?? labelWidth;
+      const turn = (restAngle * Math.PI) / 180;
+      const parts = savedProjects.map((project, sector) => {
+        const identity = projectIdentity(project, projectColors);
+        const badge =
+          project.id === INBOX_PROJECT_ID || !identity
+            ? { code: "IN" }
+            : {
+                code: identity.code,
+                color: identity.color,
+                logo: project.logo,
+              };
+        const badgeWidth = rimBadgeWidth(badge.code, badge.logo);
+        const count = projectCounts.get(project.id) ?? 0;
+        const countWidth = `· ${count}`.length * RIM_LABEL.countFont * 0.6;
+        return {
+          project,
+          badge,
+          badgeWidth,
+          count,
+          countWidth,
+          angle: sliceMiddle(sector, savedProjects.length, sliceWeights) + turn,
+          fixed: badgeWidth + 2 * RIM_LABEL.spacing + countWidth,
+        };
+      });
+      // Only drawn labels take room; a lone Inbox has none.
+      const drawn = parts.filter(
+        ({ project }) =>
+          !(savedProjects.length === 1 && project.id === INBOX_PROJECT_ID),
+      );
+      const names = hasRimLabels
+        ? fitRimNames(
+            width,
+            height,
+            drawn.map(({ angle, fixed, project }) => ({
+              angle,
+              fixed,
+              name: project.name,
+            })),
+            measure,
+          )
+        : [];
+      const fitted = new Map(
+        drawn.map(({ project }, index) => [project.id, names[index]]),
+      );
+      return new Map(
+        parts.map(
+          ({
+            project,
+            badge,
+            badgeWidth,
+            count,
+            countWidth,
+          }): [string, RimLabel] => {
+            const name =
+              fitted.get(project.id) ??
+              clipRimName(project.name, RIM_LABEL.nameWidth, measure);
+            return [
+              project.id,
+              {
+                name,
+                count,
+                badge,
+                badgeWidth,
+                width: Math.ceil(
+                  badgeWidth +
+                    RIM_LABEL.spacing +
+                    measure(name, RIM_LABEL.font) +
+                    RIM_LABEL.spacing +
+                    countWidth,
+                ),
+              },
+            ];
+          },
+        ),
+      );
+    },
+    [
+      savedProjects,
+      projectColors,
+      projectCounts,
+      measureLabel,
+      width,
+      height,
+      restAngle,
+      hasRimLabels,
+    ],
+  );
+  /** The view that fits the globe and these rim labels on its slices. */
+  const viewportFor = useCallback(
+    (sliceWeights: readonly number[], labels: Map<string, RimLabel>) => {
+      if (!hasRimLabels) return radarViewport(width, height, inGoal);
+      const turn = (restAngle * Math.PI) / 180;
+      return radarRimViewport(
+        width,
+        height,
+        savedProjects.flatMap(({ id }, sector) => {
+          const label = labels.get(id);
+          if (!label || (savedProjects.length === 1 && id === INBOX_PROJECT_ID))
+            return [];
+          return [
+            {
+              angle:
+                sliceMiddle(sector, savedProjects.length, sliceWeights) + turn,
+              width: label.width,
+            },
+          ];
+        }),
+      );
+    },
+    [hasRimLabels, width, height, inGoal, restAngle, savedProjects],
+  );
+  // The view by load alone tells how large Today is on screen, and so how
+  // much of the circle each slice needs for its Today bubbles and labels.
+  const loadRimLabels = useMemo(
+    () => rimLabelsFor(savedLoadWeights),
+    [rimLabelsFor, savedLoadWeights],
+  );
+  const loadViewport = useMemo(
+    () => viewportFor(savedLoadWeights, loadRimLabels),
+    [viewportFor, savedLoadWeights, loadRimLabels],
+  );
+  /**
+   * The angle each project's slice needs (see `overviewSliceNeed`), on the
+   * view by load alone, the Today pill in the slice at twelve o'clock.
+   */
+  const sliceNeeds = useMemo(() => {
+    const needs = new Map<string, { one: number; all: number }>();
+    if (goal) return needs;
+    const scale = loadViewport.scale;
+    const screenRadius = RADAR_RADIUS * scale;
+    const bounds = radarBoundaries(
+      0,
+      usedBands,
+      usedBandFloor(screenRadius),
+      todayDiscFloor(screenRadius),
+    );
+    const tiers = bandRankedTiers(labelled);
+    const turn = (restAngle * Math.PI) / 180;
+    const top =
+      savedProjects[
+        sectorAt(-Math.PI / 2 - turn, savedProjects.length, savedLoadWeights)
+          .sector
+      ]?.id;
+    for (const project of savedProjects) {
+      const own = labelled.filter(({ item }) => item.project_id === project.id);
+      if (own.length)
+        needs.set(
+          project.id,
+          overviewSliceNeed(own, tiers, scale, bounds, project.id === top),
+        );
+    }
+    return needs;
+  }, [
+    goal,
+    loadViewport,
+    usedBands,
+    labelled,
+    restAngle,
+    savedProjects,
+    savedLoadWeights,
+  ]);
+  /** The slices' weights in an order (see `reservedSliceWeights`). */
+  const reserve = useCallback(
+    (order: readonly Project[], loads: readonly number[]) =>
+      reservedSliceWeights(
+        loads,
+        order.map(({ id }) => sliceNeeds.get(id) ?? { one: 0, all: 0 }),
+      ),
+    [sliceNeeds],
+  );
+  const weights = useMemo(
+    () => reserve(projects, loadWeights),
+    [reserve, projects, loadWeights],
+  );
+  const savedWeights = useMemo(
+    () => reserve(savedProjects, savedLoadWeights),
+    [reserve, savedProjects, savedLoadWeights],
+  );
+  const rimLabels = useMemo(
+    () =>
+      savedWeights === savedLoadWeights
+        ? loadRimLabels
+        : rimLabelsFor(savedWeights),
+    [savedWeights, savedLoadWeights, loadRimLabels, rimLabelsFor],
+  );
+  const viewport = useMemo(
+    () =>
+      savedWeights === savedLoadWeights
+        ? loadViewport
+        : viewportFor(savedWeights, rimLabels),
+    [savedWeights, savedLoadWeights, loadViewport, viewportFor, rimLabels],
+  );
+  // Rotation steps rest on the saved order's slices, so a label drag's
+  // preview never turns the globe.
+  const grid = useMemo(() => rotationGrid(savedWeights), [savedWeights]);
+  /** A cell of the overview's slices. */
+  const sliceCell = useCallback(
+    (cell: Omit<Cell, "sectors" | "weights">): Cell => ({
+      ...cell,
+      sectors: projects.length,
+      weights,
+    }),
+    [projects.length, weights],
+  );
+  const cellAt = (point: Point, bounds: readonly number[]) =>
+    targetCell(point, projects.length, bounds, weights);
+  const setup = useMemo(
+    () => labelled.map((entry) => ({ ...entry, cell: sliceCell(entry.cell) })),
+    [labelled, sliceCell],
+  );
+  const labelScale = viewport.scale * zoom.k;
+  /** The radar's radius on screen at 1×, which the bubble tiers scale with. */
+  const radarPx = RADAR_RADIUS * viewport.scale;
+  // A band with items keeps room on screen for its bubbles and labels.
+  const bandFloor = usedBandFloor(radarPx);
+  // A Today disc squeezed by another focus keeps room beside its tag.
+  const todayFloor = todayDiscFloor(radarPx);
+  const boundsFor = useCallback(
+    (value: number) => radarBoundaries(value, usedBands, bandFloor, todayFloor),
+    [usedBands, bandFloor, todayFloor],
+  );
+  const baseEdges = useMemo(() => boundsFor(0), [boundsFor]);
+  const edges = useMemo(() => boundsFor(layoutFocus), [boundsFor, layoutFocus]);
+
   const showProjectBadges =
     goal && new Set(setup.map(({ item }) => item.project_id)).size > 1;
+  /**
+   * The project tags on the rim at the resting rotation, their leaders and
+   * the view, which an outer ring's labels may run out to (see `RimTags`).
+   */
+  const rimTags = useMemo((): RimTags | undefined => {
+    if (goal || !hasRimLabels) return undefined;
+    const turn = (restAngle * Math.PI) / 180;
+    return rimTagsFor(
+      projects.flatMap(({ id }, sector) => {
+        const label = rimLabels.get(id);
+        if (!label || (projects.length === 1 && id === INBOX_PROJECT_ID))
+          return [];
+        return [
+          {
+            angle: sliceMiddle(sector, projects.length, weights) + turn,
+            width: label.width,
+          },
+        ];
+      }),
+      viewport.scale,
+      viewport,
+    );
+  }, [goal, hasRimLabels, restAngle, projects, rimLabels, weights, viewport]);
   const signature = useMemo(
     () =>
       JSON.stringify([
@@ -1741,6 +1856,7 @@ export function RadarLens({
               baseEdges,
               edges,
               focusedBand,
+              rimTags ?? null,
               setup.map(
                 ({
                   id,
@@ -1776,6 +1892,7 @@ export function RadarLens({
       baseEdges,
       edges,
       focusedBand,
+      rimTags,
     ],
   );
   // Packed for the settled focus, so the focused band gets the full labels
@@ -1786,8 +1903,9 @@ export function RadarLens({
       base: baseEdges,
       rotation: restAngle,
       focus: focusedBand,
+      rim: rimTags,
     }),
-    [edges, baseEdges, restAngle, focusedBand],
+    [edges, baseEdges, restAngle, focusedBand, rimTags],
   );
   const buildLayout = () => ({
     signature,

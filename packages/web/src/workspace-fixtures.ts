@@ -224,3 +224,39 @@ export const live043Snapshot = {
       : item,
   ),
 } satisfies SocketMessage;
+
+/** The live 0.4.44 slice order, clockwise from twelve o'clock. */
+const live044Order = [
+  "digvin",
+  "trading",
+  "goforex",
+  "mcptest",
+  "heed",
+  "propr",
+  "solv",
+];
+
+/**
+ * The live 0.4.44 workspace: the 0.4.43 one with "Set up hosted propr for
+ * Katja" raised to priority 10 and both mcptest backlog items shown, so the
+ * narrow mcptest slice holds two dots, and the slices in the live order from
+ * twelve o'clock: dig.vin, Trading Game, Goforex, mcptest, Heed, ProPR and
+ * solv.chat. Today's other eight items stay at the default priority.
+ */
+export const live044Snapshot = {
+  ...live043Snapshot,
+  projects: [
+    project,
+    ...live044Order.map((id, index) => ({
+      ...liveProjects.find((entry) => entry.id === id)!,
+      sort: 1 + index,
+    })),
+  ],
+  items: live043Snapshot.items.map((item) =>
+    item.id === "katja"
+      ? { ...item, priority: 10 }
+      : item.id === "live-backlog-8"
+        ? { ...item, hidden: 0 as const }
+        : item,
+  ),
+} satisfies SocketMessage;
