@@ -2366,24 +2366,31 @@ export function RadarLens({
       );
       if (!layout.radar) return { text: selected, side: "below" as const };
       // The selected label grows where it has room, and never covers another
-      // item: otherwise it keeps the largest packed variant that fits.
-      for (const text of [
+      // item: otherwise it keeps the largest packed variant that fits. A
+      // full label stays under its bubble whenever any variant fits there,
+      // and goes above it only where none does.
+      const candidates = [
         selected,
         ...(texts
           ? [texts.full, texts.narrow, texts.short, texts.tight]
           : []
         ).filter((text) => text !== undefined),
-      ]) {
-        const side = labelSideInLayout(
-          layout.radar,
-          item.id,
-          slot.cell,
-          text,
-          viewport.scale,
-          packing,
-        );
-        if (side) return { text, side };
-      }
+      ];
+      for (const allowed of full
+        ? [["below" as const], undefined]
+        : [undefined])
+        for (const text of candidates) {
+          const side = labelSideInLayout(
+            layout.radar,
+            item.id,
+            slot.cell,
+            text,
+            viewport.scale,
+            packing,
+            allowed,
+          );
+          if (side) return { text, side };
+        }
       // Always labelled: drawn over its neighbours where it has no room.
       return { text: selected, side: restingSide(bubble) };
     }

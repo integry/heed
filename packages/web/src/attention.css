@@ -988,6 +988,27 @@
   font: 12px var(--mono);
 }
 
+/* One line until clicked, so a long report never buries the card. */
+.item-card-report-text {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.item-card-report-text[aria-expanded="true"] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .item-card-links {
   display: flex;
   flex-wrap: wrap;
@@ -2226,15 +2247,21 @@ button.chat-chip:hover {
 }
 
 /*
- * Under an open card: the next few Up next rows, in whatever room is left.
- * The card keeps its natural height; this list takes the rest, drops rows
- * that don't fit whole, and disappears when not even one row fits.
+ * Under an open card: the next few Up next rows, then "+N more". The list
+ * keeps its natural height, so its header, rows, "+N more" and bottom border
+ * always show. The item card gives way first (its body scrolls) down to a
+ * floor; past that the whole column scrolls rather than clip the list.
  */
+.attention-stream[data-card] .item-card {
+  min-height: min(18rem, 100%);
+}
+
+.attention-stream[data-card] .item-card-body {
+  flex: 1 1 auto;
+}
+
 .attention-up-next-compact {
-  flex: 1 1 0;
-  min-height: 0;
-  container-type: size;
-  overflow: hidden;
+  flex: none;
 }
 
 .attention-up-next-compact > .attention-card {
@@ -2242,7 +2269,6 @@ button.chat-chip:hover {
   flex-direction: column;
   gap: 4px;
   box-sizing: border-box;
-  max-height: 100%;
   padding-block: 10px 6px;
 }
 
@@ -2251,16 +2277,8 @@ button.chat-chip:hover {
 }
 
 .attention-up-next-compact ul {
-  /* Rows that don't fit wrap into a second column, out of view. */
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  min-height: 0;
   margin: 0;
   padding: 0;
-  overflow: hidden;
   list-style: none;
 }
 
@@ -2302,11 +2320,4 @@ button.chat-chip:hover {
 .attention-up-next-compact button:hover .attention-title {
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-
-/* Not even one row fits: show nothing rather than a clipped card. */
-@container (max-height: 72px) {
-  .attention-up-next-compact > .attention-card {
-    display: none;
-  }
 }

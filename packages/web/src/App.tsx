@@ -1870,12 +1870,10 @@ function Workspace({
               {derived.sentence.attention}
             </h1>
             <p className="day-counts">
-              {[counts.needs, counts.today, counts.done]
-                .filter(Boolean)
-                .join(" · ")}
+              {[counts.today, counts.done].filter(Boolean).join(" · ")}
               {counts.hidden && (
                 <>
-                  {(counts.needs || counts.today || counts.done) && " · "}
+                  {(counts.today || counts.done) && " · "}
                   <HiddenPopover
                     label={counts.hidden}
                     hidden={{ ...derived.hidden, empty: emptyProjects }}
@@ -1901,7 +1899,7 @@ function Workspace({
                 </>
               )}
               {counts.rolledOver &&
-                (counts.needs || counts.today || counts.done || counts.hidden
+                (counts.today || counts.done || counts.hidden
                   ? ` · ${counts.rolledOver}`
                   : counts.rolledOver)}
             </p>

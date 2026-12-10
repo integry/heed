@@ -559,11 +559,11 @@ export function itemLabelVariants(
   const short = itemLabelText(title, kind, sub, measure, 1);
   const tight = itemLabelText(title, kind, sub, measure, 1, ITEM_LABEL.tight);
   if (kind === "today") {
-    // A long whole line (past three quarters of the width, about 16
-    // characters), or a whole title on two lines, may also go on two
-    // balanced lines: a narrower box, which a small cell tries before cutting
-    // it. The sub-line keeps its own row in either box and never costs a
-    // title line.
+    // A long whole line (past two thirds of the width, about 14
+    // characters, so "Client repo & builds" may wrap before it is cut), or a
+    // whole title on two lines, may also go on two balanced lines: a
+    // narrower box, which a small cell tries before cutting it. The sub-line
+    // keeps its own row in either box and never costs a title line.
     const style = ITEM_LABEL[kind];
     const words = title.trim().split(/\s+/).length;
     const whole = !full.lines[full.lines.length - 1].endsWith("…");
@@ -571,7 +571,7 @@ export function itemLabelVariants(
       whole &&
       words > 1 &&
       (full.lines.length === 2 ||
-        measure(full.lines[0], style.font) > 0.75 * style.width);
+        measure(full.lines[0], style.font) > (2 / 3) * style.width);
     const narrow =
       long &&
       itemLabelText(

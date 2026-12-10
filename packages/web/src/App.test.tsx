@@ -64,7 +64,10 @@ import {
   child,
   goal,
   liveProjects,
+  handOffNote,
   liveSnapshot,
+  live041Items,
+  live041Snapshot,
   project,
   snapshot,
   tomorrow,
@@ -2691,7 +2694,7 @@ it("edits a radar project through its popover and restores it from the hidden li
   expect(screen.queryByRole("button", { name: "1 hidden" })).toBeNull();
 });
 
-it("shows a short title on the radar and the full title in the Stream and detail", async () => {
+it("shows a short title on the radar and in the Stream, and the full title in the detail", async () => {
   const fullTitle = "Review the payment reconciliation report";
   const task = {
     ...tomorrow,
@@ -2711,11 +2714,15 @@ it("shows a short title on the radar and the full title in the Stream and detail
   expect(label.getAttribute("style")).toBe(
     bubble.parentElement?.getAttribute("style"),
   );
-  expect(
-    within(screen.getByRole("complementary", { name: "Day stream" })).getByText(
-      fullTitle,
-    ),
-  ).toBeTruthy();
+  // The Stream row reads the short title, as the radar does, and keeps the
+  // full one as its name and hover title.
+  const row = within(
+    screen.getByRole("complementary", { name: "Day stream" }),
+  ).getByRole("button", { name: fullTitle });
+  expect(row.querySelector(".attention-title")?.textContent).toBe(
+    "Payment report",
+  );
+  expect(row.title).toBe(fullTitle);
   fireEvent.click(bubble);
   expect(
     within(screen.getByRole("region", selectedRegion)).getByText(fullTitle),
@@ -6702,7 +6709,7 @@ it("groups the day and shows an item summary that follows selection in both dire
     "One thing needs you.",
   );
   expect(document.querySelector(".day-counts")?.textContent).toBe(
-    "1 needs you · 3 left today · 1 done",
+    "3 left today (1 needs you) · 1 done",
   );
   expect(
     within(stream.getByRole("region", { name: "Up next today" }))
@@ -9861,7 +9868,7 @@ describe("right column", () => {
   it("counts the day in one line that adds up, with hidden and rolled over", async () => {
     await openWorkspace(undefined, day);
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "2 need you · 5 left today · 1 hidden · 3 rolled over",
+      "5 left today (2 need you) · 1 hidden · 3 rolled over",
     );
     expect(region("Needs you").getByRole("heading").textContent).toBe(
       "Needs you · 2",
@@ -9888,7 +9895,7 @@ describe("right column", () => {
   it("omits rolled over from the count line when nothing is rolled over", async () => {
     await openWorkspace(undefined, { ...snapshot, items: [call] });
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "1 needs you · 1 left today",
+      "1 left today (1 needs you)",
     );
     expect(screen.queryByText(/rolled over/)).toBeNull();
   });
@@ -10134,7 +10141,7 @@ describe("right column", () => {
     // Nothing left: review mode ends by itself.
     expect(bar()).toBeNull();
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "1 needs you · 3 left today · 1 hidden",
+      "3 left today (1 needs you) · 1 hidden",
     );
   });
 
@@ -10426,7 +10433,9 @@ describe("right column", () => {
     expect(
       within(latest.parentElement!)
         .getAllByRole("listitem")
-        .map((entry) => entry.querySelector("span")?.textContent),
+        .map(
+          (entry) => entry.querySelector(".item-card-report-text")?.textContent,
+        ),
     ).toEqual([
       "Updated note · Report 4",
       "Updated note · Report 3",
@@ -10658,7 +10667,7 @@ describe("right column", () => {
         .map(({ textContent }) => textContent);
     // The header, the section heading and the strip all count three questions.
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "3 need you · 3 left today · 1 rolled over",
+      "3 left today (3 need you) · 1 rolled over",
     );
     expect(
       within(stream().getByRole("region", { name: "Needs you" })).getByRole(
@@ -10847,14 +10856,15 @@ describe("right column", () => {
       within(actions)
         .getAllByRole("button")
         .map(({ textContent }) => textContent),
-    ).toEqual(["Open", "Mark done"]);
+    ).toEqual(["Mark done"]);
     expect(
       within(
         needs.getByRole("group", { name: `Answer ${silent.title}` }),
       ).getByRole("button", { name: "Mark done" }),
     ).toBeTruthy();
 
-    fireEvent.click(within(actions).getByRole("button", { name: "Open" }));
+    // The row itself opens the item: there is no separate Open button.
+    fireEvent.click(needs.getByRole("button", { name: quiet.title }));
     expect(card().getByRole("note").textContent).toBe(
       "Codex went quiet 3h ago: check on it",
     );
@@ -11012,7 +11022,9 @@ describe("right column", () => {
     expect(
       within(latest.parentElement!)
         .getAllByRole("listitem")
-        .map((entry) => entry.querySelector("span")?.textContent),
+        .map(
+          (entry) => entry.querySelector(".item-card-report-text")?.textContent,
+        ),
     ).toEqual(["Updated note · B report"]);
   });
 
@@ -11099,7 +11111,7 @@ describe("right column", () => {
     });
     // A reload: the keep came back from the server, and the schedule is as it was.
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "2 need you · 5 left today · 1 hidden · 2 rolled over",
+      "5 left today (2 need you) · 1 hidden · 2 rolled over",
     );
     expect(ageTag(analytics.title)).toBeNull();
     expect(rowItem(analytics.title).hasAttribute("data-rolled-over")).toBe(
@@ -11825,5 +11837,226 @@ describe("the live 0.4.40 workspace", () => {
     expect(bands).not.toContain("this-week");
     expect(bands).not.toContain("later");
     expect(container.textContent).not.toMatch(/This week · 0|Later · 0/);
+  });
+});
+
+describe("the live 0.4.41 workspace", () => {
+  const todayIds = [
+    "russian",
+    "solv-admin",
+    "analytics",
+    "twitter",
+    "katja",
+    "zupaflow",
+    "ios",
+    "handoff-trading",
+    "handoff-goforex",
+  ];
+  const handOff = live041Items.find(({ id }) => id === "handoff-trading")!;
+  const stream = () =>
+    within(screen.getByRole("complementary", { name: "Day stream" }));
+  const card = () => within(screen.getByRole("region", selectedRegion));
+  /** ChatGPT's activity on the item: the note it wrote, as an update. */
+  const history: Event[] = [
+    {
+      id: 1,
+      item_id: handOff.id,
+      at: "2024-04-03T09:00:00.000Z",
+      actor: "ChatGPT",
+      kind: "handoff",
+      detail: JSON.stringify({
+        handoff: true,
+        note: "Can you confirm the client accounts to hand off to? They asked for admin access on both the repository and the store accounts, and the release keys need a new home.",
+      }),
+    },
+    {
+      id: 2,
+      item_id: handOff.id,
+      at: "2024-04-03T10:00:00.000Z",
+      actor: "ChatGPT",
+      kind: "note",
+      detail: JSON.stringify({ new: handOffNote }),
+    },
+  ];
+  const open041 = () =>
+    openWorkspace(undefined, live041Snapshot, (path) =>
+      Response.json(
+        path === `/api/items/${handOff.id}/events` ? history.toReversed() : [],
+      ),
+    );
+
+  it("spreads Today's bubbles apart, keeps labels under them and Russian proofreading whole", async () => {
+    mockViewport(true, true);
+    // The radar's share of a 1400×990 window beside the right column.
+    mockRadarSize(960, 880);
+    const { container } = await openWorkspace(undefined, live041Snapshot);
+    const label = (id: string) =>
+      container.querySelector<SVGGElement>(`[data-label-for="${id}"]`)!;
+    const lines = (id: string) =>
+      [...label(id).querySelectorAll(".radar-item-title tspan")].map(
+        ({ textContent }) => textContent,
+      );
+    // Goforex's slice holds Russian proofreading and the Goforex "Client
+    // repo & builds": the title still fits whole, without "…".
+    expect(lines("russian").join(" ")).toBe("Russian proofreading");
+    for (const id of todayIds)
+      expect(lines(id).join(" "), id).not.toContain("…");
+    // Trading Game's three labels all hang under their bubbles, as every
+    // Today label does wherever its slice has room below.
+    for (const id of ["russian", "zupaflow", "ios", "handoff-trading"])
+      expect(label(id).dataset.side, id).toBe("below");
+
+    // No two Today bubbles come closer than a label keeps from a bubble.
+    const pixels =
+      1 /
+      Number(
+        label("russian")
+          .querySelector(":scope > g")!
+          .getAttribute("transform")!
+          .match(/scale\(([\d.]+)\)/)![1],
+      );
+    const circles = todayIds.map((id) => {
+      const bubble = container.querySelector(`[data-radar-bubble="${id}"]`)!;
+      const [x, y] = bubble
+        .closest(".radar-node")!
+        .getAttribute("transform")!
+        .match(/translate\(([-\d.]+),([-\d.]+)\)/)!
+        .slice(1)
+        .map(Number);
+      const r = Number(bubble.querySelector(".radar-disc")!.getAttribute("r"));
+      return { id, x, y, r };
+    });
+    for (const [index, a] of circles.entries())
+      for (const b of circles.slice(index + 1))
+        expect(
+          (Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r) * pixels,
+          `${a.id} and ${b.id}`,
+        ).toBeGreaterThanOrEqual(6 - 1e-6);
+
+    // Opened, as the person had it, its label stays under its bubble too:
+    // a bigger bold label above it never wins over one below.
+    fireEvent.click(
+      within(screen.getByRole("region", { name: "Attention field" })).getByRole(
+        "button",
+        { name: handOff.title },
+      ),
+    );
+    await waitFor(() =>
+      expect(label("handoff-trading").dataset.selected).toBe("true"),
+    );
+    expect(label("handoff-trading").dataset.side).toBe("below");
+  });
+
+  it("keeps Up next whole under the open card and the Needs you bar", async () => {
+    loadStyles("attention.css");
+    mockViewport(true, true);
+    await open041();
+    fireEvent.click(stream().getByRole("button", { name: handOff.title }));
+    await card().findByRole("heading", { name: "Latest from ChatGPT" });
+    expect(
+      stream().getByRole("region", { name: "1 more needs you" }),
+    ).toBeTruthy();
+    const compact = stream().getByRole("region", { name: "Up next · 7" });
+    // Its header, its first rows and a visible "+N more".
+    expect(within(compact).getByRole("heading").textContent).toBe(
+      "Up next · 7",
+    );
+    expect(compact.querySelectorAll(".attention-title")).toHaveLength(5);
+    const more = within(compact).getByRole("button", {
+      name: "Show 2 more in Up next today",
+    });
+    // The list keeps its natural height and never clips its rows: the card
+    // gives way, and past its floor the column scrolls.
+    for (const element of [
+      compact,
+      compact.querySelector(".attention-card")!,
+      compact.querySelector("ul")!,
+    ]) {
+      const style = getComputedStyle(element);
+      expect(style.overflow).not.toBe("hidden");
+      expect(style.display).not.toBe("none");
+    }
+    expect(getComputedStyle(compact).flexShrink).toBe("0");
+    expect(getComputedStyle(more).display).not.toBe("none");
+    const column = getComputedStyle(
+      screen.getByRole("complementary", { name: "Day stream" }),
+    );
+    expect(column.overflow).toBe("auto");
+    expect(
+      getComputedStyle(
+        screen.getByRole("region", selectedRegion).closest(".item-card")!,
+      ).minHeight,
+    ).not.toBe("0px");
+  });
+
+  it("shows a note update that repeats the note as just Updated note", async () => {
+    mockViewport(true, true);
+    await open041();
+    fireEvent.click(stream().getByRole("button", { name: handOff.title }));
+    const latest = await card().findByRole("heading", {
+      name: "Latest from ChatGPT",
+    });
+    const reports = within(latest.parentElement!).getAllByRole("button");
+    expect(reports.map(({ textContent }) => textContent)).toEqual([
+      "Updated note",
+      `Flagged handoff · ${JSON.parse(history[0]!.detail!).note}`,
+    ]);
+    // The note shows once, in the description box.
+    expect(
+      card()
+        .getAllByText((_, element) => element?.textContent === handOffNote)
+        .filter((element) => element.closest(".item-card-reports")),
+    ).toEqual([]);
+    // Any other report is one line until clicked.
+    const flagged = reports[1]!;
+    expect(flagged.className).toBe("item-card-report-text");
+    expect(flagged.getAttribute("aria-expanded")).toBe("false");
+    expect(flagged.title).toBe(flagged.textContent);
+    fireEvent.click(flagged);
+    expect(flagged.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("lists items by their short title, as the radar does, with no Open button", async () => {
+    mockViewport(true, true);
+    await open041();
+    const needs = within(screen.getByRole("region", { name: "Needs you" }));
+    for (const id of ["handoff-trading", "handoff-goforex"]) {
+      const item = live041Items.find((item) => item.id === id)!;
+      const row = needs.getByRole("button", { name: item.title });
+      expect(row.querySelector(".attention-title")?.textContent).toBe(
+        "Client repo & builds",
+      );
+      // The full title shows on hover, and in the card.
+      expect(row.title).toBe(item.title);
+    }
+    expect(needs.queryByRole("button", { name: "Open" })).toBeNull();
+    // A title without a short one reads in full, with no hover title.
+    const russian = stream().getByRole("button", {
+      name: "Russian proofreading",
+    });
+    expect(russian.querySelector(".attention-title")?.textContent).toBe(
+      "Russian proofreading",
+    );
+    expect(russian.title).toBe("");
+
+    fireEvent.click(needs.getByRole("button", { name: handOff.title }));
+    expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
+      handOff.title,
+    );
+    // The other one, in the bar under the card, also reads its short title.
+    const chip = within(
+      stream().getByRole("region", { name: "1 more needs you" }),
+    ).getByRole("button", {
+      name: "Hand off Goforex repo access and automated builds to clients",
+    });
+    expect(chip.textContent).toBe("Client repo & builds");
+  });
+
+  it("counts the needs inside what is left today", async () => {
+    mockViewport(true, true);
+    const { container } = await openWorkspace(undefined, live041Snapshot);
+    expect(container.querySelector(".day-counts")?.textContent).toBe(
+      "9 left today (2 need you) · 1 hidden · 5 rolled over",
+    );
   });
 });
