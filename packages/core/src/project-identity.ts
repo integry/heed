@@ -1,8 +1,10 @@
 import { z } from "zod";
 
 /**
- * Project colours: a categorical set whose hues stay clearly apart. Amber and
- * teal are kept for status, so they are not here.
+ * Project colours: a curated categorical set of ten hues, every pair at least
+ * ΔE 20 apart (CIEDE2000) in both themes, so no two look alike. Amber and
+ * teal are kept for status, so they are not here. Auto takes them in this
+ * order.
  */
 export const PROJECT_COLORS = [
   "blue",
@@ -11,6 +13,9 @@ export const PROJECT_COLORS = [
   "green",
   "clay",
   "cyan",
+  "red",
+  "olive",
+  "plum",
   "slate",
 ] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
@@ -93,8 +98,6 @@ export function projectColor(
   );
 }
 
-type ResolvableProject = ProjectLike & { sort?: number };
-
 /**
  * The palette as drawn, from `packages/web/src/tokens.css`: the dark theme's
  * values, then the light theme's. Kept here so colours are compared as the
@@ -104,22 +107,28 @@ export const PROJECT_COLOR_HEX: Readonly<
   Record<"dark" | "light", Readonly<Record<ProjectColor, string>>>
 > = {
   dark: {
-    blue: "#6fa8ff",
-    violet: "#b096ff",
-    rose: "#ff86bd",
-    green: "#8fd46a",
-    clay: "#e39a77",
-    cyan: "#5fd0ec",
-    slate: "#a7b0c4",
+    blue: "#3c9cff",
+    violet: "#b196ff",
+    rose: "#ff8dbd",
+    green: "#63db6f",
+    clay: "#e19c78",
+    cyan: "#60cfea",
+    red: "#fc4854",
+    olive: "#c9c060",
+    plum: "#ea18e4",
+    slate: "#b4b4bd",
   },
   light: {
-    blue: "#2a6fd6",
-    violet: "#7b4fe0",
-    rose: "#c33d7b",
-    green: "#367f22",
-    clay: "#a4552f",
-    cyan: "#0b7d98",
-    slate: "#5b6478",
+    blue: "#276fde",
+    violet: "#9c45f0",
+    rose: "#c93c7b",
+    green: "#248427",
+    clay: "#6c4833",
+    cyan: "#006678",
+    red: "#cc2124",
+    olive: "#6f6606",
+    plum: "#780c78",
+    slate: "#636375",
   },
 };
 
@@ -191,59 +200,50 @@ export function colorDifference(first: string, second: string): number {
 }
 
 /**
- * Below this CIEDE2000 difference two colours read as the same one, such as
- * two blues side by side on the radar.
+ * Two colours less than this CIEDE2000 difference apart read as the same
+ * one, such as two blues side by side on the radar. Every pair of palette
+ * colours is at least this far apart in both themes.
  */
 export const SIMILAR_COLOR_DIFFERENCE = 20;
 
-/** Pairs of palette colours that look alike in either theme. */
-const SIMILAR = new Map<ProjectColor, ReadonlySet<ProjectColor>>(
-  PROJECT_COLORS.map((color) => [
-    color,
-    new Set(
-      PROJECT_COLORS.filter(
-        (other) =>
-          other !== color &&
-          Object.values(PROJECT_COLOR_HEX).some(
-            (theme) =>
-              colorDifference(theme[color], theme[other]) <
-              SIMILAR_COLOR_DIFFERENCE,
-          ),
-      ),
-    ),
-  ]),
-);
+type ResolvableProject = ProjectLike & {
+  sort?: number;
+  hidden?: number | boolean | null;
+};
 
 /**
- * Whether two palette colours look alike as drawn: the same colour, or less
- * than `SIMILAR_COLOR_DIFFERENCE` apart (CIEDE2000) in the dark or the light
- * theme, such as blue and cyan.
+ * Display order: shown projects by sort, then name, then ID, then hidden
+ * ones in the same order. Hidden projects come last so they never take a
+ * colour a shown project needs.
  */
-export function similarProjectColors(a: ProjectColor, b: ProjectColor) {
-  return a === b || SIMILAR.get(a)!.has(b);
+function displayOrder(projects: Iterable<ResolvableProject>) {
+  return [...projects]
+    .filter((project) => project.id !== INBOX_ID)
+    .sort(
+      (a, b) =>
+        Number(Boolean(a.hidden)) - Number(Boolean(b.hidden)) ||
+        (a.sort ?? 0) - (b.sort ?? 0) ||
+        a.name.localeCompare(b.name) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
 }
 
 /**
- * Every project's displayed colour, keyed by ID (Inbox has none). Projects are
- * taken in display order (sort, then name, then ID), which is also the order
- * of their slices around the radar. Colours are compared as drawn: a colour
- * less than ΔE 20 (CIEDE2000, in either theme) from one in use counts as
- * taken, like the same colour (see `similarProjectColors`).
+ * Every project's displayed colour, keyed by ID (Inbox has none). Every
+ * place that draws a project colour uses this one map: radar slices,
+ * bubbles, rim tags, list badges, the chat card and the treemap.
  *
- * A palette name, current or from the earlier palette, is the user's or an
- * agent's pick: a project keeps the colour its name maps to while no earlier
- * project's kept colour is the same or looks like it. The others (names that
- * collide, then Auto (null) and any other value such as a custom hex), in
- * display order, take the best colour left: unused if any is, then unlike
- * every colour in use if any is, then unlike the neighbouring slices'
- * colours, then like the fewest in use, in palette order, a project's own
- * mapped colour winning a tie. Last, neighbouring slices that still look
- * alike trade colours with other projects wherever that leaves fewer alike
- * neighbours, kept picks only once the others cannot. So no two projects
- * share a colour or look alike while an unused, distinct colour remains,
- * neighbours look alike only where no arrangement of the colours in use
- * avoids it, and with more projects than colours they repeat in a stable
- * order. See `projectColorRepairs` for writing a moved colour back once.
+ * Projects take distinct colours from the palette in display order (shown
+ * projects by sort, then name; hidden ones after them). A stored palette
+ * name, current or from the earlier palette, is the user's or an agent's
+ * pick: the first project in that order to name a colour keeps it. The
+ * others (later duplicates, then Auto (null) and any other value such as a
+ * custom hex), in display order, take the first unused colour in palette
+ * order. So no two projects share a colour while one is unused, and as
+ * every pair of palette colours is at least ΔE 20 apart in both themes, no
+ * two look alike. With more projects than colours, the least-used colour
+ * repeats, in palette order, a project's own pick winning a tie. See
+ * `projectColorRepairs` for writing a moved colour back once.
  */
 export function resolveProjectColors(
   projects: Iterable<ResolvableProject>,
@@ -256,116 +256,40 @@ function resolveColors(projects: Iterable<ResolvableProject>) {
     PROJECT_COLORS.map((color) => [color, 0]),
   );
   const resolved = new Map<string, ProjectColor>();
-  const ordered = [...projects]
-    .filter((project) => project.id !== INBOX_ID)
-    .sort(
-      (a, b) =>
-        (a.sort ?? 0) - (b.sort ?? 0) ||
-        a.name.localeCompare(b.name) ||
-        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-    );
-  const slot = new Map(ordered.map(({ id }, index) => [id, index]));
+  const ordered = displayOrder(projects);
   const take = (id: string, color: ProjectColor) => {
     resolved.set(id, color);
     counts.set(color, counts.get(color)! + 1);
   };
-  // Picks kept: each unlike every earlier one.
-  const kept = new Set<string>();
-  const others: ResolvableProject[] = [];
-  const unnamed: ResolvableProject[] = [];
-  for (const project of ordered) {
-    const mapped = normalizeProjectColor(project.color);
-    if (!mapped) unnamed.push(project);
-    else if (
-      PROJECT_COLORS.every(
-        (color) => !counts.get(color) || !similarProjectColors(mapped, color),
-      )
-    ) {
-      kept.add(project.id);
-      take(project.id, mapped);
-    } else others.push(project);
-  }
-  /** How many colours in use look like `color`, the colour itself aside. */
-  const alike = (color: ProjectColor) =>
-    PROJECT_COLORS.reduce(
-      (sum, other) =>
-        other !== color && similarProjectColors(color, other)
-          ? sum + counts.get(other)!
-          : sum,
-      0,
-    );
-  /** The neighbouring slices already coloured that look like `color`. */
-  const besideAlike = (project: ResolvableProject, color: ProjectColor) => {
-    if (ordered.length < 3) return 0;
-    const at = slot.get(project.id)!;
-    let sum = 0;
-    for (const step of [-1, 1]) {
-      const neighbour = ordered[(at + step + ordered.length) % ordered.length];
-      const theirs = resolved.get(neighbour.id);
-      if (theirs && similarProjectColors(color, theirs)) sum++;
+  // Shown projects take their colours first, then hidden ones.
+  for (const group of [false, true]) {
+    const others: ResolvableProject[] = [];
+    const unnamed: ResolvableProject[] = [];
+    for (const project of ordered) {
+      if (Boolean(project.hidden) !== group) continue;
+      const mapped = normalizeProjectColor(project.color);
+      if (!mapped) unnamed.push(project);
+      else if (!counts.get(mapped)) take(project.id, mapped);
+      else others.push(project);
     }
-    return sum;
-  };
-  const better = (a: readonly number[], b: readonly number[]) => {
-    for (let index = 0; index < a.length; index++)
-      if (a[index] !== b[index]) return a[index] < b[index];
-    return false;
-  };
-  for (const project of [...others, ...unnamed]) {
-    const cost = (color: ProjectColor) => [
-      counts.get(color)!,
-      Math.min(1, alike(color)),
-      besideAlike(project, color),
-      alike(color),
-    ];
-    let best: ProjectColor = PROJECT_COLORS[0];
-    let bestCost = cost(best);
-    for (const color of PROJECT_COLORS.slice(1)) {
-      const next = cost(color);
-      if (better(next, bestCost)) [best, bestCost] = [color, next];
+    for (const project of [...others, ...unnamed]) {
+      const fewest = Math.min(...counts.values());
+      const mapped = normalizeProjectColor(project.color);
+      take(
+        project.id,
+        mapped && counts.get(mapped) === fewest
+          ? mapped
+          : PROJECT_COLORS.find((color) => counts.get(color) === fewest)!,
+      );
     }
-    // The project's own pick wins whenever it is as good as the best.
-    const mapped = normalizeProjectColor(project.color);
-    take(project.id, mapped && !better(bestCost, cost(mapped)) ? mapped : best);
   }
-  // Then neighbours that look alike trade colours wherever a swap leaves
-  // fewer alike neighbours: first among the projects whose pick was not
-  // kept, then, if any still look alike, with kept picks too.
-  if (ordered.length > 3) {
-    const at = (index: number) =>
-      resolved.get(ordered[(index + ordered.length) % ordered.length].id)!;
-    const clashes = (index: number) =>
-      Number(similarProjectColors(at(index), at(index - 1))) +
-      Number(similarProjectColors(at(index), at(index + 1)));
-    const movable = ordered.flatMap(({ id }, index) =>
-      kept.has(id) ? [] : [index],
-    );
-    const everyone = ordered.map((_, index) => index);
-    for (const pool of [movable, everyone])
-      for (let improved = true, rounds = 0; improved && rounds < 10; rounds++) {
-        improved = false;
-        for (const a of pool)
-          for (const b of pool) {
-            if (b <= a || at(a) === at(b)) continue;
-            const before = clashes(a) + clashes(b);
-            const [first, second] = [at(a), at(b)];
-            resolved.set(ordered[a].id, second);
-            resolved.set(ordered[b].id, first);
-            if (clashes(a) + clashes(b) < before) improved = true;
-            else {
-              resolved.set(ordered[a].id, first);
-              resolved.set(ordered[b].id, second);
-            }
-          }
-      }
-  }
-  return { resolved, ordered, kept };
+  return { resolved, ordered };
 }
 
 /**
  * The stored colours to write back so they match what is shown: each project
  * whose stored palette name (current or earlier palette) resolves to a
- * different colour, because an earlier project already had it or one like
+ * different colour, because a project earlier in display order already had
  * it. Auto and custom values such as hex colours are left alone. A colour is
  * written back only where that leaves every project's colour as it is, so
  * writing them changes nothing on screen, and once written there is nothing
@@ -406,10 +330,7 @@ export function projectCode(project: CodedProject): string {
   return project.code || defaultProjectCode(project.name);
 }
 
-/**
- * The colour for a new project: the least used, then one unlike every colour
- * in use (see `similarProjectColors`), then like the fewest, in palette order.
- */
+/** The colour for a new project: the least used, in palette order. */
 export function nextProjectColor(used: readonly (string | null)[]) {
   const counts = new Map<ProjectColor, number>(
     PROJECT_COLORS.map((color) => [color, 0]),
@@ -418,24 +339,8 @@ export function nextProjectColor(used: readonly (string | null)[]) {
     const color = normalizeProjectColor(stored);
     if (color) counts.set(color, counts.get(color)! + 1);
   }
-  const alike = (color: ProjectColor) =>
-    PROJECT_COLORS.reduce(
-      (sum, other) =>
-        other !== color && similarProjectColors(color, other)
-          ? sum + counts.get(other)!
-          : sum,
-      0,
-    );
-  const cost = (color: ProjectColor) => [
-    counts.get(color)!,
-    Math.min(1, alike(color)),
-    alike(color),
-  ];
-  return PROJECT_COLORS.reduce((best, color) => {
-    const [a, b] = [cost(color), cost(best)];
-    const index = a.findIndex((value, at) => value !== b[at]);
-    return index >= 0 && a[index] < b[index] ? color : best;
-  });
+  const fewest = Math.min(...counts.values());
+  return PROJECT_COLORS.find((color) => counts.get(color) === fewest)!;
 }
 
 /** The shape for an item's tags: the first tag with a shape, else a circle. */

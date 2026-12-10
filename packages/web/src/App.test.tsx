@@ -60,7 +60,15 @@ import {
 import { RIM_LABEL } from "./radar-labels";
 import { rotationGrid } from "./radar-rotation";
 import { ITEM_DOUBLE_TAP_MS } from "./SelectedItem";
-import { child, goal, project, snapshot, tomorrow } from "./workspace-fixtures";
+import {
+  child,
+  goal,
+  liveProjects,
+  liveSnapshot,
+  project,
+  snapshot,
+  tomorrow,
+} from "./workspace-fixtures";
 
 /**
  * The band edges the radar on screen uses: empty bands are thin strips and
@@ -4807,7 +4815,20 @@ describe("deep zoom", () => {
 });
 
 it("uses the keyboard and buttons to magnify the focused band and leave a goal", async () => {
-  await openWorkspace();
+  // Later holds an item, so it has a Time bands control.
+  await openWorkspace(undefined, {
+    ...snapshot,
+    items: [
+      ...snapshot.items,
+      {
+        ...goal,
+        id: "later-item",
+        title: "Later work",
+        progress: { done: 0, total: 0 },
+        scheduled_on: "2024-05-20",
+      },
+    ],
+  });
   const region = screen.getByRole("region", { name: "Attention field" });
   const radar = within(region);
   const svg = region.querySelector("svg.radar-svg")!;
@@ -4895,7 +4916,20 @@ it("pans at magnification and restores rotation drag at 1×", async () => {
 
 it("projects the rings and mounted bubbles at fractional focus during an animated turn", async () => {
   mockViewport(true);
-  const { container } = await openWorkspace();
+  // This week holds an item, so it has a Time bands control.
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    items: [
+      ...snapshot.items,
+      {
+        ...tomorrow,
+        id: "week-item",
+        title: "Week work",
+        parent_id: null,
+        depth: 1,
+      },
+    ],
+  });
   vi.spyOn(performance, "now").mockReturnValue(100);
   const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
   const field = screen.getByRole("region", { name: "Attention field" });
@@ -5037,9 +5071,22 @@ it("keeps every shown ring tag clear of the bubbles at each focus, the focused o
     // Just clockwise of the top, where the slice is centred.
     layout_pos: '{"radar":{"angle":0.585,"radius":0.5}}',
   };
+  // Every band holds an item, far from the top, so each has a shortcut to
+  // focus it by (an empty band has none).
+  const others = [
+    ["today", "2024-04-03"],
+    ["later", "2024-05-20"],
+    ["backlog", null],
+  ].map(([band, scheduled_on]) => ({
+    ...item,
+    id: `other-${band}`,
+    title: `Other ${band}`,
+    scheduled_on,
+    layout_pos: '{"radar":{"angle":0.1,"radius":0.5}}',
+  }));
   const { container } = await openWorkspace(undefined, {
     ...snapshot,
-    items: [item],
+    items: [item, ...others],
   });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
   const bubble = radar.getByRole("button", { name: item.title });
@@ -5091,7 +5138,8 @@ it("keeps the fitted drawing centred, and unmoved, whichever band is in focus", 
   const { container } = await openWorkspace(undefined, {
     ...snapshot,
     projects: [project, delivery, design],
-    // Today, This week and Backlog hold items, so their tags differ by focus.
+    // Every band holds items, so each has a shortcut and their tags differ
+    // by focus.
     items: [
       goal,
       {
@@ -5099,6 +5147,13 @@ it("keeps the fitted drawing centred, and unmoved, whichever band is in focus", 
         id: "week",
         title: "Week",
         scheduled_on: tomorrow.scheduled_on,
+      },
+      {
+        ...goal,
+        id: "later",
+        title: "Later on",
+        project_id: "design",
+        scheduled_on: "2024-05-20",
       },
       {
         ...goal,
@@ -7544,7 +7599,21 @@ it("keeps a prefix the person typed on after they delete back to it", async () =
 });
 
 it("prefills a band on the turned globe and sends a goal as context inside it", async () => {
-  const { draft, radar, svg, bodies } = await openStartRadar();
+  // Later holds an item, so it has a Time bands control.
+  const { draft, radar, svg, bodies } = await openStartRadar(undefined, [
+    goal,
+    child,
+    tomorrow,
+    notes,
+    {
+      ...goal,
+      id: "later-item",
+      title: "Later work",
+      project_id: zupaflow.id,
+      progress: { done: 0, total: 0 },
+      scheduled_on: "2024-05-20",
+    },
+  ]);
   fireEvent.click(radar.getByRole("button", { name: "Later" }));
   const point = cellPoint(
     { band: "this-week", sector: 0, sectors: 3 },
@@ -9792,7 +9861,7 @@ describe("right column", () => {
   it("counts the day in one line that adds up, with hidden and rolled over", async () => {
     await openWorkspace(undefined, day);
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "2 need you · 5 left today · 0 done · 1 hidden · 3 rolled over",
+      "2 need you · 5 left today · 1 hidden · 3 rolled over",
     );
     expect(region("Needs you").getByRole("heading").textContent).toBe(
       "Needs you · 2",
@@ -9819,7 +9888,7 @@ describe("right column", () => {
   it("omits rolled over from the count line when nothing is rolled over", async () => {
     await openWorkspace(undefined, { ...snapshot, items: [call] });
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "1 needs you · 1 left today · 0 done",
+      "1 needs you · 1 left today",
     );
     expect(screen.queryByText(/rolled over/)).toBeNull();
   });
@@ -10065,7 +10134,7 @@ describe("right column", () => {
     // Nothing left: review mode ends by itself.
     expect(bar()).toBeNull();
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "1 needs you · 3 left today · 0 done · 1 hidden",
+      "1 needs you · 3 left today · 1 hidden",
     );
   });
 
@@ -10107,7 +10176,7 @@ describe("right column", () => {
     await openWorkspace(undefined, { ...snapshot, items: [parent, old] });
     // The sub-item is one of Today's, so the rolled-over count never exceeds it.
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "2 left today · 0 done · 1 rolled over",
+      "2 left today · 1 rolled over",
     );
     expect(region("Up next today").getByRole("heading").textContent).toBe(
       "Up next today · 2",
@@ -10589,7 +10658,7 @@ describe("right column", () => {
         .map(({ textContent }) => textContent);
     // The header, the section heading and the strip all count three questions.
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "3 need you · 3 left today · 0 done · 1 rolled over",
+      "3 need you · 3 left today · 1 rolled over",
     );
     expect(
       within(stream().getByRole("region", { name: "Needs you" })).getByRole(
@@ -11030,7 +11099,7 @@ describe("right column", () => {
     });
     // A reload: the keep came back from the server, and the schedule is as it was.
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "2 need you · 5 left today · 0 done · 1 hidden · 2 rolled over",
+      "2 need you · 5 left today · 1 hidden · 2 rolled over",
     );
     expect(ageTag(analytics.title)).toBeNull();
     expect(rowItem(analytics.title).hasAttribute("data-rolled-over")).toBe(
@@ -11049,7 +11118,7 @@ describe("right column", () => {
       items: [kept, tucked],
     });
     expect(document.querySelector(".day-counts")?.textContent).toBe(
-      "1 left today · 0 done · 1 hidden · 1 rolled over",
+      "1 left today · 1 hidden · 1 rolled over",
     );
     expect(ageTag(analytics.title)).toBe("9d");
     expect(rowItem(analytics.title).hasAttribute("data-rolled-over")).toBe(
@@ -11531,16 +11600,230 @@ it("shows the Time bands shortcuts as ring pills with counts, none for the band 
   )!;
   const pill = (band: string) =>
     controls.querySelector<HTMLButtonElement>(`[data-band="${band}"]`)!;
-  // Styled as a pill with its count; an empty band's is muted.
-  expect(pill("this-week").className).toBe("radar-band-shortcut");
-  expect(pill("this-week").textContent).toBe("This week · 0");
-  expect(pill("this-week").hasAttribute("data-empty")).toBe(true);
+  // Styled as a pill with its count; an empty band has none.
+  expect(pill("backlog").className).toBe("radar-band-shortcut");
   expect(pill("backlog").textContent).toBe("Backlog · 1");
-  expect(pill("backlog").hasAttribute("data-empty")).toBe(false);
+  expect(pill("this-week")).toBeNull();
+  expect(pill("later")).toBeNull();
   // A click focuses the band, like its ring tag, and hides its own pill.
-  fireEvent.click(pill("later"));
+  fireEvent.click(pill("backlog"));
   await waitFor(() =>
-    expect(screen.getByText("Focused: Later").hidden).toBe(false),
+    expect(screen.getByText("Focused: Backlog").hidden).toBe(false),
   );
-  await waitFor(() => expect(pill("later").hidden).toBe(true));
+  await waitFor(() => expect(pill("backlog").hidden).toBe(true));
+});
+
+describe("the live 0.4.40 workspace", () => {
+  const today = [
+    "Russian proofreading",
+    "polish solv.chat admin panel UI",
+    "add google analytics",
+    "Twitter publish release notes",
+    "Set up hosted propr for Katja",
+    "trading game + zupaflow integration",
+    "Test iOS app",
+  ];
+  const radar = () =>
+    within(screen.getByRole("region", { name: "Attention field" }));
+  const shownProjects = liveProjects.filter(({ id }) => id !== "inbox");
+
+  // Hidden projects that stored colours of their own come after the shown
+  // ones, so they never take a colour a shown project needs.
+  const hiddenProjects = ["green", "clay", "cyan"].map((color, index) => ({
+    ...project,
+    id: `parked-${index}`,
+    name: `Parked ${index}`,
+    color,
+    sort: 0,
+    hidden: 1 as const,
+  }));
+  it.each([
+    ["seven projects", liveProjects],
+    [
+      "seven projects and three hidden ones",
+      [...hiddenProjects, ...liveProjects],
+    ],
+  ])(
+    "draws seven distinct project colours everywhere, from colliding stored ones (%s)",
+    async (_, projects) => {
+      mockViewport(true, true);
+      mockRadarSize(1400, 1000);
+      const { container } = await openWorkspace(undefined, {
+        ...liveSnapshot,
+        projects,
+      });
+      // Each project's colour, from every place it is drawn.
+      const drawn = new Map<string, Set<string>>();
+      const record = (name: string, color: string | null | undefined) => {
+        expect(color, name).toBeTruthy();
+        drawn.set(name, (drawn.get(name) ?? new Set()).add(color!));
+      };
+      const projectOf = (title: string) =>
+        liveProjects.find(
+          ({ id }) =>
+            liveSnapshot.items.find((item) => item.title === title)!
+              .project_id === id,
+        )!.name;
+      // Rim tags and their slices.
+      for (const rim of container.querySelectorAll<SVGGElement>(
+        ".radar-project-rim",
+      )) {
+        const name = rim.querySelector(".radar-project-name")!.textContent!;
+        record(name, rim.getAttribute("data-project"));
+        record(
+          name,
+          rim
+            .querySelector(".radar-project-badge")!
+            .getAttribute("data-project"),
+        );
+        record(
+          name,
+          container
+            .querySelector(`.radar-slice[data-sector="${rim.dataset.sector}"]`)!
+            .getAttribute("data-project"),
+        );
+      }
+      // Bubbles and list badges.
+      for (const title of today) {
+        const bubble = radar().getByRole("button", { name: title });
+        record(
+          projectOf(title),
+          bubble
+            .parentElement!.querySelector(".radar-disc")!
+            .getAttribute("data-project"),
+        );
+        const row = [
+          ...container.querySelectorAll<HTMLElement>(".attention-row"),
+        ].find((row) => row.textContent?.includes(title))!;
+        record(
+          projectOf(title),
+          row
+            .closest("li")!
+            .querySelector(".attention-project-badge")!
+            .getAttribute("data-project"),
+        );
+      }
+      // The treemap.
+      switchLens("Treemap");
+      const lens = screen.getByRole("region", { name: "Treemap" });
+      for (const tile of lens.querySelectorAll<HTMLElement>(
+        '.treemap-tile[data-kind="project"]',
+      )) {
+        const name = shownProjects.find(({ name }) =>
+          tile.textContent?.includes(name),
+        )?.name;
+        if (!name) continue;
+        record(
+          name,
+          tile.style
+            .getPropertyValue("--tile-project")
+            .replace(/^var\(--project-(\w+)\)$/, "$1"),
+        );
+      }
+
+      // One colour per project wherever it is drawn, and no two alike.
+      expect([...drawn.keys()].sort()).toEqual(
+        shownProjects.map(({ name }) => name).sort(),
+      );
+      for (const [name, colors] of drawn) expect(colors.size, name).toBe(1);
+      const colors = [...drawn.values()].map((set) => [...set][0]);
+      expect(new Set(colors).size).toBe(7);
+      // Goforex keeps its rose; solv.chat, which also stored rose, does not.
+      expect([...drawn.get("Goforex")!]).toEqual(["rose"]);
+      expect([...drawn.get("solv.chat")!]).not.toEqual(["rose"]);
+    },
+  );
+
+  it("hides the size key while every Today bubble is the same size", async () => {
+    mockViewport(true, true);
+    mockRadarSize(1400, 1000);
+    await openWorkspace(undefined, liveSnapshot);
+    const sizeKey = () =>
+      within(screen.getByRole("list", { name: "Key" }))
+        .queryAllByRole("listitem")
+        .some((item) => item.textContent === "size = priority rank");
+    // The backlog's dots differ by rank, but are not in focus: only a band
+    // drawn at full size, where ranks differ, earns the key.
+    expect(sizeKey()).toBe(false);
+    fireEvent.click(
+      document.querySelector<HTMLButtonElement>(
+        '.radar-band-controls [data-band="backlog"]',
+      )!,
+    );
+    await waitFor(() => expect(sizeKey()).toBe(true));
+  });
+
+  it.each(["this-week", "later"])(
+    "keeps Today's titles on two lines while %s is in focus",
+    async (band) => {
+      mockViewport(true, true);
+      mockRadarSize(1400, 1000);
+      // The person focused This week (or Later), which holds an item then.
+      const { container } = await openWorkspace(undefined, {
+        ...liveSnapshot,
+        items: [
+          ...liveSnapshot.items,
+          {
+            ...goal,
+            id: "focused-item",
+            title: "Plan the launch",
+            project_id: "heed",
+            progress: { done: 0, total: 0 },
+            scheduled_on: band === "later" ? "2024-05-20" : "2024-04-05",
+          },
+        ],
+      });
+      const label = (id: string) =>
+        container.querySelector<SVGGElement>(`[data-label-for="${id}"]`);
+      const lines = (id: string) =>
+        [...label(id)!.querySelectorAll(".radar-item-title tspan")].map(
+          (line) => line.textContent,
+        );
+      const check = () => {
+        for (const id of ["zupaflow", "katja"]) {
+          expect(label(id)?.dataset.kind, id).toBe("today");
+          expect(lines(id), id).toHaveLength(2);
+          expect(lines(id).join(" "), id).not.toContain("…");
+        }
+        // The sub-line keeps its own row: "1/1" never costs a title line.
+        expect(
+          label("zupaflow")!.querySelector(".radar-item-sub")?.textContent,
+        ).toContain("1/1");
+      };
+      check();
+      fireEvent.click(
+        document.querySelector<HTMLButtonElement>(
+          `.radar-band-controls [data-band="${band}"]`,
+        )!,
+      );
+      // Laid out again for the new focus: its own label is full now.
+      await waitFor(() =>
+        expect(label("focused-item")?.dataset.kind).toBe("today"),
+      );
+      if (band === "this-week") check();
+      else
+        // Later's focus squeezes Today to a small disc: its labels keep the
+        // same two-line budget, and drop to one line only where two have no
+        // room in their slice.
+        for (const id of ["solv-admin", "katja", "zupaflow", "ios"])
+          expect(label(id)?.dataset.kind, id).toBe("today");
+    },
+  );
+
+  it("counts the day without zero segments and offers no empty band shortcuts", async () => {
+    mockViewport(true, true);
+    mockRadarSize(1400, 1000);
+    const { container } = await openWorkspace(undefined, liveSnapshot);
+    expect(container.querySelector(".day-counts")?.textContent).toBe(
+      "7 left today · 1 hidden · 5 rolled over",
+    );
+    const bands = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        ".radar-band-controls button",
+      ),
+    ].map((button) => button.dataset.band);
+    expect(bands).not.toContain("this-week");
+    expect(bands).not.toContain("later");
+    expect(container.textContent).not.toMatch(/This week · 0|Later · 0/);
+  });
 });

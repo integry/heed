@@ -85,6 +85,7 @@ import {
   tierRadii,
   bandRankedTiers,
   drawnSizeCount,
+  hasFullLabels,
   RADAR_BANDS,
   RADAR_LABELS,
   RADAR_RADIUS,
@@ -1646,8 +1647,9 @@ export function RadarLens({
           const band = bandById.get(item.id)!;
           const measure = measureLabel ?? labelWidth;
           const title = item.short_title ?? item.title;
-          // The focused band's labels are full, the others' compact.
-          const full = band === focusedBand;
+          // The focused band's and Today's labels are full, the others'
+          // compact (see `hasFullLabels`).
+          const full = hasFullLabels(band, focusedBand);
           const sub = full ? subLine(item) : undefined;
           const texts = goal
             ? undefined
@@ -1758,7 +1760,9 @@ export function RadarLens({
   if (layout.signature !== signature) setLayout(buildLayout());
 
   const visibleBands = layout.radar?.visibleBands ?? [];
-  // The size key promises a difference only where one is drawn.
+  // The size key promises a difference only where one is drawn: bubbles in
+  // one band at two sizes because their ranks differ. In the overview only
+  // Today and the focused band count, never the outer rings' smaller dots.
   const showSizeKey = useMemo(
     () =>
       drawnSizeCount(
@@ -1767,8 +1771,9 @@ export function RadarLens({
             layout.packed?.has(id) || layout.radar?.placements.has(id),
         ),
         !goal,
+        goal ? undefined : (band) => hasFullLabels(band, focusedBand),
       ) >= 2,
-    [setup, layout, goal],
+    [setup, layout, goal, focusedBand],
   );
   /** Top-level items in each band, for the Time bands controls. */
   const bandCounts = useMemo(() => {
@@ -2348,8 +2353,8 @@ export function RadarLens({
   function overviewLabel(bubble: Bubble) {
     const { item, slot } = bubble;
     if (!slot) return null;
-    // The focused band's labels are full, the others' compact (see `setup`).
-    const full = slot.cell.band === focusedBand;
+    // Full or compact as in `setup`.
+    const full = hasFullLabels(slot.cell.band, focusedBand);
     const packed = layout.radar?.placements.get(item.id)?.label;
     const texts = labelTexts.get(item.id);
     if (item.id === selectedId) {
@@ -3459,10 +3464,15 @@ export function RadarLens({
     const active = document.activeElement;
     let hasFallback = false;
     let focusReplacement: SVGGElement | HTMLButtonElement | undefined;
-    for (const button of toolbar.querySelectorAll<HTMLButtonElement>(
-      "button",
-    )) {
-      const band = button.dataset.band as RadarBand;
+    // Every band's tag; an empty band has no shortcut to stand in for it.
+    const buttonByBand = new Map(
+      Array.from(
+        toolbar.querySelectorAll<HTMLButtonElement>("button"),
+        (button) => [button.dataset.band, button],
+      ),
+    );
+    for (const band of RADAR_BANDS) {
+      const button = buttonByBand.get(band);
       const label = labelByBand.get(band);
       const bounds = ringLabel(band, frameEdges, labelScale);
       const crowded =
@@ -3481,14 +3491,17 @@ export function RadarLens({
               ) >= radius,
           ));
       // The focused band needs no shortcut: the caption names it.
-      const shortcut = !clear && band !== RADAR_BANDS[Math.round(value)];
+      const shortcut =
+        button !== undefined &&
+        !clear &&
+        band !== RADAR_BANDS[Math.round(value)];
       hasFallback ||= shortcut;
-      button.hidden = !shortcut;
+      if (button) button.hidden = !shortcut;
       if (!label) continue;
 
       label.style.display = clear ? "" : "none";
       if (!clear && active === label && shortcut) focusReplacement = button;
-      if (clear && active === button) focusReplacement = label;
+      if (clear && button && active === button) focusReplacement = label;
       // Ring tags stay at full strength through a turn, for contrast.
       if (repaint)
         label.style.translate = turning
@@ -4727,16 +4740,17 @@ export function RadarLens({
                 aria-label="Time bands"
               >
                 {RADAR_BANDS.map((band) => {
-                  // A compact ring pill with the band's item count, muted
-                  // when empty; a click focuses the band like its ring tag.
+                  // A compact ring pill with the band's item count, only for
+                  // a band that holds items; a click focuses the band like
+                  // its ring tag.
                   const count = bandCounts.get(band) ?? 0;
+                  if (count === 0) return null;
                   return (
                     <button
                       key={band}
                       className="radar-band-shortcut"
                       type="button"
                       data-band={band}
-                      data-empty={count === 0 || undefined}
                       title={`${RADAR_LABELS[band]}: ${count} ${count === 1 ? "item" : "items"}`}
                       aria-pressed={RADAR_BANDS[focus] === band}
                       onClick={() => focusBand(band)}

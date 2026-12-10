@@ -111,8 +111,8 @@ export function countParts(counts: AttentionCounts) {
   const { today, needs, done, hidden, rolledOver } = counts;
   return {
     needs: needs > 0 ? `${needs} ${needs === 1 ? "needs" : "need"} you` : null,
-    today: `${today} left today`,
-    done: `${done} done`,
+    today: today > 0 ? `${today} left today` : null,
+    done: done > 0 ? `${done} done` : null,
     hidden: hidden > 0 ? `${hidden} hidden` : null,
     rolledOver: rolledOver > 0 ? `${rolledOver} rolled over` : null,
   };

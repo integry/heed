@@ -137,7 +137,7 @@ it("counts the header line from the same lists, hidden and rolled over included"
   expect(countParts(view.counts)).toEqual({
     needs: "2 need you",
     today: "6 left today",
-    done: "0 done",
+    done: null,
     hidden: "2 hidden",
     rolledOver: "3 rolled over",
   });
@@ -155,7 +155,7 @@ it("omits rolled over and hidden when there are none", () => {
   expect(countParts(view.counts)).toEqual({
     needs: "1 needs you",
     today: "1 left today",
-    done: "0 done",
+    done: null,
     hidden: null,
     rolledOver: null,
   });
@@ -371,4 +371,34 @@ it("counts the live 0.4.39 workspace: done items are done, not hidden", () => {
   ).toBe("7 left today · 1 done · 5 rolled over");
   // Each number once: no "7 today: 7 up next".
   expect(Object.values(parts).join(" ")).not.toMatch(/up next/);
+});
+
+it("omits zero counts in the live 0.4.40 header: no '0 done'", () => {
+  // The real workspace: seven Today items, none done, one hidden item and
+  // five rolled over.
+  const parts = countParts({
+    today: 7,
+    needs: 0,
+    upNext: 7,
+    done: 0,
+    hidden: 1,
+    rolledOver: 5,
+  });
+  expect(
+    [parts.needs, parts.today, parts.done, parts.hidden, parts.rolledOver]
+      .filter(Boolean)
+      .join(" · "),
+  ).toBe("7 left today · 1 hidden · 5 rolled over");
+  expect(
+    Object.values(
+      countParts({
+        today: 0,
+        needs: 0,
+        upNext: 0,
+        done: 0,
+        hidden: 0,
+        rolledOver: 0,
+      }),
+    ).filter(Boolean),
+  ).toEqual([]);
 });

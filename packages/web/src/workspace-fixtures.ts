@@ -77,3 +77,87 @@ export const snapshot = {
   items: [goal, child, tomorrow],
   dependencies: [],
 } satisfies SocketMessage;
+
+/**
+ * The live 0.4.40 workspace's shape: seven projects plus Inbox, their stored
+ * colours colliding (two "rose", two names that map to blue, a custom hex
+ * and Auto); seven Today items at the default priority, five rolled over,
+ * one with a single done child; nine backlog items at mixed priorities, one
+ * hidden; This week and Later empty.
+ */
+export const liveProjects: Project[] = [
+  project,
+  ["goforex", "Goforex", "rose"],
+  ["mcptest", "mcptest", "sky"],
+  ["heed", "Heed", "blue"],
+  ["propr", "ProPR", null],
+  ["solv", "solv.chat", "rose"],
+  ["digvin", "dig.vin", "#c33d7b"],
+  ["trading", "Trading Game", "violet"],
+].map((entry, index) =>
+  Array.isArray(entry)
+    ? {
+        id: entry[0]!,
+        name: entry[1]!,
+        color: entry[2],
+        sort: index,
+        hidden: 0,
+        ...(entry[0] === "propr" && {
+          logo: "data:image/png;base64,AA==",
+        }),
+      }
+    : entry,
+) as Project[];
+
+const liveToday: [string, string, string][] = [
+  ["russian", "Russian proofreading", "goforex"],
+  ["solv-admin", "polish solv.chat admin panel UI", "solv"],
+  ["analytics", "add google analytics", "digvin"],
+  ["twitter", "Twitter publish release notes", "propr"],
+  ["katja", "Set up hosted propr for Katja", "propr"],
+  ["zupaflow", "trading game + zupaflow integration", "trading"],
+  ["ios", "Test iOS app", "trading"],
+];
+
+export const liveItems: CanvasItem[] = [
+  ...liveToday.map(([id, title, project_id], index) => ({
+    ...goal,
+    id,
+    title,
+    project_id,
+    priority: 5,
+    progress: {
+      done: id === "zupaflow" ? 1 : 0,
+      total: id === "zupaflow" ? 1 : 0,
+    },
+    // Five carried over from earlier days.
+    scheduled_on: index < 5 ? "2024-03-27" : "2024-04-03",
+  })),
+  {
+    ...goal,
+    id: "zupaflow-child",
+    title: "Agree the API",
+    project_id: "trading",
+    parent_id: "zupaflow",
+    depth: 2,
+    status: "done" as const,
+    completed_at: "2024-04-01T09:00:00Z",
+    progress: { done: 0, total: 0 },
+  },
+  ...[5, 7, 3, 5, 8, 5, 2, 5, 6].map((priority, index) => ({
+    ...goal,
+    id: `live-backlog-${index}`,
+    title: `Backlog idea ${index + 1}`,
+    project_id: liveProjects[1 + (index % 7)]!.id,
+    priority,
+    scheduled_on: null,
+    progress: { done: 0, total: 0 },
+    hidden: index === 8 ? (1 as const) : (0 as const),
+  })),
+];
+
+export const liveSnapshot = {
+  ...snapshot,
+  projects: liveProjects,
+  items: liveItems,
+} satisfies SocketMessage;

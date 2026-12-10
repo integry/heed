@@ -159,7 +159,7 @@ it("keeps ready and waiting work out of the headline and the Today count", async
   const headline = screen.getByRole("heading", { level: 1 }).textContent;
   expect(headline).not.toMatch(/ready|waiting/);
   const counts = document.querySelector(".day-counts")?.textContent;
-  expect(counts).toMatch(/^\d+ left today · \d+ done$/);
+  expect(counts).toMatch(/^\d+ left today( · \d+ done)?$/);
 });
 
 it("draws waiting bubbles faded with ⧗ and ready ones with a ready sub-line and no ring", async () => {
@@ -631,7 +631,9 @@ it("types to find items in a hidden project, clears search with Escape, and link
   });
   expect(
     chip.querySelector("[data-project]")?.getAttribute("data-project"),
-  ).toBe("green"); // Stored as "lime", from the earlier palette.
+    // Stored as "lime", like the shown Goforex and Zupaflow: hidden, it
+    // takes its colour after them.
+  ).toBe("violet");
   fireEvent.click(chip);
   expect(latestRequest()).toMatchObject({
     type: "SET_DEPENDENCY",

@@ -106,11 +106,6 @@
   color: var(--text);
 }
 
-.radar-focus .radar-band-controls .radar-band-shortcut[data-empty] {
-  color: var(--faint);
-  border-style: dashed;
-}
-
 .radar-focus .radar-band-controls .radar-band-shortcut[hidden] {
   display: none;
 }
@@ -1161,6 +1156,15 @@
 }
 [data-project="cyan"] {
   --project: var(--project-cyan);
+}
+[data-project="red"] {
+  --project: var(--project-red);
+}
+[data-project="olive"] {
+  --project: var(--project-olive);
+}
+[data-project="plum"] {
+  --project: var(--project-plum);
 }
 [data-project="slate"] {
   --project: var(--project-slate);
