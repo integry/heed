@@ -269,11 +269,6 @@ export type SliceStack = {
   labels: readonly LabelSize[];
 };
 /**
- * How far the Today pill at twelve o'clock pushes the bubbles of the slice
- * under it in from Today's edge, in CSS pixels, as `sliceNeed` reckons it.
- */
-export const TODAY_PILL_DROP = 20;
-/**
  * How much of a row of two stacks side by side a slice needs: the packer
  * staggers them, and with three or more puts the rest further in.
  */
@@ -1199,6 +1194,13 @@ const BAND_SIZE_PASSES = 6;
 /** Space between a bubble and the band, slice and circle edges. */
 const EDGE_MARGIN = 3;
 const LABEL_EDGE_MARGIN = 2;
+/**
+ * How far the Today pill at twelve o'clock pushes the bubbles of the slice
+ * under it in from Today's edge, past the edge margin, in CSS pixels, as
+ * `sliceNeed` reckons it: to the pill's lower edge and its clearance below.
+ */
+export const TODAY_PILL_DROP =
+  TODAY_PILL_INSET + RING_PILL_HEIGHT / 2 + RADAR_CLEARANCE.pill - EDGE_MARGIN;
 /** Space between a bubble and its label, below or beside it. */
 export const LABEL_GAP_BELOW = 3;
 export const LABEL_GAP_SIDE = 5;

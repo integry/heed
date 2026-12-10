@@ -2148,12 +2148,13 @@ describe("slice weights that make room for Today's labels", () => {
 });
 
 describe("the live 0.4.44 workspace, measured in Chromium", () => {
-  // Seven projects clockwise from twelve o'clock: Goforex, mcptest, Heed,
-  // ProPR, solv.chat, dig.vin and Trading Game. Nine Today items, all at the
+  // Seven projects clockwise from twelve o'clock, in the live order: dig.vin,
+  // Trading Game, Goforex, mcptest, Heed, ProPR and solv.chat. Nine Today
+  // items, all at the
   // default priority but "Set up hosted propr for Katja" at 10; mcptest and
   // Heed hold only backlog items, mcptest two of them. Label sizes in CSS
   // pixels as the label font sets them in headless Chromium.
-  const loads = [2.8, 1, 1, 2.8, 1.9, 1.9, 3.7];
+  const loads = [1.9, 3.7, 2.8, 1, 1, 2.8, 1.9];
   const edges = [0, 250.25, 266.5, 282.75, 325];
   const size = (width: number, height: number) => ({ width, height });
   /** One line of `width` whole, or two of `narrow` (a long one-line title). */
@@ -2184,26 +2185,26 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
     token?: [number, Partial<Record<LabelVariant, LabelSize>>],
   ];
   const specs: Spec[] = [
-    ["russian", "today", 0, 5, oneLine(115, 71, 50)],
-    ["handoff-goforex", "today", 0, 5, oneLine(108, 61, 69), true],
-    ["twitter", "today", 3, 5, twoLines(81, 132, 46)],
+    ["russian", "today", 2, 5, oneLine(115, 71, 50)],
+    ["handoff-goforex", "today", 2, 5, oneLine(108, 61, 69), true],
+    ["twitter", "today", 5, 5, twoLines(81, 132, 46)],
     [
       "katja",
       "today",
-      3,
+      5,
       10,
       twoLines(81, 116, 43),
       false,
       [15, twoLines(81, 116, 43, 13)],
     ],
-    ["solv-admin", "today", 4, 5, twoLines(85, 129, 41)],
-    ["analytics", "today", 5, 5, oneLine(112, 60, 68)],
-    ["ios", "today", 6, 5, oneLine(68)],
-    ["handoff-trading", "today", 6, 5, oneLine(108, 61, 69), true],
+    ["solv-admin", "today", 6, 5, twoLines(85, 129, 41)],
+    ["analytics", "today", 0, 5, oneLine(112, 60, 68)],
+    ["ios", "today", 1, 5, oneLine(68)],
+    ["handoff-trading", "today", 1, 5, oneLine(108, 61, 69), true],
     [
       "zupaflow",
       "today",
-      6,
+      1,
       5,
       twoLines(111, 141, 80),
       false,
@@ -2211,15 +2212,15 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
     ],
     ...(
       [
-        [0, 5],
-        [1, 7],
-        [2, 3],
-        [3, 5],
-        [4, 8],
+        [2, 5],
+        [3, 7],
+        [4, 3],
         [5, 5],
-        [6, 2],
+        [6, 8],
         [0, 5],
-        [1, 6],
+        [1, 2],
+        [2, 5],
+        [3, 6],
       ] as const
     ).map(([sector, priority], index): Spec => [
       `backlog-${index}`,
@@ -2241,7 +2242,7 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
     }));
   /**
    * The slices' weights as `RadarLens` reserves them, from the view by load
-   * alone at `loadScale`; the Today pill sits in Goforex's slice.
+   * alone at `loadScale`; the Today pill sits in dig.vin's slice.
    */
   const reserved = (loadScale: number) => {
     const items = itemsWith(loads);
@@ -2261,8 +2262,8 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
   };
   // The radar's scale at each window size, by load and as reserved.
   const windows = [
-    ["1400×850", 0.709432, 0.704341],
-    ["2100×1330", 1.247623, 1.247623],
+    ["1400×850", 0.709432, 0.704211],
+    ["2100×1330", 1.238823, 1.238823],
   ] as const;
   const todayIds = specs
     .filter(([, band]) => band === "today")
@@ -2291,27 +2292,28 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
     },
   );
 
-  it("gives the narrow slices room at 1400×850, where by load all of Today shrank", () => {
+  it("gives the narrow slices room at 1400×850, the Today pill's slice too", () => {
     const [, loadScale, scale] = windows[0];
-    // By load, ProPR's large Katja and Twitter and the two Goforex titles
-    // had no room at full size, and the whole band shrank with them.
-    const byLoad = itemsWith(loads);
-    const shrunk = shares(byLoad, layoutRadar(byLoad, scale, { edges }), scale);
-    expect(Math.max(...shrunk)).toBeLessThan(0.99);
-    // Reserved, Goforex, ProPR, solv.chat, dig.vin and Trading Game each
-    // keep the angle their bubbles and labels need, mcptest the angle for its
-    // two dots side by side, and Heed, with one small dot, the rest.
+    // By load, ProPR's large Katja had no room for its title under it.
+    const byLoad = layoutRadar(itemsWith(loads), scale, { edges });
+    expect(byLoad.placements.get("katja")!.label?.side).toBe("above");
+    // Reserved, ProPR, Goforex, Trading Game, solv.chat and dig.vin each
+    // keep the angle their bubbles and labels need, dig.vin's below the
+    // Today pill, mcptest the angle for its two dots side by side, and Heed,
+    // with one small dot, the rest.
     const angles = degrees(reserved(loadScale)).map(Math.round);
     expect(degrees(loads).map(Math.round)).toEqual([
-      67, 24, 24, 67, 45, 45, 88,
+      45, 88, 67, 24, 24, 67, 45,
     ]);
-    expect(angles).toEqual([84, 15, 8, 89, 48, 36, 80]);
+    expect(angles).toEqual([47, 80, 70, 15, 11, 89, 48]);
   });
 
   it("keeps every Today title whole under its bubble at 1400×850", () => {
     // ProPR's "Twitter publish release notes" went above its bubble under
     // Katja's, and Goforex's "Client repo & builds" above "Russian
-    // proofreading", though a spread with both under theirs had room.
+    // proofreading", though a spread with both under theirs had room. With
+    // the Today pill reckoned too small, dig.vin's "add google analytics"
+    // went above its bubble under the pill.
     const [, loadScale, scale] = windows[0];
     const layout = layoutRadar(itemsWith(reserved(loadScale)), scale, {
       edges,
