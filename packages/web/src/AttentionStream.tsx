@@ -553,19 +553,58 @@ export function listTitle(item: Pick<CanvasItem, "title" | "short_title">) {
   return item.short_title?.trim() || item.title;
 }
 
-/** The compact Needs you bar shows at most this many chips. */
+/** The compact Needs you list under an open card shows at most this many rows. */
 export const NEEDS_STRIP_CHIPS = 5;
 
-/** Under the item card: the other questions, as chips that open their card. */
+/**
+ * One row of a compact list under the open card: the project badge and the
+ * short title, borderless with a hover tint, the full title on hover.
+ */
+function CompactRow({
+  item,
+  projects,
+  select,
+  age,
+}: {
+  item: CanvasItem;
+  projects: ReadonlyMap<string, Project>;
+  select: (id: string) => void;
+  age?: number | null;
+}) {
+  const project = badgeProject(item.project_id, projects);
+  return (
+    <li>
+      <button
+        type="button"
+        aria-label={item.title}
+        title={item.title}
+        onClick={() => select(item.id)}
+      >
+        {project && (
+          <ProjectBadge project={project} title={project.name} slot />
+        )}
+        <span className="attention-title">{listTitle(item)}</span>
+        {age !== undefined && <AgeTag days={age} />}
+      </button>
+    </li>
+  );
+}
+
+/**
+ * Under the item card: the other questions, as plain rows like Up next that
+ * open their card, then "+N more", which scrolls to the Needs you list.
+ */
 function NeedsStrip({
   rows,
   openId,
   select,
+  projects,
   showAll,
 }: {
   rows: StreamRow<CanvasItem>[];
   openId: string | null;
   select: (id: string) => void;
+  projects: ReadonlyMap<string, Project>;
   /** Closes the card and scrolls to the Needs you list. */
   showAll: () => void;
 }) {
@@ -581,33 +620,32 @@ function NeedsStrip({
   const rest = others.length - shown.length;
   return (
     <section
-      className="attention-card attention-needs-strip"
+      className="attention-card attention-needs-strip attention-compact-list"
       aria-label={label}
     >
       <h2>{label}</h2>
-      <div className="attention-strip-chips">
+      <ul>
         {shown.map((item) => (
-          <button
+          <CompactRow
             key={item.id}
-            type="button"
-            aria-label={item.title}
-            title={listTitle(item) !== item.title ? item.title : undefined}
-            onClick={() => select(item.id)}
-          >
-            {listTitle(item)}
-          </button>
+            item={item}
+            projects={projects}
+            select={select}
+          />
         ))}
         {rest > 0 && (
-          <button
-            type="button"
-            className="attention-strip-more"
-            aria-label={`Show ${rest} more in Needs you`}
-            onClick={showAll}
-          >
-            +{rest} more
-          </button>
+          <li>
+            <button
+              type="button"
+              className="attention-compact-more"
+              aria-label={`Show ${rest} more in Needs you`}
+              onClick={showAll}
+            >
+              +{rest} more
+            </button>
+          </li>
         )}
-      </div>
+      </ul>
     </section>
   );
 }
@@ -656,30 +694,18 @@ function UpNextCompact({
   const label = `Up next · ${shown.length + more}`;
   return (
     <section className="attention-up-next-compact" aria-label={label}>
-      <div className="attention-card">
+      <div className="attention-card attention-compact-list">
         <h2>{label}</h2>
         <ul>
-          {shown.map((item) => {
-            const project = badgeProject(item.project_id, projects);
-            return (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  aria-label={item.title}
-                  title={
-                    listTitle(item) !== item.title ? item.title : undefined
-                  }
-                  onClick={() => select(item.id)}
-                >
-                  {project && (
-                    <ProjectBadge project={project} title={project.name} slot />
-                  )}
-                  <span className="attention-title">{listTitle(item)}</span>
-                  <AgeTag days={rolledOverAge(item, items, calendar)} />
-                </button>
-              </li>
-            );
-          })}
+          {shown.map((item) => (
+            <CompactRow
+              key={item.id}
+              item={item}
+              projects={projects}
+              select={select}
+              age={rolledOverAge(item, items, calendar)}
+            />
+          ))}
           {more > 0 && (
             <li>
               <button
@@ -960,6 +986,7 @@ export function AttentionStream({
             rows={groups.needs}
             openId={selectedId}
             select={select}
+            projects={projects}
             showAll={() => {
               showGroup.current = "needs";
               closeCard?.();

@@ -168,10 +168,10 @@ import {
   rotationStepsAfterReorder,
 } from "./radar-project-order";
 import {
-  BUBBLE_TOKEN_FONT,
   bubbleToken,
-  bubbleTokenFont,
+  bubbleTokenMinFont,
   bubbleTokenRadius,
+  fitBubbleToken,
   radarSubLine,
   type BubbleToken,
 } from "./radar-token";
@@ -2409,10 +2409,12 @@ export function RadarLens({
     // The packer's scene radius on screen may differ in its last digits.
     if (radius < bubbleTokenRadius(token.text, shape, badge) - 1e-6)
       return null;
-    const font =
-      bubbleTokenFont(token.text, radius, shape, badge) ??
-      BUBBLE_TOKEN_FONT.min;
-    return { token, font };
+    // A deadline reads "by 14:00" where that fits, else "14:00".
+    const fit = fitBubbleToken(token, radius, shape, badge);
+    return {
+      token: { ...token, text: fit?.text ?? token.text },
+      font: fit?.font ?? bubbleTokenMinFont(token.text),
+    };
   }
   /**
    * An overview label as drawn, with the sizes it was packed at: without the

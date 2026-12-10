@@ -1,4 +1,9 @@
-/* The agent status pill in the header and its popover. */
+/*
+ * The agent status trigger in the header and its popover. While every agent
+ * is idle it is flat and borderless with a hover tint; it takes a tinted fill
+ * only while an agent works (--live) or something needs the user
+ * (--attention).
+ */
 .agent-status-menu {
   position: relative;
   z-index: 3;
@@ -14,10 +19,9 @@
   max-width: 100%;
   min-height: 32px;
   padding: 5px 12px 5px 10px;
-  border: 1px solid var(--border);
+  border: 0;
   border-radius: 999px;
-  background: var(--card);
-  box-shadow: var(--shadow);
+  background: transparent;
   color: var(--text);
   font: 400 13.5px / 1.25 var(--body);
   text-align: start;
@@ -25,7 +29,23 @@
 }
 
 .agent-pill:hover {
-  border-color: var(--muted);
+  background: var(--hover-tint);
+}
+
+.agent-pill[data-tone="working"] {
+  background: color-mix(in srgb, var(--live) 16%, transparent);
+}
+
+.agent-pill[data-tone="needs"] {
+  background: var(--attention-soft);
+}
+
+.agent-pill[data-tone="working"]:hover {
+  background: color-mix(in srgb, var(--live) 24%, transparent);
+}
+
+.agent-pill[data-tone="needs"]:hover {
+  background: color-mix(in srgb, var(--attention) 22%, var(--attention-soft));
 }
 
 .agent-pill-dot,

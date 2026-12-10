@@ -440,6 +440,11 @@ it("ignores an expiry lookup that finishes after a workspace switch", async () =
   expect(socket.readyState).toBe(TestSocket.OPEN);
 });
 
+/** A compact list row's title, without its project badge. */
+function rowTitle(row: HTMLElement) {
+  return row.querySelector(".attention-title")?.textContent ?? row.textContent;
+}
+
 function openMenu() {
   const summary = screen.getByLabelText("Heed workspace menu");
   const menu = summary.closest("details")!;
@@ -2479,17 +2484,18 @@ function mockRadarSize(width: number, height: number) {
 }
 
 it.each([
-  [1440, 800, 655, true],
-  [390, 365, 320, false],
+  [1440, 800, 655, true, 2, 5],
+  // A wider count, which a small phone's diamond has no room for.
+  [390, 365, 320, false, 12, 15],
 ])(
   "shows child progress inside the bubble, or in a mono sub-line where it does not fit, at %ipx",
-  async (_width, chartWidth, chartHeight, inside) => {
+  async (_width, chartWidth, chartHeight, inside, done, total) => {
     mockRadarSize(chartWidth, chartHeight);
     const parent = {
       ...goal,
       priority: 10,
       tags: '["ops"]',
-      progress: { done: 2, total: 5 },
+      progress: { done, total },
     };
     await openWorkspace(undefined, {
       ...snapshot,
@@ -2516,7 +2522,7 @@ it.each([
       return;
     }
     expect(token).toBeNull();
-    expect(label.querySelector(".radar-item-sub")?.textContent).toBe("2/5");
+    expect(label.querySelector(".radar-item-sub")?.textContent).toBe("12/15");
     // The sub-line sits under the title lines, which sit under the bubble.
     const titleY = Math.max(
       ...[...label.querySelectorAll(".radar-item-title tspan")].map((line) =>
@@ -5940,8 +5946,12 @@ it("discloses activity and the latest shadow verdict in the mobile item card", a
   fireEvent.click(summary.getByText("History"));
   expect(history.open).toBe(true);
   expect(
-    summary.getByRole("heading", { name: "Activity" }).closest("details"),
+    summary.getByRole("region", { name: "Activity" }).closest("details"),
   ).toBe(history);
+  // The History summary is the only heading: no "Activity" under it.
+  expect(
+    within(history).queryByRole("heading", { name: "Activity" }),
+  ).toBeNull();
   const result = within(
     await summary.findByRole("region", { name: "Shadow verdict" }),
   );
@@ -9318,10 +9328,10 @@ it("counter-rotates the bubble, badges and title after a two-step drag", async (
   expect(scene.style.transform).toContain("rotate(var(--radar-rotation))");
   expect(node.getAttribute("transform")).toBe(position);
   expect(bubble.querySelector("path.radar-disc")).toBeTruthy();
-  // Progress and the fixed time read under the title, which stays upright.
-  expect(title.querySelector(".radar-item-sub")?.textContent).toBe(
-    "0/2 · 14:00",
-  );
+  // Progress goes inside the bubble and the fixed time reads under the title,
+  // which stays upright.
+  expect(bubble.querySelector(".radar-bubble-token")?.textContent).toBe("0/2");
+  expect(title.querySelector(".radar-item-sub")?.textContent).toBe("14:00");
   const counterTurn = (element: Element) =>
     Number(
       getComputedStyle(element).transform.match(/rotate\((-?[\d.]+)deg\)/)![1],
@@ -10660,11 +10670,16 @@ describe("right column", () => {
     await openCard();
     const strip = () => stream().getByRole("region", { name: /need/i });
     expect(strip().querySelector("h2")?.textContent).toBe("Needs you · 2");
-    expect(
-      within(strip())
-        .getAllByRole("button")
-        .map(({ textContent }) => textContent),
-    ).toEqual([call.title, research.title]);
+    expect(within(strip()).getAllByRole("button").map(rowTitle)).toEqual([
+      call.title,
+      research.title,
+    ]);
+    // Plain rows like Up next: the project badge, the title, the full title
+    // on hover, and no bordered lozenge.
+    const row = within(strip()).getByRole("button", { name: call.title });
+    expect(row.querySelector(".attention-project-badge")).toBeTruthy();
+    expect(row.title).toBe(call.title);
+    expect(getComputedStyle(row).borderTopWidth).toMatch(/^(0px|0)?$/);
 
     fireEvent.click(within(strip()).getByRole("button", { name: call.title }));
     expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
@@ -10672,11 +10687,9 @@ describe("right column", () => {
     );
     // The open item is one of them: the label counts the rest.
     expect(strip().querySelector("h2")?.textContent).toBe("1 more needs you");
-    expect(
-      within(strip())
-        .getAllByRole("button")
-        .map(({ textContent }) => textContent),
-    ).toEqual([research.title]);
+    expect(within(strip()).getAllByRole("button").map(rowTitle)).toEqual([
+      research.title,
+    ]);
     // The card's question box has the handoff's own options.
     expect(
       within(
@@ -10701,10 +10714,7 @@ describe("right column", () => {
       items: [parent, child, research],
     });
     const strip = () => stream().queryByRole("region", { name: /need/i });
-    const chips = () =>
-      within(strip()!)
-        .getAllByRole("button")
-        .map(({ textContent }) => textContent);
+    const chips = () => within(strip()!).getAllByRole("button").map(rowTitle);
     // The header, the section heading and the strip all count three questions.
     expect(document.querySelector(".day-counts")?.textContent).toBe(
       "3 left today (3 need you) · 1 rolled over",
@@ -10755,10 +10765,7 @@ describe("right column", () => {
     const strip = stream().getByRole("region", { name: "Needs you · 13" });
     const chips = within(strip).getAllByRole("button");
     // Ordered as in the Needs you list, then the rest as one chip.
-    expect(chips.map(({ textContent }) => textContent)).toEqual([
-      ...listed.slice(0, 5),
-      "+8 more",
-    ]);
+    expect(chips.map(rowTitle)).toEqual([...listed.slice(0, 5), "+8 more"]);
     const more = within(strip).getByRole("button", {
       name: "Show 8 more in Needs you",
     });
@@ -11875,6 +11882,7 @@ describe("the live 0.4.40 workspace", () => {
         } else expect(sub, title).toContain(text);
       }
       expect(token("Ship the onboarding emails")?.textContent).toBe("1/3");
+      expect(token("Standup with Katja")?.textContent).toBe("14:00");
       const third = bubble("Ship the onboarding emails").querySelector(
         ".radar-progress-ring",
       )!;
@@ -11882,6 +11890,49 @@ describe("the live 0.4.40 workspace", () => {
       // Plain items stay empty.
       expect(token("Russian proofreading")).toBeNull();
       expect(token("Test iOS app")).toBeNull();
+    },
+  );
+
+  it.each([
+    [1400, 990, 900, 830, "fixed"],
+    [1400, 990, 900, 830, "deadline"],
+    [1920, 1080, 1320, 930, "fixed"],
+    [1920, 1080, 1320, 930, "deadline"],
+  ] as const)(
+    "draws a timed item's time inside its mid-size bubble at %ix%i (%s)",
+    async (_width, _height, chartWidth, chartHeight, time_type) => {
+      // Live 1400×990 regression: "Set up hosted propr for Katja", fixed at
+      // 14:00 with no sub-items, drew an empty mid-size circle with "14:00"
+      // still on its sub-line, though "1/3" went inside the same size.
+      mockViewport(true, true);
+      mockRadarSize(chartWidth, chartHeight);
+      const { container } = await openWorkspace(undefined, {
+        ...liveSnapshot,
+        items: liveSnapshot.items.map((item) =>
+          item.id === "katja"
+            ? { ...item, time_type, time_at: "2024-04-03T14:00:00Z" }
+            : item,
+        ),
+      });
+      const bubble = within(
+        screen.getByRole("region", { name: "Attention field" }),
+      ).getByRole("button", { name: "Set up hosted propr for Katja" });
+      const token = bubble.querySelector(".radar-bubble-token");
+      // A deadline reads "by 14:00" where that fits, else "14:00".
+      expect(token?.textContent).toMatch(
+        time_type === "fixed" ? /^14:00$/ : /^(by )?14:00$/,
+      );
+      expect(token?.getAttribute("data-kind")).toBe(
+        time_type === "fixed" ? "time" : "deadline",
+      );
+      expect(Number(token?.getAttribute("font-size"))).toBeGreaterThan(0);
+      // The time leaves the sub-line, so the label is the title alone.
+      const label = container.querySelector(`[data-label-for="katja"]`)!;
+      expect(label.querySelector(".radar-item-sub")).toBeNull();
+      expect(label.textContent).not.toContain("14:00");
+      expect(
+        label.querySelectorAll(".radar-item-title tspan").length,
+      ).toBeLessThanOrEqual(2);
     },
   );
 
@@ -12150,6 +12201,36 @@ describe("the live 0.4.41 workspace", () => {
     expect(flagged.getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("shows a handoff that repeats the open question as just Flagged handoff", async () => {
+    mockViewport(true, true);
+    const asked: Event = {
+      ...history[0]!,
+      detail: JSON.stringify({ handoff: true, note: handOff.handoff_note }),
+    };
+    await openWorkspace(undefined, live041Snapshot, (path) =>
+      Response.json(
+        path === `/api/items/${handOff.id}/events`
+          ? [asked, history[1]!].toReversed()
+          : [],
+      ),
+    );
+    fireEvent.click(stream().getByRole("button", { name: handOff.title }));
+    const latest = await card().findByRole("heading", {
+      name: "Latest from ChatGPT",
+    });
+    // The question shows once, in the "ChatGPT asks" box above.
+    expect(
+      within(
+        card().getByRole("group", { name: `Question about ${handOff.title}` }),
+      ).getByText(handOff.handoff_note!),
+    ).toBeTruthy();
+    expect(
+      within(latest.parentElement!)
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent),
+    ).toEqual(["Updated note", "Flagged handoff"]);
+  });
+
   it("lists items by their short title, as the radar does, with no Open button", async () => {
     mockViewport(true, true);
     await open041();
@@ -12183,7 +12264,7 @@ describe("the live 0.4.41 workspace", () => {
     ).getByRole("button", {
       name: "Hand off Goforex repo access and automated builds to clients",
     });
-    expect(chip.textContent).toBe("Client repo & builds");
+    expect(rowTitle(chip)).toBe("Client repo & builds");
   });
 
   it("counts the needs inside what is left today", async () => {

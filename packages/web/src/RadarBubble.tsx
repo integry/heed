@@ -601,7 +601,7 @@ export const RadarBubble = memo(function RadarBubble({
   pulse?: boolean;
   /**
    * The overview's one token inside the outline, centred, with its font in
-   * CSS pixels: progress ("1/3", "✓") or a set time ("14:00").
+   * CSS pixels: progress ("1/3", "✓") or a time ("14:00", "by 14:00").
    */
   token?: { token: BubbleToken; font: number };
 }) {
@@ -747,7 +747,7 @@ export const RadarBubble = memo(function RadarBubble({
         {token &&
           !finishing &&
           (token.token.kind === "done" ? (
-            // "✓" drawn, since the mono face's glyph is small and thin.
+            // "✓" drawn, since a font's glyph is small and thin.
             <path
               className="radar-bubble-token"
               data-kind="done"

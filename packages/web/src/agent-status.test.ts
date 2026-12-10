@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import type { Item } from "@heedwork/core";
-import { agentActivity, agentPillText, agentSummaries } from "./agent-status";
+import {
+  agentActivity,
+  agentPillText,
+  agentPillTone,
+  agentSummaries,
+} from "./agent-status";
 import { goal, now } from "./workspace-fixtures";
 
 const item = (patch: Partial<Item>): Item => ({ ...goal, ...patch });
@@ -153,4 +158,22 @@ it("skips hidden items and finished work", () => {
       seenAt: Date.parse("2024-04-03T10:00:00Z"),
     },
   ]);
+});
+
+it("keeps the trigger flat while every agent is idle, tinted only for work or a need", () => {
+  const tone = (items: Item[]) =>
+    agentPillTone(items, agentSummaries(items, now), now);
+  // Idle and blocked agents: a flat trigger.
+  expect(tone([dotBlocked, dotQueued])).toBeUndefined();
+  expect(tone([])).toBeUndefined();
+  // An agent working tints it.
+  expect(tone([codex, dotQueued])).toBe("working");
+  // Something an agent reports on needs the user: a handoff or a stale item.
+  const asking = item({ ...dotQueued, id: "asking", handoff: 1 });
+  expect(tone([asking])).toBe("needs");
+  expect(tone([codex, asking])).toBe("needs");
+  expect(tone([stale])).toBe("needs");
+  // Not once it is finished or hidden.
+  expect(tone([{ ...asking, status: "done" }])).toBeUndefined();
+  expect(tone([{ ...asking, hidden: 1 }])).toBeUndefined();
 });

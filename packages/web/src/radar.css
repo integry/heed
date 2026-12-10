@@ -508,10 +508,26 @@
   fill: color-mix(in srgb, var(--project, var(--muted)) 10%, transparent);
 }
 
+/*
+ * A ring tag is plain uppercase micro-type on a borderless knockout in its own
+ * ring's colour, so it cuts the ring line without reading as a button.
+ */
 .radar-band-pill {
-  fill: var(--surface);
-  stroke: var(--border, var(--ring));
-  vector-effect: non-scaling-stroke;
+  fill: var(--ring-today, var(--surface));
+  stroke: none;
+}
+
+.radar-band-label:not([data-band="today"]) .radar-band-pill {
+  fill: color-mix(
+    in srgb,
+    var(--ring-band, var(--ring-soft)) 55%,
+    var(--ring-today, var(--surface))
+  );
+}
+
+.radar-band-label:is([data-band="this-week"], [data-band="backlog"])
+  .radar-band-pill {
+  fill: var(--ring-band, var(--ring-soft));
 }
 
 /* Project labels sit outside the circle, each on a short leader. */
@@ -594,7 +610,7 @@
   cursor: pointer;
 }
 
-/* Ring tags: --muted on the pill's --surface is AA (4.5:1 or more) in both
+/* Ring tags: --muted on either ring colour is AA (4.5:1 or more) in both
    themes, so nothing here may lower it with opacity. */
 .radar-band-label text {
   fill: var(--muted);
@@ -605,20 +621,17 @@
   fill: var(--text);
 }
 
-.radar-band-label:is(:hover, :focus-visible) .radar-band-pill {
-  stroke: var(--muted);
+/* Keyboard focus still needs a visible ring; hover only lifts the text. */
+.radar-band-label:focus-visible .radar-band-pill {
+  stroke: var(--focus);
+  stroke-width: 1.25px;
+  vector-effect: non-scaling-stroke;
 }
 
-/* The focused band's tag: bold, on a stronger pill. */
+/* The focused band's tag: heavier, in the text colour, never an outline. */
 .radar-band-label[data-focused] text {
   fill: var(--text);
-  font-weight: 750;
-}
-
-.radar-band-label[data-focused] .radar-band-pill {
-  fill: var(--radar-card);
-  stroke: var(--text);
-  stroke-width: 1.25px;
+  font-weight: 800;
 }
 
 .radar-band-controls {
@@ -1147,11 +1160,13 @@
   stroke: var(--text);
 }
 
-/* One centred token inside a bubble ("1/3", "✓", "14:00"), in the text colour
-   so it keeps its contrast on the pale project fill in both themes. */
+/* One centred token inside a bubble ("1/3", "✓", "14:00", "by 14:00"), in the
+   text colour so it keeps its contrast on the pale project fill in both themes.
+   The body face with tabular digits: its colon is far narrower than the mono
+   face's, so a time fits the bubbles a count does (see `bubbleTokenBox`). */
 .radar-bubble-token {
   fill: var(--text);
-  font-family: var(--mono);
+  font-family: var(--body);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   pointer-events: none;

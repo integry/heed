@@ -5,13 +5,17 @@ import { shapeContains } from "./radar-shapes";
 
 /**
  * The one short token an overview bubble may carry inside its outline: child
- * progress ("1/3", or "✓" once every child is done), or else a fixed time
- * ("14:00"). Progress wins over a time, which then stays on the label's
- * sub-line. A plain item has none: never a project code, an age or two tokens.
+ * progress ("1/3", or "✓" once every child is done), or else its time: a fixed
+ * time ("14:00") or a deadline ("by 14:00" where that fits, else "14:00").
+ * Progress wins over a time, which then stays on the label's sub-line. A plain
+ * item has none: never a project code, an age or two tokens.
  */
 export type BubbleToken = {
-  kind: "progress" | "done" | "time";
+  kind: "progress" | "done" | "time" | "deadline";
+  /** The shortest form, which decides whether the token goes inside at all. */
   text: string;
+  /** A longer form drawn instead where it fits ("by 14:00"). */
+  wide?: string;
 };
 
 export function bubbleToken(
@@ -23,29 +27,57 @@ export function bubbleToken(
     return done >= total
       ? { kind: "done", text: "✓" }
       : { kind: "progress", text: `${done}/${total}` };
-  // Only a set time: a deadline keeps its "due" on the sub-line.
-  if (item.time_type !== "fixed") return null;
+  if (item.time_type !== "fixed" && item.time_type !== "deadline") return null;
   const time = workspaceInstant(item.time_at);
-  return Number.isFinite(time)
-    ? { kind: "time", text: timeFormatter.format(time) }
-    : null;
+  if (!Number.isFinite(time)) return null;
+  const text = timeFormatter.format(time);
+  return item.time_type === "fixed"
+    ? { kind: "time", text }
+    : { kind: "deadline", text, wide: `by ${text}` };
 }
 
-/** The token's type, in CSS pixels: never below `min`, never above `max`. */
-export const BUBBLE_TOKEN_FONT = { min: 10, max: 13 } as const;
-/** The mono face's advance, as a share of the font size. */
-const MONO_ADVANCE = 0.6;
+/**
+ * The token's type, in CSS pixels: never below `min` (`time` for a time,
+ * whose digits are wider than a count's), never above `max`.
+ */
+export const BUBBLE_TOKEN_FONT = { min: 10, time: 9, max: 13 } as const;
+/** The smallest legible font for `text`: a time's is a little smaller. */
+export function bubbleTokenMinFont(text: string) {
+  return /\d:\d/.test(text) ? BUBBLE_TOKEN_FONT.time : BUBBLE_TOKEN_FONT.min;
+}
+/**
+ * Advances in the token's face (Hanken Grotesk, semibold, tabular digits), as
+ * shares of the font size, measured in Chromium. Digits are all 0.56; a colon
+ * or space is far narrower than the mono face's 0.6, so "14:00" runs 2.48 em,
+ * not 3.
+ */
+const ADVANCE: Record<string, number> = {
+  ":": 0.24,
+  " ": 0.26,
+  ".": 0.26,
+  "/": 0.42,
+  M: 0.86,
+  W: 0.86,
+  "✓": 0.84,
+};
+/** Any other glyph: tabular digits and most letters. */
+const DEFAULT_ADVANCE = 0.58;
 /** Half the drawn height of digits and "✓", as a share of the font size. */
-const HALF_HEIGHT = 0.4;
+const HALF_HEIGHT = 0.37;
+/** Half the drawn height with letters, whose descenders run lower. */
+const HALF_HEIGHT_TEXT = 0.45;
 /** Room kept from the outline's stroke and the state badge, in CSS pixels. */
 const TOKEN_MARGIN = 1.5;
 
 /** The token's box at a font size, in CSS pixels: half its width and height. */
 export function bubbleTokenBox(text: string, font: number) {
-  const chars = Array.from(text).length;
+  const width = Array.from(text).reduce(
+    (sum, char) => sum + (ADVANCE[char] ?? DEFAULT_ADVANCE),
+    0,
+  );
   return {
-    halfWidth: (chars * MONO_ADVANCE * font) / 2 + 0.5,
-    halfHeight: HALF_HEIGHT * font,
+    halfWidth: (width * font) / 2 + 0.5,
+    halfHeight: (/[a-z]/i.test(text) ? HALF_HEIGHT_TEXT : HALF_HEIGHT) * font,
   };
 }
 
@@ -66,11 +98,9 @@ export function bubbleTokenFont(
   const corner = badge ? badgeCircle({ x: 0, y: 0 }, radius) : null;
   // A lone "✓" may run larger than digits, which would crowd the bubble.
   const share = Array.from(text).length === 1 ? 0.8 : 0.55;
-  let font = Math.min(
-    BUBBLE_TOKEN_FONT.max,
-    Math.max(BUBBLE_TOKEN_FONT.min, radius * share),
-  );
-  for (; font >= BUBBLE_TOKEN_FONT.min; font -= 0.5) {
+  const min = bubbleTokenMinFont(text);
+  let font = Math.min(BUBBLE_TOKEN_FONT.max, Math.max(min, radius * share));
+  for (; font >= min; font -= 0.5) {
     const { halfWidth, halfHeight } = bubbleTokenBox(text, font);
     // Every outline is convex, so its corners inside keep the box inside.
     if (inner <= 0 || !shapeContains(shape, inner, halfWidth, halfHeight))
@@ -81,6 +111,24 @@ export function bubbleTokenFont(
       if (Math.hypot(dx, dy) < corner.r + TOKEN_MARGIN) continue;
     }
     return font;
+  }
+  return null;
+}
+
+/**
+ * The form of `token` drawn inside an outline of `radius` CSS pixels: its wide
+ * form ("by 14:00") where that fits, else its short one ("14:00"), with its
+ * font, or null where neither fits.
+ */
+export function fitBubbleToken(
+  token: BubbleToken,
+  radius: number,
+  shape: ItemShape = "circle",
+  badge = true,
+): { text: string; font: number } | null {
+  for (const text of token.wide ? [token.wide, token.text] : [token.text]) {
+    const font = bubbleTokenFont(text, radius, shape, badge);
+    if (font !== null) return { text, font };
   }
   return null;
 }
@@ -128,7 +176,7 @@ export function radarSubLine(
       total > 0 && token?.kind !== "progress" && token?.kind !== "done"
         ? `${done}/${total}`
         : null,
-      timed && token?.kind !== "time"
+      timed && token?.kind !== "time" && token?.kind !== "deadline"
         ? item.time_type === "fixed"
           ? timeFormatter.format(time)
           : `due ${timeFormatter.format(time)}`

@@ -152,15 +152,17 @@
   .agentwrap {
     position: relative;
   }
+  /* Flat while every agent is idle; a tinted fill only while one works
+     (teal) or something needs you (amber). */
   .agents {
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    background: var(--card);
-    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--live) 16%, transparent);
+    border: 0;
     border-radius: 999px;
     padding: 7px 14px 7px 11px;
-    box-shadow: var(--shadow);
+    color: inherit;
     font-size: 13.5px;
     cursor: pointer;
     text-align: left;
@@ -603,14 +605,20 @@
     margin-top: 4px;
     flex-wrap: wrap;
   }
+  /* Secondary: borderless text links with a hover tint. */
   .link {
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     background: none;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 5px 10px;
+    border: 0;
+    border-radius: 6px;
+    padding: 5px 8px;
+    color: var(--muted);
     cursor: pointer;
+  }
+  .link:hover {
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+    color: var(--text);
   }
   .foot {
     flex: none;
@@ -704,9 +712,7 @@
     flex: none;
   }
   .strip .chips {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
+    display: grid;
   }
   .strip .lab {
     font: 600 11px var(--mono);
@@ -714,14 +720,26 @@
     color: var(--attention);
     text-transform: uppercase;
   }
+  /* Plain rows like Up next: badge, short title, hover tint, no lozenge. */
   .strip button {
-    background: var(--card);
-    border: 1px solid color-mix(in srgb, var(--attention) 40%, var(--border));
-    border-radius: 999px;
-    padding: 3px 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: none;
+    border: 0;
+    border-radius: 6px;
+    margin-inline: -6px;
+    padding: 4px 6px;
+    color: inherit;
     cursor: pointer;
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: 13.5px;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .strip button:hover {
+    background: color-mix(in srgb, var(--text) 8%, transparent);
   }
   details summary {
     cursor: pointer;
@@ -737,9 +755,21 @@
     flex-direction: column;
     gap: 8px;
   }
+  /* Quick prompts: muted borderless text links, always shown. */
+  .prompts .pill {
+    background: none;
+    border: 0;
+    border-radius: 6px;
+    padding: 3px 8px;
+    color: var(--muted);
+  }
+  .prompts .pill:hover {
+    background: color-mix(in srgb, var(--text) 8%, transparent);
+    color: var(--text);
+  }
   .prompts {
     display: flex;
-    gap: 6px;
+    gap: 2px;
     flex-wrap: wrap;
     justify-content: center;
   }
@@ -861,9 +891,13 @@
     letter-spacing: 0.1em;
     fill: var(--muted);
   }
+  /* Ring tags: a borderless knockout in the ring's own colour. */
   .ringbg {
-    fill: var(--surface);
-    stroke: var(--border);
+    fill: var(--ring-band);
+    stroke: none;
+  }
+  .ringbg.today {
+    fill: var(--ring-today);
   }
   .plabel {
     font-size: 14.5px;
@@ -1357,7 +1391,7 @@
           width: w,
           height: 19,
           rx: 9.5,
-          class: "ringbg",
+          class: i === 0 ? "ringbg today" : "ringbg",
         },
         svg,
       );
@@ -1774,7 +1808,7 @@
         others.length === n.length
           ? `Needs you · ${n.length}`
           : `${others.length} more ${others.length === 1 ? "needs" : "need"} you`;
-      return `<div class="card sec needs strip"><span class="lab">${lab}</span><div class="chips">${others.map((i) => `<button data-id="${i.id}">${i.t}</button>`).join("")}</div></div>`;
+      return `<div class="card sec needs strip"><span class="lab">${lab}</span><div class="chips">${others.map((i) => `<button data-id="${i.id}" title="${i.t}">${chip(i.p)} ${i.t}</button>`).join("")}</div></div>`;
     }
     return `<div class="card sec needs"><h3>Needs you · ${n.length}</h3>
     ${n

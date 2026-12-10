@@ -158,8 +158,7 @@ function Activity({
     (data !== undefined && !events ? "Couldn’t load activity." : "");
 
   return (
-    <section className="selected-activity">
-      <h3>Activity</h3>
+    <section className="selected-activity" aria-label="Activity">
       {message ? (
         <div className="inline-actions">
           <p role="alert">{message}</p>
