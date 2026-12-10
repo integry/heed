@@ -44,17 +44,21 @@
   --danger: #ff8a80;
   --danger-soft: #3a1d1d;
   /*
-   * Project colours: a categorical set with clearly distinct hues. Amber and
-   * teal stay reserved for status. Badge text (--project-ink) meets WCAG AA
-   * on every one.
+   * Project colours: ten curated hues, every pair at least ΔE 20 apart
+   * (CIEDE2000) in each theme; core keeps a copy (PROJECT_COLOR_HEX). Amber
+   * and teal stay reserved for status. Badge text (--project-ink) meets WCAG
+   * AA on every one.
    */
-  --project-blue: #6fa8ff;
-  --project-violet: #b096ff;
-  --project-rose: #ff86bd;
-  --project-green: #8fd46a;
-  --project-clay: #e39a77;
-  --project-cyan: #5fd0ec;
-  --project-slate: #a7b0c4;
+  --project-blue: #3c9cff;
+  --project-violet: #b196ff;
+  --project-rose: #ff8dbd;
+  --project-green: #63db6f;
+  --project-clay: #e19c78;
+  --project-cyan: #60cfea;
+  --project-red: #fc4854;
+  --project-olive: #c9c060;
+  --project-plum: #ea18e4;
+  --project-slate: #b4b4bd;
   --project-ink: #0d1422;
   /* Draws a one-colour logo mark in --project-ink, as a code is: near-black here. */
   --project-logo-filter: brightness(0);
@@ -98,14 +102,17 @@
     --danger: #b3261e;
     --danger-soft: #f8e1df;
     --done: #696454;
-    /* Green and cyan are a shade darker than the mock-up for AA with white. */
-    --project-blue: #2a6fd6;
-    --project-violet: #7b4fe0;
-    --project-rose: #c33d7b;
-    --project-green: #367f22;
-    --project-clay: #a4552f;
-    --project-cyan: #0b7d98;
-    --project-slate: #5b6478;
+    /* Darker values with white badge text at WCAG AA, still ΔE 20 apart. */
+    --project-blue: #276fde;
+    --project-violet: #9c45f0;
+    --project-rose: #c93c7b;
+    --project-green: #248427;
+    --project-clay: #6c4833;
+    --project-cyan: #006678;
+    --project-red: #cc2124;
+    --project-olive: #6f6606;
+    --project-plum: #780c78;
+    --project-slate: #636375;
     --project-ink: #ffffff;
     /* A one-colour logo mark in white, like the code on the same pill. */
     --project-logo-filter: brightness(0) invert(1);

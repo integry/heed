@@ -11,10 +11,9 @@ import {
   readTags,
   projectColorRepairs,
   resolveProjectColors,
-  similarProjectColors,
   PROJECT_COLOR_HEX,
+  SIMILAR_COLOR_DIFFERENCE,
   colorDifference,
-  type ProjectColor,
 } from "./project-identity.js";
 
 it("derives a two-letter badge from the project name", () => {
@@ -51,6 +50,9 @@ it("maps the earlier palette's colour names to the nearest current one", () => {
     "green",
     "clay",
     "cyan",
+    "red",
+    "olive",
+    "plum",
     "slate",
   ]);
   expect(normalizeProjectColor("sky")).toBe("blue");
@@ -78,56 +80,47 @@ it("picks a shape from the first shaped tag", () => {
   expect(readTags("not json")).toEqual([]);
 });
 
-// Light-theme values from packages/web/src/tokens.css.
-const LIGHT_HEX: Record<string, string> = {
-  blue: "#2a6fd6",
-  violet: "#7b4fe0",
-  rose: "#c33d7b",
-  green: "#367f22",
-  clay: "#a4552f",
-  cyan: "#0b7d98",
-  slate: "#5b6478",
-};
-
-function lab(hex: string) {
-  const [r, g, b] = [1, 3, 5]
-    .map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
-    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-  const f = (t: number) =>
-    t > 216 / 24389 ? Math.cbrt(t) : ((24389 / 27) * t + 16) / 116;
-  const x = f((r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047);
-  const y = f(r * 0.2126 + g * 0.7152 + b * 0.0722);
-  const z = f((r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883);
-  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
-}
-
-it("keeps every palette colour more than ΔE 15 from the others", () => {
-  // So a near-duplicate colour is the same palette colour.
-  for (const a of PROJECT_COLORS)
-    for (const b of PROJECT_COLORS) {
-      if (a === b) continue;
-      const [l1, a1, b1] = lab(LIGHT_HEX[a]);
-      const [l2, a2, b2] = lab(LIGHT_HEX[b]);
-      expect(Math.hypot(l1 - l2, a1 - a2, b1 - b2)).toBeGreaterThan(15);
-    }
+it("keeps every pair of palette colours at least ΔE 20 apart in both themes", () => {
+  expect(PROJECT_COLORS).toHaveLength(10);
+  for (const theme of ["dark", "light"] as const)
+    for (const a of PROJECT_COLORS)
+      for (const b of PROJECT_COLORS)
+        if (a !== b)
+          expect(
+            colorDifference(
+              PROJECT_COLOR_HEX[theme][a],
+              PROJECT_COLOR_HEX[theme][b],
+            ),
+            `${theme} ${a} / ${b}`,
+          ).toBeGreaterThanOrEqual(SIMILAR_COLOR_DIFFERENCE);
 });
 
-it("assigns the least-used colour, using all seven before repeating", () => {
+it("keeps amber and teal free for status", () => {
+  // --attention and --live from packages/web/src/tokens.css.
+  const status = {
+    dark: ["#ffb347", "#5fd6c4"],
+    light: ["#a65000", "#0f7f72"],
+  };
+  for (const theme of ["dark", "light"] as const)
+    for (const color of PROJECT_COLORS)
+      for (const reserved of status[theme])
+        expect(
+          colorDifference(PROJECT_COLOR_HEX[theme][color], reserved),
+          `${theme} ${color} / ${reserved}`,
+        ).toBeGreaterThanOrEqual(15);
+});
+
+it("compares colours with CIEDE2000", () => {
+  expect(colorDifference("#000000", "#000000")).toBe(0);
+  expect(colorDifference("#ffffff", "#000000")).toBeCloseTo(100, 0);
+});
+
+it("assigns the least-used colour, using all ten before repeating", () => {
   const used: string[] = [];
-  for (let n = 0; n < 7; n++) used.push(nextProjectColor(used));
-  expect(new Set(used).size).toBe(7);
-  // Unlike every colour in use first: blue, then rose rather than violet,
-  // which looks like blue.
-  expect(used.slice(0, 4)).toEqual(["blue", "rose", "green", "clay"]);
-  for (const a of used.slice(0, 4))
-    for (const b of used.slice(0, 4))
-      if (a !== b)
-        expect(similarProjectColors(a as ProjectColor, b as ProjectColor)).toBe(
-          false,
-        );
-  // Repeats start with the colours that look like no other.
-  expect(nextProjectColor(used)).toBe("rose");
-  expect(nextProjectColor([...used, "rose"])).toBe("green");
+  for (let n = 0; n < 10; n++) used.push(nextProjectColor(used));
+  expect(used).toEqual([...PROJECT_COLORS]);
+  expect(nextProjectColor(used)).toBe("blue");
+  expect(nextProjectColor([...used, "blue"])).toBe("violet");
 });
 
 it("resolves duplicate, Auto and legacy colours to distinct ones", () => {
@@ -145,60 +138,72 @@ it("resolves duplicate, Auto and legacy colours to distinct ones", () => {
   expect(colors.has("inbox")).toBe(false);
   // The first project to name a colour keeps it, legacy names included.
   expect(colors.get("a")).toBe("blue");
-  // Violet looks like blue, but once the distinct colours are taken a
-  // project's own pick wins among the ones left.
   expect(colors.get("c")).toBe("violet");
   expect(colors.get("e")).toBe("green");
-  // Later duplicates, then Auto, take the least-used colours, in sort order,
-  // the most distinct first.
+  expect(colors.get("f")).toBe("rose");
+  // Later duplicates, then Auto, take the first unused colours in display
+  // order.
   expect(colors.get("b")).toBe("clay");
-  expect(colors.get("d")).toBe("cyan");
-  // Eta, last, would take slate beside Alpha's blue across the wrap: it
-  // trades with Zeta, whose rose was the same pick.
-  expect(colors.get("g")).toBe("rose");
-  expect(colors.get("f")).toBe("slate");
+  expect(colors.get("g")).toBe("cyan");
+  expect(colors.get("d")).toBe("red");
   expect(new Set(colors.values()).size).toBe(7);
-  expect(
-    alikeNeighbours(projects.slice(1).map(({ id }) => colors.get(id)!)),
-  ).toBe(0);
   // The result does not depend on the input order.
   expect(resolveProjectColors([...projects].reverse())).toEqual(colors);
   expect(projectColor(projects[2], colors)).toBe("clay");
   expect(projectIdentity(projects[0], colors)).toBe(null);
   expect(projectIdentity({ ...projects[4], code: "DL" }, colors)).toEqual({
-    color: "cyan",
+    color: "red",
     code: "DL",
   });
 });
 
-it("gives old violet and indigo projects two different colours", () => {
-  // Trading Game and dig.vin: both read as violet before the fix.
-  for (const [first, second] of [
-    ["violet", "indigo"],
-    ["indigo", "violet"],
-    ["violet", "violet"],
-  ]) {
-    const projects = [
-      { id: "tg", name: "Trading Game", color: "blue", sort: 0 },
-      { id: "x", name: "Other", color: first, sort: 1 },
-      { id: "dv", name: "dig.vin", color: second, sort: 2 },
-    ];
-    const colors = resolveProjectColors(projects);
-    expect(new Set(colors.values()).size).toBe(3);
-    expect(colors.get("tg")).toBe("blue");
-  }
-  expect(
-    resolveProjectColors([
-      { id: "tg", name: "Trading Game", color: "violet", sort: 0 },
-      { id: "dv", name: "dig.vin", color: "indigo", sort: 1 },
-    ]),
-  ).toEqual(
-    new Map([
-      ["tg", "violet"],
-      // Blue looks like violet: the first distinct colour instead.
-      ["dv", "rose"],
-    ]),
-  );
+/** The live workspace's seven projects with colliding stored colours. */
+const REAL_PROJECTS = [
+  { id: "inbox", name: "Inbox", color: null, sort: 0, hidden: 0 },
+  { id: "go", name: "Goforex", color: "rose", sort: 1, hidden: 0 },
+  { id: "mc", name: "mcptest", color: "sky", sort: 2, hidden: 0 },
+  { id: "he", name: "Heed", color: "blue", sort: 3, hidden: 0 },
+  { id: "pr", name: "ProPR", color: null, sort: 4, hidden: 0 },
+  { id: "sc", name: "solv.chat", color: "rose", sort: 5, hidden: 0 },
+  { id: "dv", name: "dig.vin", color: "#c33d7b", sort: 6, hidden: 0 },
+  { id: "tg", name: "Trading Game", color: "violet", sort: 7, hidden: 0 },
+];
+
+it("gives the real workspace's seven projects seven distinct colours", () => {
+  const colors = resolveProjectColors(REAL_PROJECTS);
+  const shown = REAL_PROJECTS.slice(1).map(({ id }) => colors.get(id)!);
+  expect(new Set(shown).size).toBe(7);
+  // Goforex keeps rose; solv.chat, which also stored rose, does not.
+  expect(colors.get("go")).toBe("rose");
+  expect(colors.get("sc")).not.toBe("rose");
+  // Green is no longer left unused while two projects share a colour.
+  expect(shown).toContain("green");
+  for (const theme of ["dark", "light"] as const)
+    for (const a of shown)
+      for (const b of shown)
+        if (a !== b)
+          expect(
+            colorDifference(
+              PROJECT_COLOR_HEX[theme][a],
+              PROJECT_COLOR_HEX[theme][b],
+            ),
+          ).toBeGreaterThanOrEqual(20);
+});
+
+it("keeps hidden projects from taking a shown project's colour", () => {
+  // Hidden projects with stored colours, sorted before the shown ones, used
+  // to keep green and rose and leave two shown projects sharing one.
+  const projects = [
+    { id: "old1", name: "Archive", color: "green", sort: 0, hidden: 1 },
+    { id: "old2", name: "Attic", color: "rose", sort: 0, hidden: 1 },
+    { id: "old3", name: "Aside", color: "clay", sort: 0, hidden: 1 },
+    { id: "old4", name: "Away", color: "cyan", sort: 0, hidden: 1 },
+    ...REAL_PROJECTS,
+  ];
+  const colors = resolveProjectColors(projects);
+  const shown = REAL_PROJECTS.slice(1).map(({ id }) => colors.get(id)!);
+  expect(new Set(shown).size).toBe(7);
+  expect(colors.get("go")).toBe("rose");
 });
 
 it("writes back only moved palette names, once, and leaves hex alone", () => {
@@ -211,12 +216,10 @@ it("writes back only moved palette names, once, and leaves hex alone", () => {
     { id: "f", name: "F", color: "sky", sort: 5 },
   ];
   const repairs = projectColorRepairs(projects);
-  // a keeps violet; b is a duplicate, and c's indigo and f's sky map to
-  // blue, which looks like violet.
+  // a keeps violet and c's indigo keeps blue; b and f are duplicates.
   expect(repairs).toEqual([
-    { id: "b", color: "cyan" },
-    { id: "c", color: "green" },
-    { id: "f", color: "clay" },
+    { id: "b", color: "rose" },
+    { id: "f", color: "green" },
   ]);
   const repaired = projects.map((project) => ({
     ...project,
@@ -229,45 +232,44 @@ it("writes back only moved palette names, once, and leaves hex alone", () => {
 });
 
 it("repeats in a stable order once every colour is used", () => {
-  const projects = Array.from({ length: 9 }, (_, n) => ({
+  const projects = Array.from({ length: 12 }, (_, n) => ({
     id: `p${n}`,
     name: `P${n}`,
     color: "violet",
     sort: n,
   }));
   const colors = resolveProjectColors(projects);
-  // Every colour once, no neighbours alike, then the repeats, most distinct
-  // first.
-  const shown = projects.map(({ id }) => colors.get(id)!);
-  expect(shown).toEqual([
+  expect(projects.map(({ id }) => colors.get(id)!)).toEqual([
     "violet",
-    "cyan",
-    "green",
     "blue",
     "rose",
-    "clay",
-    "slate",
-    "rose",
     "green",
+    "clay",
+    "cyan",
+    "red",
+    "olive",
+    "plum",
+    "slate",
+    // Then the least used again, the pick winning a tie.
+    "violet",
+    "blue",
   ]);
-  expect(alikeNeighbours(shown)).toBe(0);
 });
 
 it("spreads Auto projects over the palette before repeating", () => {
-  const projects = Array.from({ length: 9 }, (_, n) => ({
+  const projects = Array.from({ length: 12 }, (_, n) => ({
     id: `p${n}`,
     name: `P${n}`,
     color: n === 0 ? "blue" : null,
     sort: n,
   }));
   const colors = [...resolveProjectColors(projects).values()];
-  expect(new Set(colors.slice(0, 7)).size).toBe(7);
-  expect(alikeNeighbours(colors)).toBe(0);
-  expect(colors.slice(7)).toEqual(["rose", "green"]);
+  expect(new Set(colors.slice(0, 10)).size).toBe(10);
+  expect(colors.slice(10)).toEqual(["blue", "violet"]);
 });
 
 it("reaches a fixed point with Auto and more projects than colours", () => {
-  const projects = Array.from({ length: 9 }, (_, n) => ({
+  const projects = Array.from({ length: 12 }, (_, n) => ({
     id: `p${n}`,
     name: `P${n}`,
     color: n === 1 ? null : "blue",
@@ -286,10 +288,7 @@ it("reaches a fixed point with Auto and more projects than colours", () => {
     ids.map((id) => colors.get(id)),
   );
   expect(projectColorRepairs(repaired)).toEqual([]);
-  // Every named project now stores the colour it shows.
-  for (const project of repaired)
-    if (project.color) expect(after.get(project.id)).toBe(project.color);
-  expect(new Set(ids.slice(0, 8).map((id) => after.get(id))).size).toBe(7);
+  expect(new Set(ids.map((id) => after.get(id))).size).toBe(10);
 });
 
 it("repairs to a fixed point for many mixes of names, Auto and hex", () => {
@@ -302,99 +301,22 @@ it("repairs to a fixed point for many mixes of names, Auto and hex", () => {
       name: `P${n}`,
       color: values[next() % values.length],
       sort: n,
+      hidden: next() % 5 === 0 ? 1 : 0,
     }));
+    const resolved = resolveProjectColors(projects);
+    // Shown projects never share while a colour is unused.
+    const shown = projects
+      .filter(({ hidden }) => !hidden)
+      .map(({ id }) => resolved.get(id));
+    if (shown.length <= PROJECT_COLORS.length)
+      expect(new Set(shown).size).toBe(shown.length);
     const repairs = projectColorRepairs(projects);
     const repaired = projects.map((project) => ({
       ...project,
       color:
         repairs.find(({ id }) => id === project.id)?.color ?? project.color,
     }));
-    expect(resolveProjectColors(repaired)).toEqual(
-      resolveProjectColors(projects),
-    );
+    expect(resolveProjectColors(repaired)).toEqual(resolved);
     expect(projectColorRepairs(repaired)).toEqual([]);
   }
 });
-
-it("compares colours as drawn: CIEDE2000 under 20 in either theme is alike", () => {
-  // Reference pairs from Sharma, Wu and Dalal's CIEDE2000 test data, in sRGB.
-  expect(colorDifference("#000000", "#000000")).toBe(0);
-  expect(colorDifference("#ffffff", "#000000")).toBeCloseTo(100, 0);
-  // The dark theme's blue and cyan, which read as the same blue.
-  expect(
-    colorDifference(PROJECT_COLOR_HEX.dark.blue, PROJECT_COLOR_HEX.dark.cyan),
-  ).toBeLessThan(20);
-  expect(similarProjectColors("blue", "cyan")).toBe(true);
-  expect(similarProjectColors("blue", "blue")).toBe(true);
-  expect(similarProjectColors("rose", "green")).toBe(false);
-  expect(similarProjectColors("cyan", "blue")).toBe(
-    similarProjectColors("blue", "cyan"),
-  );
-});
-
-it("gives two projects that resolve to similar blues two distinct colours", () => {
-  // Goforex and mcptest, side by side: blue and cyan read as one blue.
-  for (const [first, second] of [
-    ["blue", "cyan"],
-    ["cyan", "blue"],
-    ["blue", "slate"],
-    ["sky", "cyan"],
-    ["blue", null],
-  ]) {
-    const projects = [
-      { id: "inbox", name: "Inbox", color: null, sort: 0 },
-      { id: "gf", name: "Goforex", color: first, sort: 1 },
-      { id: "mc", name: "mcptest", color: second, sort: 2 },
-      { id: "dv", name: "dig.vin", color: "green", sort: 3 },
-    ];
-    const colors = resolveProjectColors(projects);
-    expect(similarProjectColors(colors.get("gf")!, colors.get("mc")!)).toBe(
-      false,
-    );
-    // The first keeps its pick; the stored colour of the second is repaired
-    // once, to what is shown.
-    expect(colors.get("gf")).toBe(normalizeProjectColor(first));
-    const repairs = projectColorRepairs(projects);
-    const repaired = projects.map((project) => ({
-      ...project,
-      color:
-        repairs.find(({ id }) => id === project.id)?.color ?? project.color,
-    }));
-    expect(resolveProjectColors(repaired)).toEqual(colors);
-    expect(projectColorRepairs(repaired)).toEqual([]);
-  }
-});
-
-it("keeps neighbouring slices apart while unused colours remain", () => {
-  // Seven projects that all name a blue: every one gets a colour unlike its
-  // neighbours' for as long as the palette allows, and no two share one.
-  const names = ["blue", "cyan", "slate", "violet", "sky", "indigo", null];
-  const projects = names.map((color, n) => ({
-    id: `p${n}`,
-    name: `P${n}`,
-    color,
-    sort: n,
-  }));
-  for (let count = 2; count <= 7; count++) {
-    const some = projects.slice(0, count);
-    const resolved = resolveProjectColors(some);
-    const colors = some.map(({ id }) => resolved.get(id)!);
-    expect(new Set(colors).size).toBe(count);
-    expect(alikeNeighbours(colors)).toBe(0);
-    // Blue is kept, and only rose, green and clay look unlike it: up to four
-    // projects every one looks different.
-    if (count <= 4)
-      for (const a of colors)
-        for (const b of colors)
-          if (a !== b) expect(similarProjectColors(a, b)).toBe(false);
-  }
-});
-
-/** Neighbouring slices, around the circle, whose colours look alike. */
-function alikeNeighbours(colors: readonly ProjectColor[]) {
-  return colors.length < 3
-    ? 0
-    : colors.filter((color, index) =>
-        similarProjectColors(color, colors[(index + 1) % colors.length]),
-      ).length;
-}

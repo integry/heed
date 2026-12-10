@@ -491,11 +491,15 @@ export function bandRankedTiers(
 }
 
 /**
- * How many bubble sizes the items drawn show: the overview's size tiers,
- * ranked in each band (`bandRankedTiers`), or inside a goal, where bubbles
- * are sized by priority, the distinct priorities. The key's "size = priority
- * rank" shows only when this is at least two, since items that all share a
- * priority are drawn the same size.
+ * The most bubble sizes any one band shows because ranks differ: the
+ * overview's size tiers, ranked in each band (`rankedTiers`), or inside a
+ * goal, where bubbles are sized by priority, the distinct priorities in a
+ * band. Sizes that differ only because bands differ (an outer ring's dots
+ * are always smaller than Today's bubbles) do not count. Pass `counts` to
+ * look only at some bands: the overview counts the bands drawn at full
+ * size, Today and the focused one (see `hasFullLabels`), not the outer
+ * rings' dots. The key's "size = priority rank" shows only when this is at
+ * least two, since items that all share a priority are drawn the same size.
  */
 export function drawnSizeCount(
   items: readonly {
@@ -505,12 +509,26 @@ export function drawnSizeCount(
     cell: { band: RadarBand };
   }[],
   ranked = true,
+  counts: (band: RadarBand) => boolean = () => true,
 ) {
-  return new Set(
-    ranked
-      ? bandRankedTiers(items).values()
-      : items.map(({ priority }) => priority),
-  ).size;
+  const bands = new Map<RadarBand, (typeof items)[number][]>();
+  for (const item of items) {
+    if (!counts(item.cell.band)) continue;
+    const band = bands.get(item.cell.band);
+    if (band) band.push(item);
+    else bands.set(item.cell.band, [item]);
+  }
+  let most = 0;
+  for (const band of bands.values())
+    most = Math.max(
+      most,
+      new Set(
+        ranked
+          ? rankedTiers(band).values()
+          : band.map(({ priority }) => priority),
+      ).size,
+    );
+  return most;
 }
 
 /**
@@ -807,15 +825,26 @@ export const LABEL_GAP_SIDE = 5;
 export const STATE_BADGE_RADIUS = 9;
 
 /**
+ * Whether a band's overview labels are full (a title on up to two lines
+ * under the bubble, with its sub-line) rather than compact: the focused
+ * band's, and Today's at every focus, so Today's titles keep their two-line
+ * budget whichever band is focused.
+ */
+export function hasFullLabels(band: RadarBand, focus: RadarBand = "today") {
+  return band === focus || band === "today";
+}
+
+/**
  * Which side of its bubble a label takes, from the bubble's place on screen:
- * the focused band's under it, every other band's beside it, outward.
+ * a full label (see `hasFullLabels`) under it, every other beside it,
+ * outward.
  */
 export function labelSide(
   point: Point,
   band: RadarBand,
   focus: RadarBand = "today",
 ): LabelSide {
-  if (band === focus) return "below";
+  if (hasFullLabels(band, focus)) return "below";
   return point.x >= CENTER.x ? "right" : "left";
 }
 
@@ -1322,16 +1351,16 @@ function packCell(
       // A label beside its bubble faces outward wherever any variant has
       // room, and turns inward only where none has, then above or below it:
       // the bubble goes without only if no side has room.
-      // Going without a label comes after every side. In the focused band
-      // a variant goes above its bubble before the next, shorter one is
-      // tried under it; elsewhere every variant tries one side before the
+      // Going without a label comes after every side. With full labels (the
+      // focused band and Today) a variant goes above its bubble before the
+      // next, shorter one is tried under it; elsewhere every variant tries one side before the
       // next side.
       const labelled = tries.filter(({ variant }) => variant);
       const unlabelled = tries.filter(({ variant }) => !variant);
       const passes = [
         ...(!item.label
           ? []
-          : cell.band === focus
+          : hasFullLabels(cell.band, focus)
             ? labelled.flatMap((option) =>
                 [0, 1].map((turn) => ({ turn, options: [option] })),
               )
