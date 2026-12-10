@@ -49,6 +49,7 @@ import {
   type ItemLabelText,
 } from "./radar-labels";
 import { ringLabels } from "./workspace-view";
+import type { BubbleToken } from "./radar-token";
 
 export interface Bubble {
   item: CanvasItem;
@@ -203,6 +204,13 @@ export function bubbleDetails(
     .filter(Boolean)
     .join(" · ");
   return { detail, stamp, badge };
+}
+
+/** A check mark about `size` across, centred on the bubble. */
+export function checkPath(size: number) {
+  const h = size / 2;
+  const round = (value: number) => Math.round(value * 100) / 100;
+  return `M ${round(-h * 0.8)} ${round(h * 0.05)} L ${round(-h * 0.25)} ${round(h * 0.55)} L ${round(h * 0.8)} ${round(-h * 0.5)}`;
 }
 
 function childCountBadge(bubble: Bubble, shape: ItemShape, scale: number) {
@@ -555,6 +563,7 @@ export const RadarBubble = memo(function RadarBubble({
   onTooltip,
   finishing,
   pulse,
+  token,
 }: {
   bubble: Bubble;
   selected: boolean;
@@ -590,6 +599,11 @@ export const RadarBubble = memo(function RadarBubble({
   finishing?: "done" | "cancelled";
   /** It became ready while the page was open: it pulses once. */
   pulse?: boolean;
+  /**
+   * The overview's one token inside the outline, centred, with its font in
+   * CSS pixels: progress ("1/3", "✓") or a time ("14:00", "by 14:00").
+   */
+  token?: { token: BubbleToken; font: number };
 }) {
   const { item, point } = bubble;
   const radius = bubble.radius * magnification;
@@ -716,6 +730,44 @@ export const RadarBubble = memo(function RadarBubble({
           className="radar-disc"
           data-project={project?.color}
         />
+        {/* The overview draws the outline itself as the progress ring: the
+            done share in a stronger stroke, starting at twelve o'clock. */}
+        {total > 0 && compact && done > 0 && !ghost && !finishing && (
+          <Outline
+            shape={shape}
+            r={radius}
+            className="radar-progress-ring"
+            data-project={project?.color}
+            data-full={done >= total || undefined}
+            pathLength={1}
+            strokeDasharray={done >= total ? undefined : `${done / total} 1`}
+            transform={shape === "circle" ? "rotate(-90)" : undefined}
+          />
+        )}
+        {token &&
+          !finishing &&
+          (token.token.kind === "done" ? (
+            // "✓" drawn, since a font's glyph is small and thin.
+            <path
+              className="radar-bubble-token"
+              data-kind="done"
+              data-glyph={token.token.text}
+              aria-hidden="true"
+              d={checkPath(token.font / labelScale)}
+              strokeWidth={Math.max(1.75, token.font * 0.16)}
+            />
+          ) : (
+            <text
+              className="radar-bubble-token"
+              data-kind={token.token.kind}
+              textAnchor="middle"
+              dy="0.35em"
+              fontSize={token.font / labelScale}
+              aria-hidden="true"
+            >
+              {token.token.text}
+            </text>
+          ))}
         {total > 0 && !compact && (
           <>
             <Outline

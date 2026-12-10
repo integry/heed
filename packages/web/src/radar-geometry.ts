@@ -406,19 +406,30 @@ export const priorityForRadius = (radius: number) =>
   clamp(Math.round((radius - MIN_RADIUS) / RADIUS_STEP) + 1, 1, 10);
 
 /**
+ * How much every bubble tier is drawn against the sizes it had before tokens
+ * went inside the bubbles: all three shrink together, keeping their ratios.
+ */
+export const BUBBLE_TIER_SCALE = 0.85;
+/**
  * Bubble radii as shares of the radar's radius on screen: small, mid and
  * large (see `rankedTiers`). The outer rings take smaller steps.
  */
-export const TODAY_TIER_SHARES = [0.04, 0.062, 0.095] as const;
-export const OUTER_TIER_SHARES = [0.019, 0.0275, 0.0385] as const;
+const scaledShares = (small: number, mid: number, large: number) =>
+  [
+    small * BUBBLE_TIER_SCALE,
+    mid * BUBBLE_TIER_SCALE,
+    large * BUBBLE_TIER_SCALE,
+  ] as const;
+export const TODAY_TIER_SHARES = scaledShares(0.04, 0.062, 0.095);
+export const OUTER_TIER_SHARES = scaledShares(0.019, 0.0275, 0.0385);
 /**
  * The radar radius on screen, in CSS pixels, that the tiers are sized for: a
- * smaller radar keeps Today's sizes at `min` (11 px for a low Today bubble)
- * and the outer rings' at `outerMin` (as before Today grew), and above `max`
- * bubbles stop growing.
+ * smaller radar keeps Today's sizes at `min` (about 9 px for a low Today
+ * bubble) and the outer rings' at `outerMin` (as before Today grew), and above
+ * `max` bubbles stop growing.
  */
 export const TIER_RADIUS_RANGE = {
-  min: 11 / TODAY_TIER_SHARES[0],
+  min: 275,
   outerMin: 11 / 0.03,
   max: 760,
 } as const;
@@ -774,7 +785,15 @@ export type LabelVariant = "full" | "narrow" | "short" | "tight";
  * inward, else above or below it.
  */
 export type LabelSide = "below" | "left" | "right" | "above";
-export type PackedLabel = { variant: LabelVariant; side: LabelSide };
+export type PackedLabel = {
+  variant: LabelVariant;
+  side: LabelSide;
+  /**
+   * The bubble as packed is too small for its token (see `CellItem.token`), so
+   * the label carries it on its sub-line, sized as `token.label`.
+   */
+  sub?: true;
+};
 
 type CellItem = LayoutItem & {
   cell: Cell;
@@ -783,6 +802,15 @@ type CellItem = LayoutItem & {
    * A variant too short to read is left out; a label with none is hidden.
    */
   label?: Partial<Record<LabelVariant, LabelSize>>;
+  /**
+   * The token drawn inside a bubble at least `radius` CSS pixels wide. A bubble
+   * packed smaller draws it on its label's sub-line instead, so its label
+   * takes these sizes, with that line, in place of `label`'s.
+   */
+  token?: {
+    radius: number;
+    label?: Partial<Record<LabelVariant, LabelSize>>;
+  };
   /** Whether the bubble carries a state badge at its upper right. */
   badge?: boolean;
   /**
@@ -791,6 +819,17 @@ type CellItem = LayoutItem & {
    */
   attention?: number;
 };
+
+/**
+ * The label sizes an item packs with at a bubble radius in scene units (`unit`
+ * is one CSS pixel): without its token where the bubble holds it, else with
+ * the token on the sub-line (see `CellItem.token`).
+ */
+function labelAt(item: CellItem, radius: number, unit: number) {
+  return item.token && radius < item.token.radius * unit
+    ? { label: item.token.label, sub: true as const }
+    : { label: item.label, sub: undefined };
+}
 
 /**
  * What a packed label costs, the lower the better. A whole title on two
@@ -1335,6 +1374,8 @@ function packCell(
     let full = false;
     for (const item of ordered) {
       const radius = sized(item, shrink);
+      // A bubble too small for its token packs the label with it below.
+      const { label, sub } = labelAt(item, radius, unit);
       // The bubble and its badge alone, checked once for each spot.
       const bare = new Map<Slot, Footprint | null>();
       const bubbleAt = (spot: Slot) => {
@@ -1365,7 +1406,7 @@ function packCell(
         const side = labelSides(spot.point, cell.band, focus)[turn];
         if (!side) return undefined;
         let rects: Rect[] = [];
-        const size = variant ? item.label?.[variant] : undefined;
+        const size = variant ? label?.[variant] : undefined;
         if (variant && !size) return undefined;
         if (variant && size) {
           const rect = labelBox(spot.point, radius, size, side, unit);
@@ -1380,14 +1421,15 @@ function packCell(
           id: item.id,
           position: spot.position,
           scale: radius / bubbleRadius(item.priority),
-          label: variant && size ? { variant, side } : null,
+          label:
+            variant && size ? { variant, side, ...(sub && { sub }) } : null,
           footprint: { circles: print.circles, rects },
         };
       };
       const options = variants(item);
       const optional = options.some(({ variant }) => !variant);
       const tries =
-        full && optional && item.label
+        full && optional && label
           ? options.filter(({ variant }) => !variant || variant === "tight")
           : options;
       let found: Placed | undefined;
@@ -1405,7 +1447,7 @@ function packCell(
       const whole = labelled.filter(({ variant }) => !isCut(variant));
       const cut = labelled.filter(({ variant }) => isCut(variant));
       const passes = [
-        ...(!item.label
+        ...(!label
           ? []
           : hasFullLabels(cell.band, focus)
             ? [whole, cut].flatMap((options) =>
@@ -1435,7 +1477,7 @@ function packCell(
           if (found) break search;
         }
       if (!found) return undefined;
-      if (item.label && !found.label && !unreadable(item)) full = true;
+      if (label && !found.label && !unreadable(item)) full = true;
       spent += placedCost(found.label);
       if (spent >= budget) return undefined;
       placed.push(found);
@@ -1588,7 +1630,7 @@ function packCell(
   const roomFor = (shrink: number) =>
     group.reduce((sum, item) => {
       const radius = sized(item, shrink);
-      const label = item.label?.tight;
+      const label = labelAt(item, radius, unit).label?.tight;
       return (
         sum +
         Math.PI * radius ** 2 +
@@ -1910,7 +1952,7 @@ export function layoutRadar(
     // all: its bubbles and badges alone, still apart.
     const bare = (bands: readonly RadarBand[]) =>
       packCell(
-        group.map((item) => ({ ...item, label: undefined })),
+        group.map((item) => ({ ...item, label: undefined, token: undefined })),
         unit,
         pills(bands),
         edges,
@@ -2149,15 +2191,17 @@ export function layoutRadar(
       }
     };
     const small = (cellSizes.get(cellKey(item.cell)) ?? 0) <= 6;
+    // The bubble keeps its size, and so its token inside or on the sub-line.
+    const { label, sub } = labelAt(item, own.r, unit);
     for (const variant of ["full", "narrow", "short", "tight"] as const) {
       if (LABEL_RANK[variant] >= current) break;
       if (variant === "narrow" && !small) continue;
-      const size = item.label?.[variant];
+      const size = label?.[variant];
       if (!size) continue;
       const fit: Fit | undefined =
         inPlace(variant, size) ?? moved(variant, size);
       if (!fit) continue;
-      placement.label = { variant, side: fit.side };
+      placement.label = { variant, side: fit.side, ...(sub && { sub }) };
       if (fit.position) placement.position = fit.position;
       footprints.set(item.id, fit.print);
       boxes.set(item.id, footprintBox(fit.print));

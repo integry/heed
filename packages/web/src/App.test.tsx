@@ -2484,17 +2484,18 @@ function mockRadarSize(width: number, height: number) {
 }
 
 it.each([
-  [1440, 800, 655],
-  [390, 365, 320],
+  [1440, 800, 655, true, 2, 5],
+  // A wider count, which a small phone's diamond has no room for.
+  [390, 365, 320, false, 12, 15],
 ])(
-  "shows child progress in a mono sub-line under a Today label at %ipx",
-  async (_width, chartWidth, chartHeight) => {
+  "shows child progress inside the bubble, or in a mono sub-line where it does not fit, at %ipx",
+  async (_width, chartWidth, chartHeight, inside, done, total) => {
     mockRadarSize(chartWidth, chartHeight);
     const parent = {
       ...goal,
       priority: 10,
       tags: '["ops"]',
-      progress: { done: 2, total: 5 },
+      progress: { done, total },
     };
     await openWorkspace(undefined, {
       ...snapshot,
@@ -2509,7 +2510,19 @@ it.each([
     expect(bubble.querySelector(".radar-progress")).toBeNull();
     const label = document.querySelector(`[data-label-for="${parent.id}"]`)!;
     expect(label.getAttribute("data-kind")).toBe("today");
-    expect(label.querySelector(".radar-item-sub")?.textContent).toBe("2/5");
+    const token = bubble.querySelector(".radar-bubble-token");
+    if (inside) {
+      // One centred token in the bubble, its border a progress ring, and the
+      // label back to its title alone.
+      expect(token?.textContent).toBe("2/5");
+      expect(token?.getAttribute("text-anchor")).toBe("middle");
+      const ring = bubble.querySelector(".radar-progress-ring")!;
+      expect(ring.getAttribute("stroke-dasharray")).toBe("0.4 1");
+      expect(label.querySelector(".radar-item-sub")).toBeNull();
+      return;
+    }
+    expect(token).toBeNull();
+    expect(label.querySelector(".radar-item-sub")?.textContent).toBe("12/15");
     // The sub-line sits under the title lines, which sit under the bubble.
     const titleY = Math.max(
       ...[...label.querySelectorAll(".radar-item-title tspan")].map((line) =>
@@ -8969,6 +8982,34 @@ it("labels outer items whose line would cut their title to a stub", async () => 
   expect(svg.querySelector("[data-radar-more]")).toBeNull();
 });
 
+it("keeps an outer label compact when its bubble is too small for the token", async () => {
+  mockRadarSize(390, 365);
+  // Progress and a set time: progress would be the token, and the time stays
+  // on a Today sub-line, but an unfocused outer band has no sub-line.
+  const outer = {
+    ...goal,
+    id: "outer-timed",
+    title: "Reconcile the quarterly supplier invoices with the ledger",
+    short_title: null,
+    priority: 1,
+    scheduled_on: "2024-06-12",
+    time_type: "fixed" as const,
+    time_at: "2024-06-12T14:00:00Z",
+    progress: { done: 1, total: 3 },
+  };
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    items: [outer, tomorrow],
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  const bubble = svg.querySelector('[data-radar-bubble="outer-timed"]')!;
+  expect(bubble.querySelector(".radar-bubble-token")).toBeNull();
+  const label = svg.querySelector('[data-label-for="outer-timed"]')!;
+  expect(label.getAttribute("data-kind")).toBe("outer");
+  expect(label.querySelector(".radar-item-sub")).toBeNull();
+  expect(label.querySelectorAll(".radar-item-title tspan")).toHaveLength(1);
+});
+
 it("rolls a blocked or working descendant's badge up past a reopened one", async () => {
   mockRadarSize(800, 655);
   const parent = (id: string) => ({
@@ -9287,10 +9328,10 @@ it("counter-rotates the bubble, badges and title after a two-step drag", async (
   expect(scene.style.transform).toContain("rotate(var(--radar-rotation))");
   expect(node.getAttribute("transform")).toBe(position);
   expect(bubble.querySelector("path.radar-disc")).toBeTruthy();
-  // Progress and the fixed time read under the title, which stays upright.
-  expect(title.querySelector(".radar-item-sub")?.textContent).toBe(
-    "0/2 · 14:00",
-  );
+  // Progress goes inside the bubble and the fixed time reads under the title,
+  // which stays upright.
+  expect(bubble.querySelector(".radar-bubble-token")?.textContent).toBe("0/2");
+  expect(title.querySelector(".radar-item-sub")?.textContent).toBe("14:00");
   const counterTurn = (element: Element) =>
     Number(
       getComputedStyle(element).transform.match(/rotate\((-?[\d.]+)deg\)/)![1],
@@ -11771,6 +11812,130 @@ describe("the live 0.4.40 workspace", () => {
     await waitFor(() => expect(sizeKey()).toBe(true));
   });
 
+  it.each([
+    [1400, 990, 900, 830],
+    [1920, 1080, 1320, 930],
+  ])(
+    "puts one token inside Today's bubbles at %ix%i, and the rest under the title",
+    async (_width, _height, chartWidth, chartHeight) => {
+      mockViewport(true, true);
+      mockRadarSize(chartWidth, chartHeight);
+      const { container } = await openWorkspace(undefined, {
+        ...liveSnapshot,
+        items: [
+          ...liveSnapshot.items,
+          {
+            ...goal,
+            id: "third-done",
+            title: "Ship the onboarding emails",
+            project_id: "heed",
+            priority: 5,
+            scheduled_on: "2024-04-03",
+            progress: { done: 1, total: 3 },
+          },
+          {
+            ...goal,
+            id: "standup",
+            title: "Standup with Katja",
+            project_id: "propr",
+            priority: 5,
+            scheduled_on: "2024-04-03",
+            time_type: "fixed" as const,
+            time_at: "2024-04-03T14:00:00Z",
+            progress: { done: 0, total: 0 },
+          },
+        ],
+      });
+      const radar = within(
+        screen.getByRole("region", { name: "Attention field" }),
+      );
+      const bubble = (title: string) =>
+        radar.getByRole("button", { name: title });
+      const label = (id: string) =>
+        container.querySelector<SVGGElement>(`[data-label-for="${id}"]`)!;
+      const token = (title: string) =>
+        bubble(title).querySelector(".radar-bubble-token");
+      // One done child: a ✓ and a full ring, and the title alone on 2 lines.
+      const zupaflow = "trading game + zupaflow integration";
+      expect(token(zupaflow)?.getAttribute("data-glyph")).toBe("✓");
+      expect(
+        bubble(zupaflow)
+          .querySelector(".radar-progress-ring")
+          ?.getAttribute("data-full"),
+      ).toBe("true");
+      expect(label("zupaflow").querySelector(".radar-item-sub")).toBeNull();
+      expect(
+        label("zupaflow").querySelectorAll(".radar-item-title tspan"),
+      ).toHaveLength(2);
+      // 1 of 3 and a 14:00 meeting: each token is drawn once, inside the
+      // bubble where it fits at 10 px or more, otherwise under the title.
+      for (const [title, id, text] of [
+        ["Ship the onboarding emails", "third-done", "1/3"],
+        ["Standup with Katja", "standup", "14:00"],
+      ] as const) {
+        const inside = token(title);
+        const sub = label(id).querySelector(".radar-item-sub")?.textContent;
+        if (inside) {
+          expect(inside.textContent, title).toBe(text);
+          expect(Number(inside.getAttribute("font-size"))).toBeGreaterThan(0);
+          expect(sub ?? "", title).not.toContain(text);
+        } else expect(sub, title).toContain(text);
+      }
+      expect(token("Ship the onboarding emails")?.textContent).toBe("1/3");
+      expect(token("Standup with Katja")?.textContent).toBe("14:00");
+      const third = bubble("Ship the onboarding emails").querySelector(
+        ".radar-progress-ring",
+      )!;
+      expect(third.getAttribute("stroke-dasharray")).toBe(`${1 / 3} 1`);
+      // Plain items stay empty.
+      expect(token("Russian proofreading")).toBeNull();
+      expect(token("Test iOS app")).toBeNull();
+    },
+  );
+
+  it.each([
+    [1400, 990, 900, 830, "fixed"],
+    [1400, 990, 900, 830, "deadline"],
+    [1920, 1080, 1320, 930, "fixed"],
+    [1920, 1080, 1320, 930, "deadline"],
+  ] as const)(
+    "draws a timed item's time inside its mid-size bubble at %ix%i (%s)",
+    async (_width, _height, chartWidth, chartHeight, time_type) => {
+      // Live 1400×990 regression: "Set up hosted propr for Katja", fixed at
+      // 14:00 with no sub-items, drew an empty mid-size circle with "14:00"
+      // still on its sub-line, though "1/3" went inside the same size.
+      mockViewport(true, true);
+      mockRadarSize(chartWidth, chartHeight);
+      const { container } = await openWorkspace(undefined, {
+        ...liveSnapshot,
+        items: liveSnapshot.items.map((item) =>
+          item.id === "katja"
+            ? { ...item, time_type, time_at: "2024-04-03T14:00:00Z" }
+            : item,
+        ),
+      });
+      const bubble = within(
+        screen.getByRole("region", { name: "Attention field" }),
+      ).getByRole("button", { name: "Set up hosted propr for Katja" });
+      const token = bubble.querySelector(".radar-bubble-token");
+      // A deadline reads "by 14:00" where that fits, else "14:00".
+      expect(token?.textContent).toMatch(
+        time_type === "fixed" ? /^14:00$/ : /^(by )?14:00$/,
+      );
+      expect(token?.getAttribute("data-kind")).toBe(
+        time_type === "fixed" ? "time" : "deadline",
+      );
+      expect(Number(token?.getAttribute("font-size"))).toBeGreaterThan(0);
+      // The time leaves the sub-line, so the label is the title alone.
+      const label = container.querySelector(`[data-label-for="katja"]`)!;
+      expect(label.querySelector(".radar-item-sub")).toBeNull();
+      expect(label.textContent).not.toContain("14:00");
+      expect(
+        label.querySelectorAll(".radar-item-title tspan").length,
+      ).toBeLessThanOrEqual(2);
+    },
+  );
+
   it.each(["this-week", "later"])(
     "keeps Today's titles on two lines while %s is in focus",
     async (band) => {
@@ -11803,10 +11968,24 @@ describe("the live 0.4.40 workspace", () => {
           expect(lines(id), id).toHaveLength(2);
           expect(lines(id).join(" "), id).not.toContain("…");
         }
-        // The sub-line keeps its own row: "1/1" never costs a title line.
+        // Its one done child is a ✓ inside the bubble with a full progress
+        // ring, not "1/1" under the title.
+        const zupaflow = within(
+          screen.getByRole("region", { name: "Attention field" }),
+        ).getByRole("button", {
+          name: "trading game + zupaflow integration",
+        });
         expect(
-          label("zupaflow")!.querySelector(".radar-item-sub")?.textContent,
-        ).toContain("1/1");
+          zupaflow
+            .querySelector(".radar-bubble-token")
+            ?.getAttribute("data-glyph"),
+        ).toBe("✓");
+        expect(
+          zupaflow
+            .querySelector(".radar-progress-ring")
+            ?.getAttribute("data-full"),
+        ).toBe("true");
+        expect(label("zupaflow")!.querySelector(".radar-item-sub")).toBeNull();
       };
       check();
       fireEvent.click(

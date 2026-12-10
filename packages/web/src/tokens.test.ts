@@ -103,3 +103,34 @@ it("compares project colours as tokens.css draws them", () => {
     );
   }
 });
+
+/** `color-mix(in srgb, a share, b)`, as the radar mixes a bubble's fill. */
+function mix(a: string, share: number, b: string) {
+  const channel = (colour: string, start: number) =>
+    parseInt(colour.slice(start, start + 2), 16);
+  return `#${[1, 3, 5]
+    .map((start) =>
+      Math.round(channel(a, start) * share + channel(b, start) * (1 - share))
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
+}
+
+it("keeps a bubble's inside token legible on every project fill in both themes", () => {
+  // The token is drawn in --text on the project colour mixed 24% (Today) or
+  // 16% (outer rings) into the card: at least WCAG AA for its small type.
+  for (const theme of [dark, light])
+    for (const color of PROJECT_COLORS)
+      for (const share of [0.24, 0.16]) {
+        const fill = mix(
+          hex(theme, `--project-${color}`),
+          share,
+          hex(theme, "--card"),
+        );
+        expect(
+          contrast(hex(theme, "--text"), fill),
+          `${color} ${share}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+});

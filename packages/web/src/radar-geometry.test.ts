@@ -36,6 +36,7 @@ import {
   radarBandShares,
   TIER_MIN_STEP,
   TIER_RADIUS_RANGE,
+  BUBBLE_TIER_SCALE,
   tierRadii,
   rankedTiers,
   bandRankedTiers,
@@ -498,29 +499,35 @@ it("never draws a band with items thinner than one further out", () => {
 });
 
 it("sizes bubbles in three rigid tiers, larger in Today", () => {
-  // At or below the smallest radar, the smallest sizes.
+  // At or below the smallest radar, the smallest sizes: 15% under the sizes
+  // drawn before tokens went inside the bubbles, all three tiers together.
+  expect(BUBBLE_TIER_SCALE).toBe(0.85);
   expect([1, 3, 4, 6, 7, 10].map((p) => tierRadius(p, "today"))).toEqual(
-    [11, 11, 17.05, 17.05, 26.13, 26.13].map((r) => expect.closeTo(r, 2)),
+    [9.35, 9.35, 14.49, 14.49, 22.21, 22.21].map((r) => expect.closeTo(r, 2)),
   );
   expect([1, 3, 4, 6, 7, 10].map((p) => tierRadius(p, "later"))).toEqual(
-    [6.97, 6.97, 10.1, 10.1, 14.65, 14.65].map((r) => expect.closeTo(r, 2)),
+    [5.92, 5.92, 8.59, 8.59, 12.45, 12.45].map((r) => expect.closeTo(r, 2)),
   );
+  // The ratios between the tiers stay as they were.
+  const [low, mid, high] = tierRadii("today", 640);
+  expect(mid / low).toBeCloseTo(0.062 / 0.04);
+  expect(high / low).toBeCloseTo(0.095 / 0.04);
   expect(tierRadii("today", 200)).toEqual(tierRadii("today"));
 });
 
 it("scales the bubble tiers with the radar's radius, clamped and distinct", () => {
-  // A 2560 px screen: about 4%, 6.2% and 9.5% of the radius in Today.
+  // A 2560 px screen: about 3.4%, 5.3% and 8.1% of the radius in Today.
   const wide = tierRadii("today", 640);
-  expect(wide[0]).toBeCloseTo(0.04 * 640);
-  expect(wide[1]).toBeCloseTo(0.062 * 640);
-  expect(wide[2]).toBeCloseTo(0.095 * 640);
+  expect(wide[0]).toBeCloseTo(0.034 * 640);
+  expect(wide[1]).toBeCloseTo(0.0527 * 640);
+  expect(wide[2]).toBeCloseTo(0.08075 * 640);
   // The outer rings scale with the radius too.
   const outer = tierRadii("backlog", 640);
-  expect(outer[0]).toBeCloseTo(0.019 * 640);
+  expect(outer[0]).toBeCloseTo(0.01615 * 640);
   // A 1920 × 1080 screen at 2× (a radar about 360 px in radius): Today's
   // three tiers are clearly apart, high more than twice low.
   const hd = tierRadii("today", 360);
-  expect(hd[0]).toBeGreaterThanOrEqual(14);
+  expect(hd[0]).toBeGreaterThanOrEqual(12);
   expect(hd[2] / hd[0]).toBeGreaterThan(2);
   // Very large radars stop growing.
   expect(tierRadii("today", 5000)).toEqual(
@@ -903,6 +910,79 @@ it("keeps labels clear of every other bubble and label in a crowded slice", () =
   for (const item of placed)
     if (item.placement.label)
       expect(["below", "above"]).toContain(item.placement.label.side);
+  expectClearance(placed, layout, scale);
+});
+
+it("packs a token's sub-line with a label whose bubble shrank too small for it", () => {
+  // Each bubble's token fits at its tier's size, so its label packs as the
+  // title alone, but not once the crowded cell shrinks the bubble: that label
+  // then packs with the token on its sub-line, 13 px taller and wider than a
+  // short title, and keeps every clearance with it.
+  const scale = 0.8;
+  const weights = [0, 15, 0].map(sliceWeight);
+  const titles = [
+    [118, 28],
+    [96, 28],
+    [30, 14],
+    [120, 28],
+    [36, 14],
+  ] as const;
+  const cell = { band: "today" as const, sector: 1, sectors: 3, weights };
+  const base = Array.from({ length: 15 }, (_, index) => ({
+    id: `timed-${index}`,
+    priority: (index % 10) + 1,
+    cell,
+  }));
+  const tiers = bandRankedTiers(base);
+  const radii = tierRadii("today", RADAR_RADIUS * scale);
+  const items = base.map((item, index) => {
+    const [width, height] = titles[index % titles.length];
+    const label = {
+      full: { width, height },
+      short: { width, height: 14 },
+      tight: { width: Math.min(width, 64), height: 14 },
+    };
+    // The time is wider than a short title.
+    const sub = (size: LabelSize) => ({
+      width: Math.max(size.width, 40),
+      height: size.height + 13,
+    });
+    return {
+      ...item,
+      label,
+      badge: index % 3 === 0,
+      token: {
+        // Held at the tier's size, lost below 0.95 of it.
+        radius: radii[tiers.get(item.id)!] * 0.95,
+        label: {
+          full: sub(label.full),
+          short: sub(label.short),
+          tight: sub(label.tight),
+        },
+      },
+    };
+  });
+  const layout = layoutRadar(items, scale);
+  const placed = drawn(
+    items.map((item) => ({
+      ...item,
+      label:
+        layout.placements.get(item.id)?.label?.sub === true
+          ? item.token.label
+          : item.label,
+    })),
+    layout,
+    scale,
+  );
+  // The cell is crowded enough to shrink its bubbles below their tokens.
+  expect(placed.some(({ placement }) => placement.label?.sub)).toBe(true);
+  for (const item of placed) {
+    const token = items.find(({ id }) => id === item.id)!.token;
+    const label = item.placement.label;
+    if (!label) continue;
+    // The sub-line is packed exactly where the bubble is too small for it.
+    expect(label.sub === true).toBe(item.radius * scale < token.radius - 1e-9);
+  }
   expectClearance(placed, layout, scale);
 });
 
