@@ -49,6 +49,10 @@ import {
   sliceMiddle,
   sliceWeight,
   EMPTY_SLICE_WEIGHT,
+  overviewSliceNeed,
+  reserveSliceWeights,
+  reservedSliceWeights,
+  sliceNeed,
   snapStart,
   targetCell,
   tierRadius,
@@ -569,16 +573,26 @@ it("ranks bubble sizes by priority within a band, in thirds", () => {
     const ranked = rankedTiers(items(priorities));
     return priorities.map((_, index) => ranked.get(`i${index}`));
   };
-  // Tertiles: the top third large, the middle mid, the bottom small.
+  // Tertiles: the top third large, the middle mid, the bottom small, and
+  // the highest priority above every other.
   expect(tiers([9, 8, 7, 6, 5, 4, 3, 2, 1])).toEqual([
-    2, 2, 2, 1, 1, 1, 0, 0, 0,
+    2, 1, 1, 1, 1, 1, 0, 0, 0,
   ]);
   expect(tiers([1, 2, 3])).toEqual([0, 1, 2]);
-  // Ties share the higher tier.
-  expect(tiers([5, 5, 5, 5, 5, 3])).toEqual([2, 2, 2, 2, 2, 0]);
-  expect(tiers([8, 5, 5, 5, 5, 5])).toEqual([2, 2, 2, 2, 2, 2]);
+  expect(tiers([9, 1])).toEqual([2, 0]);
+  // Ties share the tier of the third their middle falls in.
   expect(tiers([8, 8, 5, 5, 3, 3])).toEqual([2, 2, 1, 1, 0, 0]);
-  expect(tiers([8, 5, 5, 5, 3, 3])).toEqual([2, 2, 2, 2, 0, 0]);
+  expect(tiers([5, 5, 5, 5, 5, 3])).toEqual([1, 1, 1, 1, 1, 0]);
+  expect(tiers([8, 8, 8, 8, 5, 5, 5, 5, 5])).toEqual([
+    2, 2, 2, 2, 0, 0, 0, 0, 0,
+  ]);
+  // A higher priority always shows: one item above a crowd of the default
+  // is large and the crowd mid, never all large together.
+  expect(tiers([8, 5, 5, 5, 5, 5])).toEqual([2, 1, 1, 1, 1, 1]);
+  expect(tiers([8, 5, 5, 5, 3, 3])).toEqual([2, 1, 1, 1, 0, 0]);
+  expect(tiers([10, 5, 5, 5, 5, 5, 5, 5, 5])).toEqual([
+    2, 1, 1, 1, 1, 1, 1, 1, 1,
+  ]);
   // All equal, whatever the priority: every bubble is mid.
   expect(tiers([5, 5, 5, 5])).toEqual([1, 1, 1, 1]);
   expect(tiers([10, 10])).toEqual([1, 1]);
@@ -606,7 +620,7 @@ it("ranks bubble sizes by priority within a band, in thirds", () => {
         bubbleRadius(priority) * layout.placements.get(id)!.scale,
     ),
   ).toEqual(
-    [large, large, mid, mid, small, small].map((radius) =>
+    [large, mid, mid, mid, small, small].map((radius) =>
       expect.closeTo(radius, 3),
     ),
   );
@@ -2062,5 +2076,296 @@ describe("the live 0.4.43 Today, measured in Chromium", () => {
     expect(new Set(others).size).toBe(1);
     expect(small).toBeLessThan(others[0]);
     expect(drawnSizeCount(ranked, true, (band) => hasFullLabels(band))).toBe(2);
+  });
+});
+
+/** Each slice's angle in degrees, for slice weights. */
+const degrees = (weights: readonly number[]) => {
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  return weights.map((weight) => (360 * weight) / total);
+};
+
+describe("slice weights that make room for Today's labels", () => {
+  const rad = (degrees: number) => (degrees * Math.PI) / 180;
+
+  it("gives a slice short of its need that angle, and the rest by load", () => {
+    // By load the second slice takes 90°, short of the 120° it needs.
+    const loads = [1, 1, 2];
+    const weights = reserveSliceWeights(loads, [0, rad(120), 0]);
+    expect(degrees(weights).map(Math.round)).toEqual([80, 120, 160]);
+    // The slice whose load share falls short takes its need; the others
+    // share the rest by load.
+    const crowded = reserveSliceWeights([2, 1, 1], [0, rad(120), rad(100)]);
+    expect(degrees(crowded).map(Math.round)).toEqual([140, 120, 100]);
+  });
+
+  it("keeps the weights by load where they already cover every need, or the needs cannot fit", () => {
+    const loads = [1, 1, 2];
+    expect(reserveSliceWeights(loads, [rad(60), rad(60), rad(100)])).toBe(
+      loads,
+    );
+    expect(reserveSliceWeights(loads, [rad(200), rad(200), 0])).toBe(loads);
+    // Where every slice's Today bubbles do not fit together, each keeps room
+    // for its widest one alone; where not even that fits, the loads stand.
+    const needs = [
+      { one: rad(100), all: rad(200) },
+      { one: rad(100), all: rad(200) },
+      { one: 0, all: 0 },
+    ];
+    expect(
+      degrees(reservedSliceWeights([1, 1, 4], needs)).map(Math.round),
+    ).toEqual([100, 100, 160]);
+    expect(
+      reservedSliceWeights(
+        [1, 1, 4],
+        needs.map(() => ({ one: rad(200), all: rad(200) })),
+      ),
+    ).toEqual([1, 1, 4]);
+  });
+
+  it("estimates a slice's need from its bubbles and labels", () => {
+    const stack = (width: number, height = 28, radius = 14.5) => ({
+      radius,
+      labels: [{ width, height }],
+    });
+    // Nothing in Today needs nothing.
+    expect(sliceNeed([], 177)).toEqual({ one: 0, all: 0 });
+    // One bubble and label: the angle its box needs at Today's edge.
+    const one = sliceNeed([stack(85)], 177);
+    expect(one.one).toBe(one.all);
+    // A wider label, a smaller Today or the Today pill need more.
+    expect(sliceNeed([stack(120)], 177).one).toBeGreaterThan(one.one);
+    expect(sliceNeed([stack(85)], 140).one).toBeGreaterThan(one.one);
+    expect(sliceNeed([stack(85)], 177, true).one).toBeGreaterThan(one.one);
+    // Two need more than the wider alone, and less than each alone added up.
+    const two = sliceNeed([stack(85), stack(81)], 177);
+    expect(two.one).toBeCloseTo(one.one, 6);
+    expect(two.all).toBeGreaterThan(two.one);
+    expect(two.all).toBeLessThan(one.one + sliceNeed([stack(81)], 177).one);
+    // A label too wide for Today never fits.
+    expect(sliceNeed([stack(400)], 177).one).toBe(Infinity);
+  });
+});
+
+describe("the live 0.4.44 workspace, measured in Chromium", () => {
+  // Seven projects clockwise from twelve o'clock: Goforex, mcptest, Heed,
+  // ProPR, solv.chat, dig.vin and Trading Game. Nine Today items, all at the
+  // default priority but "Set up hosted propr for Katja" at 10; mcptest and
+  // Heed hold only backlog items, mcptest two of them. Label sizes in CSS
+  // pixels as the label font sets them in headless Chromium.
+  const loads = [2.8, 1, 1, 2.8, 1.9, 1.9, 3.7];
+  const edges = [0, 250.25, 266.5, 282.75, 325];
+  const size = (width: number, height: number) => ({ width, height });
+  /** One line of `width` whole, or two of `narrow` (a long one-line title). */
+  const oneLine = (width: number, narrow?: number, tight = width) => ({
+    full: size(width, 14),
+    ...(narrow && { narrow: size(narrow, 28) }),
+    short: size(width, 14),
+    tight: size(tight, 14),
+  });
+  /** A title wrapped on two lines, `short` and `tight` cut to one. */
+  const twoLines = (width: number, short: number, tight: number, sub = 0) => ({
+    full: size(width, 28 + sub),
+    short: size(short, 14 + sub),
+    tight: size(tight, 14 + sub),
+  });
+  const backlog = {
+    full: size(73, 13),
+    short: size(73, 13),
+    tight: size(73, 13),
+  };
+  type Spec = [
+    id: string,
+    band: "today" | "backlog",
+    sector: number,
+    priority: number,
+    label: Partial<Record<LabelVariant, LabelSize>>,
+    needs?: boolean,
+    token?: [number, Partial<Record<LabelVariant, LabelSize>>],
+  ];
+  const specs: Spec[] = [
+    ["russian", "today", 0, 5, oneLine(115, 71, 50)],
+    ["handoff-goforex", "today", 0, 5, oneLine(108, 61, 69), true],
+    ["twitter", "today", 3, 5, twoLines(81, 132, 46)],
+    [
+      "katja",
+      "today",
+      3,
+      10,
+      twoLines(81, 116, 43),
+      false,
+      [15, twoLines(81, 116, 43, 13)],
+    ],
+    ["solv-admin", "today", 4, 5, twoLines(85, 129, 41)],
+    ["analytics", "today", 5, 5, oneLine(112, 60, 68)],
+    ["ios", "today", 6, 5, oneLine(68)],
+    ["handoff-trading", "today", 6, 5, oneLine(108, 61, 69), true],
+    [
+      "zupaflow",
+      "today",
+      6,
+      5,
+      twoLines(111, 141, 80),
+      false,
+      [8.5, twoLines(111, 141, 80, 13)],
+    ],
+    ...(
+      [
+        [0, 5],
+        [1, 7],
+        [2, 3],
+        [3, 5],
+        [4, 8],
+        [5, 5],
+        [6, 2],
+        [0, 5],
+        [1, 6],
+      ] as const
+    ).map(([sector, priority], index): Spec => [
+      `backlog-${index}`,
+      "backlog",
+      sector,
+      priority,
+      backlog,
+    ]),
+  ];
+  const itemsWith = (weights: readonly number[]) =>
+    specs.map(([id, band, sector, priority, label, needs, token]) => ({
+      id,
+      priority,
+      cell: { band, sector, sectors: weights.length, weights } as Cell,
+      label,
+      badge: Boolean(needs),
+      attention: needs ? 2 : 0,
+      ...(token && { token: { radius: token[0], label: token[1] } }),
+    }));
+  /**
+   * The slices' weights as `RadarLens` reserves them, from the view by load
+   * alone at `loadScale`; the Today pill sits in Goforex's slice.
+   */
+  const reserved = (loadScale: number) => {
+    const items = itemsWith(loads);
+    const tiers = bandRankedTiers(items);
+    return reservedSliceWeights(
+      loads,
+      loads.map((_, sector) =>
+        overviewSliceNeed(
+          items.filter(({ cell }) => cell.sector === sector),
+          tiers,
+          loadScale,
+          edges,
+          sector === 0,
+        ),
+      ),
+    );
+  };
+  // The radar's scale at each window size, by load and as reserved.
+  const windows = [
+    ["1400×850", 0.709432, 0.704341],
+    ["2100×1330", 1.247623, 1.247623],
+  ] as const;
+  const todayIds = specs
+    .filter(([, band]) => band === "today")
+    .map(([id]) => id);
+  /** Each Today bubble's share of its rank's size. */
+  const shares = (
+    items: ReturnType<typeof itemsWith>,
+    layout: ReturnType<typeof layoutRadar>,
+    scale: number,
+  ) => {
+    const tiers = bandRankedTiers(items);
+    return todayIds.map(
+      (id) =>
+        (layout.footprints.get(id)!.circles[0].r * scale) /
+        tierRadii("today", RADAR_RADIUS * scale)[tiers.get(id)!],
+    );
+  };
+
+  it.each(windows)(
+    "keeps every Today bubble at full size (%s)",
+    (_, loadScale, scale) => {
+      const items = itemsWith(reserved(loadScale));
+      const layout = layoutRadar(items, scale, { edges });
+      for (const share of shares(items, layout, scale))
+        expect(share).toBeCloseTo(1, 6);
+    },
+  );
+
+  it("gives the narrow slices room at 1400×850, where by load all of Today shrank", () => {
+    const [, loadScale, scale] = windows[0];
+    // By load, ProPR's large Katja and Twitter and the two Goforex titles
+    // had no room at full size, and the whole band shrank with them.
+    const byLoad = itemsWith(loads);
+    const shrunk = shares(byLoad, layoutRadar(byLoad, scale, { edges }), scale);
+    expect(Math.max(...shrunk)).toBeLessThan(0.99);
+    // Reserved, Goforex, ProPR, solv.chat, dig.vin and Trading Game each
+    // keep the angle their bubbles and labels need, mcptest the angle for its
+    // two dots side by side, and Heed, with one small dot, the rest.
+    const angles = degrees(reserved(loadScale)).map(Math.round);
+    expect(degrees(loads).map(Math.round)).toEqual([
+      67, 24, 24, 67, 45, 45, 88,
+    ]);
+    expect(angles).toEqual([84, 15, 8, 89, 48, 36, 80]);
+  });
+
+  it("keeps every Today title whole under its bubble at 1400×850", () => {
+    // ProPR's "Twitter publish release notes" went above its bubble under
+    // Katja's, and Goforex's "Client repo & builds" above "Russian
+    // proofreading", though a spread with both under theirs had room.
+    const [, loadScale, scale] = windows[0];
+    const layout = layoutRadar(itemsWith(reserved(loadScale)), scale, {
+      edges,
+    });
+    for (const id of todayIds) {
+      const label = layout.placements.get(id)!.label;
+      expect([id, label?.side]).toEqual([id, "below"]);
+      expect(["full", "narrow"]).toContain(label!.variant);
+    }
+  });
+
+  it("keeps mcptest's two backlog dots apart, labelled where there is room", () => {
+    for (const [name, loadScale, scale] of windows) {
+      const items = itemsWith(reserved(loadScale));
+      const layout = layoutRadar(items, scale, { edges });
+      const [a, b] = ["backlog-1", "backlog-8"].map(
+        (id) => layout.footprints.get(id)!.circles[0],
+      );
+      // Apart by the clearance, at their rank's size in the outer rings.
+      expect(circleGap(a, b), name).toBeGreaterThanOrEqual(
+        RADAR_CLEARANCE.circle / scale - 1e-9,
+      );
+      const tiers = bandRankedTiers(items);
+      for (const [id, circle] of [
+        ["backlog-1", a],
+        ["backlog-8", b],
+      ] as const)
+        expect(circle.r * scale).toBeCloseTo(
+          tierRadii("backlog", RADAR_RADIUS * scale)[tiers.get(id)!],
+          6,
+        );
+    }
+    // At 2100×1330 the slice has room for both labels.
+    const [, loadScale, scale] = windows[1];
+    const layout = layoutRadar(itemsWith(reserved(loadScale)), scale, {
+      edges,
+    });
+    for (const id of ["backlog-1", "backlog-8"])
+      expect([id, layout.placements.get(id)!.label?.variant]).toEqual([
+        id,
+        "full",
+      ]);
+  });
+
+  it("draws Katja's priority 10 larger than the eight 5s, and shows the size key", () => {
+    const items = itemsWith(reserved(windows[0][1]));
+    const tiers = bandRankedTiers(items);
+    expect(tiers.get("katja")).toBe(2);
+    for (const id of todayIds.filter((id) => id !== "katja"))
+      expect([id, tiers.get(id)]).toEqual([id, 1]);
+    expect(drawnSizeCount(items, true, (band) => hasFullLabels(band))).toBe(2);
+    // All at one priority: all mid, and no key.
+    const equal = items.map((item) => ({ ...item, priority: 5 }));
+    expect(new Set(bandRankedTiers(equal).values())).toEqual(new Set([1]));
+    expect(drawnSizeCount(equal, true, (band) => hasFullLabels(band))).toBe(1);
   });
 });

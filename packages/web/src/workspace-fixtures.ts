@@ -224,3 +224,20 @@ export const live043Snapshot = {
       : item,
   ),
 } satisfies SocketMessage;
+
+/**
+ * The live 0.4.44 workspace: the 0.4.43 one with "Set up hosted propr for
+ * Katja" raised to priority 10 and both mcptest backlog items shown, so the
+ * narrow mcptest slice holds two dots. Today's other eight items stay at the
+ * default priority.
+ */
+export const live044Snapshot = {
+  ...live043Snapshot,
+  items: live043Snapshot.items.map((item) =>
+    item.id === "katja"
+      ? { ...item, priority: 10 }
+      : item.id === "live-backlog-8"
+        ? { ...item, hidden: 0 as const }
+        : item,
+  ),
+} satisfies SocketMessage;

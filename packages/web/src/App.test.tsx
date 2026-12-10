@@ -69,6 +69,7 @@ import {
   live041Items,
   live041Snapshot,
   live043Snapshot,
+  live044Snapshot,
   project,
   snapshot,
   tomorrow,
@@ -12275,6 +12276,56 @@ describe("the live 0.4.41 workspace", () => {
       "9 left today (2 need you) · 1 hidden · 5 rolled over",
     );
   });
+});
+
+describe("the live 0.4.44 workspace", () => {
+  const todayIds = [
+    "russian",
+    "solv-admin",
+    "analytics",
+    "twitter",
+    "zupaflow",
+    "ios",
+    "handoff-trading",
+    "handoff-goforex",
+  ];
+  /** A bubble's radius as drawn. */
+  const radius = (container: HTMLElement, id: string) =>
+    Number(
+      container
+        .querySelector(`[data-radar-bubble="${id}"] .radar-disc`)!
+        .getAttribute("r"),
+    );
+  const sizeKey = () =>
+    within(screen.getByRole("list", { name: "Key" }))
+      .queryAllByRole("listitem")
+      .some((item) => item.textContent === "size = priority rank");
+
+  it.each([
+    [900, 830],
+    [1320, 930],
+  ])(
+    "draws Katja's priority 10 larger than Today's 5s, with the size key (%ix%i)",
+    async (width, height) => {
+      // Live regression: one item at 10 and eight at 5 all ranked large, so
+      // the higher priority looked like the rest and the key had no size.
+      mockViewport(true, true);
+      mockRadarSize(width, height);
+      const { container } = await openWorkspace(undefined, live044Snapshot);
+      const fives = todayIds.map((id) => radius(container, id));
+      expect(new Set(fives).size).toBe(1);
+      expect(radius(container, "katja")).toBeGreaterThan(fives[0] * 1.4);
+      expect(sizeKey()).toBe(true);
+      // Every Today title keeps its place under its bubble.
+      for (const id of [...todayIds, "katja"])
+        expect([
+          id,
+          container
+            .querySelector(`[data-label-for="${id}"][data-side]`)
+            ?.getAttribute("data-side"),
+        ]).toEqual([id, "below"]);
+    },
+  );
 });
 
 describe("the live 0.4.43 workspace", () => {

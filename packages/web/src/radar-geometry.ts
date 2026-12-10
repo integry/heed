@@ -257,6 +257,299 @@ export const EMPTY_SLICE_WEIGHT = 0.25;
 /** A project's slice widens with its Today load. */
 export const sliceWeight = (todayItems: number) => 1 + 0.9 * todayItems;
 
+/**
+ * A Today bubble at full size with its label under it, as its slice must hold
+ * it: the bubble's radius and the label's whole variants (as wrapped, and on
+ * two narrow lines where it has them), in CSS pixels.
+ */
+export type SliceStack = {
+  radius: number;
+  /** Whether the bubble carries a state badge at its upper right. */
+  badge?: boolean;
+  labels: readonly LabelSize[];
+};
+/**
+ * How far the Today pill at twelve o'clock pushes the bubbles of the slice
+ * under it in from Today's edge, in CSS pixels, as `sliceNeed` reckons it.
+ */
+export const TODAY_PILL_DROP = 20;
+/**
+ * How much of a row of two stacks side by side a slice needs: the packer
+ * staggers them, and with three or more puts the rest further in.
+ */
+const PAIR_SHARE = 0.9;
+const CROWD_SHARE = 0.82;
+/** Up to how many stacks a slice tries every way into rows. */
+const ROWS_UP_TO = 4;
+/** How much of a slice's area a crowd of four or more stacks fills. */
+const CROWD_FILL = 0.7;
+
+/**
+ * The angle, in radians, a slice of Today needs to hold its bubbles at full
+ * size with their labels whole under them, on a Today `todayRadius` CSS
+ * pixels in radius: `one` for its widest bubble and label alone, `all` for
+ * every one of them. An estimate from boxes: a stack's box at Today's edge;
+ * the stacks in rows from the rim inward, or the two widest side by side,
+ * which the packer staggers; and for a crowd, the area they cover, all with
+ * the packer's margins. `pill` when the Today pill sits in the slice, which
+ * pushes them in below it. Infinity where they never fit.
+ */
+export function sliceNeed(
+  stacks: readonly SliceStack[],
+  todayRadius: number,
+  pill = false,
+): { one: number; all: number } {
+  if (!stacks.length) return { one: 0, all: 0 };
+  const reach = todayRadius - (pill ? TODAY_PILL_DROP : 0) - EDGE_MARGIN;
+  const gap = RADAR_CLEARANCE.labelCircle;
+  const inset = LABEL_EDGE_MARGIN + RADAR_CLEARANCE.label;
+  /** Each stack's boxes, one a label variant: width and height. */
+  const boxes = stacks.map(({ radius, badge, labels }) => {
+    // A badge reaches past the bubble's top and right.
+    const corner = badge
+      ? Math.max(radius, radius * 0.78 + 2 + STATE_BADGE_RADIUS)
+      : radius;
+    return labels.map(({ width, height }) => ({
+      width: Math.max(width, 2 * corner),
+      height: corner + radius + LABEL_GAP_BELOW + height,
+    }));
+  });
+  /** The angle a row of boxes side by side needs, its outer corners inside. */
+  const row = (row: readonly { width: number; height: number }[]) => {
+    const half =
+      (row.reduce((sum, { width }) => sum + width, 0) +
+        gap * (row.length - 1)) /
+      2;
+    if (half >= reach) return Infinity;
+    const inner =
+      Math.sqrt(reach ** 2 - half ** 2) -
+      Math.max(...row.map(({ height }) => height));
+    return inner > 0 ? 2 * Math.atan((half + inset) / inner) : Infinity;
+  };
+  const singles = boxes.map((options) =>
+    Math.min(...options.map((box) => row([box]))),
+  );
+  const one = Math.max(...singles);
+  if (stacks.length === 1) return { one, all: one };
+  // The stacks in rows from the rim inward, side by side in a row: each row
+  // as deep in as the rows outside it leave, the widest row the need.
+  let rows = Infinity;
+  if (stacks.length <= ROWS_UP_TO) {
+    const count = stacks.length;
+    const pick: number[] = new Array(count).fill(0);
+    const variant: number[] = new Array(count).fill(0);
+    const tryRows = () => {
+      let reachLeft = reach;
+      let widest = 0;
+      for (let index = 0; index < count && widest < rows; index++) {
+        const members = boxes.flatMap((options, item) =>
+          pick[item] === index ? [options[variant[item]]] : [],
+        );
+        if (!members.length) continue;
+        const half =
+          (members.reduce((sum, { width }) => sum + width, 0) +
+            gap * (members.length - 1)) /
+          2;
+        if (half >= reachLeft) return;
+        const inner =
+          Math.min(reachLeft, Math.sqrt(reach ** 2 - half ** 2)) -
+          Math.max(...members.map(({ height }) => height));
+        if (inner <= 0) return;
+        widest = Math.max(widest, 2 * Math.atan((half + inset) / inner));
+        reachLeft = inner - gap;
+      }
+      rows = Math.min(rows, widest);
+    };
+    const assign = (item: number) => {
+      if (item === count) return tryRows();
+      for (let index = 0; index < count; index++) {
+        pick[item] = index;
+        for (let option = 0; option < boxes[item].length; option++) {
+          variant[item] = option;
+          assign(item + 1);
+        }
+      }
+    };
+    assign(0);
+  }
+  // Or the two widest side by side at the rim, which the packer staggers,
+  // the rest further in: the better of that and the rows.
+  const [first, second] = singles
+    .map((single, index) => ({ single, index }))
+    .sort((a, b) => b.single - a.single);
+  let pair = Infinity;
+  for (const a of boxes[first.index])
+    for (const b of boxes[second.index]) pair = Math.min(pair, row([a, b]));
+  let all = Math.max(
+    one,
+    Math.min(rows, pair * (stacks.length === 2 ? PAIR_SHARE : CROWD_SHARE)),
+  );
+  if (stacks.length > 3) {
+    const area = boxes.reduce(
+      (sum, options) =>
+        sum +
+        Math.min(
+          ...options.map(({ width, height }) => (width + gap) * (height + gap)),
+        ),
+      0,
+    );
+    all = Math.max(all, area / ((CROWD_FILL * reach ** 2) / 2));
+  }
+  return { one, all };
+}
+
+/** The slack `dotsNeed` keeps on each side of a row, in CSS pixels. */
+const DOTS_SLACK = 6;
+/**
+ * The angle, in radians, a slice needs for a row of dots of these radii (CSS
+ * pixels) side by side and apart, `distance` CSS pixels from the centre: an
+ * outer ring's bubbles in a slice with no room to spare.
+ */
+export function dotsNeed(radii: readonly number[], distance: number) {
+  if (!radii.length || !(distance > 0)) return 0;
+  // The packer's spots lie a few pixels apart, so the row keeps that much
+  // slack on each side besides the margin.
+  const half =
+    (radii.reduce((sum, radius) => sum + 2 * radius, 0) +
+      RADAR_CLEARANCE.circle * (radii.length - 1)) /
+      2 +
+    EDGE_MARGIN +
+    DOTS_SLACK;
+  return half >= distance ? Infinity : 2 * Math.asin(half / distance);
+}
+
+/**
+ * Slice weights that give each slice at least the angle it `needs` (radians,
+ * see `sliceNeed`), the rest of the circle handed out by `weights`, the
+ * slices' loads: a slice whose share of the rest falls short of its need takes
+ * its need, and the others share what is left. The weights as they were where
+ * every share already covers its need, or where the needs do not fit the
+ * circle together.
+ */
+export function reserveSliceWeights(
+  weights: readonly number[],
+  needs: readonly number[],
+): readonly number[] {
+  if (
+    needs.length !== weights.length ||
+    !needs.some((need) => need > 0) ||
+    !(needs.reduce((sum, need) => sum + need, 0) < TAU)
+  )
+    return weights;
+  const reserved = new Set<number>();
+  for (;;) {
+    let rest = TAU;
+    let free = 0;
+    for (const [index, weight] of weights.entries())
+      if (reserved.has(index)) rest -= needs[index];
+      else free += weight;
+    const short = weights.flatMap((weight, index) =>
+      !reserved.has(index) && (rest * weight) / free < needs[index]
+        ? [index]
+        : [],
+    );
+    if (!short.length) {
+      if (!reserved.size) return weights;
+      return weights.map((weight, index) =>
+        reserved.has(index) ? needs[index] : (rest * weight) / free,
+      );
+    }
+    for (const index of short) reserved.add(index);
+  }
+}
+
+/** What `overviewSliceNeed` reads of an item: its rank, band and labels. */
+export type NeedItem = {
+  id: string;
+  priority: number;
+  cell: { band: RadarBand };
+  label?: Partial<Record<LabelVariant, LabelSize>>;
+  token?: {
+    radius: number;
+    label?: Partial<Record<LabelVariant, LabelSize>>;
+  };
+  badge?: boolean;
+};
+
+/**
+ * The angle one slice of the overview needs for its items `own`: its Today
+ * bubbles at full size with their labels whole under them (see `sliceNeed`),
+ * and each outer ring's bubbles side by side and apart (see `dotsNeed`).
+ * Ranked by `tiers` across the overview, on a radar `scale` CSS pixels a
+ * scene unit with the band `edges` at Today's focus; `pill` where the Today
+ * pill sits in the slice.
+ */
+export function overviewSliceNeed(
+  own: readonly NeedItem[],
+  tiers: ReadonlyMap<string, PriorityTier>,
+  scale: number,
+  edges: readonly number[],
+  pill = false,
+) {
+  const screenRadius = RADAR_RADIUS * scale;
+  const radiusOf = (item: NeedItem) =>
+    tierRadii(item.cell.band, screenRadius)[
+      tiers.get(item.id) ?? priorityTier(item.priority)
+    ];
+  const stacks = own
+    .filter(({ cell }) => cell.band === "today")
+    .map((item) => {
+      const radius = radiusOf(item);
+      // A bubble too small for its token carries it on the label's sub-line.
+      const label =
+        item.token && radius < item.token.radius
+          ? item.token.label
+          : item.label;
+      const labels = (["full", "narrow"] as const).flatMap((variant) =>
+        label?.[variant] ? [label[variant]] : [],
+      );
+      return {
+        radius,
+        badge: item.badge,
+        labels: labels.length ? labels : [{ width: 0, height: 0 }],
+      };
+    });
+  const today = sliceNeed(
+    stacks,
+    bandBounds("today", edges).outer * scale,
+    pill && stacks.length > 0,
+  );
+  let dots = 0;
+  for (const band of RADAR_BANDS.slice(1)) {
+    const { inner, outer } = bandBounds(band, edges);
+    dots = Math.max(
+      dots,
+      dotsNeed(
+        own.filter(({ cell }) => cell.band === band).map(radiusOf),
+        ((inner + outer) / 2) * scale,
+      ),
+    );
+  }
+  return { one: Math.max(today.one, dots), all: Math.max(today.all, dots) };
+}
+
+/**
+ * The slices' weights from their loads and needs (see `overviewSliceNeed`):
+ * each slice keeps the angle all its Today bubbles and labels need where
+ * those fit the circle together, else the angle for its widest one alone,
+ * else the weights by load, and a crowded slice shrinks all of Today with it.
+ */
+export function reservedSliceWeights(
+  loads: readonly number[],
+  needs: readonly { one: number; all: number }[],
+) {
+  const all = reserveSliceWeights(
+    loads,
+    needs.map(({ all }) => all),
+  );
+  return all !== loads
+    ? all
+    : reserveSliceWeights(
+        loads,
+        needs.map(({ one }) => one),
+      );
+}
+
 const uniformEdges = new Map<number, number[]>();
 const weightedEdges = new WeakMap<readonly number[], number[]>();
 
@@ -445,8 +738,11 @@ export const priorityTier = (priority: number): PriorityTier =>
  * Size tiers ranked among the items drawn in one band, so the scale means
  * something even when most items share the default priority 5. Sorted by
  * priority (then manual order, else ID), the top third is large, the middle
- * third mid and the bottom third small. Items with the same priority share the
- * higher tier, and when every item has the same priority they are all mid.
+ * third mid and the bottom third small. Items with the same priority share one
+ * tier, the third their group's middle falls in, and the highest priority is
+ * always drawn larger than every lower one: a lower group that would match it
+ * takes the next tier down. So one priority-10 item among eight at 5 is large
+ * and the 5s mid. When every item has the same priority they are all mid.
  */
 export function rankedTiers(
   items: readonly { id: string; priority: number; order?: number }[],
@@ -462,21 +758,27 @@ export function rankedTiers(
       (a.order ?? 0) - (b.order ?? 0) ||
       a.id.localeCompare(b.id),
   );
-  const byPriority = new Map<number, PriorityTier>();
-  sorted.forEach(({ id, priority }, index) => {
-    let tier = byPriority.get(priority);
-    if (tier === undefined) {
-      // The third the rank's midpoint falls in: 0 for the top, 2 for the
-      // bottom, so two items are large and small and three are one of each.
-      const third = Math.min(
-        2,
-        Math.floor((3 * (index + 0.5)) / sorted.length),
-      );
-      tier = (2 - third) as PriorityTier;
-      byPriority.set(priority, tier);
-    }
-    tiers.set(id, tier);
+  // Each priority's run of ranks, first to last.
+  const runs = new Map<number, { first: number; last: number }>();
+  sorted.forEach(({ priority }, index) => {
+    const run = runs.get(priority);
+    if (run) run.last = index;
+    else runs.set(priority, { first: index, last: index });
   });
+  const byPriority = new Map<number, PriorityTier>();
+  let top: PriorityTier | undefined;
+  for (const [priority, { first, last }] of runs) {
+    // The third the run's middle falls in: 0 for the top, 2 for the bottom,
+    // so two items are large and small and three are one of each.
+    const middle = (first + last) / 2;
+    const third = Math.min(2, Math.floor((3 * (middle + 0.5)) / sorted.length));
+    let tier = (2 - third) as PriorityTier;
+    if (top === undefined) top = tier;
+    else if (tier >= top) tier = Math.max(0, top - 1) as PriorityTier;
+    byPriority.set(priority, tier);
+  }
+  for (const { id, priority } of sorted)
+    tiers.set(id, byPriority.get(priority)!);
   return tiers;
 }
 
@@ -1118,23 +1420,43 @@ function cellGuards(
     focus,
   );
 
+  // A slice up to a half turn wide holds a point on the inner side of both
+  // its rays, which two cross products tell without an angle.
+  const halfTurn = !whole && span <= Math.PI;
+  const startRay = { x: Math.cos(start), y: Math.sin(start) };
+  const endRay = { x: Math.cos(start + span), y: Math.sin(start + span) };
+  const inSlice = (x: number, y: number) =>
+    halfTurn
+      ? startRay.x * y - startRay.y * x >= 0 && x * endRay.y - y * endRay.x >= 0
+      : angleIn({ x: x + CENTER.x, y: y + CENTER.y }) <= span;
+
   /** A label box stays in its band (or run of bands), slice and the circle. */
   function rectFits(rect: Rect) {
     const margin = LABEL_EDGE_MARGIN * unit;
-    const corners = [
-      { x: rect.left, y: rect.top },
-      { x: rect.right, y: rect.top },
-      { x: rect.left, y: rect.bottom },
-      { x: rect.right, y: rect.bottom },
-    ];
-    for (const corner of corners) {
-      if (
-        Math.hypot(corner.x - CENTER.x, corner.y - CENTER.y) >
-        labelOuter - margin
+    // The cheapest checks first: the corner furthest from the centre inside
+    // the circle, then every corner inside the slice.
+    const left = rect.left - CENTER.x;
+    const right = rect.right - CENTER.x;
+    const top = rect.top - CENTER.y;
+    const bottom = rect.bottom - CENTER.y;
+    const reach = labelOuter - margin;
+    if (
+      reach < 0 ||
+      Math.max(left * left, right * right) +
+        Math.max(top * top, bottom * bottom) >
+        reach * reach
+    )
+      return false;
+    if (
+      !whole &&
+      !(
+        inSlice(left, top) &&
+        inSlice(right, top) &&
+        inSlice(left, bottom) &&
+        inSlice(right, bottom)
       )
-        return false;
-      if (!whole && angleIn(corner) > span) return false;
-    }
+    )
+      return false;
     if (labelInner > 0 && pointRectDistance(CENTER, rect) < labelInner + margin)
       return false;
     if (rays.some((end) => segmentRectGap(CENTER, end, rect) < margin))
@@ -1223,6 +1545,8 @@ function packCell(
     position: Position;
     /** Room for a bubble here: to the band, slice and ring labels. */
     room: number;
+    /** Which spot this is, for the checks cached by spot. */
+    index: number;
   };
   const edgeMargin = EDGE_MARGIN * unit;
   function room(point: Point) {
@@ -1244,9 +1568,10 @@ function packCell(
       space = Math.min(space, pointRectDistance(point, pill) - gap.pill);
     return space;
   }
+  let spots = 0;
   const slot = (position: Position): Slot => {
     const point = screen.point(position);
-    return { position, point, room: room(point) };
+    return { position, point, room: room(point), index: spots++ };
   };
   const candidates: Slot[] = [];
   for (let row = 0; row < radialSteps; row++) {
@@ -1298,18 +1623,43 @@ function packCell(
             (automaticAt ? automaticAt(item) : seedPosition(item.id)),
         );
         let nearby: typeof candidates | undefined;
+        /** For each key, the spots found to fit so far and where to go on. */
+        const fitting = new Map<object, { spots: Slot[]; next: number }>();
+        // Sorted once, on the first miss.
+        const sorted = () => {
+          if (nearby) return nearby;
+          const distances = candidates.map(
+            ({ point }) =>
+              (point.x - preferred.point.x) ** 2 +
+              (point.y - preferred.point.y) ** 2,
+          );
+          return (nearby = candidates
+            .map((_, index) => index)
+            .sort((a, b) => distances[a] - distances[b])
+            .map((index) => candidates[index]));
+        };
         return {
           ...item,
           preferred,
-          // Sorted once, on the first miss.
-          nearby: () =>
-            (nearby ??= [...candidates].sort(
-              (a, b) =>
-                (a.point.x - preferred.point.x) ** 2 +
-                (a.point.y - preferred.point.y) ** 2 -
-                ((b.point.x - preferred.point.x) ** 2 +
-                  (b.point.y - preferred.point.y) ** 2),
-            )),
+          /**
+           * The spots nearest first where `fits` holds, a check of what fits
+           * whatever else is placed: each spot is checked once for each
+           * `key`, and only as far as a search goes.
+           */
+          nearby(key: object, fits: (spot: Slot) => boolean) {
+            let found = fitting.get(key);
+            if (!found) fitting.set(key, (found = { spots: [], next: 0 }));
+            const { spots } = found;
+            const all = sorted();
+            /** The `index`th spot that fits, or none past the last. */
+            return (index: number): Slot | undefined => {
+              while (index >= spots.length && found.next < all.length) {
+                const spot = all[found.next++];
+                if (fits(spot)) spots.push(spot);
+              }
+              return spots[index];
+            };
+          },
         };
       })
       .sort(
@@ -1356,13 +1706,8 @@ function packCell(
   // clear of each other, which skips most of the pairwise checks.
   const reach = Math.max(gap.circle, gap.labelCircle, gap.label);
   const nearbyBoxes = nearby.map(footprintBox);
-  const boxes = new WeakMap<Footprint, Rect>();
-  const boxOf = (print: Footprint) => {
-    let box = boxes.get(print);
-    if (!box) boxes.set(print, (box = footprintBox(print)));
-    return box;
-  };
-  const clearOf = (print: Footprint, placed: readonly Placed[]) => {
+  /** Whether a footprint keeps clear of what the cells before placed. */
+  const clearOfNeighbours = (print: Footprint) => {
     const own = footprintBox(print);
     for (let index = 0; index < nearby.length; index++)
       if (
@@ -1370,14 +1715,208 @@ function packCell(
         !footprintsClear(print, nearby[index], gap)
       )
         return false;
-    for (const { footprint } of placed)
+    return true;
+  };
+  /**
+   * Whether a footprint, its box `own`, keeps clear of what this cell placed
+   * so far, their boxes `boxes`.
+   */
+  const clearOfPlaced = (
+    print: Footprint,
+    own: Rect,
+    placed: readonly Placed[],
+    boxes: readonly Rect[],
+  ) => {
+    for (let index = 0; index < placed.length; index++)
       if (
-        rectGap(own, boxOf(footprint)) < reach &&
-        !footprintsClear(print, footprint, gap)
+        rectGap(own, boxes[index]) < reach &&
+        !footprintsClear(print, placed[index].footprint, gap)
       )
         return false;
     return true;
   };
+  // What fits a spot whatever this cell places: a bubble (and its badge)
+  // inside the cell, a label box inside its band, slice and circle, each clear
+  // of what the cells before placed. Each is checked once a spot (by its
+  // `index`), however many attempts try it, in tables an attempt looks up once
+  // an item and label.
+  /** A table with a slot for every spot so far, packed for fast lookups. */
+  const blank = <T>(): (T | undefined)[] =>
+    new Array<T | undefined>(spots + 16).fill(undefined);
+  const sidesAt: (LabelSide[] | undefined)[] = blank();
+  /** The sides a label may take at a spot, best first (see `labelSides`). */
+  const sidesOf = (spot: Slot) =>
+    (sidesAt[spot.index] ??= labelSides(spot.point, cell.band, focus));
+  type Bubble = { print: Footprint; box: Rect };
+  type BubbleTable = (Bubble | null | undefined)[];
+  const bubbleTables = new Map<number, BubbleTable>();
+  /** The spots' bubbles at a radius, with a badge or without. */
+  const bubbleTable = (radius: number, badge: boolean) => {
+    const key = badge ? -radius : radius;
+    let table = bubbleTables.get(key);
+    if (!table) bubbleTables.set(key, (table = blank()));
+    return table;
+  };
+  /** A bubble (and its badge) at a spot, if it fits the cell there. */
+  const bubbleIn = (
+    table: BubbleTable,
+    spot: Slot,
+    radius: number,
+    badge: boolean,
+  ) => {
+    let bubble = table[spot.index];
+    if (bubble === undefined) {
+      bubble = null;
+      if (spot.room >= radius) {
+        const circles: Circle[] = [{ ...spot.point, r: radius }];
+        if (badge) circles.push(badgeCircle(spot.point, radius, unit));
+        const print = { circles, rects: [] };
+        if (
+          circles.slice(1).every((circle) => circleFits(circle, false)) &&
+          clearOfNeighbours(print)
+        )
+          bubble = { print, box: footprintBox(print) };
+      }
+      table[spot.index] = bubble;
+    }
+    return bubble;
+  };
+  type LabelTable = {
+    rects: (Rect | null | undefined)[];
+  };
+  const labelTables = new Map<string, Map<number, LabelTable[]>>();
+  /**
+   * The spots' label boxes of a size on their `turn`th side, around a bubble
+   * of a radius, with a badge or without.
+   */
+  const labelTable = (
+    radius: number,
+    badge: boolean,
+    size: LabelSize,
+    turn: number,
+  ) => {
+    // Variants of one size (a short title is often its own cut) share one.
+    const dimensions = `${size.width}x${size.height}`;
+    let bySize = labelTables.get(dimensions);
+    if (!bySize) labelTables.set(dimensions, (bySize = new Map()));
+    const key = badge ? -radius : radius;
+    let byTurn = bySize.get(key);
+    if (!byTurn) bySize.set(key, (byTurn = []));
+    return (byTurn[turn] ??= { rects: blank() });
+  };
+  /** A label's box at a spot, if it fits the cell there. */
+  const labelIn = (
+    table: LabelTable,
+    spot: Slot,
+    radius: number,
+    size: LabelSize,
+    turn: number,
+  ) => {
+    let rect = table.rects[spot.index];
+    if (rect === undefined) {
+      const side = sidesOf(spot)[turn];
+      const box = side && labelBox(spot.point, radius, size, side, unit);
+      rect =
+        box && rectFits(box) && clearOfNeighbours({ circles: [], rects: [box] })
+          ? box
+          : null;
+      table.rects[spot.index] = rect;
+    }
+    return rect;
+  };
+  /**
+   * Whether an item alone at a spot shows its title whole on either side,
+   * clear of the neighbouring cells: what `attemptIn` finds for it with
+   * nothing else placed and a budget of a cut label, checked directly.
+   */
+  function wholeAt(
+    item: CellItem,
+    spot: Slot,
+    shrink: number,
+    variants: (item: CellItem) => Try[],
+  ) {
+    const radius = sized(item, shrink);
+    const badge = Boolean(item.badge);
+    const { label } = labelAt(item, radius, unit);
+    if (!label) return false;
+    if (!bubbleIn(bubbleTable(radius, badge), spot, radius, badge))
+      return false;
+    for (const turn of [0, 1])
+      for (const { variant } of variants(item)) {
+        if (!variant || isCut(variant)) continue;
+        const size = label[variant];
+        if (!size || price(variant, turn) >= LABEL_RANK.short) continue;
+        const rect = labelIn(
+          labelTable(radius, badge, size, turn),
+          spot,
+          radius,
+          size,
+          turn,
+        );
+        if (rect) return true;
+      }
+    return false;
+  }
+  type Pass = { turn: number; options: Try[] };
+  const passCache = new WeakMap<
+    (item: CellItem) => Try[],
+    Map<string, Pass[]>
+  >();
+  /**
+   * The label variants an item tries, side by side, best first: once a
+   * label found no room (`full`), an item that may go without looks only for
+   * the narrowest.
+   */
+  function passesFor(
+    item: CellItem,
+    variants: (item: CellItem) => Try[],
+    full: boolean,
+    label: boolean,
+  ): Pass[] {
+    let byItem = passCache.get(variants);
+    if (!byItem) passCache.set(variants, (byItem = new Map()));
+    const key = `${item.id}\n${full}\n${label}`;
+    const cached = byItem.get(key);
+    if (cached) return cached;
+    const options = variants(item);
+    const optional = options.some(({ variant }) => !variant);
+    const tries =
+      full && optional && label
+        ? options.filter(({ variant }) => !variant || variant === "tight")
+        : options;
+    // A label beside its bubble faces outward wherever any variant has
+    // room, and turns inward only where none has, then above or below it:
+    // the bubble goes without only if no side has room.
+    // Going without a label comes after every side. With full labels (the
+    // focused band and Today) a label stays under its bubble: the whole
+    // title, on its lines and then on two narrow ones, is tried under it
+    // anywhere in the cell, then above it, and only then is it cut, again
+    // under it first. Elsewhere every variant tries one side before the
+    // next side.
+    const labelled = tries.filter(({ variant }) => variant);
+    const unlabelled = tries.filter(({ variant }) => !variant);
+    const whole = labelled.filter(({ variant }) => !isCut(variant));
+    const cut = labelled.filter(({ variant }) => isCut(variant));
+    const passes: Pass[] = [
+      ...(!label
+        ? []
+        : hasFullLabels(cell.band, focus)
+          ? [whole, cut].flatMap((options) =>
+              [0, 1].flatMap((turn) =>
+                options.map((option) => ({ turn, options: [option] })),
+              ),
+            )
+          : [0, 1, 2, 3].map((turn) => ({ turn, options: labelled }))),
+      ...(unlabelled.length ? [{ turn: 0, options: unlabelled }] : []),
+    ];
+    byItem.set(key, passes);
+    return passes;
+  }
+  // Each item an attempt places checks its bubble at a spot once, whatever
+  // labels it tries there: the check is kept under the item's stamp.
+  let bareStamp = 0;
+  const bareStamps: number[] = [];
+  const bareFound: (Bubble | null)[] = [];
   function attemptIn(
     ordered: ReturnType<typeof arrange>,
     shrink: number,
@@ -1386,6 +1925,7 @@ function packCell(
     budget = Infinity,
   ) {
     const placed: Placed[] = [];
+    const placedBoxes: Rect[] = [];
     let spent = 0;
     // Once a label finds no room, the less important ones that may go
     // without only look for the narrowest.
@@ -1394,43 +1934,57 @@ function packCell(
       const radius = sized(item, shrink);
       // A bubble too small for its token packs the label with it below.
       const { label, sub } = labelAt(item, radius, unit);
+      const badge = Boolean(item.badge);
+      const bubbles = bubbleTable(radius, badge);
       // The bubble and its badge alone, checked once for each spot.
-      const bare = new Map<Slot, Footprint | null>();
+      const stamp = ++bareStamp;
       const bubbleAt = (spot: Slot) => {
-        let print = bare.get(spot);
-        if (print !== undefined) return print;
-        print = null;
-        if (spot.room >= radius) {
-          const circles: Circle[] = [{ ...spot.point, r: radius }];
-          if (item.badge) circles.push(badgeCircle(spot.point, radius, unit));
-          const candidate = { circles, rects: [] };
-          if (
-            circles.slice(1).every((circle) => circleFits(circle, false)) &&
-            clearOf(candidate, placed)
-          )
-            print = candidate;
-        }
-        bare.set(spot, print);
-        return print;
+        if (bareStamps[spot.index] === stamp) return bareFound[spot.index];
+        let bubble = bubbleIn(bubbles, spot, radius, badge);
+        if (
+          bubble &&
+          !clearOfPlaced(bubble.print, bubble.box, placed, placedBoxes)
+        )
+          bubble = null;
+        bareStamps[spot.index] = stamp;
+        bareFound[spot.index] = bubble;
+        return bubble;
+      };
+      /** The label boxes for a variant on its `turn`th side. */
+      const tableFor = ({ variant }: Try, turn: number) => {
+        const size = variant ? label?.[variant] : undefined;
+        return size && labelTable(radius, badge, size, turn);
       };
       /**
        * The bubble at `spot` with the label variant, on its `turn`th side
        * (see `labelSides`): under it in the focused band; outward, inward,
        * above or below elsewhere.
        */
-      const place = (spot: Slot, { variant }: Try, turn = 0) => {
-        const print = bubbleAt(spot);
-        if (!print) return undefined;
-        const side = labelSides(spot.point, cell.band, focus)[turn];
-        if (!side) return undefined;
-        let rects: Rect[] = [];
+      const place = (
+        spot: Slot,
+        { variant }: Try,
+        turn = 0,
+        table?: LabelTable,
+      ) => {
         const size = variant ? label?.[variant] : undefined;
         if (variant && !size) return undefined;
-        if (variant && size) {
-          const rect = labelBox(spot.point, radius, size, side, unit);
+        // What the spot holds whatever else is placed, before what is.
+        const rect =
+          size && table ? labelIn(table, spot, radius, size, turn) : undefined;
+        if (rect === null) return undefined;
+        const side = sidesOf(spot)[turn];
+        if (!side) return undefined;
+        const bubble = bubbleAt(spot);
+        if (!bubble) return undefined;
+        let rects: Rect[] = [];
+        if (rect) {
           if (
-            !rectFits(rect) ||
-            !clearOf({ circles: [], rects: [rect] }, placed)
+            !clearOfPlaced(
+              { circles: [], rects: [rect] },
+              rect,
+              placed,
+              placedBoxes,
+            )
           )
             return undefined;
           rects = [rect];
@@ -1441,55 +1995,39 @@ function packCell(
           scale: radius / bubbleRadius(item.priority),
           label:
             variant && size ? { variant, side, ...(sub && { sub }) } : null,
-          footprint: { circles: print.circles, rects },
+          footprint: { circles: bubble.print.circles, rects },
         };
       };
-      const options = variants(item);
-      const optional = options.some(({ variant }) => !variant);
-      const tries =
-        full && optional && label
-          ? options.filter(({ variant }) => !variant || variant === "tight")
-          : options;
+      const passes = passesFor(item, variants, full, Boolean(label));
       let found: Placed | undefined;
-      // A label beside its bubble faces outward wherever any variant has
-      // room, and turns inward only where none has, then above or below it:
-      // the bubble goes without only if no side has room.
-      // Going without a label comes after every side. With full labels (the
-      // focused band and Today) a label stays under its bubble: the whole
-      // title, on its lines and then on two narrow ones, is tried under it
-      // anywhere in the cell, then above it, and only then is it cut, again
-      // under it first. Elsewhere every variant tries one side before the
-      // next side.
-      const labelled = tries.filter(({ variant }) => variant);
-      const unlabelled = tries.filter(({ variant }) => !variant);
-      const whole = labelled.filter(({ variant }) => !isCut(variant));
-      const cut = labelled.filter(({ variant }) => isCut(variant));
-      const passes = [
-        ...(!label
-          ? []
-          : hasFullLabels(cell.band, focus)
-            ? [whole, cut].flatMap((options) =>
-                [0, 1].flatMap((turn) =>
-                  options.map((option) => ({ turn, options: [option] })),
-                ),
-              )
-            : [0, 1, 2, 3].map((turn) => ({ turn, options: labelled }))),
-        ...(unlabelled.length ? [{ turn: 0, options: unlabelled }] : []),
-      ];
       // A bubble the person put somewhere stays there if any label fits.
       if (item.position)
         place: for (const { turn, options } of passes)
           for (const option of options) {
-            found = place(item.preferred, option, turn);
+            found = place(item.preferred, option, turn, tableFor(option, turn));
             if (found) break place;
           }
       // Otherwise the best label anywhere in the cell, nearest first.
       search: for (const { turn, options } of found ? [] : passes)
         for (const option of options) {
           if (spent + price(option.variant, turn) >= budget) break search;
-          found = place(item.preferred, option, turn);
-          for (const candidate of found ? [] : item.nearby()) {
-            found = place(candidate, option, turn);
+          const table = tableFor(option, turn);
+          found = place(item.preferred, option, turn, table);
+          if (found) break search;
+          // Only the spots where the bubble and this label fit the cell.
+          const size = table && label![option.variant!]!;
+          const spotsNear = item.nearby(
+            table ?? bubbles,
+            (spot) =>
+              (!size || labelIn(table, spot, radius, size, turn) !== null) &&
+              bubbleIn(bubbles, spot, radius, badge) !== null,
+          );
+          for (
+            let index = 0, candidate = spotsNear(0);
+            candidate;
+            candidate = spotsNear(++index)
+          ) {
+            found = place(candidate, option, turn, table);
             if (found) break;
           }
           if (found) break search;
@@ -1499,6 +2037,7 @@ function packCell(
       spent += placedCost(found.label);
       if (spent >= budget) return undefined;
       placed.push(found);
+      placedBoxes.push(footprintBox(found.footprint));
     }
     return placed;
   }
@@ -1513,6 +2052,88 @@ function packCell(
   const cost = (placed: readonly Placed[]) =>
     placed.reduce((sum, { label }) => sum + placedCost(label), 0);
   /**
+   * Whether any of an item's label variants could fit the cell's label room
+   * at all: its box, less a grid step all round, somewhere on a grid of that
+   * step across the slice. A label that fits somewhere holds such a smaller
+   * box about the grid point nearest its centre, so a label with no room on
+   * the grid has none anywhere, at any bubble size.
+   */
+  function labelRoom(item: CellItem) {
+    const sizes = [
+      ...Object.values(item.label ?? {}),
+      ...Object.values(item.token?.label ?? {}),
+    ].filter(Boolean) as LabelSize[];
+    if (!sizes.length) return false;
+    const step = 3 * unit;
+    let left = CENTER.x;
+    let right = CENTER.x;
+    let top = CENTER.y;
+    let bottom = CENTER.y;
+    for (let index = 0; index <= 32; index++) {
+      const point = polar(start + (span * index) / 32, RADAR_RADIUS);
+      left = Math.min(left, point.x);
+      right = Math.max(right, point.x);
+      top = Math.min(top, point.y);
+      bottom = Math.max(bottom, point.y);
+    }
+    return sizes.some(({ width, height }) => {
+      const halfWidth = Math.max(0, (width * unit) / 2 - step);
+      const halfHeight = Math.max(0, (height * unit) / 2 - step);
+      for (let y = top; y <= bottom + 2 * step; y += 2 * step)
+        for (let x = left; x <= right + 2 * step; x += 2 * step)
+          if (
+            guards.rectFits({
+              left: x - halfWidth,
+              right: x + halfWidth,
+              top: y - halfHeight,
+              bottom: y + halfHeight,
+            })
+          )
+            return true;
+      return false;
+    });
+  }
+  /**
+   * The least the cell's labels can cost at a size: each item's cheapest
+   * label where its bubble and label fit the cell with nothing else of the
+   * cell placed, at any spot a search may try.
+   */
+  function floor(shrink: number, variants: (item: CellItem) => Try[]) {
+    const spots = [
+      ...candidates,
+      ...arrangements.flatMap((ordered) =>
+        ordered.map(({ preferred }) => preferred),
+      ),
+    ];
+    let total = 0;
+    for (const item of group) {
+      const radius = sized(item, shrink);
+      const badge = Boolean(item.badge);
+      const bubbles = bubbleTable(radius, badge);
+      const { label } = labelAt(item, radius, unit);
+      let least = Infinity;
+      for (const { variant } of variants(item))
+        for (let turn = 0; turn < (fullLabels ? 2 : 4); turn++) {
+          const own = price(variant, turn);
+          if (own >= least) continue;
+          const size = variant ? label?.[variant] : undefined;
+          if (variant && !size) continue;
+          const table = size && labelTable(radius, badge, size, turn);
+          if (
+            spots.some((spot) => {
+              const rect =
+                size && table ? labelIn(table, spot, radius, size, turn) : null;
+              if (size && !rect) return false;
+              return bubbleIn(bubbles, spot, radius, badge) !== null;
+            })
+          )
+            least = own;
+        }
+      total += least;
+    }
+    return total;
+  }
+  /**
    * How many spots the lead bubble of a small cell tries in its first sweep
    * across the cell (a slice of two that still cuts a title then tries the
    * spots in between, see `attempt`).
@@ -1526,14 +2147,21 @@ function packCell(
     explore = false,
   ) {
     let best: Placed[] | undefined;
+    // No placement costs less than the floor, and each search below keeps
+    // only a cheaper one than it has, so one at the floor is final.
+    let lowest: number | undefined;
+    const atFloor = (placed: readonly Placed[] | undefined) =>
+      placed !== undefined &&
+      cost(placed) <=
+        (cost(placed) === 0 ? 0 : (lowest ??= floor(shrink, variants)));
     for (const ordered of arrangements) {
       const placed = attemptIn(ordered, shrink, variants);
       if (placed && (!best || cost(placed) < cost(best))) best = placed;
-      if (best && cost(best) === 0) break;
+      if (atFloor(best)) break;
     }
     // In a cell of a few items, the ones cut go first in case the others fit
     // around them: a label is cut only where the cell really has no room.
-    if (best && cost(best) > 0 && group.length <= 6) {
+    if (best && !atFloor(best) && group.length <= 6) {
       const cut = new Set(
         best
           .filter(
@@ -1552,7 +2180,7 @@ function packCell(
         );
         const placed = attemptIn(reordered, shrink, variants);
         if (placed && cost(placed) < cost(best)) best = placed;
-        if (cost(best) === 0) break;
+        if (atFloor(best)) break;
       }
     }
     // A slice of two or three full labels at full size may still have room
@@ -1563,6 +2191,7 @@ function packCell(
       explore &&
       fullLabels &&
       group.length <= 3 &&
+      !atFloor(best) &&
       (!best ||
         best.some(
           ({ label }) =>
@@ -1580,13 +2209,20 @@ function packCell(
           ...leader,
           preferred: spot,
           // The lead keeps to its spot: a nearer one is another anchor's.
-          nearby: () => [],
+          nearby: () => () => undefined,
         });
         // The anchors: spots spread across those where the lead's title fits
         // whole, by the cell's edges and the others, or across the whole
         // cell where it fits whole nowhere.
         const whole = candidates.filter((spot) =>
-          attemptIn([...fixed, at(spot)], shrink, variants, LABEL_RANK.short),
+          fixed.length
+            ? attemptIn(
+                [...fixed, at(spot)],
+                shrink,
+                variants,
+                LABEL_RANK.short,
+              )
+            : wholeAt(leader, spot, shrink, variants),
         );
         const spots = whole.length ? whole : candidates;
         const stride = Math.max(1, Math.ceil(spots.length / ANCHORS));
@@ -1609,7 +2245,7 @@ function packCell(
               best ? cost(best) : Infinity,
             );
             if (placed && (!best || cost(placed) < cost(best))) best = placed;
-            if (best && cost(best) === 0) return true;
+            if (atFloor(best)) return true;
           }
         return false;
       };
@@ -1741,8 +2377,18 @@ function packCell(
     // The kept labels may go only in the last resort: once the ring labels
     // have given way and the bubbles are as small as they get.
     const strict = mode === "drop" || (pills.length > 0 && !final);
+    // An item whose label has room nowhere in the cell, whatever size its
+    // bubble, never shows it: kept, no strict try can keep it, and where
+    // every label is such, the first packing found is the one kept.
+    const hopeless = new Set(
+      group
+        .filter((item) => item.label && !labelRoom(item))
+        .map(({ id }) => id),
+    );
+    const settled = group.every(({ id, label }) => !label || hopeless.has(id));
     const crowded = () => {
       let best: { placed: Placed[]; hidden: number; lost: boolean } | undefined;
+      if (strict && [...kept].some((id) => hopeless.has(id))) return best;
       for (const shrink of shrinks) {
         // Placed most important first, each takes the best label left for
         // it, so the labels hidden are always the least important ones.
@@ -1757,6 +2403,7 @@ function packCell(
         const hidden = hiddenIn(found);
         if (!best || (lost !== best.lost ? !lost : hidden < best.hidden))
           best = { placed: found, hidden, lost };
+        if (settled) break;
         // Down to half size, smaller bubbles are worth a label more.
         if (best.lost ? shrink < 0.35 : best.hidden === 0 || shrink < 0.5)
           break;
