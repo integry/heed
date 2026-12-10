@@ -43,7 +43,6 @@ import type {
   ProjectColor,
   RadarBand,
 } from "@heedwork/core";
-import { workspaceInstant } from "@heedwork/core";
 import type { LensProps } from "./lenses";
 import { DependencyPicker, dependencyPickExclusions } from "./DependencyPicker";
 import {
@@ -110,6 +109,7 @@ import {
   type Cell,
   type Point,
   type Position,
+  type PriorityTier,
 } from "./radar-geometry";
 import { CANVAS_HOLD_MS, useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasZoom, useRadarZoom } from "./use-canvas-zoom";
@@ -136,6 +136,7 @@ import {
   itemLabelText,
   highlightedLabelText,
   itemLabelVariants,
+  ITEM_LABEL,
   RADAR_LINE,
   radarLabelFont,
   radarNodeTransform,
@@ -168,6 +169,12 @@ import {
   rimStep,
   rotationStepsAfterReorder,
 } from "./radar-project-order";
+import {
+  bubbleToken,
+  bubbleTokenFont,
+  radarSubLine,
+  type BubbleToken,
+} from "./radar-token";
 import { ITEM_DOUBLE_TAP_MS, useItemDoubleTap } from "./SelectedItem";
 import "./radar.css";
 
@@ -1617,26 +1624,33 @@ export function RadarLens({
     () => new Set(readyKey ? readyKey.split("\n") : []),
     [readyKey],
   );
-  /** What a full label shows under the title: progress, time, ready. */
+  /**
+   * What a full label shows under the title: ready, progress and time, less
+   * the token drawn inside the bubble (see `bubbleToken`).
+   */
   const subLine = useCallback(
-    (item: CanvasItem) => {
-      const { done, total } = item.progress;
-      const time = workspaceInstant(item.time_at);
-      const timed = item.time_type !== "flexible" && Number.isFinite(time);
-      return (
-        [
-          readyIds.has(item.id) && item.status !== "done" && "ready",
-          total > 0 && `${done}/${total}`,
-          timed &&
-            (item.time_type === "fixed"
-              ? timeFormatter.format(time)
-              : `due ${timeFormatter.format(time)}`),
-        ]
-          .filter(Boolean)
-          .join(" · ") || undefined
-      );
-    },
+    (item: CanvasItem, inside = false) =>
+      radarSubLine(item, timeFormatter, {
+        ready: readyIds.has(item.id),
+        inside,
+      }),
     [timeFormatter, readyIds],
+  );
+  // The overview's size tiers before packing, as `layoutRadar` ranks them, so
+  // a label knows whether its token fits inside its bubble.
+  const plannedTiers = useMemo(
+    () =>
+      goal
+        ? new Map<string, PriorityTier>()
+        : bandRankedTiers(
+            entries.flatMap(({ item }) => {
+              const band = bandById.get(item.id);
+              return band
+                ? [{ id: item.id, priority: item.priority, cell: { band } }]
+                : [];
+            }),
+          ),
+    [goal, entries, bandById],
   );
   const setup = useMemo(
     () =>
@@ -1650,13 +1664,29 @@ export function RadarLens({
           // The focused band's and Today's labels are full, the others'
           // compact (see `hasFullLabels`).
           const full = hasFullLabels(band, focusedBand);
-          const sub = full ? subLine(item) : undefined;
-          const texts = goal
-            ? undefined
-            : itemLabelVariants(title, full ? "today" : "outer", sub, measure);
           const rollup =
             item.progress.total > 0 ? rollUpBadge(item, allItems, now) : null;
           const state = stateBadge(item, itemRing(item, now), rollup, now);
+          // A token that fits inside the bubble at its tier's size leaves the
+          // sub-line, so the label is packed without it.
+          const token = goal ? null : bubbleToken(item, timeFormatter);
+          const inside = Boolean(
+            token &&
+            bubbleTokenFont(
+              token.text,
+              tierRadii(band, radarPx)[plannedTiers.get(item.id) ?? 1] *
+                radarBandScale(
+                  bandBounds(band, edges),
+                  bandBounds(band, baseEdges),
+                ),
+              itemShape(readTags(item.tags), tagShapes),
+              state !== null,
+            ),
+          );
+          const sub = full ? subLine(item, inside) : undefined;
+          const texts = goal
+            ? undefined
+            : itemLabelVariants(title, full ? "today" : "outer", sub, measure);
           return [
             {
               item,
@@ -1695,6 +1725,12 @@ export function RadarLens({
       allItems,
       dependencies,
       now,
+      timeFormatter,
+      plannedTiers,
+      radarPx,
+      edges,
+      baseEdges,
+      tagShapes,
     ],
   );
   const showProjectBadges =
@@ -2350,7 +2386,46 @@ export function RadarLens({
     () => new Map(setup.map(({ id, texts }) => [id, texts])),
     [setup],
   );
+  /**
+   * The token drawn inside an overview bubble and its font in CSS pixels, where
+   * it fits legibly at the bubble's size on screen (see `bubbleTokenFont`).
+   */
+  function overviewToken(
+    bubble: Bubble,
+  ): { token: BubbleToken; font: number } | null {
+    if (!overviewLabels || !bubble.slot) return null;
+    const token = bubbleToken(bubble.item, timeFormatter);
+    if (!token) return null;
+    const font = bubbleTokenFont(
+      token.text,
+      bubble.radius * labelScale,
+      itemShape(readTags(bubble.item.tags), tagShapes),
+      stateBadge(bubble.item, bubble.ring, bubble.rollupBadge, now) !== null,
+    );
+    return font === null ? null : { token, font };
+  }
+  /**
+   * An overview label with its sub-line as drawn: the token inside the bubble
+   * leaves it, and one that no longer fits a bubble the packer shrank comes
+   * back to it.
+   */
   function overviewLabel(bubble: Bubble) {
+    const label = packedOverviewLabel(bubble);
+    if (!label || !hasFullLabels(bubble.slot!.cell.band, focusedBand))
+      return label;
+    const sub = subLine(bubble.item, overviewToken(bubble) !== null);
+    if (sub === label.text.sub) return label;
+    const row = (text?: string) => (text ? ITEM_LABEL.sub.line : 0);
+    return {
+      ...label,
+      text: {
+        ...label.text,
+        sub,
+        height: label.text.height - row(label.text.sub) + row(sub),
+      },
+    };
+  }
+  function packedOverviewLabel(bubble: Bubble) {
     const { item, slot } = bubble;
     if (!slot) return null;
     // Full or compact as in `setup`.
@@ -2361,7 +2436,7 @@ export function RadarLens({
       const selected = itemLabelText(
         item.short_title ?? item.title,
         "selected",
-        full ? subLine(item) : undefined,
+        full ? subLine(item, overviewToken(bubble) !== null) : undefined,
         measureLabel ?? labelWidth,
       );
       if (!layout.radar) return { text: selected, side: "below" as const };
@@ -2407,7 +2482,7 @@ export function RadarLens({
           highlightedLabelText(
             item.short_title ?? item.title,
             full ? "today" : "outer",
-            full ? subLine(item) : undefined,
+            full ? subLine(item, overviewToken(bubble) !== null) : undefined,
             measureLabel ?? labelWidth,
           ),
         side: restingSide(bubble),
@@ -4377,6 +4452,7 @@ export function RadarLens({
                     magnification={magnification}
                     detailed={detailed && cellLayout!.items.has(bubble.item.id)}
                     compact={overviewLabels && Boolean(bubble.slot)}
+                    token={overviewToken(bubble) ?? undefined}
                     outer={Boolean(
                       bubble.slot && bubble.slot.cell.band !== "today",
                     )}

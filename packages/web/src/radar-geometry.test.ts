@@ -36,6 +36,7 @@ import {
   radarBandShares,
   TIER_MIN_STEP,
   TIER_RADIUS_RANGE,
+  BUBBLE_TIER_SCALE,
   tierRadii,
   rankedTiers,
   bandRankedTiers,
@@ -498,29 +499,35 @@ it("never draws a band with items thinner than one further out", () => {
 });
 
 it("sizes bubbles in three rigid tiers, larger in Today", () => {
-  // At or below the smallest radar, the smallest sizes.
+  // At or below the smallest radar, the smallest sizes: 15% under the sizes
+  // drawn before tokens went inside the bubbles, all three tiers together.
+  expect(BUBBLE_TIER_SCALE).toBe(0.85);
   expect([1, 3, 4, 6, 7, 10].map((p) => tierRadius(p, "today"))).toEqual(
-    [11, 11, 17.05, 17.05, 26.13, 26.13].map((r) => expect.closeTo(r, 2)),
+    [9.35, 9.35, 14.49, 14.49, 22.21, 22.21].map((r) => expect.closeTo(r, 2)),
   );
   expect([1, 3, 4, 6, 7, 10].map((p) => tierRadius(p, "later"))).toEqual(
-    [6.97, 6.97, 10.1, 10.1, 14.65, 14.65].map((r) => expect.closeTo(r, 2)),
+    [5.92, 5.92, 8.59, 8.59, 12.45, 12.45].map((r) => expect.closeTo(r, 2)),
   );
+  // The ratios between the tiers stay as they were.
+  const [low, mid, high] = tierRadii("today", 640);
+  expect(mid / low).toBeCloseTo(0.062 / 0.04);
+  expect(high / low).toBeCloseTo(0.095 / 0.04);
   expect(tierRadii("today", 200)).toEqual(tierRadii("today"));
 });
 
 it("scales the bubble tiers with the radar's radius, clamped and distinct", () => {
-  // A 2560 px screen: about 4%, 6.2% and 9.5% of the radius in Today.
+  // A 2560 px screen: about 3.4%, 5.3% and 8.1% of the radius in Today.
   const wide = tierRadii("today", 640);
-  expect(wide[0]).toBeCloseTo(0.04 * 640);
-  expect(wide[1]).toBeCloseTo(0.062 * 640);
-  expect(wide[2]).toBeCloseTo(0.095 * 640);
+  expect(wide[0]).toBeCloseTo(0.034 * 640);
+  expect(wide[1]).toBeCloseTo(0.0527 * 640);
+  expect(wide[2]).toBeCloseTo(0.08075 * 640);
   // The outer rings scale with the radius too.
   const outer = tierRadii("backlog", 640);
-  expect(outer[0]).toBeCloseTo(0.019 * 640);
+  expect(outer[0]).toBeCloseTo(0.01615 * 640);
   // A 1920 × 1080 screen at 2× (a radar about 360 px in radius): Today's
   // three tiers are clearly apart, high more than twice low.
   const hd = tierRadii("today", 360);
-  expect(hd[0]).toBeGreaterThanOrEqual(14);
+  expect(hd[0]).toBeGreaterThanOrEqual(12);
   expect(hd[2] / hd[0]).toBeGreaterThan(2);
   // Very large radars stop growing.
   expect(tierRadii("today", 5000)).toEqual(

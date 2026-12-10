@@ -2479,11 +2479,11 @@ function mockRadarSize(width: number, height: number) {
 }
 
 it.each([
-  [1440, 800, 655],
-  [390, 365, 320],
+  [1440, 800, 655, true],
+  [390, 365, 320, false],
 ])(
-  "shows child progress in a mono sub-line under a Today label at %ipx",
-  async (_width, chartWidth, chartHeight) => {
+  "shows child progress inside the bubble, or in a mono sub-line where it does not fit, at %ipx",
+  async (_width, chartWidth, chartHeight, inside) => {
     mockRadarSize(chartWidth, chartHeight);
     const parent = {
       ...goal,
@@ -2504,6 +2504,18 @@ it.each([
     expect(bubble.querySelector(".radar-progress")).toBeNull();
     const label = document.querySelector(`[data-label-for="${parent.id}"]`)!;
     expect(label.getAttribute("data-kind")).toBe("today");
+    const token = bubble.querySelector(".radar-bubble-token");
+    if (inside) {
+      // One centred token in the bubble, its border a progress ring, and the
+      // label back to its title alone.
+      expect(token?.textContent).toBe("2/5");
+      expect(token?.getAttribute("text-anchor")).toBe("middle");
+      const ring = bubble.querySelector(".radar-progress-ring")!;
+      expect(ring.getAttribute("stroke-dasharray")).toBe("0.4 1");
+      expect(label.querySelector(".radar-item-sub")).toBeNull();
+      return;
+    }
+    expect(token).toBeNull();
     expect(label.querySelector(".radar-item-sub")?.textContent).toBe("2/5");
     // The sub-line sits under the title lines, which sit under the bubble.
     const titleY = Math.max(
@@ -11765,6 +11777,86 @@ describe("the live 0.4.40 workspace", () => {
     await waitFor(() => expect(sizeKey()).toBe(true));
   });
 
+  it.each([
+    [1400, 990, 900, 830],
+    [1920, 1080, 1320, 930],
+  ])(
+    "puts one token inside Today's bubbles at %ix%i, and the rest under the title",
+    async (_width, _height, chartWidth, chartHeight) => {
+      mockViewport(true, true);
+      mockRadarSize(chartWidth, chartHeight);
+      const { container } = await openWorkspace(undefined, {
+        ...liveSnapshot,
+        items: [
+          ...liveSnapshot.items,
+          {
+            ...goal,
+            id: "third-done",
+            title: "Ship the onboarding emails",
+            project_id: "heed",
+            priority: 5,
+            scheduled_on: "2024-04-03",
+            progress: { done: 1, total: 3 },
+          },
+          {
+            ...goal,
+            id: "standup",
+            title: "Standup with Katja",
+            project_id: "propr",
+            priority: 5,
+            scheduled_on: "2024-04-03",
+            time_type: "fixed" as const,
+            time_at: "2024-04-03T14:00:00Z",
+            progress: { done: 0, total: 0 },
+          },
+        ],
+      });
+      const radar = within(
+        screen.getByRole("region", { name: "Attention field" }),
+      );
+      const bubble = (title: string) =>
+        radar.getByRole("button", { name: title });
+      const label = (id: string) =>
+        container.querySelector<SVGGElement>(`[data-label-for="${id}"]`)!;
+      const token = (title: string) =>
+        bubble(title).querySelector(".radar-bubble-token");
+      // One done child: a ✓ and a full ring, and the title alone on 2 lines.
+      const zupaflow = "trading game + zupaflow integration";
+      expect(token(zupaflow)?.getAttribute("data-glyph")).toBe("✓");
+      expect(
+        bubble(zupaflow)
+          .querySelector(".radar-progress-ring")
+          ?.getAttribute("data-full"),
+      ).toBe("true");
+      expect(label("zupaflow").querySelector(".radar-item-sub")).toBeNull();
+      expect(
+        label("zupaflow").querySelectorAll(".radar-item-title tspan"),
+      ).toHaveLength(2);
+      // 1 of 3 and a 14:00 meeting: each token is drawn once, inside the
+      // bubble where it fits at 10 px or more, otherwise under the title.
+      for (const [title, id, text] of [
+        ["Ship the onboarding emails", "third-done", "1/3"],
+        ["Standup with Katja", "standup", "14:00"],
+      ] as const) {
+        const inside = token(title);
+        const sub = label(id).querySelector(".radar-item-sub")?.textContent;
+        if (inside) {
+          expect(inside.textContent, title).toBe(text);
+          expect(Number(inside.getAttribute("font-size"))).toBeGreaterThan(0);
+          expect(sub ?? "", title).not.toContain(text);
+        } else expect(sub, title).toContain(text);
+      }
+      expect(token("Ship the onboarding emails")?.textContent).toBe("1/3");
+      const third = bubble("Ship the onboarding emails").querySelector(
+        ".radar-progress-ring",
+      )!;
+      expect(third.getAttribute("stroke-dasharray")).toBe(`${1 / 3} 1`);
+      // Plain items stay empty.
+      expect(token("Russian proofreading")).toBeNull();
+      expect(token("Test iOS app")).toBeNull();
+    },
+  );
+
   it.each(["this-week", "later"])(
     "keeps Today's titles on two lines while %s is in focus",
     async (band) => {
@@ -11797,10 +11889,24 @@ describe("the live 0.4.40 workspace", () => {
           expect(lines(id), id).toHaveLength(2);
           expect(lines(id).join(" "), id).not.toContain("…");
         }
-        // The sub-line keeps its own row: "1/1" never costs a title line.
+        // Its one done child is a ✓ inside the bubble with a full progress
+        // ring, not "1/1" under the title.
+        const zupaflow = within(
+          screen.getByRole("region", { name: "Attention field" }),
+        ).getByRole("button", {
+          name: "trading game + zupaflow integration",
+        });
         expect(
-          label("zupaflow")!.querySelector(".radar-item-sub")?.textContent,
-        ).toContain("1/1");
+          zupaflow
+            .querySelector(".radar-bubble-token")
+            ?.getAttribute("data-glyph"),
+        ).toBe("✓");
+        expect(
+          zupaflow
+            .querySelector(".radar-progress-ring")
+            ?.getAttribute("data-full"),
+        ).toBe("true");
+        expect(label("zupaflow")!.querySelector(".radar-item-sub")).toBeNull();
       };
       check();
       fireEvent.click(

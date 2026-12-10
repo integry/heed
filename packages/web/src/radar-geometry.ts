@@ -406,19 +406,30 @@ export const priorityForRadius = (radius: number) =>
   clamp(Math.round((radius - MIN_RADIUS) / RADIUS_STEP) + 1, 1, 10);
 
 /**
+ * How much every bubble tier is drawn against the sizes it had before tokens
+ * went inside the bubbles: all three shrink together, keeping their ratios.
+ */
+export const BUBBLE_TIER_SCALE = 0.85;
+/**
  * Bubble radii as shares of the radar's radius on screen: small, mid and
  * large (see `rankedTiers`). The outer rings take smaller steps.
  */
-export const TODAY_TIER_SHARES = [0.04, 0.062, 0.095] as const;
-export const OUTER_TIER_SHARES = [0.019, 0.0275, 0.0385] as const;
+const scaledShares = (small: number, mid: number, large: number) =>
+  [
+    small * BUBBLE_TIER_SCALE,
+    mid * BUBBLE_TIER_SCALE,
+    large * BUBBLE_TIER_SCALE,
+  ] as const;
+export const TODAY_TIER_SHARES = scaledShares(0.04, 0.062, 0.095);
+export const OUTER_TIER_SHARES = scaledShares(0.019, 0.0275, 0.0385);
 /**
  * The radar radius on screen, in CSS pixels, that the tiers are sized for: a
- * smaller radar keeps Today's sizes at `min` (11 px for a low Today bubble)
- * and the outer rings' at `outerMin` (as before Today grew), and above `max`
- * bubbles stop growing.
+ * smaller radar keeps Today's sizes at `min` (about 9 px for a low Today
+ * bubble) and the outer rings' at `outerMin` (as before Today grew), and above
+ * `max` bubbles stop growing.
  */
 export const TIER_RADIUS_RANGE = {
-  min: 11 / TODAY_TIER_SHARES[0],
+  min: 275,
   outerMin: 11 / 0.03,
   max: 760,
 } as const;

@@ -1131,6 +1131,49 @@
   );
 }
 
+/* The overview's progress ring: the done share of the outline in a stronger
+   stroke of the project colour, over the outline's normal stroke. */
+.radar-progress-ring {
+  fill: none;
+  stroke: var(--project, var(--text));
+  stroke-width: 3.5;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+/* Without a project colour the outline is muted: the done share is the text
+   colour, still clearly stronger. */
+.radar-progress-ring:not([data-project]) {
+  stroke: var(--text);
+}
+
+/* One centred token inside a bubble ("1/3", "✓", "14:00"), in the text colour
+   so it keeps its contrast on the pale project fill in both themes. */
+.radar-bubble-token {
+  fill: var(--text);
+  font-family: var(--mono);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+path.radar-bubble-token {
+  fill: none;
+  stroke: var(--text);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.radar-bubble[data-ghost="true"] .radar-bubble-token {
+  fill: var(--muted);
+}
+
+.radar-bubble[data-ghost="true"] path.radar-bubble-token {
+  fill: none;
+  stroke: var(--muted);
+}
+
 .radar-bubble:hover .radar-disc[data-project] {
   stroke-width: 3;
 }
