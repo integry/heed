@@ -10,6 +10,7 @@ import {
   RADAR_LABEL_FONT,
   RADAR_RADIUS,
   type Point,
+  type RimTags,
 } from "./radar-geometry";
 import { projectBadgeWidth } from "./project-logo";
 import { shapeContains } from "./radar-shapes";
@@ -77,6 +78,38 @@ export function rimLabelPlace(angle: number, width: number, scale: number) {
     ? end.x + RIM_LABEL.gap / scale
     : end.x - (RIM_LABEL.gap + width) / scale;
   return { right, leader: [start, elbow, end], x: left, y: elbow.y };
+}
+
+/**
+ * The project tags as `rimLabelPlace` draws them for a scale, their leader
+ * lines and the view, in scene units: what an outer ring's labels may run out
+ * to past the rim, and must keep clear of (see `RimTags`).
+ */
+export function rimTags(
+  labels: readonly RimLabelBox[],
+  scale: number,
+  view: { x: number; y: number; width: number; height: number },
+): RimTags {
+  const half = RIM_LABEL.badgeHeight / 2 / scale;
+  const places = labels.map(({ angle, width }) => ({
+    width,
+    ...rimLabelPlace(angle, width, scale),
+  }));
+  return {
+    tags: places.map(({ x, y, width }) => ({
+      left: x,
+      right: x + width / scale,
+      top: y - half,
+      bottom: y + half,
+    })),
+    leaders: places.map(({ leader }) => leader),
+    frame: {
+      left: view.x,
+      top: view.y,
+      right: view.x + view.width,
+      bottom: view.y + view.height,
+    },
+  };
 }
 
 function frameMargin(width: number, height: number) {

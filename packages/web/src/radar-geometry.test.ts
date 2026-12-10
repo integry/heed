@@ -42,6 +42,7 @@ import {
   tierRadii,
   rankedTiers,
   bandRankedTiers,
+  DOT_OUTLINE,
   ringLabel,
   ringLabelRect,
   labelSideInLayout,
@@ -64,12 +65,15 @@ import {
   circleGap,
   circleRectGap,
   rectGap,
+  segmentRectGap,
   type Circle,
   type Rect,
 } from "./radar-packing";
 import {
   itemLabelVariants,
   MIN_LABEL_CHARS,
+  radarRimViewport,
+  rimTags,
   type Measure,
 } from "./radar-labels";
 import { goal, now } from "./workspace-fixtures";
@@ -2356,6 +2360,165 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
         id,
         "full",
       ]);
+  });
+
+  describe("its outer dots at 1400×850, with the rim's room", () => {
+    // The project tags' widths in CSS pixels, in slice order, and the
+    // outer labels as the live titles set them: mcptest's two, Heed's "Logo,
+    // favicon & branding" cut to "Logo, favicon…" and ProPR's "Post
+    // propr.dev…".
+    const tagWidths = [102, 151, 113, 113, 94, 121, 119];
+    const titles: Record<string, number> = {
+      "backlog-1": 101,
+      "backlog-8": 107,
+      "backlog-2": 73,
+      "backlog-3": 80,
+    };
+    const boxes = (weights: readonly number[]) =>
+      tagWidths.map((width, sector) => ({
+        angle: sliceMiddle(sector, weights.length, weights),
+        width,
+      }));
+    /**
+     * The overview as `RadarLens` lays it out in a radar field of this size:
+     * the view by load, the slices as reserved on it, the view on those, and
+     * the layout with the tags on the rim.
+     */
+    const overview = (width: number, height: number) => {
+      const byLoad = radarRimViewport(width, height, boxes(loads));
+      const weights = reserved(byLoad.scale);
+      const view = radarRimViewport(width, height, boxes(weights));
+      const rim = rimTags(boxes(weights), view.scale, view);
+      const items = itemsWith(weights).map((item) =>
+        titles[item.id]
+          ? {
+              ...item,
+              label: {
+                full: size(titles[item.id], 13),
+                short: size(titles[item.id], 13),
+                tight: size(titles[item.id], 13),
+              },
+            }
+          : item,
+      );
+      return {
+        scale: view.scale,
+        rim,
+        layout: layoutRadar(items, view.scale, { edges, rim }),
+      };
+    };
+    const outerIds = specs
+      .filter(([, band]) => band === "backlog")
+      .map(([id]) => id);
+    // The field the radar has in the app at 1400×850, and the taller one
+    // the scale of the checks above was measured on.
+    const fields = [
+      [938, 460],
+      [938, 547],
+    ] as const;
+
+    it.each(fields)(
+      "keeps mcptest's two dots the circle gap apart as drawn (%ix%i)",
+      (width, height) => {
+        // Live regression: the dots kept 3 px between their discs, so with
+        // their outlines drawn they nearly touched.
+        const { scale, layout } = overview(width, height);
+        const [a, b] = ["backlog-1", "backlog-8"].map(
+          (id) => layout.footprints.get(id)!.circles[0],
+        );
+        expect(circleGap(a, b) * scale).toBeGreaterThanOrEqual(
+          RADAR_CLEARANCE.circle + DOT_OUTLINE - 1e-6,
+        );
+      },
+    );
+
+    /** Each outer dot's label as packed, from the most important. */
+    const outerLabels = (layout: ReturnType<typeof layoutRadar>) =>
+      outerIds.map(
+        (id) => [id, layout.placements.get(id)!.label?.variant] as const,
+      );
+
+    it.each(fields)(
+      "keeps every label in the view, clear of the project tags and their leaders (%ix%i)",
+      (width, height) => {
+        const { scale, rim, layout } = overview(width, height);
+        for (const [id, { rects }] of layout.footprints)
+          for (const rect of rects) {
+            expect(rect.left, id).toBeGreaterThanOrEqual(rim.frame.left);
+            expect(rect.right, id).toBeLessThanOrEqual(rim.frame.right);
+            expect(rect.top, id).toBeGreaterThanOrEqual(rim.frame.top);
+            expect(rect.bottom, id).toBeLessThanOrEqual(rim.frame.bottom);
+            for (const tag of rim.tags)
+              expect(rectGap(rect, tag) * scale, id).toBeGreaterThanOrEqual(
+                RADAR_CLEARANCE.label - 1e-6,
+              );
+            for (const leader of rim.leaders)
+              for (const [index, point] of leader.slice(1).entries())
+                expect(
+                  segmentRectGap(leader[index], point, rect) * scale,
+                  id,
+                ).toBeGreaterThanOrEqual(RADAR_CLEARANCE.label - 1e-6);
+          }
+        // Labels never overlap, nor run over a bubble.
+        const prints = [...layout.footprints];
+        for (const [index, [id, print]] of prints.entries())
+          for (const [other, theirs] of prints.slice(index + 1))
+            for (const rect of print.rects) {
+              for (const box of theirs.rects)
+                expect(
+                  rectGap(rect, box) * scale,
+                  `${id}/${other}`,
+                ).toBeGreaterThanOrEqual(RADAR_CLEARANCE.label - 1e-6);
+              for (const circle of theirs.circles)
+                expect(
+                  circleRectGap(circle, rect) * scale,
+                  `${id}/${other}`,
+                ).toBeGreaterThanOrEqual(RADAR_CLEARANCE.labelCircle - 1e-6);
+            }
+      },
+    );
+
+    it("labels every outer dot, past the rim where its slice has no room", () => {
+      // Live regression: Heed's and ProPR's dots and both of mcptest's were
+      // bare, though the room past the rim, short of the tags, was free.
+      // Both mcptest dots keep their rank's size.
+      const { scale, layout } = overview(...fields[1]);
+      expect(outerLabels(layout)).toEqual(outerIds.map((id) => [id, "full"]));
+      const tiers = bandRankedTiers(itemsWith(loads));
+      for (const id of ["backlog-1", "backlog-8"])
+        expect(layout.footprints.get(id)!.circles[0].r * scale).toBeCloseTo(
+          tierRadii("backlog", RADAR_RADIUS * scale)[tiers.get(id)!],
+          6,
+        );
+      // Heed's and ProPR's run out past the rim.
+      for (const id of ["backlog-2", "backlog-3"]) {
+        const [rect] = layout.footprints.get(id)!.rects;
+        const far = Math.hypot(
+          Math.max(
+            Math.abs(rect.left - CENTER.x),
+            Math.abs(rect.right - CENTER.x),
+          ),
+          Math.max(
+            Math.abs(rect.top - CENTER.y),
+            Math.abs(rect.bottom - CENTER.y),
+          ),
+        );
+        expect(far, id).toBeGreaterThan(RADAR_RADIUS);
+      }
+    });
+
+    it("names one mcptest dot where the field leaves room for only one", () => {
+      // In the smaller field the other has no side left: Today's edge above,
+      // Heed's tag on the left, its own leader below and its pair on the
+      // right. Heed's and ProPR's are named past the rim.
+      const { layout } = overview(...fields[0]);
+      const labelled = new Map(outerLabels(layout));
+      expect(labelled.get("backlog-2")).toBe("full");
+      expect(labelled.get("backlog-3")).toBe("full");
+      expect(
+        ["backlog-1", "backlog-8"].filter((id) => labelled.get(id)),
+      ).toHaveLength(1);
+    });
   });
 
   it("draws Katja's priority 10 larger than the eight 5s, and shows the size key", () => {

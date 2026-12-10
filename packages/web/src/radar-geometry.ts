@@ -406,7 +406,7 @@ export function dotsNeed(radii: readonly number[], distance: number) {
   // slack on each side besides the margin.
   const half =
     (radii.reduce((sum, radius) => sum + 2 * radius, 0) +
-      RADAR_CLEARANCE.circle * (radii.length - 1)) /
+      (RADAR_CLEARANCE.circle + DOT_OUTLINE) * (radii.length - 1)) /
       2 +
     EDGE_MARGIN +
     DOTS_SLACK;
@@ -1201,6 +1201,12 @@ const LABEL_EDGE_MARGIN = 2;
  */
 export const TODAY_PILL_DROP =
   TODAY_PILL_INSET + RING_PILL_HEIGHT / 2 + RADAR_CLEARANCE.pill - EDGE_MARGIN;
+/**
+ * The width of a bubble's outline in CSS pixels, half of it outside its
+ * radius: two outer dots keep the circle clearance between their outlines as
+ * drawn, so they never look as if they touch.
+ */
+export const DOT_OUTLINE = 2;
 /** Space between a bubble and its label, below or beside it. */
 export const LABEL_GAP_BELOW = 3;
 export const LABEL_GAP_SIDE = 5;
@@ -1373,9 +1379,40 @@ function clearanceIn(unit: number): Clearance {
 }
 
 /**
+ * The clearances a band's bubbles keep from each other, in scene units:
+ * bubbles with full labels keep a label's clearance, so two in one slice
+ * never almost touch, and the outer rings' dots keep the circle clearance
+ * between their drawn outlines (see `DOT_OUTLINE`).
+ */
+function bandClearance(band: RadarBand, focus: RadarBand, unit: number) {
+  const gap = clearanceIn(unit);
+  return {
+    ...gap,
+    circle: hasFullLabels(band, focus)
+      ? Math.max(gap.circle, gap.labelCircle)
+      : gap.circle + DOT_OUTLINE * unit,
+  };
+}
+
+/**
+ * What lies outside the circle, in scene units as drawn on screen: the
+ * project tags on the rim, their leader lines, and the view. An outer ring's
+ * compact label may run out past the rim into the room between the rim and
+ * the tags (see `cellGuards`).
+ */
+export type RimTags = {
+  tags: readonly Rect[];
+  leaders: readonly (readonly Point[])[];
+  frame: Rect;
+};
+
+/**
  * The edge checks for one cell as drawn on screen: what keeps a bubble, its
  * badge and its label box inside the band, the slice and the circle, and clear
- * of the ring label pills.
+ * of the ring label pills. With `rim`, a compact label of a band outside the
+ * focused one may also run out past the rim, inside the view and clear of the
+ * project tags and their leaders by a label's clearance, so long as the part
+ * of it inside the circle stays in its slice.
  */
 function cellGuards(
   cell: Cell,
@@ -1384,6 +1421,7 @@ function cellGuards(
   edges: readonly number[],
   turn: number,
   focus: RadarBand,
+  rim?: RimTags,
 ) {
   const screen = screenCell(cell, edges, turn);
   const { inner, outer, start, span, whole, rays } = screen;
@@ -1421,6 +1459,10 @@ function cellGuards(
     edges,
     focus,
   );
+  const outside =
+    rim && RADAR_BANDS.indexOf(cell.band) > RADAR_BANDS.indexOf(focus)
+      ? rim
+      : undefined;
 
   // A slice up to a half turn wide holds a point on the inner side of both
   // its rays, which two cross products tell without an angle.
@@ -1432,8 +1474,13 @@ function cellGuards(
       ? startRay.x * y - startRay.y * x >= 0 && x * endRay.y - y * endRay.x >= 0
       : angleIn({ x: x + CENTER.x, y: y + CENTER.y }) <= span;
 
-  /** A label box stays in its band (or run of bands), slice and the circle. */
-  function rectFits(rect: Rect) {
+  /**
+   * A label box stays in its band (or run of bands), slice and the circle.
+   * Past the rim (see `RimTags`), `across` also lets it run across its
+   * slice's edges, as the radar's last pass lets a label left without room
+   * take whatever room is still clear around its bubble.
+   */
+  function rectFits(rect: Rect, across = false) {
     const margin = LABEL_EDGE_MARGIN * unit;
     // The cheapest checks first: the corner furthest from the centre inside
     // the circle, then every corner inside the slice.
@@ -1442,26 +1489,52 @@ function cellGuards(
     const top = rect.top - CENTER.y;
     const bottom = rect.bottom - CENTER.y;
     const reach = labelOuter - margin;
+    if (reach < 0) return false;
     if (
-      reach < 0 ||
       Math.max(left * left, right * right) +
         Math.max(top * top, bottom * bottom) >
-        reach * reach
-    )
-      return false;
-    if (
-      !whole &&
-      !(
-        inSlice(left, top) &&
-        inSlice(right, top) &&
-        inSlice(left, bottom) &&
-        inSlice(right, bottom)
+      reach * reach
+    ) {
+      // Past the rim: inside the view, and clear of the project tags and
+      // their leaders.
+      if (!outside) return false;
+      const { frame, tags, leaders } = outside;
+      if (
+        rect.left < frame.left + margin ||
+        rect.right > frame.right - margin ||
+        rect.top < frame.top + margin ||
+        rect.bottom > frame.bottom - margin
       )
+        return false;
+      if (tags.some((tag) => rectGap(rect, tag) < gap.label)) return false;
+      for (const leader of leaders)
+        for (let index = 1; index < leader.length; index++)
+          if (
+            segmentRectGap(leader[index - 1], leader[index], rect) < gap.label
+          )
+            return false;
+    }
+    // Inside the circle, in its slice; a corner past the rim may lie beyond
+    // it, since the slice's edges end at the rim.
+    const inCircle = (x: number, y: number) =>
+      !outside || x * x + y * y <= labelOuter * labelOuter;
+    const sliced = !whole && !(outside && across);
+    if (
+      sliced &&
+      ![
+        [left, top],
+        [right, top],
+        [left, bottom],
+        [right, bottom],
+      ].every(([x, y]) => !inCircle(x, y) || inSlice(x, y))
     )
       return false;
     if (labelInner > 0 && pointRectDistance(CENTER, rect) < labelInner + margin)
       return false;
-    if (rays.some((end) => segmentRectGap(CENTER, end, rect) < margin))
+    if (
+      sliced &&
+      rays.some((end) => segmentRectGap(CENTER, end, rect) < margin)
+    )
       return false;
     return pills.every((pill) => rectGap(rect, pill) >= gap.pill);
   }
@@ -1497,6 +1570,8 @@ function packCell(
     shrink: bandShrink = 1,
     largest = 1,
     final = false,
+    rim,
+    across = false,
   }: {
     /** The band whose labels hang under their bubbles, as Today's do. */
     focus?: RadarBand;
@@ -1510,6 +1585,13 @@ function packCell(
     largest?: number;
     /** The last try: the kept labels may go even with ring labels in place. */
     final?: boolean;
+    /** The project tags outside the circle (see `cellGuards`). */
+    rim?: RimTags;
+    /**
+     * Whether labels past the rim may run across the slice's edges (see
+     * `cellGuards`), as when the radar's last pass packs a cell again.
+     */
+    across?: boolean;
   } = {},
 ): Packed | undefined {
   const { cell } = group[0];
@@ -1527,16 +1609,10 @@ function packCell(
   const capped = (shrinks: readonly number[]) => [
     ...new Set(shrinks.map((shrink) => Math.min(shrink, largest))),
   ];
-  const guards = cellGuards(cell, unit, pills, edges, turn, focus);
-  const { screen, angleIn, circleFits, rectFits } = guards;
-  // Bubbles with full labels keep a label's clearance from each other too,
-  // so two in one slice never almost touch.
-  const gap = hasFullLabels(cell.band, focus)
-    ? {
-        ...guards.gap,
-        circle: Math.max(guards.gap.circle, guards.gap.labelCircle),
-      }
-    : guards.gap;
+  const guards = cellGuards(cell, unit, pills, edges, turn, focus, rim);
+  const { screen, angleIn, circleFits } = guards;
+  const rectFits = (rect: Rect) => guards.rectFits(rect, across);
+  const gap = bandClearance(cell.band, focus, unit);
   const { inner, outer, start, span, whole } = screen;
 
   const area = ((outer ** 2 - inner ** 2) * span) / 2;
@@ -2084,7 +2160,7 @@ function packCell(
       for (let y = top; y <= bottom + 2 * step; y += 2 * step)
         for (let x = left; x <= right + 2 * step; x += 2 * step)
           if (
-            guards.rectFits({
+            rectFits({
               left: x - halfWidth,
               right: x + halfWidth,
               top: y - halfHeight,
@@ -2310,8 +2386,10 @@ function packCell(
   const KEEP_WRAPPED = Math.min(3, count);
   const squeezes = labelled ? [...new Set([count, KEEP_WRAPPED])] : [0];
   // Whether every bubble with its narrowest label could cover no more than
-  // the cell at a size, else there is no point trying to place them all.
+  // the cell at a size, else there is no point trying to place them all;
+  // labels free to run past the rim may cover more.
   const roomFor = (shrink: number) =>
+    across ||
     group.reduce((sum, item) => {
       const radius = sized(item, shrink);
       const label = labelAt(item, radius, unit).label?.tight;
@@ -2551,6 +2629,12 @@ export type RadarLayoutOptions = {
    * them. By default `edges`.
    */
   base?: readonly number[];
+  /**
+   * The project tags on the rim, their leaders and the view, in scene units
+   * at the resting rotation: an outer ring's compact label may run past the
+   * rim, clear of them (see `cellGuards`).
+   */
+  rim?: RimTags;
 };
 
 /**
@@ -2577,6 +2661,7 @@ export function layoutRadar(
     rotation = 0,
     focus = "today",
     base = edges,
+    rim,
   }: RadarLayoutOptions = {},
 ) {
   const unit = 1 / fitScale;
@@ -2647,6 +2732,7 @@ export function layoutRadar(
         shrink: shrinkOf(band),
         largest,
         final,
+        rim,
       });
     // A band squeezed by another focus may have no room for its labels at
     // all: its bubbles and badges alone, still apart.
@@ -2841,13 +2927,15 @@ export function layoutRadar(
   // is cut, or goes, only where it would really run into something. The
   // focused band first, then each cell's most important items.
   const shownPills = pills(visibleBands);
-  const gap = clearanceIn(unit);
-  const reach = Math.max(gap.circle, gap.labelCircle, gap.label);
   const boxes = new Map(
     [...footprints].map(([id, print]) => [id, footprintBox(print)]),
   );
-  /** Whether a footprint for `id` keeps clear of every other one. */
-  const clearOfAll = (id: string, print: Footprint) => {
+  /**
+   * Whether a footprint for `id` keeps clear of every other one, its bubble
+   * by its band's clearance (see `bandClearance`).
+   */
+  const clearOfAll = (id: string, print: Footprint, gap: Clearance) => {
+    const reach = Math.max(gap.circle, gap.labelCircle, gap.label);
     const own = footprintBox(print);
     for (const [other, theirs] of footprints)
       if (
@@ -2866,7 +2954,15 @@ export function layoutRadar(
     const key = `${cell.band}:${cell.sector}`;
     let found = cells.get(key);
     if (!found) {
-      const guards = cellGuards(cell, unit, shownPills, edges, turn, focus);
+      const guards = cellGuards(
+        cell,
+        unit,
+        shownPills,
+        edges,
+        turn,
+        focus,
+        rim,
+      );
       const { inner, outer, span } = guards.screen;
       const spots: Position[] = [];
       const rows = 16;
@@ -2915,6 +3011,7 @@ export function layoutRadar(
       sides.filter((side) => labelCost(variant, side, fullLabels) < current);
     const { guards, spots } = cellOf(item.cell);
     const { rectFits, circleFits, screen } = guards;
+    const itemGap = bandClearance(item.cell.band, focus, unit);
     type Fit = { side: LabelSide; print: Footprint; position?: Position };
     /** The footprint with the label variant at a point, on a side that fits. */
     const at = (
@@ -2925,9 +3022,9 @@ export function layoutRadar(
     ) => {
       for (const side of sides) {
         const rect = labelBox(point, own.r, size, side, unit);
-        if (!rectFits(rect)) continue;
+        if (!rectFits(rect, true)) continue;
         const print = { circles, rects: [rect] };
-        if (clearOfAll(item.id, print)) return { side, print };
+        if (clearOfAll(item.id, print, itemGap)) return { side, print };
       }
     };
     // In place, a label keeps its side; one hidden may take either.
@@ -2966,7 +3063,7 @@ export function layoutRadar(
           if (!circleFits(badge, false)) continue;
           circles.push(badge);
         }
-        if (!clearOfAll(item.id, { circles, rects: [] })) continue;
+        if (!clearOfAll(item.id, { circles, rects: [] }, itemGap)) continue;
         const fit = at(
           point,
           size,
@@ -2992,6 +3089,218 @@ export function layoutRadar(
       footprints.set(item.id, fit.print);
       boxes.set(item.id, footprintBox(fit.print));
       break;
+    }
+  }
+
+  // An outer ring's cell that still has a bare dot, such as two dots in a
+  // narrow slice whose labels each block the other's, is placed once more,
+  // its labels free to run out past the rim and across its slice's edges
+  // there: first clear of everything else placed, then with either ring cell
+  // beside it, then both, placed again around it. A new placing is kept only
+  // where its labels lose less and no bubble in it is drawn smaller, so a dot
+  // is named wherever the room around it allows.
+  if (rim) {
+    const costOf = (label: PackedLabel | null | undefined) =>
+      labelCost(label?.variant ?? null, label?.side, false);
+    const cellsAt = new Map(
+      ordered.map((group) => [cellKey(group[0].cell), group]),
+    );
+    /**
+     * The best placing of a small outer cell's bubbles at their sizes, clear
+     * of `placed`: every spot, side and label variant for each, the cheapest
+     * labels in all.
+     */
+    const search = (
+      cell: readonly CellItem[],
+      placed: readonly Footprint[],
+    ): Placed[] | undefined => {
+      if (cell.length > 3) return undefined;
+      const { band } = cell[0].cell;
+      const { guards } = cellOf(cell[0].cell);
+      const { inner, outer, span } = guards.screen;
+      const gap = bandClearance(band, focus, unit);
+      /**
+       * Spots a bubble of radius `r` fits at radially: at the band's inner
+       * and outer edges and midway, every few pixels along each.
+       */
+      const spotsFor = (r: number) => {
+        const near = inner + EDGE_MARGIN * unit + r;
+        const far = outer - EDGE_MARGIN * unit - r;
+        if (far < near) return [];
+        const spots: Position[] = [];
+        for (const distance of new Set([near, (near + far) / 2, far])) {
+          const columns = Math.max(
+            1,
+            Math.min(120, Math.ceil((distance * span) / (3 * unit))),
+          );
+          for (let column = 0; column < columns; column++)
+            spots.push({
+              angle: (column + 0.5) / columns,
+              radius: (distance - inner) / (outer - inner),
+            });
+        }
+        return spots;
+      };
+      const clear = (print: Footprint) =>
+        placed.every((other) => footprintsClear(print, other, gap));
+      type Option = Placed & { cost: number };
+      const options = cell.map((item) => {
+        const r = footprints.get(item.id)!.circles[0].r;
+        const scale = placements.get(item.id)!.scale;
+        const { label, sub } = labelAt(item, r, unit);
+        const list: Option[] = [];
+        for (const position of spotsFor(r)) {
+          const point = guards.screen.point(position);
+          const circles = [{ ...point, r }];
+          if (!guards.circleFits(circles[0], true)) continue;
+          if (item.badge) {
+            const badge = badgeCircle(point, r, unit);
+            if (!guards.circleFits(badge, false)) continue;
+            circles.push(badge);
+          }
+          const bare = { circles, rects: [] };
+          if (!clear(bare)) continue;
+          const base = { id: item.id, position, scale };
+          list.push({
+            ...base,
+            label: null,
+            footprint: bare,
+            cost: LABEL_NONE,
+          });
+          const tried: LabelSize[] = [];
+          for (const variant of ["full", "short", "tight"] as const) {
+            const size = label?.[variant];
+            if (
+              !size ||
+              tried.some(
+                ({ width, height }) =>
+                  width === size.width && height === size.height,
+              )
+            )
+              continue;
+            tried.push(size);
+            for (const side of labelSides(point, band, focus)) {
+              const rect = labelBox(point, r, size, side, unit);
+              if (!guards.rectFits(rect, true)) continue;
+              const footprint = { circles, rects: [rect] };
+              if (!clear(footprint)) continue;
+              list.push({
+                ...base,
+                label: { variant, side, ...(sub && { sub }) },
+                footprint,
+                cost: LABEL_RANK[variant],
+              });
+            }
+          }
+        }
+        return list.sort((a, b) => a.cost - b.cost);
+      });
+      if (options.some((list) => !list.length)) return undefined;
+      const least = options.map((list) => list[0].cost);
+      let best: { cost: number; placed: Option[] } | undefined;
+      const chosen: Option[] = [];
+      const walk = (index: number, cost: number) => {
+        if (best && best.cost === least.reduce((sum, c) => sum + c, 0)) return;
+        if (index === options.length) {
+          if (!best || cost < best.cost) best = { cost, placed: [...chosen] };
+          return;
+        }
+        const rest = least.slice(index + 1).reduce((sum, c) => sum + c, 0);
+        for (const option of options[index]) {
+          if (best && cost + option.cost + rest >= best.cost) break;
+          if (
+            !chosen.every((other) =>
+              footprintsClear(option.footprint, other.footprint, gap),
+            )
+          )
+            continue;
+          chosen.push(option);
+          walk(index + 1, cost + option.cost);
+          chosen.pop();
+        }
+      };
+      walk(0, 0);
+      return best?.placed.map(({ id, position, scale, label, footprint }) => ({
+        id,
+        position,
+        scale,
+        label,
+        footprint,
+      }));
+    };
+    for (const group of ordered) {
+      const { band, sector, sectors } = group[0].cell;
+      if (
+        RADAR_BANDS.indexOf(band) <= RADAR_BANDS.indexOf(focus) ||
+        !group.some((item) => item.label && !placements.get(item.id)?.label)
+      )
+        continue;
+      const beside = [
+        ...new Set(
+          [sector - 1, sector + 1].flatMap((other) => {
+            const cell = cellsAt.get(`${band}:${(other + sectors) % sectors}`);
+            return cell && cell !== group ? [cell] : [];
+          }),
+        ),
+      ];
+      const tries = [
+        [group],
+        ...beside.map((other) => [group, other]),
+        ...(beside.length > 1 ? [[group, ...beside]] : []),
+      ];
+      let best: { gain: number; found: Placed[] } | undefined;
+      for (const cells of tries) {
+        const ids = cells.flat().map(({ id }) => id);
+        const moving = new Set(ids);
+        const placed = [...footprints]
+          .filter(([id]) => !moving.has(id))
+          .map(([, print]) => print);
+        const found: Placed[] = [];
+        for (const cell of cells) {
+          const gap = bandClearance(band, focus, unit);
+          // A cell beside keeps its placing where it still fits.
+          const kept: Placed[] = cell.map(({ id }) => ({
+            id,
+            ...placements.get(id)!,
+            label: placements.get(id)!.label ?? null,
+            footprint: footprints.get(id)!,
+          }));
+          const again =
+            (cell !== group &&
+            kept.every(({ footprint }) =>
+              placed.every((other) => footprintsClear(footprint, other, gap)),
+            )
+              ? kept
+              : undefined) ??
+            search(cell, placed) ??
+            packCell(cell, unit, shownPills, edges, turn, "labels", placed, {
+              focus,
+              shrink: shrinkOf(band),
+              rim,
+              across: true,
+            });
+          if (!again) break;
+          for (const entry of again) placed.push(entry.footprint);
+          found.push(...again);
+        }
+        if (found.length !== ids.length) continue;
+        const smaller = found.some(
+          ({ id, footprint }) =>
+            footprint.circles[0].r < footprints.get(id)!.circles[0].r - 1e-9,
+        );
+        const before = ids.reduce(
+          (sum, id) => sum + costOf(placements.get(id)?.label),
+          0,
+        );
+        const after = found.reduce((sum, { label }) => sum + costOf(label), 0);
+        if (!smaller && before - after > (best?.gain ?? 0))
+          best = { gain: before - after, found };
+      }
+      for (const { id, position, scale, label, footprint } of best?.found ??
+        []) {
+        footprints.set(id, footprint);
+        placements.set(id, { position, scale, label });
+      }
     }
   }
   return {
@@ -3020,6 +3329,7 @@ export function labelSideInLayout(
     edges = boundaries,
     rotation = 0,
     focus = "today",
+    rim,
   }: RadarLayoutOptions = {},
   /** The sides it may take, by default every side the packer tries. */
   allowed?: readonly LabelSide[],
@@ -3035,6 +3345,7 @@ export function labelSideInLayout(
     edges,
     turn,
     focus,
+    rim,
   );
   // Outward first, then inward, as the packer tries them.
   for (const side of labelSides(own, cell.band, focus)) {

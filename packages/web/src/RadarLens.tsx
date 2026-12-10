@@ -112,6 +112,7 @@ import {
   type Cell,
   type Point,
   type Position,
+  type RimTags,
 } from "./radar-geometry";
 import { CANVAS_HOLD_MS, useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasZoom, useRadarZoom } from "./use-canvas-zoom";
@@ -148,6 +149,7 @@ import {
   RIM_LABEL,
   rimBadgeWidth,
   rimLabelPlace,
+  rimTags as rimTagsFor,
   useRadarLabelMeasure,
   wrapRadarLabel,
 } from "./radar-labels";
@@ -1817,6 +1819,29 @@ export function RadarLens({
 
   const showProjectBadges =
     goal && new Set(setup.map(({ item }) => item.project_id)).size > 1;
+  /**
+   * The project tags on the rim at the resting rotation, their leaders and
+   * the view, which an outer ring's labels may run out to (see `RimTags`).
+   */
+  const rimTags = useMemo((): RimTags | undefined => {
+    if (goal || !hasRimLabels) return undefined;
+    const turn = (restAngle * Math.PI) / 180;
+    return rimTagsFor(
+      projects.flatMap(({ id }, sector) => {
+        const label = rimLabels.get(id);
+        if (!label || (projects.length === 1 && id === INBOX_PROJECT_ID))
+          return [];
+        return [
+          {
+            angle: sliceMiddle(sector, projects.length, weights) + turn,
+            width: label.width,
+          },
+        ];
+      }),
+      viewport.scale,
+      viewport,
+    );
+  }, [goal, hasRimLabels, restAngle, projects, rimLabels, weights, viewport]);
   const signature = useMemo(
     () =>
       JSON.stringify([
@@ -1831,6 +1856,7 @@ export function RadarLens({
               baseEdges,
               edges,
               focusedBand,
+              rimTags ?? null,
               setup.map(
                 ({
                   id,
@@ -1866,6 +1892,7 @@ export function RadarLens({
       baseEdges,
       edges,
       focusedBand,
+      rimTags,
     ],
   );
   // Packed for the settled focus, so the focused band gets the full labels
@@ -1876,8 +1903,9 @@ export function RadarLens({
       base: baseEdges,
       rotation: restAngle,
       focus: focusedBand,
+      rim: rimTags,
     }),
-    [edges, baseEdges, restAngle, focusedBand],
+    [edges, baseEdges, restAngle, focusedBand, rimTags],
   );
   const buildLayout = () => ({
     signature,
