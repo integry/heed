@@ -11,6 +11,7 @@ import {
   bubbleToken,
   bubbleTokenBox,
   bubbleTokenFont,
+  bubbleTokenRadius,
   radarSubLine,
 } from "./radar-token";
 import { goal } from "./workspace-fixtures";
@@ -193,4 +194,23 @@ it("draws the token centred, with the outline as a progress ring", () => {
   expect(arc.getAttribute("data-project")).toBe("violet");
   expect(getComputedStyle(arc).fill).toBe("none");
   style.remove();
+});
+
+it("gives the smallest bubble that holds a token, so a shrunk one loses it", () => {
+  // A fixed time in a 20 px bubble without a badge fits; the packer may shrink
+  // that bubble to 0.77 of its size, 15.4 px, which no longer holds it.
+  expect(bubbleTokenFont("14:00", 20, "circle", false)).not.toBeNull();
+  expect(bubbleTokenFont("14:00", 15.4, "circle", false)).toBeNull();
+  const radius = bubbleTokenRadius("14:00", "circle", false);
+  expect(radius).toBeGreaterThan(15.4);
+  expect(radius).toBeLessThanOrEqual(20);
+  // Every larger bubble holds it, and one a search step smaller does not.
+  for (let r = radius; r <= 40; r += 0.1)
+    expect(bubbleTokenFont("14:00", r, "circle", false)).not.toBeNull();
+  expect(bubbleTokenFont("14:00", radius - 0.25, "circle", false)).toBeNull();
+  // A badge asks for no smaller bubble; a lone "✓" for a smaller one.
+  expect(bubbleTokenRadius("14:00", "circle", true)).toBeGreaterThanOrEqual(
+    radius,
+  );
+  expect(bubbleTokenRadius("✓", "circle", false)).toBeLessThan(radius);
 });

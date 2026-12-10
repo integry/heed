@@ -85,6 +85,27 @@ export function bubbleTokenFont(
   return null;
 }
 
+/** The step, in CSS pixels, at which `bubbleTokenRadius` searches. */
+const RADIUS_STEP = 0.25;
+/** Radii beyond this hold any token: its font no longer grows. */
+const RADIUS_LIMIT = 64;
+
+/**
+ * The smallest outline radius, in CSS pixels, that holds `text` legibly (see
+ * `bubbleTokenFont`), or Infinity. A bubble at least this wide draws the token
+ * inside; a narrower one, such as a bubble the packer shrank, draws it on the
+ * label's sub-line, so the packer sizes its label with that line.
+ */
+export function bubbleTokenRadius(
+  text: string,
+  shape: ItemShape = "circle",
+  badge = true,
+): number {
+  for (let radius = RADIUS_STEP; radius <= RADIUS_LIMIT; radius += RADIUS_STEP)
+    if (bubbleTokenFont(text, radius, shape, badge) !== null) return radius;
+  return Infinity;
+}
+
 /**
  * The overview label's sub-line: what applies of "ready", child progress and
  * a time, without the token drawn inside the bubble (`inside`).

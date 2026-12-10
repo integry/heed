@@ -913,6 +913,79 @@ it("keeps labels clear of every other bubble and label in a crowded slice", () =
   expectClearance(placed, layout, scale);
 });
 
+it("packs a token's sub-line with a label whose bubble shrank too small for it", () => {
+  // Each bubble's token fits at its tier's size, so its label packs as the
+  // title alone, but not once the crowded cell shrinks the bubble: that label
+  // then packs with the token on its sub-line, 13 px taller and wider than a
+  // short title, and keeps every clearance with it.
+  const scale = 0.8;
+  const weights = [0, 15, 0].map(sliceWeight);
+  const titles = [
+    [118, 28],
+    [96, 28],
+    [30, 14],
+    [120, 28],
+    [36, 14],
+  ] as const;
+  const cell = { band: "today" as const, sector: 1, sectors: 3, weights };
+  const base = Array.from({ length: 15 }, (_, index) => ({
+    id: `timed-${index}`,
+    priority: (index % 10) + 1,
+    cell,
+  }));
+  const tiers = bandRankedTiers(base);
+  const radii = tierRadii("today", RADAR_RADIUS * scale);
+  const items = base.map((item, index) => {
+    const [width, height] = titles[index % titles.length];
+    const label = {
+      full: { width, height },
+      short: { width, height: 14 },
+      tight: { width: Math.min(width, 64), height: 14 },
+    };
+    // The time is wider than a short title.
+    const sub = (size: LabelSize) => ({
+      width: Math.max(size.width, 40),
+      height: size.height + 13,
+    });
+    return {
+      ...item,
+      label,
+      badge: index % 3 === 0,
+      token: {
+        // Held at the tier's size, lost below 0.95 of it.
+        radius: radii[tiers.get(item.id)!] * 0.95,
+        label: {
+          full: sub(label.full),
+          short: sub(label.short),
+          tight: sub(label.tight),
+        },
+      },
+    };
+  });
+  const layout = layoutRadar(items, scale);
+  const placed = drawn(
+    items.map((item) => ({
+      ...item,
+      label:
+        layout.placements.get(item.id)?.label?.sub === true
+          ? item.token.label
+          : item.label,
+    })),
+    layout,
+    scale,
+  );
+  // The cell is crowded enough to shrink its bubbles below their tokens.
+  expect(placed.some(({ placement }) => placement.label?.sub)).toBe(true);
+  for (const item of placed) {
+    const token = items.find(({ id }) => id === item.id)!.token;
+    const label = item.placement.label;
+    if (!label) continue;
+    // The sub-line is packed exactly where the bubble is too small for it.
+    expect(label.sub === true).toBe(item.radius * scale < token.radius - 1e-9);
+  }
+  expectClearance(placed, layout, scale);
+});
+
 it("keeps every pair clear with real titles, sub-lines and items at twelve o'clock", () => {
   const scale = 0.8;
   // A wide slice centred on twelve o'clock, then a busy project and a quiet one.
