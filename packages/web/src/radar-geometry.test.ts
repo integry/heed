@@ -2011,6 +2011,42 @@ describe("the live 0.4.43 Today, measured in Chromium", () => {
       ).toBe(true);
   });
 
+  it("draws the whole band at a crowded slice's size, however small it goes", () => {
+    // Twelve more priority-5 items crowd the Goforex slice past 0.6 of their
+    // size. Before, the rest of Today stopped at 0.6 while that slice went
+    // smaller on its own: one rank, two sizes, and no key to read them by.
+    const crowd = Array.from({ length: 12 }, (_, index) => ({
+      id: `crowd-${index}`,
+      priority: 5,
+      cell: cell(0),
+      label: twoLines(96, 120, 52),
+      badge: false,
+      attention: 0,
+    }));
+    const crowded = [...today, ...crowd];
+    const scale = 0.6841;
+    const open = Math.max(
+      ...radii(layoutRadar(today, scale, { edges }), scale),
+    );
+    const layout = layoutRadar(crowded, scale, { edges });
+    const drawnRadii = crowded.map(
+      ({ id }) =>
+        Math.round(layout.footprints.get(id)!.circles[0].r * scale * 100) / 100,
+    );
+    // The crowded slice went below the old floor of 0.6 …
+    expect(Math.min(...drawnRadii)).toBeLessThan(0.6 * open);
+    // … and every other slice of Today went with it.
+    expect(new Set(drawnRadii).size).toBe(1);
+    for (const { id } of crowded)
+      expect(layout.placements.get(id)!.scale).toBeCloseTo(
+        layout.placements.get(crowded[0].id)!.scale,
+        6,
+      );
+    expect(drawnSizeCount(crowded, true, (band) => hasFullLabels(band))).toBe(
+      1,
+    );
+  });
+
   it("shows the size key once a rank differs, every bubble of a rank still one size", () => {
     // "add google analytics" at a lower priority than the rest ranks small.
     const ranked = today.map((item) =>

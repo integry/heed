@@ -888,11 +888,12 @@ export const RADAR_CLEARANCE: Clearance = {
   pill: 4,
 };
 /**
- * The smallest share of their size a band's bubbles all shrink to so that
- * same-rank bubbles match across its slices (see `layoutRadar`): a slice more
- * crowded than that goes smaller on its own.
+ * How many times a band with full labels is packed again at its smallest
+ * slice's size before every same-rank bubble in it is drawn one size (see
+ * `layoutRadar`): each pass only lowers the size, and a cell packed again at
+ * a size it already fit at keeps it, so one or two passes settle it.
  */
-export const BAND_SIZE_FLOOR = 0.6;
+const BAND_SIZE_PASSES = 6;
 /** Space between a bubble and the band, slice and circle edges. */
 const EDGE_MARGIN = 3;
 const LABEL_EDGE_MARGIN = 2;
@@ -2103,16 +2104,23 @@ export function layoutRadar(
       shrinkOf(item.cell.band));
   // The cells of one band are packed one after another. In a band with full
   // labels (Today and the focused band) size means rank alone: where one
-  // slice had to shrink its bubbles to keep its titles whole, every slice of
-  // the band is packed again at that size, so same-rank bubbles match across
-  // the band. Only a cell too crowded for its labels even at
-  // `BAND_SIZE_FLOOR` goes smaller.
+  // slice had to shrink its bubbles to keep its titles whole, or because it
+  // is too crowded for them, every slice of the band is packed again at that
+  // size, so same-rank bubbles match across the band however small the most
+  // crowded slice has to go.
   const runs: CellItem[][][] = [];
   for (const group of ordered) {
     const run = runs.at(-1);
     if (run && run[0][0].cell.band === group[0].cell.band) run.push(group);
     else runs.push([group]);
   }
+  /** The smallest share of their size a packed cell's bubbles take. */
+  const cellShare = (group: readonly CellItem[], cell: Packed) => {
+    const byId = new Map(group.map((item) => [item.id, item]));
+    return Math.min(
+      ...cell.map((placed) => packedShare(byId.get(placed.id)!, placed)),
+    );
+  };
   for (const run of runs) {
     /** What the cells before each one had placed, to pack it again from. */
     const before: { neighbours: number; visibleBands: RadarBand[] }[] = [];
@@ -2121,23 +2129,48 @@ export function layoutRadar(
       return packGroup(group);
     });
     if (hasFullLabels(run[0][0].cell.band, focus)) {
-      const shares = packed.map((cell, index) => {
-        const byId = new Map(run[index].map((item) => [item.id, item]));
-        return Math.min(
-          ...cell.map((placed) => packedShare(byId.get(placed.id)!, placed)),
-        );
-      });
-      const size = Math.min(1, Math.max(BAND_SIZE_FLOOR, Math.min(...shares)));
-      // The cells before the first one drawn at another size keep their
-      // packing; it and every cell after it pack again at the band's size. A
-      // cell that went below the floor tries again too, since the floor's
-      // size is one it skipped.
-      const from = shares.findIndex((share) => Math.abs(share - size) > 1e-6);
-      if (from !== -1) {
+      // Each pass packs again, at the band's smallest share, the cells from
+      // the first one drawn at another size; the cells before it keep their
+      // packing. The size only falls, so the passes settle.
+      let size = 1;
+      for (let pass = 0; pass <= BAND_SIZE_PASSES; pass++) {
+        const shares = packed.map((cell, index) => cellShare(run[index], cell));
+        size = Math.min(size, ...shares);
+        const from = shares.findIndex((share) => Math.abs(share - size) > 1e-6);
+        if (from === -1 || pass === BAND_SIZE_PASSES) break;
         neighbours.length = before[from].neighbours;
         visibleBands = before[from].visibleBands;
-        for (let index = from; index < run.length; index++)
+        for (let index = from; index < run.length; index++) {
+          before[index] = { neighbours: neighbours.length, visibleBands };
           packed[index] = packGroup(run[index], size);
+        }
+      }
+      // A cell that still drew a bubble larger than the band's size (one of
+      // the last resorts that pack bubbles bare, around the tags or along
+      // the midline, which take no size cap) has it shrunk in place to that
+      // size, its badge moving in with its edge: a smaller circle about the
+      // same centre keeps every clearance the larger one kept.
+      for (const [index, cell] of packed.entries()) {
+        const byId = new Map(run[index].map((item) => [item.id, item]));
+        packed[index] = cell.map((placed) => {
+          const item = byId.get(placed.id)!;
+          const share = packedShare(item, placed);
+          if (share <= size + 1e-6) return placed;
+          const ratio = size / share;
+          const [circle] = placed.footprint.circles;
+          const r = circle.r * ratio;
+          return {
+            ...placed,
+            scale: placed.scale * ratio,
+            footprint: {
+              ...placed.footprint,
+              circles: [
+                { ...circle, r },
+                ...(item.badge ? [badgeCircle(circle, r, unit)] : []),
+              ],
+            },
+          };
+        });
       }
     }
     for (const [index, cell] of packed.entries()) {
