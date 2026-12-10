@@ -440,6 +440,11 @@ it("ignores an expiry lookup that finishes after a workspace switch", async () =
   expect(socket.readyState).toBe(TestSocket.OPEN);
 });
 
+/** A compact list row's title, without its project badge. */
+function rowTitle(row: HTMLElement) {
+  return row.querySelector(".attention-title")?.textContent ?? row.textContent;
+}
+
 function openMenu() {
   const summary = screen.getByLabelText("Heed workspace menu");
   const menu = summary.closest("details")!;
@@ -5928,8 +5933,12 @@ it("discloses activity and the latest shadow verdict in the mobile item card", a
   fireEvent.click(summary.getByText("History"));
   expect(history.open).toBe(true);
   expect(
-    summary.getByRole("heading", { name: "Activity" }).closest("details"),
+    summary.getByRole("region", { name: "Activity" }).closest("details"),
   ).toBe(history);
+  // The History summary is the only heading: no "Activity" under it.
+  expect(
+    within(history).queryByRole("heading", { name: "Activity" }),
+  ).toBeNull();
   const result = within(
     await summary.findByRole("region", { name: "Shadow verdict" }),
   );
@@ -10620,11 +10629,16 @@ describe("right column", () => {
     await openCard();
     const strip = () => stream().getByRole("region", { name: /need/i });
     expect(strip().querySelector("h2")?.textContent).toBe("Needs you · 2");
-    expect(
-      within(strip())
-        .getAllByRole("button")
-        .map(({ textContent }) => textContent),
-    ).toEqual([call.title, research.title]);
+    expect(within(strip()).getAllByRole("button").map(rowTitle)).toEqual([
+      call.title,
+      research.title,
+    ]);
+    // Plain rows like Up next: the project badge, the title, the full title
+    // on hover, and no bordered lozenge.
+    const row = within(strip()).getByRole("button", { name: call.title });
+    expect(row.querySelector(".attention-project-badge")).toBeTruthy();
+    expect(row.title).toBe(call.title);
+    expect(getComputedStyle(row).borderTopWidth).toMatch(/^(0px|0)?$/);
 
     fireEvent.click(within(strip()).getByRole("button", { name: call.title }));
     expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
@@ -10632,11 +10646,9 @@ describe("right column", () => {
     );
     // The open item is one of them: the label counts the rest.
     expect(strip().querySelector("h2")?.textContent).toBe("1 more needs you");
-    expect(
-      within(strip())
-        .getAllByRole("button")
-        .map(({ textContent }) => textContent),
-    ).toEqual([research.title]);
+    expect(within(strip()).getAllByRole("button").map(rowTitle)).toEqual([
+      research.title,
+    ]);
     // The card's question box has the handoff's own options.
     expect(
       within(
@@ -10661,10 +10673,7 @@ describe("right column", () => {
       items: [parent, child, research],
     });
     const strip = () => stream().queryByRole("region", { name: /need/i });
-    const chips = () =>
-      within(strip()!)
-        .getAllByRole("button")
-        .map(({ textContent }) => textContent);
+    const chips = () => within(strip()!).getAllByRole("button").map(rowTitle);
     // The header, the section heading and the strip all count three questions.
     expect(document.querySelector(".day-counts")?.textContent).toBe(
       "3 left today (3 need you) · 1 rolled over",
@@ -10715,10 +10724,7 @@ describe("right column", () => {
     const strip = stream().getByRole("region", { name: "Needs you · 13" });
     const chips = within(strip).getAllByRole("button");
     // Ordered as in the Needs you list, then the rest as one chip.
-    expect(chips.map(({ textContent }) => textContent)).toEqual([
-      ...listed.slice(0, 5),
-      "+8 more",
-    ]);
+    expect(chips.map(rowTitle)).toEqual([...listed.slice(0, 5), "+8 more"]);
     const more = within(strip).getByRole("button", {
       name: "Show 8 more in Needs you",
     });
@@ -12016,6 +12022,36 @@ describe("the live 0.4.41 workspace", () => {
     expect(flagged.getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("shows a handoff that repeats the open question as just Flagged handoff", async () => {
+    mockViewport(true, true);
+    const asked: Event = {
+      ...history[0]!,
+      detail: JSON.stringify({ handoff: true, note: handOff.handoff_note }),
+    };
+    await openWorkspace(undefined, live041Snapshot, (path) =>
+      Response.json(
+        path === `/api/items/${handOff.id}/events`
+          ? [asked, history[1]!].toReversed()
+          : [],
+      ),
+    );
+    fireEvent.click(stream().getByRole("button", { name: handOff.title }));
+    const latest = await card().findByRole("heading", {
+      name: "Latest from ChatGPT",
+    });
+    // The question shows once, in the "ChatGPT asks" box above.
+    expect(
+      within(
+        card().getByRole("group", { name: `Question about ${handOff.title}` }),
+      ).getByText(handOff.handoff_note!),
+    ).toBeTruthy();
+    expect(
+      within(latest.parentElement!)
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent),
+    ).toEqual(["Updated note", "Flagged handoff"]);
+  });
+
   it("lists items by their short title, as the radar does, with no Open button", async () => {
     mockViewport(true, true);
     await open041();
@@ -12049,7 +12085,7 @@ describe("the live 0.4.41 workspace", () => {
     ).getByRole("button", {
       name: "Hand off Goforex repo access and automated builds to clients",
     });
-    expect(chip.textContent).toBe("Client repo & builds");
+    expect(rowTitle(chip)).toBe("Client repo & builds");
   });
 
   it("counts the needs inside what is left today", async () => {

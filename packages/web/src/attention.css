@@ -464,9 +464,7 @@
 }
 
 .attention-triage button,
-.attention-answers button,
-.attention-strip-chips button,
-.item-card-links button {
+.attention-answers button {
   min-height: 30px;
   padding: 4px 11px;
   border: 1px solid var(--border);
@@ -483,8 +481,7 @@
 }
 
 .attention-triage button:hover,
-.attention-answers button:hover:not(:disabled),
-.item-card-links button:hover {
+.attention-answers button:hover:not(:disabled) {
   border-color: var(--text);
 }
 
@@ -1009,11 +1006,30 @@
   overflow-wrap: anywhere;
 }
 
+/* Secondary: borderless text links with a hover tint, not pills. */
 .item-card-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 2px 4px;
   margin-top: 6px;
+  margin-inline-start: -8px;
+}
+
+.item-card-links button {
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.item-card-links button:is(:hover, :focus-visible) {
+  background: var(--hover-tint);
+  color: var(--text);
 }
 
 .item-card-foot {
@@ -1111,21 +1127,6 @@
 
 .attention-needs-strip h2 {
   margin: 0;
-}
-
-.attention-strip-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.attention-strip-chips button {
-  border-color: color-mix(in srgb, var(--attention) 40%, var(--border));
-  border-radius: 999px;
-  background: var(--card);
-  font-size: 12.5px;
-  white-space: normal;
-  text-align: left;
 }
 
 .not-wanted-proposal {
@@ -1290,21 +1291,26 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 6px;
+  gap: 2px;
 }
 
+/*
+ * Quick prompts: muted borderless text links, always shown because they teach
+ * what the line can do. A hover tint, never a pill.
+ */
 .prompt-pill {
-  padding: 4px 11px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text);
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
   font: 500 12.5px / 1.3 var(--body);
   cursor: pointer;
 }
 
-.prompt-pill:hover:not(:disabled) {
-  border-color: var(--muted);
+.prompt-pill:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--hover-tint);
+  color: var(--text);
 }
 
 .prompt-pill:disabled {
@@ -2276,31 +2282,43 @@ button.chat-chip:hover {
   flex: none;
 }
 
-.attention-up-next-compact ul {
+/*
+ * The compact lists under an open card (N more need you, Up next): plain
+ * borderless rows with the project badge and the short title, a hover tint,
+ * never a rounded lozenge.
+ */
+.attention-compact-list ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.attention-up-next-compact li {
+.attention-compact-list li {
   width: 100%;
 }
 
-.attention-up-next-compact button {
+.attention-compact-list button {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  box-sizing: border-box;
+  width: calc(100% + 12px);
   min-height: 32px;
-  padding: 4px 0;
+  margin-inline: -6px;
+  padding: 4px 6px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--text);
   font-size: 13.5px;
   text-align: left;
 }
 
-.attention-up-next-compact .attention-title {
+.attention-compact-list button:is(:hover, :focus-visible) {
+  background: var(--hover-tint);
+}
+
+.attention-compact-list .attention-title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -2308,16 +2326,11 @@ button.chat-chip:hover {
   white-space: nowrap;
 }
 
-.attention-up-next-compact .attention-age {
+.attention-compact-list .attention-age {
   padding-top: 0;
 }
 
-.attention-up-next-compact .attention-compact-more {
+.attention-compact-list .attention-compact-more {
   color: var(--muted);
   font-size: 12.5px;
-}
-
-.attention-up-next-compact button:hover .attention-title {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }

@@ -47,8 +47,25 @@ export function safeLink(value: string) {
  * note shown above it reads "Updated note" alone, so the card never repeats
  * the note.
  */
-export function reportSummary(event: Event, note: string | null) {
+/**
+ * One report line. `question` is the open question the card already shows in
+ * its "<agent> asks" box, so a handoff repeating it reads just "Flagged
+ * handoff".
+ */
+export function reportSummary(
+  event: Event,
+  note: string | null,
+  question?: string | null,
+) {
   const detail = JSON.parse(event.detail ?? "null");
+  if (
+    event.kind === "handoff" &&
+    detail?.handoff &&
+    typeof detail.note === "string" &&
+    question &&
+    detail.note.trim() === question.trim()
+  )
+    return "Flagged handoff";
   if (
     event.kind === "note" &&
     typeof detail?.new === "string" &&
@@ -940,7 +957,13 @@ export function SelectedItem({
                     <time dateTime={event.at}>
                       {ago && ago !== "just now" ? `${ago} ago` : ago}
                     </time>
-                    <ReportText text={reportSummary(event, item.note)} />
+                    <ReportText
+                      text={reportSummary(
+                        event,
+                        item.note,
+                        question ? item.handoff_note : null,
+                      )}
+                    />
                   </li>
                 );
               })}
