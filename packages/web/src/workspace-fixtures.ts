@@ -161,3 +161,49 @@ export const liveSnapshot = {
   projects: liveProjects,
   items: liveItems,
 } satisfies SocketMessage;
+
+/** The note on both 0.4.41 "Hand off" items, four lines long. */
+export const handOffNote = [
+  "Give the client admin access to the GitHub repository.",
+  "Move the CI secrets to their organisation.",
+  "Point the automated builds at their store accounts.",
+  "Walk them through cutting a release.",
+].join("\n");
+
+const handOff = (id: string, project_id: string, name: string) => ({
+  ...goal,
+  id,
+  title: `Hand off ${name} repo access and automated builds to clients`,
+  short_title: "Client repo & builds",
+  project_id,
+  priority: 5,
+  scheduled_on: "2024-04-03",
+  progress: { done: 0, total: 0 },
+  handoff: 1 as const,
+  handoff_note: "Can you confirm the client accounts to hand off to?",
+  agent_name: "ChatGPT",
+  created_by: "agent" as const,
+  note: handOffNote,
+  acceptance: JSON.stringify([
+    "The client can push to the repository",
+    "Builds run on the client's accounts",
+    "The client cut a release on their own",
+  ]),
+});
+
+/**
+ * The live 0.4.41 workspace: the 0.4.40 one plus two "Hand off" items in
+ * Today, short-titled "Client repo & builds" and flagged needs-you by
+ * ChatGPT, one in Trading Game and one in Goforex. Today has nine items.
+ */
+export const live041Items: CanvasItem[] = [
+  ...liveItems,
+  handOff("handoff-trading", "trading", "Trading Game"),
+  handOff("handoff-goforex", "goforex", "Goforex"),
+];
+
+export const live041Snapshot = {
+  ...snapshot,
+  projects: liveProjects,
+  items: live041Items,
+} satisfies SocketMessage;

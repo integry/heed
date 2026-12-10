@@ -102,16 +102,17 @@ export interface AttentionCounts {
 }
 
 /**
- * "2 need you", "8 left today", "1 done", "1 hidden", "6 rolled over", each
- * number once: "N need you" leads only when someone needs the person, and the
- * hidden and rolled-over counts are left out at zero. "Left today" counts
- * every open Today row, those that need the person included.
+ * "8 left today (2 need you)", "1 done", "1 hidden", "6 rolled over", each
+ * number once. "Left today" counts every open Today row, those that need the
+ * person included, so the needs count reads as part of it in brackets, never
+ * as a separate sum. Zero counts are left out.
  */
 export function countParts(counts: AttentionCounts) {
   const { today, needs, done, hidden, rolledOver } = counts;
+  const asking =
+    needs > 0 ? ` (${needs} ${needs === 1 ? "needs" : "need"} you)` : "";
   return {
-    needs: needs > 0 ? `${needs} ${needs === 1 ? "needs" : "need"} you` : null,
-    today: today > 0 ? `${today} left today` : null,
+    today: today > 0 ? `${today} left today${asking}` : null,
     done: done > 0 ? `${done} done` : null,
     hidden: hidden > 0 ? `${hidden} hidden` : null,
     rolledOver: rolledOver > 0 ? `${rolledOver} rolled over` : null,

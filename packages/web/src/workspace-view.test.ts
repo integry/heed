@@ -135,8 +135,7 @@ it("counts the header line from the same lists, hidden and rolled over included"
   });
   expect(view.counts.today).toBe(view.counts.needs + view.counts.upNext);
   expect(countParts(view.counts)).toEqual({
-    needs: "2 need you",
-    today: "6 left today",
+    today: "6 left today (2 need you)",
     done: null,
     hidden: "2 hidden",
     rolledOver: "3 rolled over",
@@ -153,8 +152,7 @@ it("counts the header line from the same lists, hidden and rolled over included"
 it("omits rolled over and hidden when there are none", () => {
   const view = workspaceOf([{ ...base, id: "one", handoff: 1 }]);
   expect(countParts(view.counts)).toEqual({
-    needs: "1 needs you",
-    today: "1 left today",
+    today: "1 left today (1 needs you)",
     done: null,
     hidden: null,
     rolledOver: null,
@@ -172,7 +170,6 @@ it("drops the need-you part when nothing needs the person", () => {
       rolledOver: 5,
     }),
   ).toEqual({
-    needs: null,
     today: "8 left today",
     done: "2 done",
     hidden: "1 hidden",
@@ -186,8 +183,8 @@ it("drops the need-you part when nothing needs the person", () => {
       done: 0,
       hidden: 0,
       rolledOver: 0,
-    }).needs,
-  ).toBe("1 needs you");
+    }).today,
+  ).toBe("9 left today (1 needs you)");
 });
 
 it("counts an old sub-item under a fresh parent as rolled over", () => {
@@ -365,7 +362,7 @@ it("counts the live 0.4.39 workspace: done items are done, not hidden", () => {
   });
   const parts = countParts(view.counts);
   expect(
-    [parts.needs, parts.today, parts.done, parts.hidden, parts.rolledOver]
+    [parts.today, parts.done, parts.hidden, parts.rolledOver]
       .filter(Boolean)
       .join(" · "),
   ).toBe("7 left today · 1 done · 5 rolled over");
@@ -385,7 +382,7 @@ it("omits zero counts in the live 0.4.40 header: no '0 done'", () => {
     rolledOver: 5,
   });
   expect(
-    [parts.needs, parts.today, parts.done, parts.hidden, parts.rolledOver]
+    [parts.today, parts.done, parts.hidden, parts.rolledOver]
       .filter(Boolean)
       .join(" · "),
   ).toBe("7 left today · 1 hidden · 5 rolled over");
@@ -401,4 +398,21 @@ it("omits zero counts in the live 0.4.40 header: no '0 done'", () => {
       }),
     ).filter(Boolean),
   ).toEqual([]);
+});
+
+it("reads the needs count as part of what is left in the live 0.4.41 header", () => {
+  // Nine left today, two of which need the person: never "2 need you · 9
+  // left today", which reads as eleven.
+  const parts = countParts({
+    today: 9,
+    needs: 2,
+    upNext: 7,
+    done: 0,
+    hidden: 1,
+    rolledOver: 5,
+  });
+  expect(Object.values(parts).filter(Boolean).join(" · ")).toBe(
+    "9 left today (2 need you) · 1 hidden · 5 rolled over",
+  );
+  expect(Object.keys(parts)).not.toContain("needs");
 });

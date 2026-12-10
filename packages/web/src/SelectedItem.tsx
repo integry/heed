@@ -42,6 +42,39 @@ export function safeLink(value: string) {
     : undefined;
 }
 
+/**
+ * An agent report's line in the item card. A note update whose text is the
+ * note shown above it reads "Updated note" alone, so the card never repeats
+ * the note.
+ */
+export function reportSummary(event: Event, note: string | null) {
+  const detail = JSON.parse(event.detail ?? "null");
+  if (
+    event.kind === "note" &&
+    typeof detail?.new === "string" &&
+    note !== null &&
+    detail.new.trim() === note.trim()
+  )
+    return "Updated note";
+  return eventSummary(event, detail);
+}
+
+/** A report clamped to one line; a click shows the rest. */
+function ReportText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button
+      type="button"
+      className="item-card-report-text"
+      aria-expanded={open}
+      title={open ? undefined : text}
+      onClick={() => setOpen((value) => !value)}
+    >
+      {text}
+    </button>
+  );
+}
+
 export function latestVerdict(events: Event[], completionId?: number) {
   for (const event of events) {
     if (event.kind !== "judged") continue;
@@ -907,9 +940,7 @@ export function SelectedItem({
                     <time dateTime={event.at}>
                       {ago && ago !== "just now" ? `${ago} ago` : ago}
                     </time>
-                    <span>
-                      {eventSummary(event, JSON.parse(event.detail ?? "null"))}
-                    </span>
+                    <ReportText text={reportSummary(event, item.note)} />
                   </li>
                 );
               })}

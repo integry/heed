@@ -400,6 +400,11 @@ it("balances a wrapped title and offers a long line on two narrow ones", () => {
   expect(long.full?.lines).toEqual(["add google analytics"]);
   expect(long.narrow?.lines).toEqual(["add google", "analytics"]);
   expect(long.narrow!.width).toBeLessThan(long.full!.width);
+  // So may a short title the radar uses for a long one.
+  expect(
+    itemLabelVariants("Client repo & builds", "today", undefined, measure)
+      .narrow?.lines,
+  ).toEqual(["Client repo", "& builds"]);
   // A short one stays on one line only.
   expect(
     itemLabelVariants("Ship the page", "today", undefined, measure).narrow,

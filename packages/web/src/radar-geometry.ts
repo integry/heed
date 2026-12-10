@@ -792,6 +792,38 @@ type CellItem = LayoutItem & {
   attention?: number;
 };
 
+/**
+ * What a packed label costs, the lower the better. A whole title on two
+ * narrow lines costs least, then, with full labels (see `hasFullLabels`), a
+ * whole one above its bubble, then a cut one, then none: a label goes above
+ * its bubble only where it has no room under it, and is cut only where it has
+ * no room whole on either side.
+ */
+const LABEL_RANK: Record<LabelVariant, number> = {
+  full: 0,
+  narrow: 1,
+  short: 4,
+  tight: 8,
+};
+const LABEL_ABOVE = 2;
+const LABEL_NONE = 24;
+
+/** A variant's cost on a side (see `LABEL_RANK`). */
+function labelCost(
+  variant: LabelVariant | null,
+  side: LabelSide | undefined,
+  fullLabels: boolean,
+) {
+  if (!variant) return LABEL_NONE;
+  return (
+    LABEL_RANK[variant] + (fullLabels && side === "above" ? LABEL_ABOVE : 0)
+  );
+}
+
+/** Whether a label variant cuts its title short, with "…". */
+const isCut = (variant: LabelVariant | null) =>
+  variant === "short" || variant === "tight";
+
 /** Whether an item has a label but no variant long enough to show. */
 const unreadable = (item: CellItem) =>
   Boolean(item.label) && !Object.values(item.label!).some(Boolean);
@@ -1115,7 +1147,15 @@ function packCell(
     bandShrink *
     shrink;
   const guards = cellGuards(cell, unit, pills, edges, turn, focus);
-  const { screen, gap, angleIn, circleFits, rectFits } = guards;
+  const { screen, angleIn, circleFits, rectFits } = guards;
+  // Bubbles with full labels keep a label's clearance from each other too,
+  // so two in one slice never almost touch.
+  const gap = hasFullLabels(cell.band, focus)
+    ? {
+        ...guards.gap,
+        circle: Math.max(guards.gap.circle, guards.gap.labelCircle),
+      }
+    : guards.gap;
   const { inner, outer, start, span, whole } = screen;
 
   const area = ((outer ** 2 - inner ** 2) * span) / 2;
@@ -1285,8 +1325,11 @@ function packCell(
     ordered: ReturnType<typeof arrange>,
     shrink: number,
     variants: (item: CellItem) => Try[],
+    /** Gives up once the labels cost this much (see `cost`). */
+    budget = Infinity,
   ) {
     const placed: Placed[] = [];
+    let spent = 0;
     // Once a label finds no room, the less important ones that may go
     // without only look for the narrowest.
     let full = false;
@@ -1352,17 +1395,23 @@ function packCell(
       // room, and turns inward only where none has, then above or below it:
       // the bubble goes without only if no side has room.
       // Going without a label comes after every side. With full labels (the
-      // focused band and Today) a variant goes above its bubble before the
-      // next, shorter one is tried under it; elsewhere every variant tries one side before the
+      // focused band and Today) a label stays under its bubble: the whole
+      // title, on its lines and then on two narrow ones, is tried under it
+      // anywhere in the cell, then above it, and only then is it cut, again
+      // under it first. Elsewhere every variant tries one side before the
       // next side.
       const labelled = tries.filter(({ variant }) => variant);
       const unlabelled = tries.filter(({ variant }) => !variant);
+      const whole = labelled.filter(({ variant }) => !isCut(variant));
+      const cut = labelled.filter(({ variant }) => isCut(variant));
       const passes = [
         ...(!item.label
           ? []
           : hasFullLabels(cell.band, focus)
-            ? labelled.flatMap((option) =>
-                [0, 1].map((turn) => ({ turn, options: [option] })),
+            ? [whole, cut].flatMap((options) =>
+                [0, 1].flatMap((turn) =>
+                  options.map((option) => ({ turn, options: [option] })),
+                ),
               )
             : [0, 1, 2, 3].map((turn) => ({ turn, options: labelled }))),
         ...(unlabelled.length ? [{ turn: 0, options: unlabelled }] : []),
@@ -1377,6 +1426,7 @@ function packCell(
       // Otherwise the best label anywhere in the cell, nearest first.
       search: for (const { turn, options } of found ? [] : passes)
         for (const option of options) {
+          if (spent + price(option.variant, turn) >= budget) break search;
           found = place(item.preferred, option, turn);
           for (const candidate of found ? [] : item.nearby()) {
             found = place(candidate, option, turn);
@@ -1386,25 +1436,31 @@ function packCell(
         }
       if (!found) return undefined;
       if (item.label && !found.label && !unreadable(item)) full = true;
+      spent += placedCost(found.label);
+      if (spent >= budget) return undefined;
       placed.push(found);
     }
     return placed;
   }
 
-  const RANK: Record<LabelVariant, number> = {
-    full: 0,
-    narrow: 0.5,
-    short: 1,
-    tight: 2,
-  };
+  // Placements compare by what their labels cost (see `LABEL_RANK`).
+  const fullLabels = hasFullLabels(cell.band, focus);
+  const placedCost = (label: PackedLabel | null) =>
+    labelCost(label?.variant ?? null, label?.side, fullLabels);
+  /** What a label variant on its `turn`th side costs: above is the second. */
+  const price = (variant: LabelVariant | null, turn: number) =>
+    labelCost(variant, turn > 0 ? "above" : "below", fullLabels);
   const cost = (placed: readonly Placed[]) =>
-    placed.reduce(
-      (sum, { label }) =>
-        sum + (label ? RANK[label.variant] : 0) + (label === null ? 6 : 0),
-      0,
-    );
+    placed.reduce((sum, { label }) => sum + placedCost(label), 0);
+  /** How many spots the lead bubble of a small cell tries, at most. */
+  const ANCHORS = 40;
   /** The better of the arrangements, by how much of their labels they keep. */
-  function attempt(shrink: number, variants: (item: CellItem) => Try[]) {
+  function attempt(
+    shrink: number,
+    variants: (item: CellItem) => Try[],
+    /** Whether a small cell of full labels also spreads its lead about. */
+    explore = false,
+  ) {
     let best: Placed[] | undefined;
     for (const ordered of arrangements) {
       const placed = attemptIn(ordered, shrink, variants);
@@ -1416,7 +1472,12 @@ function packCell(
     if (best && cost(best) > 0 && group.length <= 6) {
       const cut = new Set(
         best
-          .filter(({ label }) => label === null || label.variant !== "full")
+          .filter(
+            ({ label }) =>
+              label === null ||
+              label.variant !== "full" ||
+              (fullLabels && label.side === "above"),
+          )
           .map(({ id }) => id),
       );
       for (const ordered of arrangements) {
@@ -1428,6 +1489,57 @@ function packCell(
         const placed = attemptIn(reordered, shrink, variants);
         if (placed && cost(placed) < cost(best)) best = placed;
         if (cost(best) === 0) break;
+      }
+    }
+    // A slice of two or three full labels at full size may still have room
+    // for each under its bubble once they spread out: the lead bubble starts
+    // from spots across the cell in turn, and the others find room around
+    // it, before a label goes above its bubble or is cut.
+    if (
+      explore &&
+      fullLabels &&
+      group.length <= 3 &&
+      (!best ||
+        best.some(
+          ({ label }) =>
+            !label || isCut(label.variant) || label.side === "above",
+        ))
+    ) {
+      // Each bubble placed automatically leads in turn, the others after it
+      // in order of importance.
+      const [first] = arrangements;
+      const leaders = first.filter(({ position }) => !position);
+      const fixed = first.filter(({ position }) => position);
+      for (const leader of leaders) {
+        const others = leaders.filter((item) => item !== leader);
+        const at = (spot: Slot) => ({
+          ...leader,
+          preferred: spot,
+          // The lead keeps to its spot: a nearer one is another anchor's.
+          nearby: () => [],
+        });
+        // The anchors: spots spread across those where the lead's title fits
+        // whole, by the cell's edges and the others, or across the whole
+        // cell where it fits whole nowhere.
+        const whole = candidates.filter((spot) =>
+          attemptIn([...fixed, at(spot)], shrink, variants, LABEL_RANK.short),
+        );
+        const spots = whole.length ? whole : candidates;
+        const stride = Math.max(1, Math.ceil(spots.length / ANCHORS));
+        // The others follow in either order.
+        for (const rest of others.length > 1
+          ? [others, others.toReversed()]
+          : [others])
+          for (let index = 0; index < spots.length; index += stride) {
+            const placed = attemptIn(
+              [...fixed, at(spots[index]), ...rest],
+              shrink,
+              variants,
+              best ? cost(best) : Infinity,
+            );
+            if (placed && (!best || cost(placed) < cost(best))) best = placed;
+            if (best && cost(best) === 0) return best;
+          }
       }
     }
     return best;
@@ -1487,13 +1599,23 @@ function packCell(
   // as crowded, from full size.
   const unread = group.some(unreadable);
   // A crowded mode follows the one before it, which already tried these.
+  // With full labels, slightly smaller bubbles beat a cut title: the cell
+  // keeps the first size at which every title shows whole, on whichever
+  // side, and otherwise the size whose labels lose least, the larger on a
+  // tie. Elsewhere the first size that labels every item.
+  const cuts = (placed: readonly Placed[]) =>
+    placed.some(({ label }) => !label || isCut(label.variant));
+  let kept: Placed[] | undefined;
   for (const shrink of mode === "labels" && !unread ? [1, 0.88, 0.77] : [])
     if (roomFor(shrink))
       for (const wrapped of squeezes) {
-        const placed = attempt(shrink, labels(wrapped, none));
-        if (placed) return placed;
+        const placed = attempt(shrink, labels(wrapped, none), true);
+        if (!placed) continue;
+        if (!fullLabels || !cuts(placed)) return placed;
+        if (!kept || cost(placed) < cost(kept)) kept = placed;
+        break;
       }
-  if (mode === "labels") return undefined;
+  if (mode === "labels") return kept;
   // Too crowded for every label: smaller bubbles, and as few hidden labels as
   // the cell allows, always the least important.
   if (labelled) {
@@ -1891,12 +2013,6 @@ export function layoutRadar(
   // is cut, or goes, only where it would really run into something. The
   // focused band first, then each cell's most important items.
   const shownPills = pills(visibleBands);
-  const RANK: Record<LabelVariant, number> = {
-    full: 0,
-    narrow: 0.5,
-    short: 1,
-    tight: 2,
-  };
   const gap = clearanceIn(unit);
   const reach = Math.max(gap.circle, gap.labelCircle, gap.label);
   const boxes = new Map(
@@ -1958,8 +2074,17 @@ export function layoutRadar(
     const footprint = footprints.get(item.id);
     const own = footprint?.circles[0];
     if (!placement || !footprint || !own) continue;
-    const current = placement.label ? RANK[placement.label.variant] : 3;
+    // Full labels upgrade only to a cheaper label: never from under the
+    // bubble to above it for a longer line (see `LABEL_RANK`).
+    const fullLabels = hasFullLabels(item.cell.band, focus);
+    const current = labelCost(
+      placement.label?.variant ?? null,
+      placement.label?.side,
+      fullLabels,
+    );
     if (current === 0) continue;
+    const cheaper = (variant: LabelVariant, sides: readonly LabelSide[]) =>
+      sides.filter((side) => labelCost(variant, side, fullLabels) < current);
     const { guards, spots } = cellOf(item.cell);
     const { rectFits, circleFits, screen } = guards;
     type Fit = { side: LabelSide; print: Footprint; position?: Position };
@@ -1978,13 +2103,16 @@ export function layoutRadar(
       }
     };
     // In place, a label keeps its side; one hidden may take either.
-    const inPlace = (size: LabelSize) =>
+    const inPlace = (variant: LabelVariant, size: LabelSize) =>
       at(
         own,
         size,
-        placement.label && item.cell.band !== focus
-          ? [placement.label.side]
-          : labelSides(own, item.cell.band, focus),
+        cheaper(
+          variant,
+          placement.label && item.cell.band !== focus
+            ? [placement.label.side]
+            : labelSides(own, item.cell.band, focus),
+        ),
         footprint.circles,
       );
     // Elsewhere in a cell of a few items, nearest first, the bubble at its
@@ -2000,7 +2128,7 @@ export function layoutRadar(
                 (a.point.y - own.y) ** 2 -
                 ((b.point.x - own.x) ** 2 + (b.point.y - own.y) ** 2),
             );
-    const moved = (size: LabelSize) => {
+    const moved = (variant: LabelVariant, size: LabelSize) => {
       for (const { position, point } of sorted) {
         const circle = { ...point, r: own.r };
         if (!circleFits(circle, true)) continue;
@@ -2014,7 +2142,7 @@ export function layoutRadar(
         const fit = at(
           point,
           size,
-          labelSides(point, item.cell.band, focus),
+          cheaper(variant, labelSides(point, item.cell.band, focus)),
           circles,
         );
         if (fit) return { ...fit, position };
@@ -2022,11 +2150,12 @@ export function layoutRadar(
     };
     const small = (cellSizes.get(cellKey(item.cell)) ?? 0) <= 6;
     for (const variant of ["full", "narrow", "short", "tight"] as const) {
-      if (RANK[variant] >= current) break;
+      if (LABEL_RANK[variant] >= current) break;
       if (variant === "narrow" && !small) continue;
       const size = item.label?.[variant];
       if (!size) continue;
-      const fit: Fit | undefined = inPlace(size) ?? moved(size);
+      const fit: Fit | undefined =
+        inPlace(variant, size) ?? moved(variant, size);
       if (!fit) continue;
       placement.label = { variant, side: fit.side };
       if (fit.position) placement.position = fit.position;
@@ -2062,6 +2191,8 @@ export function labelSideInLayout(
     rotation = 0,
     focus = "today",
   }: RadarLayoutOptions = {},
+  /** The sides it may take, by default every side the packer tries. */
+  allowed?: readonly LabelSide[],
 ) {
   const own = layout.footprints.get(id)?.circles[0];
   if (!own) return null;
@@ -2077,6 +2208,7 @@ export function labelSideInLayout(
   );
   // Outward first, then inward, as the packer tries them.
   for (const side of labelSides(own, cell.band, focus)) {
+    if (allowed && !allowed.includes(side)) continue;
     const rect = labelBox(own, own.r, size, side, unit);
     if (!rectFits(rect)) continue;
     const print = { circles: [], rects: [rect] };

@@ -1181,6 +1181,14 @@ it("grows the selected label only where it keeps every clearance", () => {
   expect(labelSideInLayout(layout, "roomy", roomy.cell, big, scale)).toBe(
     "below",
   );
+  // Asked for a side, it answers only with that side: the selected label
+  // tries every variant under its bubble before any above it.
+  expect(
+    labelSideInLayout(layout, "roomy", roomy.cell, big, scale, {}, ["below"]),
+  ).toBe("below");
+  expect(
+    labelSideInLayout(layout, "roomy", roomy.cell, big, scale, {}, ["above"]),
+  ).not.toBe("below");
   // A thin Backlog band in a thin slice has no room for three lines.
   expect(labelSideInLayout(layout, "tight", tight.cell, big, scale)).toBeNull();
   // Whatever the packer kept there still fits.

@@ -392,7 +392,10 @@ function Rows({
                 data-finished={
                   group === "done" || item.status === "cancelled" || undefined
                 }
-                aria-labelledby={`${id}-title`}
+                // The full title names the row and shows on hover; the row
+                // reads the short title, as the radar does.
+                aria-label={item.title}
+                title={listTitle(item) !== item.title ? item.title : undefined}
                 aria-describedby={
                   [hasSub && subId, days !== null && `${id}-age`]
                     .filter(Boolean)
@@ -451,9 +454,7 @@ function Rows({
                   <ProjectBadge project={project} title={project.name} slot />
                 )}
                 <span className="attention-copy">
-                  <span id={`${id}-title`} className="attention-title">
-                    {item.title}
-                  </span>
+                  <span className="attention-title">{listTitle(item)}</span>
                   {hasSub && (
                     <span id={subId} className="attention-agent">
                       {question ? (
@@ -489,20 +490,16 @@ function Rows({
                 </button>
               )}
             </div>
-            {reasoned && !item.handoff && (
+            {/* The row itself opens the item, so only Mark done joins it. */}
+            {reasoned && !item.handoff && finish && (
               <div
                 className="attention-answers"
                 role="group"
                 aria-label={`Act on ${item.title}`}
               >
-                <button type="button" onClick={() => select(item.id)}>
-                  Open
+                <button type="button" onClick={() => finish(item)}>
+                  Mark done
                 </button>
-                {finish && (
-                  <button type="button" onClick={() => finish(item)}>
-                    Mark done
-                  </button>
-                )}
               </div>
             )}
             {question && answers && item.handoff === 1 && !inReview && (
@@ -548,6 +545,14 @@ function Rows({
   );
 }
 
+/**
+ * The title a list row shows: the short title when the item has one, as the
+ * radar's label does. The full title names the row and shows on hover.
+ */
+export function listTitle(item: Pick<CanvasItem, "title" | "short_title">) {
+  return item.short_title?.trim() || item.title;
+}
+
 /** The compact Needs you bar shows at most this many chips. */
 export const NEEDS_STRIP_CHIPS = 5;
 
@@ -582,8 +587,14 @@ function NeedsStrip({
       <h2>{label}</h2>
       <div className="attention-strip-chips">
         {shown.map((item) => (
-          <button key={item.id} type="button" onClick={() => select(item.id)}>
-            {item.title}
+          <button
+            key={item.id}
+            type="button"
+            aria-label={item.title}
+            title={listTitle(item) !== item.title ? item.title : undefined}
+            onClick={() => select(item.id)}
+          >
+            {listTitle(item)}
           </button>
         ))}
         {rest > 0 && (
@@ -652,11 +663,18 @@ function UpNextCompact({
             const project = badgeProject(item.project_id, projects);
             return (
               <li key={item.id}>
-                <button type="button" onClick={() => select(item.id)}>
+                <button
+                  type="button"
+                  aria-label={item.title}
+                  title={
+                    listTitle(item) !== item.title ? item.title : undefined
+                  }
+                  onClick={() => select(item.id)}
+                >
                   {project && (
                     <ProjectBadge project={project} title={project.name} slot />
                   )}
-                  <span className="attention-title">{item.title}</span>
+                  <span className="attention-title">{listTitle(item)}</span>
                   <AgeTag days={rolledOverAge(item, items, calendar)} />
                 </button>
               </li>
