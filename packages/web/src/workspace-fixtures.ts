@@ -207,3 +207,20 @@ export const live041Snapshot = {
   projects: liveProjects,
   items: live041Items,
 } satisfies SocketMessage;
+
+/**
+ * The live 0.4.43 workspace: the 0.4.41 one with "Set up hosted propr for
+ * Katja" fixed at 14:00. Today's nine items are all at the default priority.
+ */
+export const live043Snapshot = {
+  ...live041Snapshot,
+  items: live041Items.map((item) =>
+    item.id === "katja"
+      ? {
+          ...item,
+          time_type: "fixed" as const,
+          time_at: "2024-04-03T14:00:00Z",
+        }
+      : item,
+  ),
+} satisfies SocketMessage;

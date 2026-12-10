@@ -887,6 +887,13 @@ export const RADAR_CLEARANCE: Clearance = {
   label: 4,
   pill: 4,
 };
+/**
+ * How many times a band with full labels is packed again at its smallest
+ * slice's size before every same-rank bubble in it is drawn one size (see
+ * `layoutRadar`): each pass only lowers the size, and a cell packed again at
+ * a size it already fit at keeps it, so one or two passes settle it.
+ */
+const BAND_SIZE_PASSES = 6;
 /** Space between a bubble and the band, slice and circle edges. */
 const EDGE_MARGIN = 3;
 const LABEL_EDGE_MARGIN = 2;
@@ -1164,12 +1171,19 @@ function packCell(
   {
     focus = "today",
     shrink: bandShrink = 1,
+    largest = 1,
     final = false,
   }: {
     /** The band whose labels hang under their bubbles, as Today's do. */
     focus?: RadarBand;
     /** How much the band's bubbles shrink against their size at 1×. */
     shrink?: number;
+    /**
+     * The largest share of their size the cell's bubbles may take: the size
+     * its whole band is drawn at (see `layoutRadar`), so bubbles of one rank
+     * are the same size in every slice. Smaller only where the cell needs it.
+     */
+    largest?: number;
     /** The last try: the kept labels may go even with ring labels in place. */
     final?: boolean;
   } = {},
@@ -1185,6 +1199,10 @@ function packCell(
     unit *
     bandShrink *
     shrink;
+  /** Shrinks to try, never above `largest`, each once. */
+  const capped = (shrinks: readonly number[]) => [
+    ...new Set(shrinks.map((shrink) => Math.min(shrink, largest))),
+  ];
   const guards = cellGuards(cell, unit, pills, edges, turn, focus);
   const { screen, angleIn, circleFits, rectFits } = guards;
   // Bubbles with full labels keep a label's clearance from each other too,
@@ -1494,7 +1512,11 @@ function packCell(
     labelCost(variant, turn > 0 ? "above" : "below", fullLabels);
   const cost = (placed: readonly Placed[]) =>
     placed.reduce((sum, { label }) => sum + placedCost(label), 0);
-  /** How many spots the lead bubble of a small cell tries, at most. */
+  /**
+   * How many spots the lead bubble of a small cell tries in its first sweep
+   * across the cell (a slice of two that still cuts a title then tries the
+   * spots in between, see `attempt`).
+   */
   const ANCHORS = 40;
   /** The better of the arrangements, by how much of their labels they keep. */
   function attempt(
@@ -1552,7 +1574,7 @@ function packCell(
       const [first] = arrangements;
       const leaders = first.filter(({ position }) => !position);
       const fixed = first.filter(({ position }) => position);
-      for (const leader of leaders) {
+      const leads = leaders.map((leader) => {
         const others = leaders.filter((item) => item !== leader);
         const at = (spot: Slot) => ({
           ...leader,
@@ -1568,11 +1590,18 @@ function packCell(
         );
         const spots = whole.length ? whole : candidates;
         const stride = Math.max(1, Math.ceil(spots.length / ANCHORS));
+        return { others, at, whole, spots, stride };
+      });
+      /** Leads from every `stride`th spot from `offset`, the others after. */
+      const sweep = (
+        { others, at, spots, stride }: (typeof leads)[number],
+        offset: number,
+      ) => {
         // The others follow in either order.
         for (const rest of others.length > 1
           ? [others, others.toReversed()]
           : [others])
-          for (let index = 0; index < spots.length; index += stride) {
+          for (let index = offset; index < spots.length; index += stride) {
             const placed = attemptIn(
               [...fixed, at(spots[index]), ...rest],
               shrink,
@@ -1580,9 +1609,26 @@ function packCell(
               best ? cost(best) : Infinity,
             );
             if (placed && (!best || cost(placed) < cost(best))) best = placed;
-            if (best && cost(best) === 0) return best;
+            if (best && cost(best) === 0) return true;
           }
-      }
+        return false;
+      };
+      for (const lead of leads) if (sweep(lead, 0)) return best;
+      // Spread across the cell first. A slice of two whose sweep still cuts
+      // a title then tries the spots in between, where the lead's title fits
+      // whole: a title is cut only where no spread of the slice leaves room
+      // for it whole.
+      if (
+        group.length === 2 &&
+        best?.some(({ label }) => !label || isCut(label.variant))
+      )
+        for (const lead of leads)
+          for (
+            let offset = 1;
+            lead.whole.length && offset < lead.stride;
+            offset++
+          )
+            if (sweep(lead, offset)) return best;
     }
     return best;
   }
@@ -1648,7 +1694,9 @@ function packCell(
   const cuts = (placed: readonly Placed[]) =>
     placed.some(({ label }) => !label || isCut(label.variant));
   let kept: Placed[] | undefined;
-  for (const shrink of mode === "labels" && !unread ? [1, 0.88, 0.77] : [])
+  for (const shrink of mode === "labels" && !unread
+    ? capped([1, 0.88, 0.77])
+    : [])
     if (roomFor(shrink))
       for (const wrapped of squeezes) {
         const placed = attempt(shrink, labels(wrapped, none), true);
@@ -1680,7 +1728,7 @@ function packCell(
     // "drop" keeps bubbles at 0.6 of their size or more; "shrink" goes below.
     // The last try starts from full size: where a kept label fits at no size,
     // its bubble keeps the largest, since shrinking it would not name it.
-    const shrinks =
+    const shrinks = capped(
       mode === "drop"
         ? unread
           ? [1, 0.88, 0.77, 0.6]
@@ -1688,7 +1736,8 @@ function packCell(
         : [
             ...(final ? [1, 0.88, 0.77, 0.6] : []),
             ...Array.from({ length: 30 }, (_, step) => 0.53 * 0.88 ** step),
-          ];
+          ],
+    );
     // The kept labels may go only in the last resort: once the ring labels
     // have given way and the bubbles are as small as they get.
     const strict = mode === "drop" || (pills.length > 0 && !final);
@@ -1720,7 +1769,7 @@ function packCell(
     if (best) return best.placed;
   }
   if (mode === "drop" || labelled) return undefined;
-  for (let shrink = 0.77; shrink >= 0.015; shrink *= 0.88) {
+  for (let shrink = Math.min(0.77, largest); shrink >= 0.015; shrink *= 0.88) {
     const placed = attempt(shrink, () => NONE);
     if (placed) return placed;
   }
@@ -1936,7 +1985,8 @@ export function layoutRadar(
         RADAR_BANDS.indexOf(b[0].cell.band) ||
       a[0].cell.sector - b[0].cell.sector,
   );
-  for (const group of ordered) {
+  /** Packs one cell clear of what the cells before it placed. */
+  const packGroup = (group: readonly CellItem[], largest = 1): Packed => {
     const { band } = group[0].cell;
     const pack = (
       bands: readonly RadarBand[],
@@ -1946,6 +1996,7 @@ export function layoutRadar(
       packCell(group, unit, pills(bands), edges, turn, mode, neighbours, {
         focus,
         shrink: shrinkOf(band),
+        largest,
         final,
       });
     // A band squeezed by another focus may have no room for its labels at
@@ -1959,7 +2010,7 @@ export function layoutRadar(
         turn,
         "shrink",
         neighbours,
-        { focus, shrink: shrinkOf(band), final: true },
+        { focus, shrink: shrinkOf(band), largest, final: true },
       );
     // Every label and full-size bubble with the ring labels in place, else
     // without the ring labels in the way, and only then crowded.
@@ -2036,17 +2087,103 @@ export function layoutRadar(
       }
       packed = fallback;
     }
-    const labelled = group.some(({ label }) => label);
-    for (const { id, footprint } of packed) {
-      neighbours.push(footprint);
-      footprints.set(id, footprint);
+    for (const { footprint } of packed) neighbours.push(footprint);
+    return packed;
+  };
+  /**
+   * The share of its size a packed bubble takes: its radius against its
+   * rank's size in its band (see `tierRadii`).
+   */
+  const screenRadius = RADAR_RADIUS / unit;
+  const packedShare = (item: CellItem, { footprint }: Placed) =>
+    footprint.circles[0].r /
+    (tierRadii(item.cell.band, screenRadius)[
+      item.tier ?? priorityTier(item.priority)
+    ] *
+      unit *
+      shrinkOf(item.cell.band));
+  // The cells of one band are packed one after another. In a band with full
+  // labels (Today and the focused band) size means rank alone: where one
+  // slice had to shrink its bubbles to keep its titles whole, or because it
+  // is too crowded for them, every slice of the band is packed again at that
+  // size, so same-rank bubbles match across the band however small the most
+  // crowded slice has to go.
+  const runs: CellItem[][][] = [];
+  for (const group of ordered) {
+    const run = runs.at(-1);
+    if (run && run[0][0].cell.band === group[0].cell.band) run.push(group);
+    else runs.push([group]);
+  }
+  /** The smallest share of their size a packed cell's bubbles take. */
+  const cellShare = (group: readonly CellItem[], cell: Packed) => {
+    const byId = new Map(group.map((item) => [item.id, item]));
+    return Math.min(
+      ...cell.map((placed) => packedShare(byId.get(placed.id)!, placed)),
+    );
+  };
+  for (const run of runs) {
+    /** What the cells before each one had placed, to pack it again from. */
+    const before: { neighbours: number; visibleBands: RadarBand[] }[] = [];
+    const packed = run.map((group) => {
+      before.push({ neighbours: neighbours.length, visibleBands });
+      return packGroup(group);
+    });
+    if (hasFullLabels(run[0][0].cell.band, focus)) {
+      // Each pass packs again, at the band's smallest share, the cells from
+      // the first one drawn at another size; the cells before it keep their
+      // packing. The size only falls, so the passes settle.
+      let size = 1;
+      for (let pass = 0; pass <= BAND_SIZE_PASSES; pass++) {
+        const shares = packed.map((cell, index) => cellShare(run[index], cell));
+        size = Math.min(size, ...shares);
+        const from = shares.findIndex((share) => Math.abs(share - size) > 1e-6);
+        if (from === -1 || pass === BAND_SIZE_PASSES) break;
+        neighbours.length = before[from].neighbours;
+        visibleBands = before[from].visibleBands;
+        for (let index = from; index < run.length; index++) {
+          before[index] = { neighbours: neighbours.length, visibleBands };
+          packed[index] = packGroup(run[index], size);
+        }
+      }
+      // A cell that still drew a bubble larger than the band's size (one of
+      // the last resorts that pack bubbles bare, around the tags or along
+      // the midline, which take no size cap) has it shrunk in place to that
+      // size, its badge moving in with its edge: a smaller circle about the
+      // same centre keeps every clearance the larger one kept.
+      for (const [index, cell] of packed.entries()) {
+        const byId = new Map(run[index].map((item) => [item.id, item]));
+        packed[index] = cell.map((placed) => {
+          const item = byId.get(placed.id)!;
+          const share = packedShare(item, placed);
+          if (share <= size + 1e-6) return placed;
+          const ratio = size / share;
+          const [circle] = placed.footprint.circles;
+          const r = circle.r * ratio;
+          return {
+            ...placed,
+            scale: placed.scale * ratio,
+            footprint: {
+              ...placed.footprint,
+              circles: [
+                { ...circle, r },
+                ...(item.badge ? [badgeCircle(circle, r, unit)] : []),
+              ],
+            },
+          };
+        });
+      }
     }
-    for (const { id, position, scale, label } of packed)
-      placements.set(id, {
-        position,
-        scale,
-        ...(labelled && { label }),
-      });
+    for (const [index, cell] of packed.entries()) {
+      const labelled = run[index].some(({ label }) => label);
+      for (const { id, position, scale, label, footprint } of cell) {
+        footprints.set(id, footprint);
+        placements.set(id, {
+          position,
+          scale,
+          ...(labelled && { label }),
+        });
+      }
+    }
   }
 
   // Labels cut or hidden while their cell was packed take the best variant

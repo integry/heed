@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { demoGoal, demoProjects, radarDemoItems } from "./radar-test-data.mjs";
 import { radarBandsFor } from "@heedwork/core";
 import {
@@ -9,6 +9,8 @@ import {
   cellPosition,
   CENTER,
   GOAL_RADIUS,
+  drawnSizeCount,
+  hasFullLabels,
   layoutGoal,
   layoutRadar,
   polar,
@@ -1910,4 +1912,155 @@ it("labels every outer bubble in the live 0.4.39 overview", () => {
     if (rotation === 0)
       expectClearance(drawn(items, layout, scale, edges), layout, scale, edges);
   }
+});
+
+describe("the live 0.4.43 Today, measured in Chromium", () => {
+  // Nine Today items at priority 5 across five slices, as `RadarLens` hands
+  // them to the packer in headless Chromium: label sizes in CSS pixels as
+  // the label font sets them, and "Set up hosted propr for Katja" fixed at
+  // 14:00, its token inside the bubble where it fits. Slices clockwise from
+  // twelve o'clock: Goforex, mcptest, Heed (both empty in Today), ProPR,
+  // solv.chat, dig.vin and Trading Game.
+  const weights = [2.8, 1, 1, 2.8, 1.9, 1.9, 3.7];
+  const cell = (sector: number): Cell => ({
+    band: "today",
+    sector,
+    sectors: weights.length,
+    weights,
+  });
+  const size = (width: number, height: number) => ({ width, height });
+  /** One line of `width` whole, or two of `narrow` (a long one-line title). */
+  const oneLine = (width: number, narrow?: number, tight = width) => ({
+    full: size(width, 14),
+    ...(narrow && { narrow: size(narrow, 28) }),
+    short: size(width, 14),
+    tight: size(tight, 14),
+  });
+  /** A title wrapped on two lines, `short` and `tight` cut to one. */
+  const twoLines = (width: number, short: number, tight: number, sub = 0) => ({
+    full: size(width, 28 + sub),
+    short: size(short, 14 + sub),
+    tight: size(tight, 14 + sub),
+  });
+  const items = [
+    ["russian", 0, oneLine(115, 71, 50)],
+    ["handoff-goforex", 0, oneLine(108, 61, 69), true],
+    ["twitter", 3, twoLines(81, 132, 46)],
+    ["katja", 3, twoLines(81, 116, 43), false, [15, twoLines(81, 116, 43, 13)]],
+    ["solv-admin", 4, twoLines(85, 129, 41)],
+    ["analytics", 5, oneLine(112, 60, 68)],
+    ["ios", 6, oneLine(68)],
+    ["handoff-trading", 6, oneLine(108, 61, 69), true],
+    [
+      "zupaflow",
+      6,
+      twoLines(111, 141, 80),
+      false,
+      [8.5, twoLines(111, 141, 80, 13)],
+    ],
+  ] as const;
+  const today = items.map(([id, sector, label, needs, token]) => ({
+    id,
+    priority: 5,
+    cell: cell(sector),
+    label,
+    badge: Boolean(needs),
+    attention: needs ? 2 : 0,
+    ...(token && { token: { radius: token[0], label: token[1] } }),
+  }));
+  const edges = [0, 250.25, 266.5, 282.75, 325];
+  /** Each Today bubble's radius on screen, in CSS pixels. */
+  const radii = (layout: ReturnType<typeof layoutRadar>, scale: number) =>
+    today.map(
+      ({ id }) =>
+        Math.round(layout.footprints.get(id)!.circles[0].r * scale * 100) / 100,
+    );
+
+  it.each([
+    ["1250×850", 0.6841],
+    ["1280×800", 0.6349],
+    ["1400×990", 0.9214],
+  ])(
+    "draws every same-rank Today bubble at one size, with no size key (%s)",
+    (_, scale) => {
+      // The slices that had to shrink their bubbles to keep their titles
+      // whole drew them a third smaller than the others, which looked like a
+      // rank with no key to read it by. Size means rank alone.
+      const layout = layoutRadar(today, scale, { edges });
+      expect(new Set(radii(layout, scale)).size).toBe(1);
+      expect(drawnSizeCount(today, true, (band) => hasFullLabels(band))).toBe(
+        1,
+      );
+    },
+  );
+
+  it("keeps Twitter's title whole on two lines in the ProPR slice beside Katja's", () => {
+    // At 1250×850 the packer cut "Twitter publish release…" to one line at
+    // the bottom of the slice under "Set up hosted / propr for Katja": the
+    // spread that fits both titles whole lay between the spots its first
+    // sweep tried.
+    const scale = 0.6841;
+    const layout = layoutRadar(today, scale, { edges });
+    for (const id of ["twitter", "katja"])
+      expect(layout.placements.get(id)!.label?.variant, id).toBe("full");
+    // Nothing else in Today is cut either.
+    for (const { id } of today)
+      expect(
+        ["full", "narrow"].includes(layout.placements.get(id)!.label!.variant),
+        id,
+      ).toBe(true);
+  });
+
+  it("draws the whole band at a crowded slice's size, however small it goes", () => {
+    // Twelve more priority-5 items crowd the Goforex slice past 0.6 of their
+    // size. Before, the rest of Today stopped at 0.6 while that slice went
+    // smaller on its own: one rank, two sizes, and no key to read them by.
+    const crowd = Array.from({ length: 12 }, (_, index) => ({
+      id: `crowd-${index}`,
+      priority: 5,
+      cell: cell(0),
+      label: twoLines(96, 120, 52),
+      badge: false,
+      attention: 0,
+    }));
+    const crowded = [...today, ...crowd];
+    const scale = 0.6841;
+    const open = Math.max(
+      ...radii(layoutRadar(today, scale, { edges }), scale),
+    );
+    const layout = layoutRadar(crowded, scale, { edges });
+    const drawnRadii = crowded.map(
+      ({ id }) =>
+        Math.round(layout.footprints.get(id)!.circles[0].r * scale * 100) / 100,
+    );
+    // The crowded slice went below the old floor of 0.6 …
+    expect(Math.min(...drawnRadii)).toBeLessThan(0.6 * open);
+    // … and every other slice of Today went with it.
+    expect(new Set(drawnRadii).size).toBe(1);
+    for (const { id } of crowded)
+      expect(layout.placements.get(id)!.scale).toBeCloseTo(
+        layout.placements.get(crowded[0].id)!.scale,
+        6,
+      );
+    expect(drawnSizeCount(crowded, true, (band) => hasFullLabels(band))).toBe(
+      1,
+    );
+  });
+
+  it("shows the size key once a rank differs, every bubble of a rank still one size", () => {
+    // "add google analytics" at a lower priority than the rest ranks small.
+    const ranked = today.map((item) =>
+      item.id === "analytics" ? { ...item, priority: 3 } : item,
+    );
+    const scale = 0.6841;
+    const layout = layoutRadar(ranked, scale, { edges });
+    const drawnRadii = radii(layout, scale);
+    const small = drawnRadii[today.findIndex(({ id }) => id === "analytics")];
+    const others = drawnRadii.filter(
+      (_, index) => today[index].id !== "analytics",
+    );
+    expect(new Set(others).size).toBe(1);
+    expect(small).toBeLessThan(others[0]);
+    expect(drawnSizeCount(ranked, true, (band) => hasFullLabels(band))).toBe(2);
+  });
 });
