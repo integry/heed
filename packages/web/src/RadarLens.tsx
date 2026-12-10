@@ -1663,9 +1663,11 @@ export function RadarLens({
                 full ? subLine(item, token !== null) : undefined,
                 measure,
               );
+          // Compact outer labels have no sub-line, so a token outside an
+          // outer bubble leaves them as they are.
           const fallbackSub = full && token ? subLine(item, false) : undefined;
           const fallback =
-            texts && token && fallbackSub !== subLine(item, true)
+            full && texts && token && fallbackSub !== subLine(item, true)
               ? itemLabelVariants(title, "today", fallbackSub, measure)
               : texts;
           const sizes = (variants: typeof texts) =>

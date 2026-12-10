@@ -8972,6 +8972,34 @@ it("labels outer items whose line would cut their title to a stub", async () => 
   expect(svg.querySelector("[data-radar-more]")).toBeNull();
 });
 
+it("keeps an outer label compact when its bubble is too small for the token", async () => {
+  mockRadarSize(390, 365);
+  // Progress and a set time: progress would be the token, and the time stays
+  // on a Today sub-line, but an unfocused outer band has no sub-line.
+  const outer = {
+    ...goal,
+    id: "outer-timed",
+    title: "Reconcile the quarterly supplier invoices with the ledger",
+    short_title: null,
+    priority: 1,
+    scheduled_on: "2024-06-12",
+    time_type: "fixed" as const,
+    time_at: "2024-06-12T14:00:00Z",
+    progress: { done: 1, total: 3 },
+  };
+  const { container } = await openWorkspace(undefined, {
+    ...snapshot,
+    items: [outer, tomorrow],
+  });
+  const svg = container.querySelector(".radar-svg")!;
+  const bubble = svg.querySelector('[data-radar-bubble="outer-timed"]')!;
+  expect(bubble.querySelector(".radar-bubble-token")).toBeNull();
+  const label = svg.querySelector('[data-label-for="outer-timed"]')!;
+  expect(label.getAttribute("data-kind")).toBe("outer");
+  expect(label.querySelector(".radar-item-sub")).toBeNull();
+  expect(label.querySelectorAll(".radar-item-title tspan")).toHaveLength(1);
+});
+
 it("rolls a blocked or working descendant's badge up past a reopened one", async () => {
   mockRadarSize(800, 655);
   const parent = (id: string) => ({
