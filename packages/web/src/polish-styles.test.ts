@@ -224,3 +224,16 @@ it("puts the echoed message on the ×'s row, small and on one line", () => {
   // No column is reserved for the × beside the reply.
   expect(attentionCss).not.toMatch(/padding-inline-end: 4[26]px/);
 });
+
+it("makes first-run starter prompts look clickable but quiet", () => {
+  const rest = rule(attentionCss, ".first-run-prompts button");
+  expect(rest).toMatch(/border: 1px solid transparent/);
+  expect(rest).toMatch(/background: transparent/);
+  const hover = rule(
+    attentionCss,
+    ".first-run-prompts button:not(:disabled):is(:hover, :focus-visible)",
+  );
+  expect(hover).toMatch(/border-color: var\(--border\)/);
+  expect(hover).toMatch(/background: var\(--hover-tint\)/);
+  expect(hover).not.toMatch(/var\(--primary\)/);
+});

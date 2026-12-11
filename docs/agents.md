@@ -4,7 +4,7 @@
 
 Add `https://your-heed.example/mcp` as a remote Streamable HTTP server in an OAuth-capable MCP client and use its Connect or Sign in action. Sign in to Heed, verify the workspace and app on the consent screen, and enter the agent label you want to see on the canvas. **Report** is selected by default. Choose **Steer** only for an app you trust to change workspace guidance and protected item fields.
 
-To disconnect an app, click the agent count in the header to open the **Agents** panel, choose **Disconnect** on its row and confirm. The client will need your consent to connect again. The same panel shows the setup steps for Claude Code, Cursor, Codex and other clients with your workspace's address filled in.
+To disconnect an app, click the agent count in the header to open the **Agents** panel, choose **Disconnect** on its row and confirm. The client will need your consent to connect again. The same panel shows the setup steps for Claude Code, Cursor, Codex, ChatGPT and other clients with your workspace's address filled in.
 
 ## Connect with an API token
 

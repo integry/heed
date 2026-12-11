@@ -8290,23 +8290,41 @@ describe("first run", () => {
       card.getByText("Claude Code, Codex, ChatGPT or any MCP client"),
     ).toBeTruthy();
     expect(card.getByRole("heading", { name: "Or just say it." })).toBeTruthy();
-    expect(
-      card
-        .getAllByRole("listitem")
-        .map((row) => within(row).getByRole("button").textContent),
-    ).toEqual([
-      "Today I'm shipping … and replying to …",
-      "Here's my rough list, sort it into projects: …",
-      "Never interrupt me before 10am",
+    // Open-ended prefixes with a trailing →, never "…" blanks to find.
+    const prompts = card
+      .getAllByRole("listitem")
+      .map((row) => within(row).getByRole("button"));
+    expect(prompts.map((button) => button.textContent)).toEqual([
+      "Today I'm working on→",
+      "Sort this list into projects:→",
+      "Never interrupt me before 10am→",
     ]);
-    // The legend and zoom toolbar hide while empty; "edit guidance" stays.
+    for (const button of prompts) {
+      expect(button.textContent).not.toContain("…");
+      expect(
+        button
+          .querySelector(".first-run-prompt-arrow")
+          ?.getAttribute("aria-hidden"),
+      ).toBe("true");
+    }
     expect(app().dataset.firstRun).toBe("true");
+    // The placeholder no longer repeats the headline.
     expect(
       screen.getByRole<HTMLInputElement>("textbox", {
         name: "Workspace command",
       }).placeholder,
-    ).toBe("Tell Heed what you're working on…");
-    expect(screen.getByRole("button", { name: "edit guidance" })).toBeTruthy();
+    ).toBe("Type or speak…");
+    // Nothing the card already offers shows twice: no header "Connect an
+    // agent" link and no "edit guidance" prompt.
+    expect(
+      within(screen.getByRole("banner")).queryByRole("button", {
+        name: "Connect an agent",
+      }),
+    ).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Connect an agent" })).toEqual(
+      [card.getByRole("button", { name: "Connect an agent" })],
+    );
+    expect(screen.queryByRole("button", { name: "edit guidance" })).toBeNull();
     // The radar stays, with one quiet line inside Today.
     const field = screen.getByRole("region", { name: "Attention field" });
     const hint = field.querySelector(".radar-empty-hint");
@@ -8325,21 +8343,21 @@ describe("first run", () => {
     expect(screen.getByRole("dialog", { name: "Agents" })).toBeTruthy();
   });
 
-  it("puts a starter prompt in the line with the caret at its first …, unsent", async () => {
+  it("puts a starter prompt in the line with the caret at its end, unsent", async () => {
     await openWorkspace(undefined, empty);
     const line = screen.getByRole<HTMLInputElement>("textbox", {
       name: "Workspace command",
     });
     const card = within(startCard()!);
-    fireEvent.click(
-      card.getByRole("button", {
-        name: "Today I'm shipping … and replying to …",
-      }),
-    );
-    expect(line.value).toBe("Today I'm shipping … and replying to …");
+    fireEvent.click(card.getByRole("button", { name: "Today I'm working on" }));
+    expect(line.value).toBe("Today I'm working on ");
     expect(document.activeElement).toBe(line);
-    const at = line.value.indexOf("…");
-    expect([line.selectionStart, line.selectionEnd]).toEqual([at, at + 1]);
+    expect([line.selectionStart, line.selectionEnd]).toEqual([21, 21]);
+    fireEvent.click(
+      card.getByRole("button", { name: "Sort this list into projects:" }),
+    );
+    expect(line.value).toBe("Sort this list into projects: ");
+    expect(line.selectionStart).toBe(line.value.length);
     fireEvent.click(
       card.getByRole("button", { name: "Never interrupt me before 10am" }),
     );
@@ -8375,6 +8393,13 @@ describe("first run", () => {
       expect(
         screen.getByRole("heading", { name: "Nothing needs you." }),
       ).toBeTruthy();
+    // The header's agent control and "edit guidance" are back.
+    expect(
+      within(screen.getByRole("banner")).getByRole("button", {
+        name: /agent/,
+      }),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "edit guidance" })).toBeTruthy();
   });
 
   it("removes the start as soon as the first item arrives", async () => {
@@ -8482,9 +8507,21 @@ it("merges tokens and connected apps with working agents first", async () => {
   expect(line(rows[0], "agent-activity")).toBe(`${goal.title} · working now`);
   expect(line(rows[0], "agent-row-meta")).toBe("Signed in · Claude Code");
   expect(rows[0].textContent).toContain("Report");
+  expect(rows[0].querySelector(".agent-scope")?.hasAttribute("title")).toBe(
+    false,
+  );
   expect(line(rows[1], "agent-activity")).toBe("Idle · last seen 2h ago");
   expect(line(rows[1], "agent-row-meta")).toBe("Token");
-  expect(rows[1].textContent).toContain("Steer");
+  // Steer explains itself, as a tooltip and to a screen reader.
+  const steer = rows[1].querySelector<HTMLElement>(".agent-scope")!;
+  expect(steer.dataset.scope).toBe("steer");
+  expect(steer.title).toBe("Steer: can also change projects and guidance");
+  expect(steer.textContent).toBe(
+    "Steer: can also change projects and guidance",
+  );
+  expect(steer.querySelector(".sr-only")?.textContent).toBe(
+    ": can also change projects and guidance",
+  );
   expect(line(rows[2], "agent-activity")).toBe("Idle · last seen 2d ago");
   expect(line(rows[3], "agent-activity")).toBe("Idle · not seen yet");
   // Disconnect is a quiet button on the name row, never in the meta line.
@@ -8572,6 +8609,13 @@ it("shows the same state and last-seen time as the agent menu", async () => {
     ],
   );
   expect(panelRows).toEqual(menuRows);
+  // Live 0.4.53: "Signed in · ChatGPT" under ChatGPT repeated its name.
+  expect(
+    Array.from(
+      document.querySelectorAll(".agent-row-meta"),
+      (meta) => meta.textContent,
+    ),
+  ).toEqual(["Signed in", "Signed in · Claude Code"]);
   expect(
     document
       .querySelector(".agent-row .agent-status")
@@ -8686,6 +8730,11 @@ it("fills this workspace's MCP address into each client's setup tab", async () =
   expect(panel.getByRole("tabpanel").textContent).toContain(
     "ask for a token below",
   );
+  fireEvent.click(panel.getByRole("tab", { name: "ChatGPT" }));
+  expect(snippets()).toEqual([url]);
+  expect(panel.getByRole("tabpanel").textContent).toMatch(
+    /Developer mode.*Create.*MCP server URL.*OAuth.*Sign in to Heed/,
+  );
   fireEvent.click(panel.getByRole("tab", { name: "Codex" }));
   expect(snippets()).toEqual([`[mcp_servers.heed]\nurl = "${url}"`]);
 
@@ -8698,7 +8747,45 @@ it("fills this workspace's MCP address into each client's setup tab", async () =
   expect(
     panel.getByRole("tab", { name: "Codex", selected: true }),
   ).toBeTruthy();
-  expect(panel.getByText("create a token for my CI bot")).toBeTruthy();
+  expect(
+    panel.getByRole("button", { name: "create a token for my CI bot" }),
+  ).toBeTruthy();
+});
+
+it("lists ChatGPT among the connect tabs, between Codex and Other", async () => {
+  const panel = await openAgents();
+  expect(
+    panel.getAllByRole("tab").map(({ textContent }) => textContent),
+  ).toEqual(["Claude Code", "Cursor", "Codex", "ChatGPT", "Other"]);
+  const codex = panel.getByRole("tab", { name: "Codex" });
+  fireEvent.click(codex);
+  fireEvent.keyDown(codex, { key: "ArrowRight" });
+  expect(
+    panel.getByRole("tab", { name: "ChatGPT", selected: true }),
+  ).toBeTruthy();
+});
+
+it("fills the text line from Or ask without sending, and closes the panel", async () => {
+  // Live 0.4.53: "› create a token for my CI bot" read as a static quote.
+  const panel = await openAgents();
+  const ask = panel.getByRole("button", {
+    name: "create a token for my CI bot",
+  });
+  expect(ask.textContent).toBe("›create a token for my CI bot→");
+  const sent = TestSocket.current.send.mock.calls.length;
+  fireEvent.click(ask);
+  expect(screen.queryByRole("dialog", { name: "Agents" })).toBeNull();
+  const line = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "Workspace command",
+  });
+  expect(line.value).toBe("create a token for my CI bot");
+  expect(document.activeElement).toBe(line);
+  expect(line.selectionStart).toBe(line.value.length);
+  expect(TestSocket.current.send.mock.calls.length).toBe(sent);
+  expect(fetchSession).not.toHaveBeenCalledWith(
+    "/api/command",
+    expect.anything(),
+  );
 });
 
 it("shows only connection instructions when the host hides tokens", async () => {
