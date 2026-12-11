@@ -1214,6 +1214,19 @@ type RadarLensProps = Omit<LensProps, "select"> & {
   select: (id: string | null) => void | (() => boolean);
 };
 
+/** Splits a hint into two lines at the space nearest its middle. */
+export function splitHint(text: string): string[] {
+  const middle = text.length / 2;
+  let best = -1;
+  for (let index = 0; index < text.length; index++)
+    if (
+      text[index] === " " &&
+      (best < 0 || Math.abs(index - middle) < Math.abs(best - middle))
+    )
+      best = index;
+  return best < 0 ? [text] : [text.slice(0, best), text.slice(best + 1)];
+}
+
 export function RadarLens({
   tree,
   projects: allProjects,
@@ -1249,6 +1262,7 @@ export function RadarLens({
   toasts,
   dimmedIds,
   highlightedId = null,
+  emptyHint,
 }: RadarLensProps) {
   // Auto and earlier-palette colours resolve against every project.
   const projectColors = useProjectColors(allProjects);
@@ -4870,6 +4884,28 @@ export function RadarLens({
                   />
                 ))}
               </g>
+              {!goal && emptyHint && (
+                // A new workspace's one quiet line, centred in Today and
+                // wrapped in two, so it fits the disc at any size.
+                <text
+                  className="radar-empty-hint"
+                  x={CENTER.x}
+                  y={CENTER.y}
+                  textAnchor="middle"
+                  fontSize={13 / labelScale}
+                  aria-hidden="true"
+                >
+                  {splitHint(emptyHint).map((line, index) => (
+                    <tspan
+                      key={index}
+                      x={CENTER.x}
+                      dy={index === 0 ? "-0.3em" : "1.35em"}
+                    >
+                      {line}
+                    </tspan>
+                  ))}
+                </text>
+              )}
               {!goal && (
                 <g ref={ringLabels} className="radar-ring-labels">
                   {/* Every band's tag is mounted, so keyboard focus can move

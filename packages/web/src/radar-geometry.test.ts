@@ -492,6 +492,15 @@ it("narrows nearly empty bands, Backlog too, and gives Today what they free", ()
   expect(noToday.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1);
 });
 
+it("keeps the normal Today-dominant shares on a radar with no items", () => {
+  // A new workspace's empty radar is not four equal strips.
+  expect(radarBandShares([0, 0, 0, 0])).toEqual([...RADAR_BAND_SHARES]);
+  expect(radarBandShares([false, false, false, false])).toEqual([
+    ...RADAR_BAND_SHARES,
+  ]);
+  expect(radarBoundaries(0, [0, 0, 0, 0])).toEqual(radarBoundaries(0));
+});
+
 it("never draws a band with items thinner than one further out", () => {
   const width = (edges: readonly number[], index: number) =>
     (edges[index + 1] - edges[index]) / RADAR_RADIUS;

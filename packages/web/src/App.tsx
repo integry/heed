@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   COMMAND_HELP,
   INBOX_PROJECT_ID,
@@ -49,6 +50,14 @@ import {
 } from "./CommandBar";
 import { useToasts } from "./toasts";
 import { AttentionStream, type TriageAction } from "./AttentionStream";
+import {
+  FIRST_RUN_HEADLINE,
+  FIRST_RUN_PLACEHOLDER,
+  FIRST_RUN_RADAR_HINT,
+  FirstRun,
+  isFirstRun,
+  starterSelection,
+} from "./FirstRun";
 import { SelectedItem } from "./SelectedItem";
 import { HiddenPopover } from "./HiddenPopover";
 import {
@@ -465,6 +474,9 @@ function Workspace({
   const connected = state.settings?.agents_connected;
   const connectedCount =
     connected === undefined ? undefined : Math.max(connected, liveCount);
+  // A new workspace (no items, no agent connected) gets an agent-first
+  // start in place of the bare radar; it goes once either arrives.
+  const firstRun = isFirstRun(state.items.size, connectedCount);
   // A finished command can ask for a zoom; each one applies once. The response
   // can arrive before the broadcast that shows its project.
   const zoomedExchange = useRef(-1);
@@ -1831,11 +1843,24 @@ function Workspace({
     }
   }
 
+  /** Puts a starter prompt in the text line, focused, without sending it. */
+  function sayStarter(text: string) {
+    setReplyId(undefined);
+    command.newCommand();
+    flushSync(() => command.setDraft(text));
+    const line = command.line.current;
+    if (!line) return;
+    line.focus({ preventScroll: true });
+    line.setSelectionRange(...starterSelection(text));
+  }
+
   const workspace = (
     <div
       className="attention-app"
       ref={shell}
-      data-phone-tab={phone ? phoneTab : undefined}
+      // A new workspace's phone shows the List view, where its card sits.
+      data-phone-tab={phone ? (firstRun ? "list" : phoneTab) : undefined}
+      data-first-run={firstRun || undefined}
       data-scrolled={(phone && listScrolled) || undefined}
     >
       <header className="attention-header">
@@ -1976,7 +2001,7 @@ function Workspace({
         >
           <div className="day-sentence">
             <h1 data-needs={derived.groups.needs.length > 0}>
-              {derived.sentence.attention}
+              {firstRun ? FIRST_RUN_HEADLINE : derived.sentence.attention}
             </h1>
             <p className="day-counts">
               {[counts.today, counts.done].filter(Boolean).join(" · ")}
@@ -2106,6 +2131,7 @@ function Workspace({
               toasts={toasts.actions}
               dimmedIds={reviewDimmed ?? (selectedId ? undefined : replyDimmed)}
               highlightedId={highlightedId}
+              emptyHint={firstRun ? FIRST_RUN_RADAR_HINT : undefined}
             />
           </div>
           {dependencyError && showDependencyErrorInline && (
@@ -2142,6 +2168,15 @@ function Workspace({
             replyDisabled: command.clarification,
           }}
           closeCard={inspected ? closeItemCard : () => setTeaching(null)}
+          start={
+            firstRun && (
+              <FirstRun
+                connect={() => setActivePanel({ kind: "agents" })}
+                say={sayStarter}
+                disabled={!live || command.busy || Boolean(command.voice)}
+              />
+            )
+          }
           card={
             inspected ? (
               <SelectedItem
@@ -2307,6 +2342,7 @@ function Workspace({
           dismissToast={toasts.actions.dismiss}
           changeTarget={commandChangeTarget}
           live={live}
+          placeholder={firstRun ? FIRST_RUN_PLACEHOLDER : undefined}
           replyName={replyTarget?.agent_name ?? replyTarget?.title}
           exitReply={() => {
             setReplyId(undefined);

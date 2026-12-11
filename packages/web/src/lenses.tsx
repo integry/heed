@@ -87,6 +87,11 @@ export interface LensProps {
   dimmedIds?: ReadonlySet<string>;
   /** An item the radar rings as if selected, such as the one under review. */
   highlightedId?: string | null;
+  /**
+   * A quiet line the radar shows inside Today while a new workspace has no
+   * items and no agent (see "First run" in the architecture spec).
+   */
+  emptyHint?: string;
 }
 
 export interface Lens {

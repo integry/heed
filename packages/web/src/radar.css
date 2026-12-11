@@ -1664,3 +1664,11 @@ path.radar-bubble-token {
   stroke-width: 3.5px;
   stroke-linejoin: round;
 }
+
+/* A new workspace's one quiet line inside Today; clicks pass through it to
+   the empty cell below, which starts an item. */
+.radar-empty-hint {
+  fill: var(--muted);
+  font-family: var(--body);
+  pointer-events: none;
+}

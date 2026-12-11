@@ -773,6 +773,7 @@ export function AttentionStream({
   highlightedId,
   highlight,
   finish,
+  start,
 }: Pick<
   RowProps,
   | "items"
@@ -795,6 +796,8 @@ export function AttentionStream({
   reorder?: (mutation: StreamMove) => boolean;
   /** The item card, or the not-wanted proposal, shown in place of the lists. */
   card?: ReactNode;
+  /** A new workspace's first-run card, shown above the (empty) lists. */
+  start?: ReactNode;
   /** Closes the card, back to the lists. */
   closeCard?: () => void;
   /**
@@ -1053,6 +1056,7 @@ export function AttentionStream({
         </>
       ) : (
         <>
+          {start}
           {reviewing && (
             <div className="attention-review-bar" role="status">
               <span>

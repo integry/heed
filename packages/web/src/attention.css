@@ -2554,3 +2554,81 @@ button.chat-chip:hover {
   color: var(--muted);
   font-size: 12.5px;
 }
+
+/* First run: a new workspace (no items, no agent) has no legend, zoom
+   toolbar or List | Radar switch to show; its card starts it instead. */
+.attention-app[data-first-run] .radar-footer,
+.attention-app[data-first-run] .phone-tabs {
+  display: none;
+}
+
+.first-run {
+  display: grid;
+  gap: 18px;
+  padding: 16px;
+}
+
+.first-run-block {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.first-run .first-run-title {
+  margin: 0;
+  color: var(--text);
+  font: 650 15px var(--body);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.first-run-text {
+  margin: 0;
+  color: var(--text);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.first-run-muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.first-run-connect {
+  min-height: 36px;
+  margin-top: 4px;
+  padding: 7px 16px;
+  border: 1px solid var(--primary);
+  border-radius: var(--button-radius);
+  background: var(--primary);
+  color: var(--primary-ink);
+  font-weight: 650;
+}
+
+.first-run-prompts {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Quiet full-width prompts: no border or fill, a hover tint. */
+.first-run-prompts button {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--button-radius);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.first-run-prompts button:not(:disabled):is(:hover, :focus-visible) {
+  background: var(--hover-tint);
+  color: var(--text);
+}
