@@ -205,3 +205,22 @@ it("hides drag grips and the reorder hint on touch screens", () => {
     ),
   ).toMatch(/display: none/);
 });
+
+it("renders a proposal's first suggested reply as the primary button in the UI font", () => {
+  const suggestion = rule(attentionCss, ".chat-suggestion");
+  expect(suggestion).toMatch(/var\(--body\)/);
+  expect(suggestion).not.toMatch(/var\(--mono\)/);
+  expect(suggestion).toMatch(/background: var\(--card\)/);
+  const primary = rule(attentionCss, ".chat-suggestion[data-primary]");
+  expect(primary).toMatch(/background: var\(--primary\)/);
+  expect(primary).toMatch(/color: var\(--primary-ink\)/);
+});
+
+it("puts the echoed message on the ×'s row, small and on one line", () => {
+  expect(rule(attentionCss, ".chat-head")).toMatch(/display: flex/);
+  const echo = rule(attentionCss, ".chat-echo");
+  expect(echo).toMatch(/font-size: 12px/);
+  expect(echo).toMatch(/white-space: nowrap/);
+  // No column is reserved for the × beside the reply.
+  expect(attentionCss).not.toMatch(/padding-inline-end: 4[26]px/);
+});

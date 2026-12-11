@@ -860,9 +860,114 @@ it("emphasises the items a visible reply names on the radar until it is dismisse
     expect(emphasis(goal.title).hasAttribute("data-dimmed")).toBe(true),
   );
   expect(emphasis(solo.title).hasAttribute("data-dimmed")).toBe(false);
-  act(() => draft.blur());
-  fireEvent.click(screen.getByRole("button", { name: "Close chat" }));
+  // Live 0.4.50: with focus still in the line the thread is open, and its
+  // card had no close control. Its × dismisses it there too.
+  expect(document.activeElement).toBe(draft);
+  const card = screen.getByRole("region", { name: "Command conversation" });
+  expect(card.dataset.open).toBe("true");
+  const close = within(card).getByRole("button", { name: "Dismiss" });
+  expect(close.className).toBe("close-control");
+  expect(close.textContent).toBe("×");
+  expect(close.closest(".chat-head")).toBeTruthy();
+  fireEvent.click(close);
+  expect(
+    screen.queryByRole("region", { name: "Command conversation" }),
+  ).toBeNull();
   expect(emphasis(goal.title).hasAttribute("data-dimmed")).toBe(false);
+});
+
+describe("the plan tomorrow reply card", () => {
+  const plan = () =>
+    commandResult("Proposed for tomorrow: Ship.", {
+      suggestions: [
+        {
+          label: "Schedule these for tomorrow",
+          text: "schedule Ship for tomorrow",
+        },
+        { label: "Smaller set", text: "schedule only Ship for tomorrow" },
+      ],
+    });
+  const card = () =>
+    screen.queryByRole("region", { name: "Command conversation" });
+
+  it.each(["the empty line", "the card"])(
+    "dismisses with Escape from %s",
+    async (where) => {
+      const { draft, send } = await openCommandBar(plan());
+      send("plan tomorrow");
+      await screen.findByText("Proposed for tomorrow: Ship.");
+      expect(card()!.dataset.open).toBe("true");
+      const target =
+        where === "the card"
+          ? screen.getByRole("button", { name: "Schedule these for tomorrow" })
+          : draft;
+      act(() => target.focus());
+      expect(fireEvent.keyDown(target, { key: "Escape" })).toBe(false);
+      expect(card()).toBeNull();
+      expect(
+        screen.queryByRole("group", { name: "Suggested replies" }),
+      ).toBeNull();
+      if (where === "the empty line")
+        expect(document.activeElement).toBe(draft);
+    },
+  );
+
+  it("keeps the card when Escape leaves a line with a draft", async () => {
+    const { draft, send } = await openCommandBar(plan());
+    send("plan tomorrow");
+    await screen.findByText("Proposed for tomorrow: Ship.");
+    fireEvent.change(draft, { target: { value: "and" } });
+    fireEvent.keyDown(draft, { key: "Escape" });
+    expect(card()).not.toBeNull();
+  });
+
+  it("makes the first suggestion primary and the others secondary", async () => {
+    const { send, submit } = await openCommandBar(
+      plan(),
+      commandResult("Scheduled Ship."),
+    );
+    send("plan tomorrow");
+    const [first, second] = within(
+      await screen.findByRole("group", { name: "Suggested replies" }),
+    ).getAllByRole("button");
+    expect(first.textContent).toBe("Schedule these for tomorrow");
+    expect(first.className).toBe("chat-suggestion");
+    expect(first.hasAttribute("data-primary")).toBe(true);
+    expect(second.className).toBe("chat-suggestion");
+    expect(second.hasAttribute("data-primary")).toBe(false);
+    fireEvent.click(second);
+    await screen.findByText("Scheduled Ship.");
+    expect(submit).toHaveBeenLastCalledWith("schedule only Ship for tomorrow");
+  });
+
+  it("hides the plan tomorrow prompt while its reply shows", async () => {
+    const { send } = await openCommandBar(plan());
+    const prompts = () =>
+      within(screen.getByRole("group", { name: "Quick prompts" }))
+        .getAllByRole("button")
+        .map(({ textContent }) => textContent);
+    expect(prompts()).toEqual(["plan tomorrow", "edit guidance"]);
+    fireEvent.click(screen.getByRole("button", { name: "plan tomorrow" }));
+    await screen.findByText("Proposed for tomorrow: Ship.");
+    expect(prompts()).toEqual(["edit guidance"]);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(prompts()).toEqual(["plan tomorrow", "edit guidance"]);
+    send("Summarize the rollout risks");
+    expect(prompts()).toEqual(["plan tomorrow", "edit guidance"]);
+  });
+
+  it("echoes the message beside the × instead of on its own line", async () => {
+    const { send } = await openCommandBar(plan());
+    send("plan tomorrow");
+    await screen.findByText("Proposed for tomorrow: Ship.");
+    const head = card()!.querySelector<HTMLElement>(".chat-head")!;
+    const echo = head.querySelector<HTMLElement>(".chat-echo")!;
+    expect(echo.textContent).toBe("plan tomorrow");
+    expect(echo.nextElementSibling).toBe(
+      within(head).getByRole("button", { name: "Dismiss" }),
+    );
+    expect(card()!.querySelector(".chat-user")).toBeNull();
+  });
 });
 
 it("stops a command at work, and the reply card opens only then", async () => {
@@ -931,6 +1036,14 @@ it("links changed items and projects to the radar and undoes the latest changes"
   expect(within(chat).queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
+/** A failed exchange's own Dismiss, beside Retry (not the card's ×). */
+const exchangeAction = (name: string) =>
+  within(
+    document.querySelector<HTMLElement>(
+      ".chat-reply:has(> [role=alert]) .chat-actions",
+    )!,
+  ).getByRole("button", { name });
+
 const suggestedReplies = [
   {
     label: "Create a Heed project for it",
@@ -959,7 +1072,7 @@ it.each(["compact", "expanded"])(
         .map(({ textContent }) => textContent),
     ).toEqual(suggestedReplies.map(({ label }) => label));
     act(() => draft.focus());
-    if (view === "compact") fireEvent.keyDown(draft, { key: "Escape" });
+    if (view === "compact") act(() => draft.blur());
     expect(thread.dataset.open).toBe(String(view === "expanded"));
     fireEvent.change(draft, { target: { value: "Keep this draft" } });
 
@@ -1004,7 +1117,8 @@ it("clears suggestions for good when another message is sent", async () => {
   await screen.findByRole("group", { name: "Suggested replies" });
   send("Plan the launch");
   expect(screen.queryByRole("group", { name: "Suggested replies" })).toBeNull();
-  fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  await screen.findByRole("alert");
+  fireEvent.click(exchangeAction("Dismiss"));
   expect(screen.getByText("Added Create logo.")).toBeTruthy();
   expect(screen.queryByRole("group", { name: "Suggested replies" })).toBeNull();
 });
@@ -1107,9 +1221,11 @@ it("stacks toasts newest first above the compact chat card", async () => {
   expect(field.querySelector(".toast")).toBeNull();
 
   expect(card.dataset.open).toBe("false");
-  const [user, reply] = card.querySelector(".chat-exchange")!.children;
-  expect(user.className).toBe("chat-user");
-  expect(user.textContent).toBe("Schedule the review");
+  // The lone exchange's message sits in the head, beside the ×.
+  expect(card.querySelector(".chat-head .chat-echo")!.textContent).toBe(
+    "Schedule the review",
+  );
+  const [reply] = card.querySelector(".chat-exchange")!.children;
   expect(reply.className).toBe("chat-reply");
 
   fireEvent.click(within(region).getAllByRole("button", { name: "Undo" })[1]);
@@ -1137,7 +1253,7 @@ const chatCard = () =>
   screen.queryByRole("region", { name: "Command conversation" });
 
 const closeChat = () =>
-  fireEvent.click(screen.getByRole("button", { name: "Close chat" }));
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 
 it("closes the compact card with its suggestions and toasts until a new toast", async () => {
   await openCompactCard();
@@ -1191,15 +1307,17 @@ it("opens the full history from the line after the card is closed", async () => 
   expect(chatCard()!.dataset.open).toBe("true");
   expect(screen.getByText("Added Create logo.")).toBeTruthy();
   expect(screen.getByText("Review scheduled.")).toBeTruthy();
-  // The close button belongs to the compact card.
-  expect(screen.queryByRole("button", { name: "Close chat" })).toBeNull();
+  // The open thread has its × too.
+  expect(screen.getByRole("button", { name: "Dismiss" }).className).toBe(
+    "close-control",
+  );
 });
 
 it("closes the compact card with Escape, leaving the view behind it open", async () => {
   await openCompactCard();
   openGraph();
   expect(inGraph()).toBe(true);
-  const close = screen.getByRole("button", { name: "Close chat" });
+  const close = screen.getByRole("button", { name: "Dismiss" });
   act(() => close.focus());
   fireEvent.keyDown(close, { key: "Escape", isComposing: true });
   expect(chatCard()).not.toBeNull();
@@ -1527,7 +1645,7 @@ it.each(["Retry", "Dismiss"])(
     await screen.findByText("Try again shortly.");
     expect(screen.getByText("queued")).toBeTruthy();
     expect(submit).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: action }));
+    fireEvent.click(exchangeAction(action));
     await screen.findByText("Checked the changelog.");
     expect(submit.mock.calls.flat()).toEqual([
       "Prepare the next release",
@@ -1785,7 +1903,11 @@ it("keeps an oversized spoken clarification local and lets the user restate the 
   expect(draft.value).toBe("");
   expect(screen.getByText(question)).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  fireEvent.click(
+    within(screen.getByRole("alert").parentElement!).getByRole("button", {
+      name: "Dismiss",
+    }),
+  );
   fireEvent.click(screen.getByRole("button", { name: "New command" }));
   expect(screen.queryByRole("alert")).toBeNull();
   send(restated);

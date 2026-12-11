@@ -1545,48 +1545,44 @@
   width: 100%;
 }
 
-/* The close button's column, clear of the messages. */
-.command-conversation[data-open="false"] {
-  position: relative;
-  padding-inline-end: 42px;
+/* The card's head: "N earlier", the lone message's echo and the × close on
+   one row, so the reply below takes the card's full width. */
+.chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  margin: -4px -4px 2px 0;
 }
 
-.command-conversation > .chat-close {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
+.chat-head > .chat-earlier {
+  margin: 0 auto 0 0;
+}
+
+.chat-head > .close-control {
+  margin-inline-start: 0;
+}
+
+/* The person's own message, small and right-aligned beside the ×. */
+.chat-echo {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   color: var(--muted);
-}
-
-.chat-close svg {
-  width: 16px;
-  height: 16px;
-}
-
-.command-conversation > .chat-close:hover {
-  color: var(--text);
-}
-
-.command-conversation > .chat-close:focus-visible {
-  outline-offset: -2px;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (pointer: coarse) {
-  .command-conversation[data-open="false"] {
-    padding-inline-end: 46px;
-  }
-
-  .command-conversation > .chat-close {
+  .chat-head > .close-control {
     width: 36px;
+    min-width: 36px;
+    max-width: 36px;
     height: 36px;
+    min-height: 36px;
+    max-height: 36px;
   }
 }
 
@@ -1724,16 +1720,33 @@
 }
 
 .chat-suggestion {
-  min-height: 28px;
-  align-items: center;
-  border-color: color-mix(in srgb, var(--project-violet) 45%, var(--border));
+  min-height: 32px;
+  max-width: 100%;
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--button-radius);
+  background: var(--card);
+  color: var(--text);
+  font: 600 13px / 1.25 var(--body);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+/* The reply's proposal: the primary style of ✓ Done and Send. */
+.chat-suggestion[data-primary] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-ink);
+}
+
+.chat-suggestion:not([data-primary]):not(:disabled):hover {
+  border-color: var(--muted);
 }
 
 @media (pointer: coarse) {
   .chat-suggestion {
-    min-height: 36px;
-    padding-inline: 11px;
-    border-radius: 18px;
+    min-height: 40px;
+    padding-inline: 14px;
   }
 }
 

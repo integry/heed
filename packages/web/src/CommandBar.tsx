@@ -27,7 +27,7 @@ import { projectColorsOf } from "./ProjectBadge";
 import { voiceAvailable, voiceTranscript } from "./command-voice";
 import { ToastRegion } from "./toasts";
 import type { Toast, Toasts } from "./toasts";
-import { useAction } from "./workspace-controls";
+import { CloseButton, useAction } from "./workspace-controls";
 import type { SaveMutation } from "./workspace-controls";
 
 export function Microphone() {
@@ -873,6 +873,7 @@ function ChatExchange({
   latest,
   live,
   changeTarget,
+  echoed = false,
 }: {
   exchange: Exchange;
   command: Command;
@@ -881,6 +882,8 @@ function ChatExchange({
   latest: boolean;
   live: boolean;
   changeTarget: (change: CommandChange) => ChangeTarget;
+  /** The message already shows in the card's head, beside the ×. */
+  echoed?: boolean;
 }) {
   const { id, status } = exchange;
   return (
@@ -889,10 +892,12 @@ function ChatExchange({
       data-faded={faded || status === "queued"}
       data-clarification={id === command.clarificationId || undefined}
     >
-      <div className="chat-user">
-        <ChatMessage text={exchange.text} />
-        {status === "queued" && <small>queued</small>}
-      </div>
+      {!echoed && (
+        <div className="chat-user">
+          <ChatMessage text={exchange.text} />
+          {status === "queued" && <small>queued</small>}
+        </div>
+      )}
       {status === "failed" && (
         <div className="chat-reply">
           <p role="alert">{exchange.error}</p>
@@ -993,11 +998,14 @@ function ChatExchange({
                 role="group"
                 aria-label="Suggested replies"
               >
-                {command.suggestions.map((suggestion) => (
+                {command.suggestions.map((suggestion, index) => (
                   <button
                     key={suggestion.text}
                     type="button"
-                    className="chat-chip chat-suggestion"
+                    // The first is what the reply proposes: a real primary
+                    // button. Any others are secondary alternatives.
+                    className="chat-suggestion"
+                    data-primary={index === 0 || undefined}
                     disabled={!live}
                     onClick={(event) => {
                       // The chip is about to go. Keep focus in the chat,
@@ -1054,7 +1062,7 @@ function Conversation({
   changeTarget: (change: CommandChange) => ChangeTarget;
   collapsed: boolean;
   reopen: () => void;
-  /** Hides the compact card. */
+  /** Hides the card, compact or open. */
   close: () => void;
 }) {
   const {
@@ -1122,38 +1130,55 @@ function Conversation({
   const visible = historyOpen
     ? exchanges
     : [...(latest ? [latest] : []), ...pending];
+  // A lone exchange's own message moves up beside the ×, small and on the
+  // right, so the reply takes one line less of the radar's height.
+  const echo =
+    visible.length === 1 &&
+    (visible[0].status === "done" || visible[0].status === "failed")
+      ? visible[0]
+      : undefined;
   return (
     <section
       className="command-conversation"
       data-open={historyOpen}
       aria-label="Command conversation"
       onKeyDown={(event) => {
-        if (
-          historyOpen ||
-          event.key !== "Escape" ||
-          event.nativeEvent.isComposing
-        )
-          return;
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
         // This Escape only closes the card, not the view behind it.
         event.preventDefault();
         event.stopPropagation();
         close();
       }}
     >
-      {!historyOpen && earlierCount > 0 && (
-        <button
-          type="button"
-          className="text-control chat-earlier"
-          onClick={() => {
-            setHistoryOpen(true);
-            scroll.current?.focus({ preventScroll: true });
+      <div className="chat-head">
+        {!historyOpen && earlierCount > 0 && (
+          <button
+            type="button"
+            className="text-control chat-earlier"
+            onClick={() => {
+              setHistoryOpen(true);
+              scroll.current?.focus({ preventScroll: true });
+            }}
+            aria-expanded={false}
+            aria-controls={historyId}
+          >
+            {earlierCount} earlier ›
+          </button>
+        )}
+        {echo && (
+          <span className="chat-echo" title={echo.text}>
+            {echo.text}
+          </span>
+        )}
+        <CloseButton
+          label="Dismiss"
+          onClick={(event) => {
+            // Dismissing must not count as chat activity.
+            event.stopPropagation();
+            close();
           }}
-          aria-expanded={false}
-          aria-controls={historyId}
-        >
-          {earlierCount} earlier ›
-        </button>
-      )}
+        />
+      </div>
       <div
         id={historyId}
         className="chat-thread"
@@ -1166,34 +1191,11 @@ function Conversation({
             key={exchange.id}
             latest={exchange === exchanges.at(-1)}
             faded={!historyOpen && exchange === latest && Boolean(head)}
+            echoed={exchange === echo}
             {...{ exchange, command, live, changeTarget }}
           />
         ))}
       </div>
-      {!historyOpen && (
-        <button
-          type="button"
-          className="subtle chat-close"
-          aria-label="Close chat"
-          title="Close chat"
-          onClick={(event) => {
-            // Closing must not count as chat activity.
-            event.stopPropagation();
-            close();
-          }}
-        >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 16 16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          >
-            <path d="m4 4 8 8m0-8-8 8" />
-          </svg>
-        </button>
-      )}
     </section>
   );
 }
@@ -1299,9 +1301,14 @@ export function CommandBar({
     (closed.exchanges !== exchanges || stacked.length > 0 || historyOpen)
   )
     setClosed(undefined);
+  // The card shows something to read: a reply or a failure.
+  const cardShown =
+    !closed &&
+    exchanges.some(({ status }) => status === "done" || status === "failed");
 
   function close() {
     for (const { id } of stacked) dismissToast(id);
+    setHistoryOpen(false);
     setClosed({ exchanges });
   }
 
@@ -1315,6 +1322,11 @@ export function CommandBar({
 
   const latest = exchanges.at(-1);
   const collapsed = latest !== undefined && latest.id === collapsedId;
+  // A quick prompt whose reply is on screen is not offered again under it.
+  const answeredPrompt =
+    latest && !closed && (historyOpen || !collapsed)
+      ? latest.text.trim().toLowerCase()
+      : undefined;
   const mentions =
     !closed && !collapsed && latest?.status === "done"
       ? (latest.result.mentions ?? [])
@@ -1435,8 +1447,9 @@ export function CommandBar({
               setPromptFocused(false);
           }}
         >
-          {(promptList ?? commandPrompts({ model: command.model })).map(
-            (prompt) => (
+          {(promptList ?? commandPrompts({ model: command.model }))
+            .filter((prompt) => prompt.toLowerCase() !== answeredPrompt)
+            .map((prompt) => (
               <button
                 key={prompt}
                 type="button"
@@ -1446,8 +1459,7 @@ export function CommandBar({
               >
                 {prompt}
               </button>
-            ),
-          )}
+            ))}
         </div>
       )}
       <div
@@ -1625,9 +1637,15 @@ export function CommandBar({
               }}
               onKeyDown={(event) => {
                 if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                  if (historyOpen && exchanges.length) return;
                   if (replyName) exitReply();
-                  else event.currentTarget.blur();
+                  else if (!command.draft.trim() && cardShown) {
+                    // An empty line's Escape dismisses the card above it,
+                    // and only that; focus stays in the line.
+                    event.preventDefault();
+                    event.stopPropagation();
+                    close();
+                  } else if (!(historyOpen && exchanges.length))
+                    event.currentTarget.blur();
                 }
                 if (event.key === "Enter" && event.nativeEvent.isComposing)
                   event.preventDefault();
