@@ -92,6 +92,11 @@ export interface LensProps {
    * items and no agent (see "First run" in the architecture spec).
    */
   emptyHint?: string;
+  /**
+   * No snapshot has arrived yet: the radar's rings pulse softly, and the
+   * first snapshot after it plays the radar's cold start.
+   */
+  loading?: boolean;
 }
 
 export interface Lens {

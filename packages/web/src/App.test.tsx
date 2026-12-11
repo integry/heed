@@ -25,6 +25,7 @@ import {
   COMMAND_HELP,
   COMMAND_TEXT_LIMIT,
   RESET_WORKSPACE_CONFIRMATION,
+  WORKSPACE_RESET_CLOSE_CODE,
 } from "@heedwork/core";
 import type {
   CanvasItem,
@@ -13119,5 +13120,92 @@ describe("the live 0.4.43 workspace", () => {
       expect(today().getAttribute("aria-pressed")).toBe("false"),
     );
     expect(zoomTransform(svg).k).toBe(1);
+  });
+});
+
+describe("radar cold start", () => {
+  const chart = () => document.querySelector<HTMLElement>(".radar-chart")!;
+  const settling = () => [
+    ...document.querySelectorAll<SVGGElement>(".radar-node[data-settle]"),
+  ];
+
+  async function connect() {
+    fetchSession.mockImplementation(async (path: string) =>
+      path === "/api/me"
+        ? Response.json({
+            workspaceId: "default",
+            email: "person@example.test",
+          })
+        : Response.json([]),
+    );
+    const previousSocket = TestSocket.current;
+    render(<App />);
+    await waitFor(() => expect(TestSocket.current).not.toBe(previousSocket));
+    return TestSocket.current;
+  }
+
+  it("pulses the rings while loading, with no first-run card or hint yet", async () => {
+    const socket = await connect();
+    expect(chart().dataset.coldStart).toBe("loading");
+    expect(screen.queryByRole("region", { name: "Get started" })).toBeNull();
+    expect(chart().querySelector(".radar-empty-hint")).toBeNull();
+    expect(
+      screen.queryByRole("heading", {
+        name: "Tell Heed what you're working on.",
+      }),
+    ).toBeNull();
+    // Only an empty first snapshot shows them.
+    socket.receive({
+      ...snapshot,
+      items: [],
+      settings: { ...snapshot.settings, agents_connected: 0 },
+    });
+    expect(chart().dataset.coldStart).toBe("settle");
+    expect(screen.getByRole("region", { name: "Get started" })).toBeTruthy();
+    expect(chart().querySelector(".radar-empty-hint")).toBeTruthy();
+  });
+
+  it("settles the first snapshot's bubbles ring by ring, then never again", async () => {
+    const socket = await connect();
+    socket.receive(snapshot);
+    expect(chart().dataset.coldStart).toBe("settle");
+    const nodes = settling();
+    expect(nodes.length).toBeGreaterThan(0);
+    // Every bubble and its label carry their delay and outward offset.
+    const rings = ["today", "this-week", "later", "backlog"];
+    const order = nodes
+      .map((node) => ({
+        ring: rings.indexOf(node.dataset.band ?? ""),
+        delay: parseFloat(node.style.getPropertyValue("--settle-delay")),
+      }))
+      .sort((a, b) => a.delay - b.delay)
+      .map(({ ring }) => ring);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    for (const node of nodes) {
+      expect(node.style.getPropertyValue("--settle-x")).toMatch(/px$/);
+      expect(node.style.getPropertyValue("--settle-y")).toMatch(/px$/);
+    }
+    expect(
+      document.querySelectorAll(".radar-bubble-label[data-settle]").length,
+    ).toBeGreaterThan(0);
+    // Once it has played, the attributes come off.
+    await waitFor(() => expect(chart().dataset.coldStart).toBeUndefined(), {
+      timeout: 2000,
+    });
+    expect(settling()).toEqual([]);
+    // A resync after a reconnect, or any live update, does not replay it.
+    socket.receive({ ...snapshot, seq: snapshot.seq + 1 });
+    expect(chart().dataset.coldStart).toBeUndefined();
+    expect(settling()).toEqual([]);
+  });
+
+  it("plays again after a workspace reset", async () => {
+    const socket = await connect();
+    socket.receive(snapshot);
+    await waitFor(() => expect(chart().dataset.coldStart).toBeUndefined(), {
+      timeout: 2000,
+    });
+    act(() => socket.close(WORKSPACE_RESET_CLOSE_CODE));
+    await waitFor(() => expect(chart().dataset.coldStart).toBe("loading"));
   });
 });

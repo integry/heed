@@ -224,3 +224,38 @@ it("puts the echoed message on the ×'s row, small and on one line", () => {
   // No column is reserved for the × beside the reply.
   expect(attentionCss).not.toMatch(/padding-inline-end: 4[26]px/);
 });
+
+it("animates the radar's cold start with transforms and opacity only", () => {
+  const start = radarCss.indexOf("/* The cold start (`radar-cold-start.ts`).");
+  expect(start).toBeGreaterThanOrEqual(0);
+  const block = radarCss.slice(start);
+  // Every animated property is a transform or opacity (the pulse fades the
+  // rings' fill), so nothing triggers layout.
+  const keyframes = [...block.matchAll(/@keyframes [\w-]+ \{([\s\S]*?)\n\}/g)]
+    .map(([, body]) => body)
+    .join("\n");
+  const properties = [...keyframes.matchAll(/^\s*([\w-]+):/gm)].map(
+    ([, name]) => name,
+  );
+  expect(new Set(properties)).toEqual(
+    new Set(["fill-opacity", "opacity", "translate", "scale"]),
+  );
+  // The drop highlight, the drag ring tags and their pill never take part,
+  // and a drag stops the settle.
+  expect(block).not.toMatch(
+    /radar-drop-ring|radar-drop-cell|radar-drag-ring-label|radar-drop-label|radar-band-pill/,
+  );
+  expect(
+    rule(
+      radarCss,
+      '.radar-chart[data-cold-start="settle"]:not([data-dragging="true"]) :is(.radar-node, .radar-bubble-label)[data-settle]',
+    ),
+  ).toMatch(/animation: radar-settle 350ms ease-out/);
+  // Reduced motion: one quick fade, no pulse and no movement.
+  const reduced = block.slice(
+    block.indexOf("@media (prefers-reduced-motion: reduce)"),
+  );
+  expect(reduced.slice(0, reduced.indexOf("@keyframes"))).toMatch(
+    /animation: radar-cold-fade 150ms ease-out both;\s*\}\s*\}\s*$/,
+  );
+});
