@@ -475,7 +475,10 @@ function Workspace({
     connected === undefined ? undefined : Math.max(connected, liveCount);
   // A new workspace (no items, no agent connected) gets an agent-first
   // start in place of the bare radar; it goes once either arrives.
-  const firstRun = isFirstRun(state.items.size, connectedCount);
+  // No snapshot yet (a page load, or a workspace switch or reset): the radar
+  // pulses its rings, and nothing reads the empty state as a new workspace.
+  const loading = state.snapshotRevision === 0;
+  const firstRun = !loading && isFirstRun(state.items.size, connectedCount);
   // A finished command can ask for a zoom; each one applies once. The response
   // can arrive before the broadcast that shows its project.
   const zoomedExchange = useRef(-1);
@@ -2138,6 +2141,7 @@ function Workspace({
               dimmedIds={reviewDimmed ?? (selectedId ? undefined : replyDimmed)}
               highlightedId={highlightedId}
               emptyHint={firstRun ? FIRST_RUN_RADAR_HINT : undefined}
+              loading={loading}
             />
           </div>
           {dependencyError && showDependencyErrorInline && (

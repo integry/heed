@@ -13,6 +13,7 @@ import {
   useLogoMark,
 } from "./project-logo";
 import { shapePath, shapeTop } from "./radar-shapes";
+import { coldStartStyle, type ColdStartSettle } from "./radar-cold-start";
 import {
   isBlocked,
   isLive,
@@ -262,10 +263,13 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
   dimmed,
   disabled,
   onPointerDown,
+  settle,
 }: {
   bubble: Bubble;
   scale: number;
   placed?: PlacedLabel;
+  /** The radar's cold start: the label fades in with its bubble. */
+  settle?: ColdStartSettle;
   /** Keeps the label at full strength while the others dim. */
   selected?: boolean;
   /** Ringed by the host, as if selected: it does not dim either. */
@@ -305,7 +309,11 @@ export const RadarBubbleLabel = memo(function RadarBubbleLabel({
       }
       aria-hidden="true"
       opacity={bubble.visibility}
-      style={{ transform: radarNodeTransform(bubble.point) }}
+      data-settle={settle ? "" : undefined}
+      style={{
+        transform: radarNodeTransform(bubble.point),
+        ...coldStartStyle(settle),
+      }}
     >
       <foreignObject
         transform={`scale(${1 / scale})`}
@@ -356,12 +364,15 @@ export const RadarItemLabel = memo(function RadarItemLabel({
   far,
   disabled,
   onPointerDown,
+  settle,
 }: {
   bubble: Bubble;
   /** CSS pixels per scene unit. */
   scale: number;
   text: ItemLabelText;
   side: LabelSide;
+  /** The radar's cold start: the label fades in with its bubble. */
+  settle?: ColdStartSettle;
   selected?: boolean;
   highlighted?: boolean;
   dimmed?: boolean;
@@ -404,7 +415,11 @@ export const RadarItemLabel = memo(function RadarItemLabel({
       aria-hidden="true"
       // No depth fade at rest: the outer rings' --muted titles keep AA
       // contrast (only selection dimming lowers them).
-      style={{ transform: radarNodeTransform(bubble.point) }}
+      data-settle={settle ? "" : undefined}
+      style={{
+        transform: radarNodeTransform(bubble.point),
+        ...coldStartStyle(settle),
+      }}
     >
       <g transform={`scale(${1 / scale})`}>
         <text
@@ -564,6 +579,7 @@ export const RadarBubble = memo(function RadarBubble({
   finishing,
   pulse,
   token,
+  settle,
 }: {
   bubble: Bubble;
   selected: boolean;
@@ -604,6 +620,11 @@ export const RadarBubble = memo(function RadarBubble({
    * CSS pixels: progress ("1/3", "✓") or a time ("14:00", "by 14:00").
    */
   token?: { token: BubbleToken; font: number };
+  /**
+   * The radar's cold start: the bubble settles in from just outside its spot
+   * (see `radar-cold-start.ts`).
+   */
+  settle?: ColdStartSettle;
 }) {
   const { item, point } = bubble;
   const radius = bubble.radius * magnification;
@@ -651,7 +672,11 @@ export const RadarBubble = memo(function RadarBubble({
       data-dimmed={(dimmed && !highlighted) || undefined}
       opacity={finishing ? undefined : bubble.visibility}
       transform={`translate(${point.x},${point.y})`}
-      style={{ transform: radarNodeTransform(point, 1 / magnification) }}
+      data-settle={settle ? "" : undefined}
+      style={{
+        transform: radarNodeTransform(point, 1 / magnification),
+        ...coldStartStyle(settle),
+      }}
     >
       <g
         data-canvas-drag

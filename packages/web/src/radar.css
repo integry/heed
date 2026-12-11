@@ -1775,3 +1775,89 @@ path.radar-bubble-token {
   font-family: var(--body);
   pointer-events: none;
 }
+
+/* The cold start (`radar-cold-start.ts`). While the workspace loads, the
+   rings pulse softly, so the empty radar reads as loading, not empty. On the
+   first snapshot the sector lines and project tags (and a new workspace's
+   hint) fade in over 150 ms, then each bubble settles from just outside its
+   spot, ring by ring from Today out, its label fading in with it. Transforms
+   and opacity only; the drop highlight, drag ring tags and their pill are
+   never part of it, and a drag ends it at once. */
+@media (prefers-reduced-motion: no-preference) {
+  .radar-chart[data-cold-start="loading"] .radar-band {
+    animation: radar-loading-pulse 1.2s ease-in-out infinite;
+  }
+
+  .radar-chart[data-cold-start="loading"] .radar-band[data-band="this-week"] {
+    animation-delay: 100ms;
+  }
+
+  .radar-chart[data-cold-start="loading"] .radar-band[data-band="later"] {
+    animation-delay: 200ms;
+  }
+
+  .radar-chart[data-cold-start="loading"] .radar-band[data-band="backlog"] {
+    animation-delay: 300ms;
+  }
+
+  .radar-chart[data-cold-start="settle"]
+    :is(.radar-sector-line, .radar-project-labels, .radar-empty-hint) {
+    animation: radar-cold-fade 150ms ease-out both;
+  }
+
+  .radar-chart[data-cold-start="settle"]:not([data-dragging="true"])
+    :is(.radar-node, .radar-bubble-label)[data-settle] {
+    animation: radar-settle 350ms ease-out
+      calc(150ms + var(--settle-delay, 0ms)) both;
+  }
+
+  /* The bubble itself grows from 0.85 about its own centre (the node's
+     origin), under the node's outward offset. */
+  .radar-chart[data-cold-start="settle"]:not([data-dragging="true"])
+    .radar-node[data-settle]
+    > .radar-bubble {
+    transform-box: view-box;
+    transform-origin: 0 0;
+    animation: radar-settle-scale 350ms ease-out
+      calc(150ms + var(--settle-delay, 0ms)) both;
+  }
+}
+
+/* Reduced motion: no pulse and no movement, one quick opacity fade. */
+@media (prefers-reduced-motion: reduce) {
+  .radar-chart[data-cold-start="settle"]
+    :is(
+      .radar-sector-line,
+      .radar-project-labels,
+      .radar-empty-hint,
+      .radar-node[data-settle],
+      .radar-bubble-label[data-settle]
+    ) {
+    animation: radar-cold-fade 150ms ease-out both;
+  }
+}
+
+@keyframes radar-loading-pulse {
+  50% {
+    fill-opacity: 0.72;
+  }
+}
+
+@keyframes radar-cold-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes radar-settle {
+  from {
+    opacity: 0;
+    translate: var(--settle-x, 0px) var(--settle-y, 0px);
+  }
+}
+
+@keyframes radar-settle-scale {
+  from {
+    scale: 0.85;
+  }
+}

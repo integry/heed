@@ -194,6 +194,12 @@ import {
 import { ITEM_DOUBLE_TAP_MS, useItemDoubleTap } from "./SelectedItem";
 import "./radar.css";
 import { useProjectColors } from "./ProjectBadge";
+import {
+  COLD_START_MAX_MS,
+  coldStartSettles,
+  nextColdStartPhase,
+  type ColdStartPhase,
+} from "./radar-cold-start";
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const sameOrder = (a: readonly string[], b: readonly string[]) =>
@@ -1319,6 +1325,7 @@ export function RadarLens({
   dimmedIds,
   highlightedId = null,
   emptyHint,
+  loading = false,
 }: RadarLensProps) {
   // Auto and earlier-palette colours resolve against every project.
   const projectColors = useProjectColors(allProjects);
@@ -2618,6 +2625,36 @@ export function RadarLens({
     Boolean(pickSource && (!isOpen(item) || excluded?.has(item.id)));
   const topLabelId = preview?.id ?? tooltip?.id ?? selectedId;
   // The highlighted label, then the selected or previewed one, draw on top.
+  // The cold start: the rings pulse while loading, then on the first
+  // snapshot the bubbles settle in, ring by ring. The phase is adjusted while
+  // rendering, so the first frame with items is already the settling one.
+  const [coldStart, setColdStart] = useState<ColdStartPhase>(
+    loading ? "loading" : null,
+  );
+  // A drag ends the settle at once, so its drop cannot replay it.
+  const coldStartPhase = nextColdStartPhase(
+    coldStart,
+    loading,
+    Boolean(preview),
+  );
+  if (coldStartPhase !== coldStart) setColdStart(coldStartPhase);
+  useEffect(() => {
+    if (coldStart !== "settle") return;
+    // Only the browser waits: the attribute comes off once every bubble is
+    // home, so nothing later can replay it.
+    const done = setTimeout(
+      () => setColdStart((phase) => (phase === "settle" ? null : phase)),
+      COLD_START_MAX_MS + 200,
+    );
+    return () => clearTimeout(done);
+  }, [coldStart]);
+  const settles = useMemo(
+    () =>
+      coldStartPhase === "settle" && !goal
+        ? coldStartSettles(drawOrder, CENTER, labelScale)
+        : undefined,
+    [coldStartPhase, goal, drawOrder, labelScale],
+  );
   const labelOrder = [
     ...displayed.filter(
       ({ item }) => item.id !== topLabelId && item.id !== highlightedId,
@@ -4511,6 +4548,9 @@ export function RadarLens({
           data-level={zoomedCell ? "cell" : undefined}
           data-today-zoomed={todayZoomed || undefined}
           data-dragging={Boolean(preview)}
+          // The cold start: "loading" pulses the rings, "settle" fades the
+          // sector lines and project tags in and settles the bubbles.
+          data-cold-start={coldStartPhase ?? undefined}
           // A bubble moves over the rings: every ring's tag is shown instead.
           data-ring-drag={Boolean(dragRingLabels) || undefined}
           // Which bands hold items, and so have their full width.
@@ -4842,6 +4882,7 @@ export function RadarLens({
                     onPriority={setPriority}
                     onTooltip={showTooltip}
                     pulse={freshReady.has(bubble.item.id)}
+                    settle={settles?.get(bubble.item.id)}
                     finishing={
                       bubble.item.id === preview?.id
                         ? (finishing ?? undefined)
@@ -4955,6 +4996,7 @@ export function RadarLens({
                           bubble.item.id !== selectedId &&
                           isPickDisabled(bubble.item)
                         }
+                        settle={settles?.get(bubble.item.id)}
                       />
                     ) : null;
                   }
@@ -4982,6 +5024,7 @@ export function RadarLens({
                         bubble.item.id !== selectedId &&
                         isPickDisabled(bubble.item)
                       }
+                      settle={settles?.get(bubble.item.id)}
                     />
                   );
                 })}
