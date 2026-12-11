@@ -136,6 +136,8 @@ const depthWeight = (index: number, focus: number) =>
  * fit, and never below a band with items further out. Today takes what they
  * free.
  * An empty Today is a strip too, and the shares are then renormalised.
+ * A radar with no items at all (a new workspace) keeps the normal shares,
+ * Today-dominant as once it fills, rather than four equal strips.
  */
 export function radarBandShares(
   used: readonly (boolean | number)[] = ALL_BANDS_USED,
@@ -147,6 +149,7 @@ export function radarBandShares(
       typeof value === "number" ? value : value ? RADAR_FULL_BAND_ITEMS : 0;
     return Math.min(1, Math.max(0, count) / RADAR_FULL_BAND_ITEMS);
   });
+  if (fill.every((value) => value === 0)) return [...RADAR_BAND_SHARES];
   const shares = RADAR_BANDS.map((_, index) => {
     const full = RADAR_BAND_SHARES[index];
     if (index === 0) return full;

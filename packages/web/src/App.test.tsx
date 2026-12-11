@@ -8185,6 +8185,137 @@ it("opens the Agents panel from the header's agent status pill", async () => {
   expect(screen.queryByRole("dialog", { name: "Agents" })).toBeNull();
 });
 
+describe("first run", () => {
+  const empty = {
+    ...snapshot,
+    items: [],
+    settings: { ...snapshot.settings, agents_connected: 0 },
+  };
+  const app = () => document.querySelector<HTMLElement>(".attention-app")!;
+  const startCard = () => screen.queryByRole("region", { name: "Get started" });
+
+  it("gives a new workspace an agent-first start instead of a bare radar", async () => {
+    await openWorkspace(undefined, empty);
+    expect(
+      screen.getByRole("heading", {
+        name: "Tell Heed what you're working on.",
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("heading", { name: "Nothing needs you." }),
+    ).toBeNull();
+    const card = within(startCard()!);
+    expect(
+      card.getByRole("heading", { name: "Connect your agents." }),
+    ).toBeTruthy();
+    expect(
+      card.getByText(
+        "Connected agents report progress, add work, and ask you here when they're stuck.",
+      ),
+    ).toBeTruthy();
+    expect(
+      card.getByText("Claude Code, Codex, ChatGPT or any MCP client"),
+    ).toBeTruthy();
+    expect(card.getByRole("heading", { name: "Or just say it." })).toBeTruthy();
+    expect(
+      card
+        .getAllByRole("listitem")
+        .map((row) => within(row).getByRole("button").textContent),
+    ).toEqual([
+      "Today I'm shipping … and replying to …",
+      "Here's my rough list, sort it into projects: …",
+      "Never interrupt me before 10am",
+    ]);
+    // The legend and zoom toolbar hide while empty; "edit guidance" stays.
+    expect(app().dataset.firstRun).toBe("true");
+    expect(
+      screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Workspace command",
+      }).placeholder,
+    ).toBe("Tell Heed what you're working on…");
+    expect(screen.getByRole("button", { name: "edit guidance" })).toBeTruthy();
+    // The radar stays, with one quiet line inside Today.
+    const field = screen.getByRole("region", { name: "Attention field" });
+    const hint = field.querySelector(".radar-empty-hint");
+    expect(
+      [...(hint?.querySelectorAll("tspan") ?? [])]
+        .map(({ textContent }) => textContent)
+        .join(" "),
+    ).toBe("Items land here as you or your agents add them.");
+  });
+
+  it("opens the connect-agent flow from the card, as the header does", async () => {
+    await openWorkspace(undefined, empty);
+    fireEvent.click(
+      within(startCard()!).getByRole("button", { name: "Connect an agent" }),
+    );
+    expect(screen.getByRole("dialog", { name: "Agents" })).toBeTruthy();
+  });
+
+  it("puts a starter prompt in the line with the caret at its first …, unsent", async () => {
+    await openWorkspace(undefined, empty);
+    const line = screen.getByRole<HTMLInputElement>("textbox", {
+      name: "Workspace command",
+    });
+    const card = within(startCard()!);
+    fireEvent.click(
+      card.getByRole("button", {
+        name: "Today I'm shipping … and replying to …",
+      }),
+    );
+    expect(line.value).toBe("Today I'm shipping … and replying to …");
+    expect(document.activeElement).toBe(line);
+    const at = line.value.indexOf("…");
+    expect([line.selectionStart, line.selectionEnd]).toEqual([at, at + 1]);
+    fireEvent.click(
+      card.getByRole("button", { name: "Never interrupt me before 10am" }),
+    );
+    expect(line.value).toBe("Never interrupt me before 10am");
+    expect(line.selectionStart).toBe(line.value.length);
+    expect(fetchSession).not.toHaveBeenCalledWith(
+      "/api/command",
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    ["has items but no agents", { ...empty, items: snapshot.items }],
+    [
+      "has agents but no items",
+      { ...empty, settings: { ...snapshot.settings, agents_connected: 1 } },
+    ],
+  ])("shows only the normal UI once the workspace %s", async (_, state) => {
+    await openWorkspace(undefined, state);
+    expect(startCard()).toBeNull();
+    expect(app().dataset.firstRun).toBeUndefined();
+    expect(
+      screen.getByRole<HTMLInputElement>("textbox", {
+        name: "Workspace command",
+      }).placeholder,
+    ).toBe("Tell Heed what to change…");
+    expect(
+      screen
+        .getByRole("region", { name: "Attention field" })
+        .querySelector(".radar-empty-hint"),
+    ).toBeNull();
+    if (!state.items.length)
+      expect(
+        screen.getByRole("heading", { name: "Nothing needs you." }),
+      ).toBeTruthy();
+  });
+
+  it("removes the start as soon as the first item arrives", async () => {
+    await openWorkspace(undefined, empty);
+    expect(startCard()).toBeTruthy();
+    TestSocket.current.receive({
+      ...snapshot,
+      seq: 2,
+      settings: empty.settings,
+    });
+    expect(startCard()).toBeNull();
+  });
+});
+
 it("opens the Agents panel straight from Connect an agent", async () => {
   await openWorkspace(undefined, {
     ...snapshot,

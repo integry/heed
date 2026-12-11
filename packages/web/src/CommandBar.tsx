@@ -1211,6 +1211,7 @@ export function CommandBar({
   compact = false,
   promptList,
   showMentions,
+  placeholder = "Tell Heed what to change…",
 }: {
   command: Command;
   toasts: readonly Toast[];
@@ -1231,6 +1232,8 @@ export function CommandBar({
    * dismissed, collapsed or followed by another message.
    */
   showMentions?: (ids: readonly string[]) => void;
+  /** The empty line's placeholder, when not replying or answering. */
+  placeholder?: string;
 }) {
   const input = command.line;
   // A view command's note sits in the prompts' row, in flow, so it never
@@ -1615,7 +1618,7 @@ export function CommandBar({
                     ? `Reply to ${replyName}…`
                     : command.canAnswer
                       ? "Answer the question…"
-                      : "Tell Heed what to change…"
+                      : placeholder
               }
               value={command.draft}
               maxLength={COMMAND_TEXT_LIMIT}
