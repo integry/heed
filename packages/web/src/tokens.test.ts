@@ -142,3 +142,20 @@ it("keeps a bubble's inside token legible on every project fill in both themes",
         ).toBeGreaterThanOrEqual(4.5);
       }
 });
+
+describe("segmented control", () => {
+  it("raises the active pill visibly above its track in both themes", () => {
+    for (const theme of [light, dark]) {
+      const pill = hex(theme, "--segment-active");
+      const track = hex(theme, "--ring-soft");
+      // Lighter than the track, not merely different, and clearly so.
+      expect(luminance(pill)).toBeGreaterThan(luminance(track));
+      expect(contrast(pill, track)).toBeGreaterThan(1.25);
+      // Quiet: never the solid text or primary fill.
+      expect(pill).not.toBe(hex(theme, "--text"));
+      // The active label stays readable on the pill.
+      expect(contrast(hex(theme, "--text"), pill)).toBeGreaterThan(7);
+    }
+    expect(hex(light, "--segment-active")).toBe(hex(light, "--card"));
+  });
+});

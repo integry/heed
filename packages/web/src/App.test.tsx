@@ -8041,6 +8041,9 @@ it("says how many agents are stalled in the pill, in the menu's amber", async ()
   const header = within(screen.getByRole("banner"));
   const pill = header.getByRole("button", { name: "1 agent, 1 stalled" });
   expect(pill.textContent).not.toMatch(/idle/);
+  // Live 0.4.48: it read "2 agents · , 1 stalled", a stray separator.
+  expect(pill.getAttribute("aria-label")).toBe("1 agent, 1 stalled");
+  expect(pill.textContent).toBe("1 agent, 1 stalled▾");
   const stalled = pill.querySelector(".agent-pill-stalled");
   expect(stalled?.textContent).toBe("1 stalled");
   expect(
@@ -11517,7 +11520,7 @@ describe("agent status pill", () => {
       name: /^Build agent working on/,
     });
     expect(pill.textContent).toBe(
-      `Build agent working on ${goal.title} +1 ·, 3 agents▾`,
+      `Build agent working on ${goal.title} +1 · 3 agents▾`,
     );
     expect(
       pill.querySelector(".agent-pill-dot")?.hasAttribute("data-live"),

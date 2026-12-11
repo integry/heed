@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import type { Item } from "@heedwork/core";
 import {
   agentActivity,
+  agentPillLabel,
   agentPillText,
   agentPillTone,
   agentSummaries,
@@ -150,6 +151,18 @@ it("says how many agents are stalled, never idle, while the menu shows one", () 
     count: "2 agents",
     stalled: "1 stalled",
   });
+});
+
+it("names the pill with plain commas, never a stray separator", () => {
+  // Live 0.4.48: the pill read "2 agents · , 1 stalled".
+  const quiet = agentPillText(agentSummaries([stale, dotQueued], now), 2);
+  expect(agentPillLabel(quiet)).toBe("2 agents, 1 stalled");
+  const busy = agentPillText(agentSummaries([codex, stale], now), 2);
+  expect(agentPillLabel(busy)).toBe(
+    "Codex working on Goforex chart, 2 agents, 1 stalled",
+  );
+  const idle = agentPillText(agentSummaries([dotQueued], now), 3);
+  expect(agentPillLabel(idle)).toBe("3 agents · idle");
 });
 
 it("lists connected agents with no items and says what each is doing", () => {

@@ -24,7 +24,6 @@ import {
   pinRimLabels,
   rimLabelPlace,
   RIM_PIN_MARGIN,
-  RIM_PIN_PAD,
   wrapWords,
 } from "./radar-labels";
 import { RADAR_RADIUS } from "./radar-geometry";
@@ -529,77 +528,23 @@ describe("rim labels zoomed into Today", () => {
     });
   }
 
-  for (const [width, height] of [
-    [1380, 1180],
-    [900, 700],
-  ] as const)
-    it(`links every pinned tag to its slice by a leader (${width}×${height})`, () => {
-      // Live 0.4.47: "solv.chat · 1" floated in the top-left corner with no
-      // link to its wedge.
-      const viewport = radarViewport(width, height, false);
-      const zoom = fitToday(bandBounds("today").outer, viewport);
-      const sectors = 7;
-      const weights = Array.from({ length: sectors }, () => 1 / sectors);
-      const labels = Array.from({ length: sectors }, (_, sector) => ({
-        id: `p${sector}`,
-        angle: sliceMiddle(sector, sectors, weights),
-        width: 110 + sector * 12,
-      }));
-      const pins = pinRimLabels(labels, zoom, viewport, viewport.scale);
-      const center = {
-        x: zoom.k * CENTER.x + zoom.x,
-        y: zoom.k * CENTER.y + zoom.y,
-      };
-      const pad = (RIM_PIN_PAD + RIM_LABEL.gap / 2) / viewport.scale;
-      const half = RIM_LABEL.badgeHeight / 2 / viewport.scale;
-      for (const { id, angle, width: pixels } of labels) {
-        const pin = pins.get(id)!;
-        expect(pin.leader, id).toBeDefined();
-        const [from, to] = pin.leader!;
-        // It leaves the middle of the slice, inside the view and the circle...
-        const along = {
-          x: from.x - center.x,
-          y: from.y - center.y,
-        };
-        expect(
-          Math.abs(along.x * Math.sin(angle) - along.y * Math.cos(angle)),
-        ).toBeLessThan(1e-6);
-        expect(
-          along.x * Math.cos(angle) + along.y * Math.sin(angle),
-        ).toBeGreaterThanOrEqual(0);
-        expect(Math.hypot(along.x, along.y)).toBeLessThanOrEqual(
-          zoom.k * RADAR_RADIUS + 1e-6,
-        );
-        for (const point of [from, to]) {
-          expect(point.x).toBeGreaterThanOrEqual(viewport.x);
-          expect(point.x).toBeLessThanOrEqual(viewport.x + viewport.width);
-          expect(point.y).toBeGreaterThanOrEqual(viewport.y);
-          expect(point.y).toBeLessThanOrEqual(viewport.y + viewport.height);
-        }
-        // ...and ends on the tag's backdrop, outside its badge and name.
-        const box = {
-          left: pin.x - pad,
-          right: pin.x + pixels / viewport.scale + pad,
-          top: pin.y - half - pad,
-          bottom: pin.y + half + pad,
-        };
-        expect(to.x).toBeGreaterThanOrEqual(box.left - 1e-6);
-        expect(to.x).toBeLessThanOrEqual(box.right + 1e-6);
-        expect(to.y).toBeGreaterThanOrEqual(box.top - 1e-6);
-        expect(to.y).toBeLessThanOrEqual(box.bottom + 1e-6);
-        expect(
-          Math.min(
-            Math.abs(to.x - box.left),
-            Math.abs(to.x - box.right),
-            Math.abs(to.y - box.top),
-            Math.abs(to.y - box.bottom),
-          ),
-        ).toBeLessThan(1e-6);
-        expect(
-          Math.hypot(to.x - from.x, to.y - from.y) * viewport.scale,
-        ).toBeGreaterThanOrEqual(4);
-      }
-    });
+  it("pins tags with no leader: the tag itself sits at its wedge", () => {
+    // Live 0.4.48: the pinned tags' leaders read as stray floating dashes,
+    // touching neither the tag nor the rim.
+    const viewport = radarViewport(1380, 1180, false);
+    const zoom = fitToday(bandBounds("today").outer, viewport);
+    const sectors = 7;
+    const weights = Array.from({ length: sectors }, () => 1 / sectors);
+    const labels = Array.from({ length: sectors }, (_, sector) => ({
+      id: `p${sector}`,
+      angle: sliceMiddle(sector, sectors, weights),
+      width: 110 + sector * 12,
+    }));
+    const pins = pinRimLabels(labels, zoom, viewport, viewport.scale);
+    expect(pins.size).toBe(sectors);
+    for (const pin of pins.values())
+      expect(Object.keys(pin).sort()).toEqual(["x", "y"]);
+  });
 
   it("leaves labels in place at rest and when the centre is off screen", () => {
     const viewport = radarViewport(900, 700, false);
