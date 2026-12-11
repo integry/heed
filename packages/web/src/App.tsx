@@ -56,7 +56,6 @@ import {
   FIRST_RUN_RADAR_HINT,
   FirstRun,
   isFirstRun,
-  starterSelection,
 } from "./FirstRun";
 import { SelectedItem } from "./SelectedItem";
 import { HiddenPopover } from "./HiddenPopover";
@@ -1843,15 +1842,18 @@ function Workspace({
     }
   }
 
-  /** Puts a starter prompt in the text line, focused, without sending it. */
-  function sayStarter(text: string) {
+  /**
+   * Puts text in the text line, focused with the caret at its end, without
+   * sending it: a first-run starter prompt or the Agents panel's "Or ask".
+   */
+  function fillLine(text: string) {
     setReplyId(undefined);
     command.newCommand();
     flushSync(() => command.setDraft(text));
     const line = command.line.current;
     if (!line) return;
     line.focus({ preventScroll: true });
-    line.setSelectionRange(...starterSelection(text));
+    line.setSelectionRange(text.length, text.length);
   }
 
   const workspace = (
@@ -1946,16 +1948,19 @@ function Workspace({
           <p className="phone-summary">{compactCounts(derived.counts)}</p>
         )}
         <div className="attention-meta">
-          <AgentStatus
-            items={view.items}
-            projects={view.projects}
-            now={now}
-            live={live}
-            connectedCount={connectedCount}
-            showConnections={!options?.hideScreens?.includes("tokens")}
-            select={(id) => selectStreamItem(id)}
-            manage={() => setActivePanel({ kind: "agents" })}
-          />
+          {/* The first-run card's Connect an agent does what this would. */}
+          {!firstRun && (
+            <AgentStatus
+              items={view.items}
+              projects={view.projects}
+              now={now}
+              live={live}
+              connectedCount={connectedCount}
+              showConnections={!options?.hideScreens?.includes("tokens")}
+              select={(id) => selectStreamItem(id)}
+              manage={() => setActivePanel({ kind: "agents" })}
+            />
+          )}
           <time>{date}</time>
         </div>
       </header>
@@ -2173,7 +2178,7 @@ function Workspace({
             firstRun && (
               <FirstRun
                 connect={() => setActivePanel({ kind: "agents" })}
-                say={sayStarter}
+                say={fillLine}
                 disabled={!live || command.busy || Boolean(command.voice)}
               />
             )
@@ -2338,6 +2343,8 @@ function Workspace({
                 ? 0
                 : derived.rolledOver.size,
             replyTo: firstQuestion()?.agent_name ?? undefined,
+            // A new workspace has no guidance to edit yet; its card leads.
+            guidance: !firstRun,
           })}
           toasts={toasts.list}
           dismissToast={toasts.actions.dismiss}
@@ -2366,6 +2373,10 @@ function Workspace({
           now={now}
           live={live}
           save={connection.save}
+          ask={(text) => {
+            closePanel();
+            fillLine(text);
+          }}
         />
       )}
       {panel === "hidden" && (

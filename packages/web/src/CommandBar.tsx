@@ -793,23 +793,27 @@ export function useCommandBar(
  * "plan tomorrow" needs the command model, "review rolled over" something
  * rolled over, and "reply to <agent>" an open question. A chip never repeats a
  * button already on screen: the caller passes no rolled-over count while Up
- * next shows its own Review button.
+ * next shows its own Review button. "edit guidance" is left out while the
+ * first-run card shows.
  */
 export function commandPrompts({
   model,
   rolledOver = 0,
   replyTo,
+  guidance = true,
 }: {
   model: boolean;
   rolledOver?: number;
   /** The agent asking the first open question in Needs you. */
   replyTo?: string;
+  /** Whether to offer "edit guidance". */
+  guidance?: boolean;
 }): string[] {
   return [
     ...(model ? ["plan tomorrow"] : []),
     ...(rolledOver > 0 ? ["review rolled over"] : []),
     ...(replyTo ? [`reply to ${replyTo}`] : []),
-    "edit guidance",
+    ...(guidance ? ["edit guidance"] : []),
   ];
 }
 

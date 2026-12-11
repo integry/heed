@@ -8,29 +8,23 @@
 /** The headline while the workspace is new, in place of "Nothing needs you." */
 export const FIRST_RUN_HEADLINE = "Tell Heed what you're working on.";
 /** The text line's placeholder while the workspace is new. */
-export const FIRST_RUN_PLACEHOLDER = "Tell Heed what you're working on…";
+export const FIRST_RUN_PLACEHOLDER = "Type or speak…";
 /** The radar's one quiet line inside Today while the workspace is new. */
 export const FIRST_RUN_RADAR_HINT =
   "Items land here as you or your agents add them.";
-/** Starter prompts: each fills the text line without sending. */
+/**
+ * Starter prompts: each fills the text line without sending, with the caret at
+ * the end. They are open-ended prefixes, never templates with blanks to find.
+ */
 export const FIRST_RUN_PROMPTS = [
-  "Today I'm shipping … and replying to …",
-  "Here's my rough list, sort it into projects: …",
+  "Today I'm working on ",
+  "Sort this list into projects: ",
   "Never interrupt me before 10am",
 ] as const;
 
 /** Whether the workspace is new: no items and no agent connected. */
 export function isFirstRun(itemCount: number, connectedCount?: number) {
   return itemCount === 0 && connectedCount === 0;
-}
-
-/**
- * Where the caret goes in a starter prompt: the first "…" is selected, so
- * typing replaces it; without one the caret goes to the end.
- */
-export function starterSelection(text: string): [number, number] {
-  const at = text.indexOf("…");
-  return at < 0 ? [text.length, text.length] : [at, at + 1];
 }
 
 export function FirstRun({
@@ -75,7 +69,10 @@ export function FirstRun({
                 disabled={disabled}
                 onClick={() => say(text)}
               >
-                {text}
+                <span className="first-run-prompt-text">{text.trim()}</span>
+                <span className="first-run-prompt-arrow" aria-hidden="true">
+                  →
+                </span>
               </button>
             </li>
           ))}

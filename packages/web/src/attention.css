@@ -2615,11 +2615,16 @@ button.chat-chip:hover {
   list-style: none;
 }
 
-/* Quiet full-width prompts: no border or fill, a hover tint. */
+/* Quiet full-width prompts with a trailing →: no fill at rest, a tint and a
+   border on hover, so they read as clickable without competing with Connect. */
 .first-run-prompts button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   width: 100%;
   padding: 8px 10px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--button-radius);
   background: transparent;
   color: var(--muted);
@@ -2629,6 +2634,12 @@ button.chat-chip:hover {
 }
 
 .first-run-prompts button:not(:disabled):is(:hover, :focus-visible) {
+  border-color: var(--border);
   background: var(--hover-tint);
   color: var(--text);
+}
+
+.first-run-prompt-arrow {
+  flex: none;
+  color: var(--muted);
 }

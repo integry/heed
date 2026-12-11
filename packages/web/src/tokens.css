@@ -100,6 +100,9 @@
   /* One corner for every button in the right column and the item card. */
   --button-radius: 8px;
   --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 28px rgb(0 0 0 / 35%);
+  /* Menus float over cards: a lighter edge than the card's, a deeper shadow. */
+  --menu-border: color-mix(in srgb, var(--text) 22%, transparent);
+  --menu-shadow: 0 2px 6px rgb(0 0 0 / 45%), 0 16px 40px rgb(0 0 0 / 55%);
 }
 
 @media (prefers-color-scheme: light) {
@@ -147,5 +150,8 @@
     --border: #d3cbb9;
     --primary-ink: #ffffff;
     --shadow: 0 1px 2px rgb(40 30 10 / 8%), 0 6px 24px rgb(40 30 10 / 10%);
+    --menu-border: var(--ring);
+    --menu-shadow:
+      0 2px 6px rgb(40 30 10 / 14%), 0 16px 40px rgb(40 30 10 / 22%);
   }
 }

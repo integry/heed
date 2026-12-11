@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import type { Item, TokenMetadata } from "@heedwork/core";
-import { agentRows } from "./AgentsPanel";
+import { agentMeta, agentRows } from "./AgentsPanel";
 import {
   agentActivity,
   agentItemLabel,
@@ -357,4 +357,80 @@ it("gives the Agents panel the menu's state for every connection", () => {
     "Stalled · last seen 3h ago",
     "Idle · last seen 2h ago",
   ]);
+});
+
+it("names the client under an app only when it differs from the agent", () => {
+  // Live 0.4.53: "Signed in · ChatGPT" under the agent ChatGPT.
+  expect(
+    agentMeta({ kind: "app", label: "ChatGPT", client_name: "ChatGPT" }),
+  ).toBe("Signed in");
+  expect(
+    agentMeta({ kind: "app", label: "chatgpt", client_name: "ChatGPT " }),
+  ).toBe("Signed in");
+  expect(agentMeta({ kind: "app", label: "Docs" })).toBe("Signed in");
+  expect(
+    agentMeta({
+      kind: "app",
+      label: "Claude Code (heed)",
+      client_name: "Claude Code",
+    }),
+  ).toBe("Signed in · Claude Code");
+  expect(agentMeta({ kind: "token", label: "CI bot" })).toBe("Token");
+});
+
+/** The declarations of the first rule whose selector is exactly `selector`. */
+function rule(source: string, selector: string) {
+  const flat = source.replace(/\s+/g, " ");
+  const at = flat.indexOf(`${selector} {`);
+  expect(at, `no rule for ${selector}`).toBeGreaterThanOrEqual(0);
+  return flat.slice(flat.indexOf("{", at) + 1, flat.indexOf("}", at));
+}
+const agentsCss = readFileSync(`${import.meta.dirname}/agents.css`, "utf8");
+const tokensCss = readFileSync(`${import.meta.dirname}/tokens.css`, "utf8");
+
+it("rings the agent pill for keyboard focus only, never after a click", () => {
+  expect(rule(agentsCss, ".agent-pill:focus:not(:focus-visible)")).toMatch(
+    /outline: none/,
+  );
+  expect(rule(agentsCss, ".agent-pill:focus-visible")).toMatch(
+    /outline: 2px solid var\(--focus\)/,
+  );
+});
+
+it("floats the agent menu over Needs you in both themes", () => {
+  const popover = rule(agentsCss, ".agent-popover");
+  expect(popover).toMatch(/border: 1px solid var\(--menu-border\)/);
+  expect(popover).toMatch(/box-shadow: var\(--menu-shadow\)/);
+  // Defined for dark and again for light, each deeper than a card's shadow.
+  expect(tokensCss.match(/--menu-shadow:/g)).toHaveLength(2);
+  expect(tokensCss.match(/--menu-border:/g)).toHaveLength(2);
+});
+
+it("keeps a setup command on one line, scrolling inside its box", () => {
+  const pre = rule(agentsCss, ".agent-snippet pre");
+  expect(pre).toMatch(/white-space: pre;/);
+  expect(pre).toMatch(/overflow-x: auto/);
+  expect(pre).not.toMatch(/overflow-wrap: anywhere/);
+  // Copy sits in its own column, outside the box.
+  expect(rule(agentsCss, ".agent-snippet")).toMatch(
+    /grid-template-columns: minmax\(0, 1fr\) auto/,
+  );
+});
+
+it("shows Disconnect as a quiet destructive button, never disabled-looking", () => {
+  expect(rule(agentsCss, ".agent-row-actions .agent-disconnect")).toMatch(
+    /color: var\(--text\)/,
+  );
+  expect(
+    rule(
+      agentsCss,
+      ".agent-row-actions .agent-disconnect:hover, .agent-row-actions .agent-disconnect:focus-visible",
+    ),
+  ).toMatch(/color: var\(--danger\)/);
+});
+
+it("gives Or ask a hover state, as a row button", () => {
+  expect(rule(agentsCss, ".agents-example:is(:hover, :focus-visible)")).toMatch(
+    /background: var\(--hover-tint\)/,
+  );
 });
