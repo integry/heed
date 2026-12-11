@@ -1923,6 +1923,7 @@ function Workspace({
         <div className="attention-meta">
           <AgentStatus
             items={view.items}
+            projects={view.projects}
             now={now}
             live={live}
             connectedCount={connectedCount}
@@ -2324,6 +2325,7 @@ function Workspace({
           close={closePanel}
           showConnections={!options?.hideScreens?.includes("tokens")}
           items={view.items}
+          projects={view.projects}
           agentsConnected={connected}
           now={now}
           live={live}

@@ -255,8 +255,9 @@ button.agent-popover-row:focus-visible {
 
 .agent-row-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-width: 0;
 }
 
@@ -265,6 +266,7 @@ button.agent-popover-row:focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* The agent menu's dot colours: teal working, amber stalled. */
 .agent-status {
   flex: none;
   width: 8px;
@@ -273,9 +275,17 @@ button.agent-popover-row:focus-visible {
   background: var(--faint);
 }
 
-.agent-row[data-working="true"] .agent-status {
+.agent-status[data-state="working"] {
   background: var(--live);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 25%, transparent);
+}
+
+.agent-status[data-state="stalled"] {
+  background: var(--attention);
+}
+
+.agent-status[data-state="blocked"] {
+  background: var(--muted);
 }
 
 .agent-scope {
@@ -292,38 +302,57 @@ button.agent-popover-row:focus-visible {
   color: var(--text);
 }
 
+.agent-activity,
 .agent-row-meta {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 2px 12px;
   min-width: 0;
+  margin: 0;
   padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+
+.agent-activity {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.agent-row[data-state="working"] .agent-activity {
+  color: var(--live);
+}
+
+.agent-row[data-state="stalled"] .agent-activity {
+  color: var(--attention);
+  font-weight: 600;
+}
+
+/* Sign-in method · client name, one muted line under the activity. */
+.agent-row-meta {
   color: var(--muted);
   font: 400 12px / 1.45 var(--mono);
 }
 
-.agent-activity,
-.agent-row-actions,
-.agent-row-actions > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.agent-row[data-working="true"] .agent-activity {
-  color: var(--live);
-}
-
+/* Disconnect sits quietly at the right end of the name row. */
 .agent-row-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 8px;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .agent-row-actions .text-control {
   padding: 0;
   font: inherit;
+  color: var(--muted);
+}
+
+.agent-row-actions .text-control:hover,
+.agent-row-actions .text-control:focus-visible {
+  color: var(--text);
 }
 
 .agent-row-error {

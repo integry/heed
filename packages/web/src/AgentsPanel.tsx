@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ConnectedApp, Item, TokenMetadata } from "@heedwork/core";
 import { useResource } from "./api";
-import { Panel, parseInstant, useAction } from "./workspace-controls";
+import {
+  agentActivity,
+  agentSummaries,
+  type AgentSummary,
+} from "./agent-status";
+import { Panel, useAction } from "./workspace-controls";
 import type { SaveMutation } from "./workspace-controls";
 
 export interface AgentRow {
@@ -11,8 +16,11 @@ export interface AgentRow {
   scope: TokenMetadata["scope"];
   last_used_at: string | null;
   client_name?: string;
-  /** The first open item this agent is actively working on. */
-  working?: Item;
+  /**
+   * The agent's state and last sighting, from the same `agentSummaries` the
+   * header's agent menu reads, so the two views always agree.
+   */
+  summary: AgentSummary;
 }
 
 const TAB_STORAGE_KEY = "heed.agents.tab";
@@ -24,20 +32,17 @@ const tabs = [
 ] as const;
 type TabId = (typeof tabs)[number]["id"];
 
-function lastUsed(value: string | null) {
-  if (!value) return -Infinity;
-  const instant = parseInstant(value);
-  return Number.isFinite(instant) ? instant : -Infinity;
-}
-
-/** Merges tokens and connected apps: working first, then most recently used. */
+/**
+ * Merges tokens and connected apps in the agent menu's order: working, then
+ * stalled, blocked and idle, each most recently seen first, never seen last.
+ */
 export function agentRows(
   tokens: readonly TokenMetadata[],
   apps: readonly ConnectedApp[],
   items: Iterable<Item>,
+  now: number,
 ): AgentRow[] {
-  const active = [...items].filter(({ status }) => status === "active");
-  const rows: AgentRow[] = [
+  const connections = [
     ...apps.map((app) => ({ kind: "app" as const, ...app })),
     ...tokens.map(({ id, label, scope, last_used_at }) => ({
       kind: "token" as const,
@@ -46,29 +51,18 @@ export function agentRows(
       scope,
       last_used_at,
     })),
-  ].map((row) => {
-    const name = row.label.toLowerCase();
-    const working = active.find(
-      ({ agent_name }) => agent_name?.toLowerCase() === name,
-    );
-    return working ? { ...row, working } : row;
-  });
-  return rows.sort(
-    (a, b) =>
-      Number(Boolean(b.working)) - Number(Boolean(a.working)) ||
-      lastUsed(b.last_used_at) - lastUsed(a.last_used_at),
+  ];
+  const summaries = agentSummaries(items, now, connections);
+  const order = new Map(
+    summaries.map((summary, index) => [summary.name.toLowerCase(), index]),
   );
-}
-
-export function relativeTime(value: string, now: number) {
-  const instant = parseInstant(value);
-  if (!Number.isFinite(instant)) return value;
-  const minutes = Math.max(0, Math.floor((now - instant) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return `${Math.floor(hours / 24)} d ago`;
+  const rank = (label: string) => order.get(label.toLowerCase())!;
+  return connections
+    .sort((a, b) => rank(a.label) - rank(b.label))
+    .map((connection) => ({
+      ...connection,
+      summary: summaries[rank(connection.label)],
+    }));
 }
 
 function readTab(): TabId {
@@ -250,33 +244,27 @@ function ConnectInstructions({ showList }: { showList: boolean }) {
 
 function AgentListRow({
   row,
+  projects,
   now,
   live,
   disconnect,
 }: {
   row: AgentRow;
+  projects?: ReadonlyMap<string, { name: string }>;
   now: number;
   live: boolean;
   disconnect: (row: AgentRow) => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
   const { busy, error, run } = useAction();
+  const { state } = row.summary;
   return (
-    <li className="agent-row" data-working={Boolean(row.working)}>
+    <li className="agent-row" data-state={state}>
       <div className="agent-row-title">
-        <span className="agent-status" aria-hidden="true" />
+        <span className="agent-status" data-state={state} aria-hidden="true" />
         <strong>{row.label}</strong>
         <span className="agent-scope" data-scope={row.scope}>
           {row.scope === "steer" ? "Steer" : "Report"}
-        </span>
-      </div>
-      <div className="agent-row-meta">
-        <span className="agent-activity">
-          {row.working
-            ? `Working on ${row.working.title}`
-            : row.last_used_at
-              ? `Last seen ${relativeTime(row.last_used_at, now)}`
-              : "Never used"}
         </span>
         {confirming ? (
           <span className="agent-row-actions" role="group">
@@ -301,9 +289,6 @@ function AgentListRow({
           </span>
         ) : (
           <span className="agent-row-actions">
-            <span>
-              {row.kind === "app" ? `Signed in · ${row.client_name}` : "Token"}
-            </span>
             <button
               type="button"
               className="text-control"
@@ -315,6 +300,12 @@ function AgentListRow({
           </span>
         )}
       </div>
+      <p className="agent-activity">
+        {agentActivity(row.summary, now, projects)}
+      </p>
+      <p className="agent-row-meta">
+        {row.kind === "app" ? `Signed in · ${row.client_name}` : "Token"}
+      </p>
       {error && (
         <p role="alert" className="agent-row-error">
           {error}
@@ -326,12 +317,14 @@ function AgentListRow({
 
 function ConnectedList({
   items,
+  projects,
   agentsConnected,
   now,
   live,
   save,
 }: {
   items: ReadonlyMap<string, Item>;
+  projects?: ReadonlyMap<string, { name: string }>;
   agentsConnected?: number;
   now: number;
   live: boolean;
@@ -344,7 +337,7 @@ function ConnectedList({
   );
   const loaded = tokens.data && apps.data;
   const rows = loaded
-    ? agentRows(tokens.data!, apps.data!, items.values())
+    ? agentRows(tokens.data!, apps.data!, items.values(), now)
     : [];
   const failure = tokens.error ?? apps.error;
   async function disconnect(row: AgentRow) {
@@ -372,6 +365,7 @@ function ConnectedList({
             <AgentListRow
               key={`${row.kind}:${row.id}`}
               row={row}
+              projects={projects}
               now={now}
               live={live}
               disconnect={disconnect}
@@ -394,6 +388,7 @@ export function AgentsPanel({
   /** False when the host hides tokens and connected apps. */
   showConnections: boolean;
   items: ReadonlyMap<string, Item>;
+  projects?: ReadonlyMap<string, { name: string }>;
   agentsConnected?: number;
   now: number;
   live: boolean;
