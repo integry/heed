@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { CanvasItem, Dependency } from "@heedwork/core";
 import { isRolledOver, workspaceCalendar } from "@heedwork/core";
 import type { Project } from "@heedwork/core";
@@ -7,6 +7,7 @@ import {
   dependencyNotes,
   flattenRows,
   hiddenEntries,
+  mentionDimming,
   needsReason,
   rowCount,
   selectWorkspace,
@@ -415,4 +416,24 @@ it("reads the needs count as part of what is left in the live 0.4.41 header", ()
     "9 left today (2 need you) · 1 hidden · 5 rolled over",
   );
   expect(Object.keys(parts)).not.toContain("needs");
+});
+
+describe("mentionDimming", () => {
+  const items = new Map(
+    [
+      { id: "goal", parent_id: null },
+      { id: "step", parent_id: "goal" },
+      { id: "other", parent_id: null },
+    ].map((item) => [item.id, item]),
+  );
+
+  it("dims every item but the named ones and the items they sit in", () => {
+    expect([...mentionDimming(["step"], items)!]).toEqual(["other"]);
+    expect([...mentionDimming(["other"], items)!]).toEqual(["goal", "step"]);
+  });
+
+  it("dims nothing when no named item is on screen", () => {
+    expect(mentionDimming([], items)).toBeUndefined();
+    expect(mentionDimming(["gone"], items)).toBeUndefined();
+  });
 });

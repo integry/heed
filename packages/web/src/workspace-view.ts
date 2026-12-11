@@ -441,3 +441,24 @@ export function dependencyLinks(
     ),
   };
 }
+
+/**
+ * What a command reply that names items dims: every other item, keeping the
+ * named ones and the items they sit in, so a named sub-item's bubble in the
+ * overview stands out too. Nothing dims when no named item is on screen.
+ */
+export function mentionDimming(
+  mentions: readonly string[],
+  items: ReadonlyMap<string, Pick<CanvasItem, "id" | "parent_id">>,
+): ReadonlySet<string> | undefined {
+  const kept = new Set<string>();
+  for (const id of mentions) {
+    let item = items.get(id);
+    while (item && !kept.has(item.id)) {
+      kept.add(item.id);
+      item = item.parent_id ? items.get(item.parent_id) : undefined;
+    }
+  }
+  if (!kept.size) return undefined;
+  return new Set([...items.keys()].filter((id) => !kept.has(id)));
+}

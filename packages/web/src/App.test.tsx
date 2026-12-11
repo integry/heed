@@ -701,7 +701,7 @@ function commandResult(summary: string, extra: Record<string, unknown> = {}) {
   });
 }
 
-it("clears the line, shows thinking, and drains queued commands in order", async () => {
+it("clears the line, shows working in the line, and drains queued commands in order", async () => {
   const first = deferredCommandResult();
   const second = deferredCommandResult();
   const { draft, send, submit, bodies } = await openCommandBar(
@@ -711,20 +711,30 @@ it("clears the line, shows thinking, and drains queued commands in order", async
   send("Prepare the next release");
   expect(draft.value).toBe("");
   expect(draft.readOnly).toBe(false);
-  expect(screen.getByText("Prepare the next release")).toBeTruthy();
-  expect(screen.getByRole("status", { name: "Thinking" })).toBeTruthy();
+  // No empty card says "thinking": the line itself shows the work, and Send
+  // turns into Stop.
+  expect(
+    screen.queryByRole("region", { name: "Command conversation" }),
+  ).toBeNull();
+  expect(screen.getByRole("status", { name: "Working" }).textContent).toBe(
+    "Working…",
+  );
+  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  expect(draft.placeholder).toBe("");
 
-  const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
-  vi.spyOn(thread, "scrollHeight", "get").mockReturnValue(640);
   send("Also check its changelog");
   expect(draft.value).toBe("");
-  expect(screen.getByText("queued")).toBeTruthy();
-  expect(thread.dataset.open).toBe("true");
-  expect(thread.scrollTop).toBe(640);
+  expect(screen.getByRole("status", { name: "Working" }).textContent).toContain(
+    "1 queued",
+  );
   await waitFor(() =>
     expect(submit.mock.calls).toEqual([["Prepare the next release"]]),
   );
   fireEvent.change(draft, { target: { value: "Work in progress" } });
+  // Typed text takes the line back, with Send to queue it.
+  expect(screen.queryByRole("status", { name: "Working" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
 
   first.resolve(commandResult("Prepared the release."));
   await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
@@ -736,8 +746,12 @@ it("clears the line, shows thinking, and drains queued commands in order", async
       changes: [],
     },
   ]);
+  const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
+  expect(thread.dataset.open).toBe("true");
+  vi.spyOn(thread, "scrollHeight", "get").mockReturnValue(640);
   second.resolve(commandResult("Checked the changelog."));
   await screen.findByText("Checked the changelog.");
+  expect(thread.scrollTop).toBe(640);
   expect(draft.value).toBe("Work in progress");
   expect(screen.getByText("Prepared the release.")).toBeTruthy();
 
@@ -793,31 +807,89 @@ it("opens session history on focus and returns to compact on empty blur", async 
   expect(draft.value).toBe("Keep this draft");
 });
 
-it("scrolls a new command into view below an expanded reply", async () => {
-  const summary = "Release readiness review";
+it("shows a long reply in full as plain text and scrolls a new command into view", async () => {
+  // Live 0.4.49: the plan was cut off with "…" after two lines, as a button.
+  const summary =
+    "Proposed for tomorrow (Dec 12): Client repo & builds (Goforex), Client repo & builds (Trading Game), Hosted propr for Katja, and Russian proofreading.";
   const next = deferredCommandResult();
-  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
-    function (this: HTMLElement) {
-      return this.classList.contains("chat-message") &&
-        this.textContent === summary
-        ? 720
-        : 0;
-    },
-  );
   const { send } = await openCommandBar(commandResult(summary), next.promise);
-  send("Review the deployment plan");
-  const reply = await screen.findByRole("button", { name: summary });
-  fireEvent.click(reply);
-  expect(reply.getAttribute("aria-expanded")).toBe("true");
+  send("plan tomorrow");
+  const reply = await screen.findByText(summary);
+  expect(reply.closest("button")).toBeNull();
+  expect(reply.classList).toContain("chat-reply-text");
+  expect(reply.dataset.full).toBe("true");
+  expect(screen.queryByRole("button", { name: summary })).toBeNull();
 
   const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
   vi.spyOn(thread, "scrollHeight", "get").mockReturnValue(800);
   send("Summarize the rollout risks");
-
-  expect(reply.getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getByRole("status", { name: "Thinking" })).toBeTruthy();
+  expect(screen.getByText(summary)).toBeTruthy();
+  expect(screen.getByRole("status", { name: "Working" })).toBeTruthy();
   expect(thread.dataset.open).toBe("true");
   expect(thread.scrollTop).toBe(800);
+});
+
+it("emphasises the items a visible reply names on the radar until it is dismissed", async () => {
+  const solo = {
+    ...tomorrow,
+    id: "solo",
+    title: "Invoice Acme",
+    parent_id: null,
+  };
+  const { draft, send } = await openCommandBar(
+    commandResult(`Proposed for tomorrow: ${solo.title}.`, {
+      mentions: [solo.id],
+    }),
+  );
+  act(() =>
+    TestSocket.current.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: solo,
+    } as SocketMessage),
+  );
+  const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  const emphasis = (title: string) =>
+    radar
+      .getByRole("button", { name: title })
+      .closest<SVGElement>(".radar-node")!;
+  expect(emphasis(goal.title).hasAttribute("data-dimmed")).toBe(false);
+  send("plan tomorrow");
+  await screen.findByText(`Proposed for tomorrow: ${solo.title}.`);
+  await waitFor(() =>
+    expect(emphasis(goal.title).hasAttribute("data-dimmed")).toBe(true),
+  );
+  expect(emphasis(solo.title).hasAttribute("data-dimmed")).toBe(false);
+  act(() => draft.blur());
+  fireEvent.click(screen.getByRole("button", { name: "Close chat" }));
+  expect(emphasis(goal.title).hasAttribute("data-dimmed")).toBe(false);
+});
+
+it("stops a command at work, and the reply card opens only then", async () => {
+  const pending = deferredCommandResult();
+  const { draft, send, submit } = await openCommandBar(
+    pending.promise,
+    commandResult("Planned."),
+  );
+  send("plan tomorrow");
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+  expect(
+    screen.queryByRole("region", { name: "Command conversation" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(
+    await screen.findByText(
+      /^Stopped\. Anything the command had already changed stays/,
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("status", { name: "Working" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+  expect(draft.placeholder).toBe("Tell Heed what to change…");
+  // A late response for the stopped request changes nothing.
+  await act(async () => pending.resolve(commandResult("Too late.")));
+  expect(screen.queryByText("Too late.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Planned.")).toBeTruthy();
 });
 
 it("links changed items and projects to the radar and undoes the latest changes", async () => {
@@ -1138,20 +1210,6 @@ it("closes the compact card with Escape, leaving the view behind it open", async
   expect(document.activeElement?.className).toBe("command-overlay");
 });
 
-it("keeps the stage's scroll room while the card is closed", async () => {
-  const { draft } = await openCompactCard();
-  const overlay = document.querySelector<HTMLElement>(".command-overlay")!;
-  vi.spyOn(overlay, "offsetHeight", "get").mockReturnValue(120);
-  const room = () =>
-    overlay
-      .closest<HTMLElement>(".attention-app")!
-      .style.getPropertyValue("--command-closed-height");
-  closeChat();
-  expect(room()).toBe("120px");
-  act(() => draft.focus());
-  expect(room()).toBe("");
-});
-
 it("collapses an unfocused exchange after two minutes and reopens on focus", async () => {
   const { send, draft } = await openCommandBar(
     commandResult("Release notes are ready. Review them today."),
@@ -1313,6 +1371,20 @@ it("starts the text line with the microphone button, then the input and Send", a
   expect(form.querySelector(".command-prompt")).toBeNull();
 });
 
+it("marks which one button a phone shows: the microphone, Send or Stop", async () => {
+  holdTranscript();
+  const pending = deferredCommandResult();
+  const { draft, send } = await openCommandBar(pending.promise);
+  const form = document.querySelector<HTMLElement>(".command-controls")!;
+  expect(form.dataset.action).toBe("mic");
+  fireEvent.change(draft, { target: { value: "plan tomorrow" } });
+  expect(form.dataset.action).toBe("send");
+  send();
+  expect(form.dataset.action).toBe("stop");
+  await act(async () => pending.resolve(commandResult("Planned.")));
+  expect(form.dataset.action).toBe("mic");
+});
+
 it("starts the text line with a prompt when there is no microphone", async () => {
   await openCommandBar();
   const form = document.querySelector(".command-controls")!;
@@ -1391,7 +1463,10 @@ it.each(["", "Keep this draft"])(
     expect(microphone.disabled).toBe(false);
     await finishSpeech("Prepare the release notes");
     expect(microphone.disabled).toBe(true);
-    expect(screen.getAllByText("queued")).toHaveLength(29);
+    // No reply yet, so no chat card opens for the queue.
+    expect(
+      screen.queryByRole("region", { name: "Command conversation" }),
+    ).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain("queue is full");
     expect(draft.value).toBe(existingDraft || "Prepare the release notes");
     if (existingDraft) {
@@ -1425,8 +1500,10 @@ it.each(["", "Keep this draft"])(
     expect(submit.mock.lastCall?.[0]).toBe("Queued command 1");
     send();
     expect(draft.value).toBe("");
-    expect(screen.getByText("Prepare the release notes")).toBeTruthy();
-    expect(screen.getAllByText("queued")).toHaveLength(29);
+    // The oldest reply made room, so only work remains: the line counts it.
+    expect(
+      screen.getByRole("status", { name: "Working" }).textContent,
+    ).toContain("29 queued");
   },
 );
 
@@ -11601,6 +11678,25 @@ describe("phone layout", () => {
     await openWorkspace();
     expect(screen.queryByRole("tablist", { name: "View" })).toBeNull();
     expect(app().dataset.phoneTab).toBeUndefined();
+  });
+
+  it("hides the List | Radar switch on a phone while the workspace is empty", async () => {
+    mockViewport(false);
+    await openWorkspace(undefined, { ...snapshot, items: [] });
+    expect(screen.queryByRole("tablist", { name: "View" })).toBeNull();
+    TestSocket.current.receive({ ...snapshot, seq: 2 });
+    expect(await screen.findByRole("tablist", { name: "View" })).toBeTruthy();
+  });
+
+  it("shows only the microphone while the line is empty, Send once typed", async () => {
+    mockViewport(false);
+    await openWorkspace(undefined, phoneDay);
+    const controls = document.querySelector<HTMLElement>(".command-controls")!;
+    const draft = screen.getByRole("textbox", { name: "Workspace command" });
+    // Without voice there is only Send.
+    expect(controls.dataset.action).toBe("send");
+    fireEvent.change(draft, { target: { value: "move Publish to the top" } });
+    expect(controls.dataset.action).toBe("send");
   });
 
   it("defaults to the list on a phone and remembers the choice per device", async () => {

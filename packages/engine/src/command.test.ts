@@ -1344,6 +1344,116 @@ it("plans tomorrow as a proposal with a reply that schedules it", async () => {
   });
 });
 
+async function addPlanItems() {
+  const goforex = await workspace.createProject({ name: "Goforex" });
+  const trading = await workspace.createProject({ name: "Trading Game" });
+  const fx = await workspace.addItem(human, {
+    title: "Hand off Goforex repo access and automated builds to clients",
+    short_title: "Client repo & builds",
+    project: goforex.id,
+  });
+  const game = await workspace.addItem(human, {
+    title: "Hand off Trading Game repo access and automated builds to clients",
+    short_title: "Client repo & builds",
+    project: trading.id,
+  });
+  const katja = await workspace.addItem(human, {
+    title: "Set up hosted propr for Katja",
+    short_title: "Hosted propr for Katja",
+  });
+  const proofreading = await workspace.addItem(human, {
+    title: "Russian proofreading",
+  });
+  return { fx, game, katja, proofreading };
+}
+
+const liveProposal =
+  "Proposed for tomorrow (Dec 12): Hand off Goforex repo access and automated builds to clients, Hand off Trading Game repo access and automated builds to clients, Set up hosted propr for Katja, and Russian proofreading.";
+
+it("names items in replies by their short titles, with the project when two share one", async () => {
+  const { fx, game, katja, proofreading } = await addPlanItems();
+  const next = vi.fn().mockResolvedValueOnce(turn(liveProposal));
+  const result = await runCommand(workspace, { next }, "plan tomorrow");
+  expect(next.mock.calls[0][0].system).toContain(
+    "refer to an item by its short_title",
+  );
+  expect(result.summary).toBe(
+    "Proposed for tomorrow (Dec 12): Client repo & builds (Goforex), Client repo & builds (Trading Game), Hosted propr for Katja, and Russian proofreading.",
+  );
+  expect(result.mentions).toEqual([
+    fx.item_id,
+    game.item_id,
+    katja.item_id,
+    proofreading.item_id,
+  ]);
+  // The engine still finds an item by the short name a reply gives it.
+  const canvas = await workspace.getCanvas({ query: "hosted propr for katja" });
+  expect(canvas.items.map(({ id }) => id)).toEqual([katja.item_id]);
+});
+
+it("always offers scheduling the whole plan first, even when the model's option was too long", async () => {
+  const { fx, game, katja, proofreading } = await addPlanItems();
+  // Live 0.4.49: the model's full-title option ran past the text limit and
+  // was dropped, leaving only the smaller set.
+  const tooLong = {
+    label: "Schedule these for tomorrow",
+    text: `schedule ${"Hand off Goforex repo access and automated builds to clients, ".repeat(10)}for tomorrow`,
+  };
+  const smaller = {
+    label: "Smaller set",
+    text: "schedule Set up hosted propr for Katja and Russian proofreading for tomorrow",
+  };
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn(
+        liveProposal,
+        call("suggest_replies", { options: [tooLong, smaller] }),
+      ),
+    );
+  const result = await runCommand(workspace, { next }, "plan tomorrow");
+  expect(result.suggestions).toEqual([
+    {
+      label: "Schedule these for tomorrow",
+      text: "schedule Client repo & builds (Goforex), Client repo & builds (Trading Game), Hosted propr for Katja and Russian proofreading for tomorrow",
+    },
+    {
+      label: "Smaller set",
+      text: "schedule Hosted propr for Katja and Russian proofreading for tomorrow",
+    },
+  ]);
+  expect(result.mentions).toHaveLength(4);
+  expect(result.mentions).toContain(fx.item_id);
+  expect(result.mentions).toContain(game.item_id);
+  expect(result.mentions).toContain(katja.item_id);
+  expect(result.mentions).toContain(proofreading.item_id);
+
+  // The model's own full option, in any order, is the same reply once.
+  const again = vi.fn().mockResolvedValueOnce(
+    turn(
+      liveProposal,
+      call("suggest_replies", {
+        options: [
+          smaller,
+          {
+            label: "Schedule all four",
+            text: "schedule Russian proofreading, Set up hosted propr for Katja, Hand off Goforex repo access and automated builds to clients and Hand off Trading Game repo access and automated builds to clients for tomorrow",
+          },
+        ],
+      }),
+    ),
+  );
+  const { suggestions } = await runCommand(
+    workspace,
+    { next: again },
+    "plan tomorrow",
+  );
+  expect(suggestions!.map(({ label }) => label)).toEqual([
+    "Schedule these for tomorrow",
+    "Smaller set",
+  ]);
+});
+
 it("returns suggested replies with the summary, without counting them as a change", async () => {
   const next = vi
     .fn()
@@ -1360,6 +1470,8 @@ it("returns suggested replies with the summary, without counting them as a chang
     needsClarification: false,
     changes: [{ type: "item", id: expect.any(String) }],
     suggestions: [heedReply],
+    // The reply names the new item, so the radar emphasises it.
+    mentions: [result.changes[0].id],
   });
   // The summary came with the suggestions, so there is no third model call.
   expect(next).toHaveBeenCalledTimes(2);
@@ -1482,10 +1594,10 @@ it("caps suggested replies and drops or trims invalid options", async () => {
   const options = [
     { label: "  Long\n label ".padEnd(80, "x"), text: "  Move it\nto Acme " },
     { label: "Duplicate", text: "Move it to Acme" },
-    { label: "Too long", text: "x".repeat(201) },
+    { label: "Too long", text: "x".repeat(601) },
     { label: " ", text: "Blank label" },
     "not an option",
-    { label: "Second", text: "x".repeat(200) },
+    { label: "Second", text: "x".repeat(600) },
     { label: "Third", text: "Third" },
     { label: "Fourth", text: "Fourth" },
   ];
@@ -1505,7 +1617,7 @@ it("caps suggested replies and drops or trims invalid options", async () => {
       label: expect.stringMatching(/^Long label x+…$/),
       text: "Move it to Acme",
     },
-    { label: "Second", text: "x".repeat(200) },
+    { label: "Second", text: "x".repeat(600) },
     { label: "Third", text: "Third" },
   ]);
   expect(suggestions![0].label).toHaveLength(48);

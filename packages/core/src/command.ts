@@ -23,7 +23,8 @@ export function sameReply(a: string, b: string) {
   return plain(a) === plain(b);
 }
 
-export const SUGGESTION_TEXT_LIMIT = 200;
+/** Long enough to name every item a plan for tomorrow proposes. */
+export const SUGGESTION_TEXT_LIMIT = 600;
 
 export interface CommandCapabilities {
   command: boolean;
@@ -57,6 +58,11 @@ export interface CommandResult {
   options?: string[];
   /** Up to three follow-up replies, sent as a new message when chosen. */
   suggestions?: CommandSuggestion[];
+  /**
+   * The open items the summary names, in order. The radar emphasises them
+   * while the reply shows.
+   */
+  mentions?: string[];
   changes: CommandChange[];
   /** The client zooms its radar here. */
   zoom?: CommandZoom;

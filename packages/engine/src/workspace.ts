@@ -779,7 +779,28 @@ export class Workspace<
       })),
       projects_may_have_more: projects.length > 100,
       ...compactCanvas(this.getCanvas({ limit: 41 })),
+      // For the engine's reply post-processing, not sent to the model.
+      item_names: this.commandItemNames(),
     };
+  }
+
+  /** The open items' names, for rewriting a command reply's references. */
+  commandItemNames(limit = 500) {
+    return this.#sql
+      .exec<{
+        id: string;
+        title: string;
+        short_title: string | null;
+        project: string;
+      }>(
+        `SELECT i.id, i.title, i.short_title, p.name AS project
+         FROM items i JOIN projects p ON p.id = i.project_id
+         WHERE i.status NOT IN ('done', 'cancelled')
+         ORDER BY i.updated_at DESC, i.id
+         LIMIT ?`,
+        limit,
+      )
+      .toArray();
   }
 
   /** Runs a tool from the shared workspace list for MCP or the text line. */
@@ -1497,7 +1518,8 @@ export class Workspace<
        FROM items i JOIN projects p ON p.id = i.project_id
        WHERE (?1 IS NULL OR p.id = ?1 OR p.name = ?1)
          AND (?2 OR i.parent_id IS ?3)
-         AND (?4 IS NULL OR instr(lower(i.title), lower(?4)) > 0)
+         AND (?4 IS NULL OR instr(lower(i.title), lower(?4)) > 0
+              OR instr(lower(coalesce(i.short_title, '')), lower(?4)) > 0)
          AND (?5 OR i.status NOT IN ('done', 'cancelled'))
        ORDER BY i.status IN ('done', 'cancelled'), i.updated_at DESC, i.id
        LIMIT ?6`,
