@@ -82,6 +82,8 @@
   --hover-tint: color-mix(in srgb, var(--text) 8%, transparent);
   --focus: var(--text);
   --radius: 10px;
+  /* One corner for every button in the right column and the item card. */
+  --button-radius: 8px;
   --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 28px rgb(0 0 0 / 35%);
 }
 

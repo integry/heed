@@ -1368,11 +1368,16 @@ type Placed = {
 
 type Packed = Placed[];
 
-/** Clearances in scene units, for `unit` scene units per CSS pixel. */
+/**
+ * Clearances in scene units, for `unit` scene units per CSS pixel. A label
+ * keeps its clearance from a bubble's outline as drawn, half of which lies
+ * outside its radius (see `DOT_OUTLINE`), so every line of a label, the last
+ * of a two-line title included, keeps the whole 6 px from the stroke.
+ */
 function clearanceIn(unit: number): Clearance {
   return {
     circle: RADAR_CLEARANCE.circle * unit,
-    labelCircle: RADAR_CLEARANCE.labelCircle * unit,
+    labelCircle: (RADAR_CLEARANCE.labelCircle + DOT_OUTLINE / 2) * unit,
     label: RADAR_CLEARANCE.label * unit,
     pill: RADAR_CLEARANCE.pill * unit,
   };
@@ -1395,24 +1400,11 @@ function bandClearance(band: RadarBand, focus: RadarBand, unit: number) {
 }
 
 /**
- * What lies outside the circle, in scene units as drawn on screen: the
- * project tags on the rim, their leader lines, and the view. An outer ring's
- * compact label may run out past the rim into the room between the rim and
- * the tags (see `cellGuards`).
- */
-export type RimTags = {
-  tags: readonly Rect[];
-  leaders: readonly (readonly Point[])[];
-  frame: Rect;
-};
-
-/**
  * The edge checks for one cell as drawn on screen: what keeps a bubble, its
  * badge and its label box inside the band, the slice and the circle, and clear
- * of the ring label pills. With `rim`, a compact label of a band outside the
- * focused one may also run out past the rim, inside the view and clear of the
- * project tags and their leaders by a label's clearance, so long as the part
- * of it inside the circle stays in its slice.
+ * of the ring label pills. Every label stays inside the circle: an outer
+ * ring's label that has no room there goes, and its dot counts in its
+ * slice's "+N" (see `layoutRadar`).
  */
 function cellGuards(
   cell: Cell,
@@ -1421,11 +1413,11 @@ function cellGuards(
   edges: readonly number[],
   turn: number,
   focus: RadarBand,
-  rim?: RimTags,
 ) {
   const screen = screenCell(cell, edges, turn);
   const { inner, outer, start, span, whole, rays } = screen;
   const gap = clearanceIn(unit);
+  const dotEdge = (DOT_OUTLINE / 2) * unit;
   const angleIn = (point: Point) =>
     turnOf(Math.atan2(point.y - CENTER.y, point.x - CENTER.x) - start);
 
@@ -1446,7 +1438,10 @@ function cellGuards(
       )
         return false;
     }
-    return pills.every((pill) => circleRectGap(circle, pill) >= gap.pill);
+    // An outer ring's dot keeps the pill clearance from its outline as
+    // drawn, so a ring label is never squeezed between two dots.
+    const pillGap = gap.pill + (hasFullLabels(cell.band, focus) ? 0 : dotEdge);
+    return pills.every((pill) => circleRectGap(circle, pill) >= pillGap);
   }
 
   // An unfocused band's label may run across the unfocused bands on its side
@@ -1459,11 +1454,6 @@ function cellGuards(
     edges,
     focus,
   );
-  const outside =
-    rim && RADAR_BANDS.indexOf(cell.band) > RADAR_BANDS.indexOf(focus)
-      ? rim
-      : undefined;
-
   // A slice up to a half turn wide holds a point on the inner side of both
   // its rays, which two cross products tell without an angle.
   const halfTurn = !whole && span <= Math.PI;
@@ -1475,12 +1465,10 @@ function cellGuards(
       : angleIn({ x: x + CENTER.x, y: y + CENTER.y }) <= span;
 
   /**
-   * A label box stays in its band (or run of bands), slice and the circle.
-   * Past the rim (see `RimTags`), `across` also lets it run across its
-   * slice's edges, as the radar's last pass lets a label left without room
-   * take whatever room is still clear around its bubble.
+   * A label box stays in its band (or run of bands), slice and the circle:
+   * an outer ring's label never runs out past the rim.
    */
-  function rectFits(rect: Rect, across = false) {
+  function rectFits(rect: Rect) {
     const margin = LABEL_EDGE_MARGIN * unit;
     // The cheapest checks first: the corner furthest from the centre inside
     // the circle, then every corner inside the slice.
@@ -1494,45 +1482,22 @@ function cellGuards(
       Math.max(left * left, right * right) +
         Math.max(top * top, bottom * bottom) >
       reach * reach
-    ) {
-      // Past the rim: inside the view, and clear of the project tags and
-      // their leaders.
-      if (!outside) return false;
-      const { frame, tags, leaders } = outside;
-      if (
-        rect.left < frame.left + margin ||
-        rect.right > frame.right - margin ||
-        rect.top < frame.top + margin ||
-        rect.bottom > frame.bottom - margin
-      )
-        return false;
-      if (tags.some((tag) => rectGap(rect, tag) < gap.label)) return false;
-      for (const leader of leaders)
-        for (let index = 1; index < leader.length; index++)
-          if (
-            segmentRectGap(leader[index - 1], leader[index], rect) < gap.label
-          )
-            return false;
-    }
-    // Inside the circle, in its slice; a corner past the rim may lie beyond
-    // it, since the slice's edges end at the rim.
-    const inCircle = (x: number, y: number) =>
-      !outside || x * x + y * y <= labelOuter * labelOuter;
-    const sliced = !whole && !(outside && across);
+    )
+      return false;
     if (
-      sliced &&
+      !whole &&
       ![
         [left, top],
         [right, top],
         [left, bottom],
         [right, bottom],
-      ].every(([x, y]) => !inCircle(x, y) || inSlice(x, y))
+      ].every(([x, y]) => inSlice(x, y))
     )
       return false;
     if (labelInner > 0 && pointRectDistance(CENTER, rect) < labelInner + margin)
       return false;
     if (
-      sliced &&
+      !whole &&
       rays.some((end) => segmentRectGap(CENTER, end, rect) < margin)
     )
       return false;
@@ -1570,8 +1535,6 @@ function packCell(
     shrink: bandShrink = 1,
     largest = 1,
     final = false,
-    rim,
-    across = false,
   }: {
     /** The band whose labels hang under their bubbles, as Today's do. */
     focus?: RadarBand;
@@ -1585,13 +1548,6 @@ function packCell(
     largest?: number;
     /** The last try: the kept labels may go even with ring labels in place. */
     final?: boolean;
-    /** The project tags outside the circle (see `cellGuards`). */
-    rim?: RimTags;
-    /**
-     * Whether labels past the rim may run across the slice's edges (see
-     * `cellGuards`), as when the radar's last pass packs a cell again.
-     */
-    across?: boolean;
   } = {},
 ): Packed | undefined {
   const { cell } = group[0];
@@ -1609,9 +1565,9 @@ function packCell(
   const capped = (shrinks: readonly number[]) => [
     ...new Set(shrinks.map((shrink) => Math.min(shrink, largest))),
   ];
-  const guards = cellGuards(cell, unit, pills, edges, turn, focus, rim);
+  const guards = cellGuards(cell, unit, pills, edges, turn, focus);
   const { screen, angleIn, circleFits } = guards;
-  const rectFits = (rect: Rect) => guards.rectFits(rect, across);
+  const { rectFits } = guards;
   const gap = bandClearance(cell.band, focus, unit);
   const { inner, outer, start, span, whole } = screen;
 
@@ -1627,6 +1583,10 @@ function packCell(
     index: number;
   };
   const edgeMargin = EDGE_MARGIN * unit;
+  // An outer ring's dot keeps the pill clearance from its outline as drawn.
+  const pillOutline = hasFullLabels(cell.band, focus)
+    ? 0
+    : (DOT_OUTLINE / 2) * unit;
   function room(point: Point) {
     const distance = Math.hypot(point.x - CENTER.x, point.y - CENTER.y);
     let space = Math.min(
@@ -1643,7 +1603,10 @@ function packCell(
     }
     space -= edgeMargin;
     for (const pill of pills)
-      space = Math.min(space, pointRectDistance(point, pill) - gap.pill);
+      space = Math.min(
+        space,
+        pointRectDistance(point, pill) - gap.pill - pillOutline,
+      );
     return space;
   }
   let spots = 0;
@@ -1664,41 +1627,49 @@ function packCell(
 
   // Bubbles without a stored place start either at their seeded spot or
   // spread across the slice at alternating depths; the packing that keeps
-  // more of its labels whole wins.
-  const automatic = group
-    .filter(({ position }) => !position)
-    .sort(
-      (a, b) =>
-        seedPosition(a.id).angle - seedPosition(b.id).angle ||
-        a.id.localeCompare(b.id),
-    );
-  function spread(item: CellItem): Position {
-    const index = automatic.indexOf(item);
-    const angle = 0.12 + (0.76 * (index + 1)) / (automatic.length + 1);
+  // more of its labels whole wins. With full labels (Today and the focused
+  // band) a stored place is only where a bubble starts: where keeping every
+  // bubble at its stored spot would put a title above its bubble or cut it,
+  // the cell is also packed as if none had one, and a stored spot gives way
+  // to a spread that keeps the titles whole under their bubbles.
+  const fullCell = hasFullLabels(cell.band, focus);
+  const freeable = fullCell && group.some(({ position }) => position);
+  const bySeed = (a: CellItem, b: CellItem) =>
+    seedPosition(a.id).angle - seedPosition(b.id).angle ||
+    a.id.localeCompare(b.id);
+  const automaticOf = (free: boolean) =>
+    group.filter(({ position }) => free || !position).sort(bySeed);
+  const automatic = automaticOf(false);
+  const everyone = freeable ? automaticOf(true) : automatic;
+  function spread(item: CellItem, among: readonly CellItem[]): Position {
+    const index = among.indexOf(item);
+    const angle = 0.12 + (0.76 * (index + 1)) / (among.length + 1);
     if (cell.band !== focus) return { angle, radius: 0.5 };
     // The outer part of the band has the longest arc; more items alternate.
     return {
       angle,
-      radius: automatic.length > 3 && index % 2 ? 0.42 : 0.7,
+      radius: among.length > 3 && index % 2 ? 0.42 : 0.7,
     };
   }
   /** Or stacked from the rim inward, alternating sides of the midline. */
-  function stack(item: CellItem): Position {
-    const index = automatic.indexOf(item);
-    const last = Math.max(1, automatic.length - 1);
+  function stack(item: CellItem, among: readonly CellItem[]): Position {
+    const index = among.indexOf(item);
+    const last = Math.max(1, among.length - 1);
     return {
       angle: index % 2 ? 0.62 : 0.38,
       radius: 0.88 - (0.7 * index) / last,
     };
   }
-  function arrange(start: "seed" | "spread" | "stack") {
+  function arrange(start: "seed" | "spread" | "stack", free = false) {
+    const among = free ? everyone : automatic;
     const automaticAt =
       start === "spread" ? spread : start === "stack" ? stack : null;
     return group
-      .map((item) => {
+      .map((source) => {
+        const item = free ? { ...source, position: undefined } : source;
         const preferred = slot(
           item.position ??
-            (automaticAt ? automaticAt(item) : seedPosition(item.id)),
+            (automaticAt ? automaticAt(item, among) : seedPosition(item.id)),
         );
         let nearby: typeof candidates | undefined;
         /** For each key, the spots found to fit so far and where to go on. */
@@ -1746,10 +1717,26 @@ function packCell(
           byLabelImportance(a, b),
       );
   }
-  const arrangements =
-    automatic.length > 1
+  const arrangements = [
+    ...(automatic.length > 1
       ? [arrange("seed"), arrange("spread"), arrange("stack")]
-      : [arrange("seed")];
+      : [arrange("seed")]),
+    // Tried only after the stored places, so a tie keeps them.
+    ...(freeable
+      ? everyone.length > 1
+        ? [
+            arrange("seed", true),
+            arrange("spread", true),
+            arrange("stack", true),
+          ]
+        : [arrange("seed", true)]
+      : []),
+  ];
+  /** The first arrangement in which no bubble keeps a stored place. */
+  const freest =
+    arrangements.find((ordered) =>
+      ordered.every(({ position }) => !position),
+    ) ?? arrangements[0];
 
   /** A label variant to try, or none. */
   type Try = { variant: LabelVariant | null };
@@ -2278,7 +2265,7 @@ function packCell(
     ) {
       // Each bubble placed automatically leads in turn, the others after it
       // in order of importance.
-      const [first] = arrangements;
+      const first = freest;
       const leaders = first.filter(({ position }) => !position);
       const fixed = first.filter(({ position }) => position);
       const leads = leaders.map((leader) => {
@@ -2386,10 +2373,8 @@ function packCell(
   const KEEP_WRAPPED = Math.min(3, count);
   const squeezes = labelled ? [...new Set([count, KEEP_WRAPPED])] : [0];
   // Whether every bubble with its narrowest label could cover no more than
-  // the cell at a size, else there is no point trying to place them all;
-  // labels free to run past the rim may cover more.
+  // the cell at a size, else there is no point trying to place them all.
   const roomFor = (shrink: number) =>
-    across ||
     group.reduce((sum, item) => {
       const radius = sized(item, shrink);
       const label = labelAt(item, radius, unit).label?.tight;
@@ -2629,12 +2614,6 @@ export type RadarLayoutOptions = {
    * them. By default `edges`.
    */
   base?: readonly number[];
-  /**
-   * The project tags on the rim, their leaders and the view, in scene units
-   * at the resting rotation: an outer ring's compact label may run past the
-   * rim, clear of them (see `cellGuards`).
-   */
-  rim?: RimTags;
 };
 
 /**
@@ -2661,7 +2640,6 @@ export function layoutRadar(
     rotation = 0,
     focus = "today",
     base = edges,
-    rim,
   }: RadarLayoutOptions = {},
 ) {
   const unit = 1 / fitScale;
@@ -2732,7 +2710,6 @@ export function layoutRadar(
         shrink: shrinkOf(band),
         largest,
         final,
-        rim,
       });
     // A band squeezed by another focus may have no room for its labels at
     // all: its bubbles and badges alone, still apart.
@@ -2954,15 +2931,7 @@ export function layoutRadar(
     const key = `${cell.band}:${cell.sector}`;
     let found = cells.get(key);
     if (!found) {
-      const guards = cellGuards(
-        cell,
-        unit,
-        shownPills,
-        edges,
-        turn,
-        focus,
-        rim,
-      );
+      const guards = cellGuards(cell, unit, shownPills, edges, turn, focus);
       const { inner, outer, span } = guards.screen;
       const spots: Position[] = [];
       const rows = 16;
@@ -3022,7 +2991,7 @@ export function layoutRadar(
     ) => {
       for (const side of sides) {
         const rect = labelBox(point, own.r, size, side, unit);
-        if (!rectFits(rect, true)) continue;
+        if (!rectFits(rect)) continue;
         const print = { circles, rects: [rect] };
         if (clearOfAll(item.id, print, itemGap)) return { side, print };
       }
@@ -3094,12 +3063,11 @@ export function layoutRadar(
 
   // An outer ring's cell that still has a bare dot, such as two dots in a
   // narrow slice whose labels each block the other's, is placed once more,
-  // its labels free to run out past the rim and across its slice's edges
-  // there: first clear of everything else placed, then with either ring cell
+  // still inside the circle and its slice: first clear of everything else placed, then with either ring cell
   // beside it, then both, placed again around it. A new placing is kept only
   // where its labels lose less and no bubble in it is drawn smaller, so a dot
   // is named wherever the room around it allows.
-  if (rim) {
+  {
     const costOf = (label: PackedLabel | null | undefined) =>
       labelCost(label?.variant ?? null, label?.side, false);
     const cellsAt = new Map(
@@ -3181,7 +3149,7 @@ export function layoutRadar(
             tried.push(size);
             for (const side of labelSides(point, band, focus)) {
               const rect = labelBox(point, r, size, side, unit);
-              if (!guards.rectFits(rect, true)) continue;
+              if (!guards.rectFits(rect)) continue;
               const footprint = { circles, rects: [rect] };
               if (!clear(footprint)) continue;
               list.push({
@@ -3276,8 +3244,6 @@ export function layoutRadar(
             packCell(cell, unit, shownPills, edges, turn, "labels", placed, {
               focus,
               shrink: shrinkOf(band),
-              rim,
-              across: true,
             });
           if (!again) break;
           for (const entry of again) placed.push(entry.footprint);
@@ -3303,13 +3269,101 @@ export function layoutRadar(
       }
     }
   }
+  // An outer ring's dot whose label has no room inside the circle goes
+  // without, and counts in its slice's "+N": a small chip placed where it
+  // fits in the slice's outer rings, nearest the rim at the slice's middle,
+  // clear of every bubble, label and ring label pill. A slice with no room
+  // for the chip still counts them (see `RadarSliceMore`).
+  const more = new Map<number, RadarSliceMore>();
+  const chipGap = clearanceIn(unit);
+  for (const group of ordered) {
+    const { cell } = group[0];
+    if (hasFullLabels(cell.band, focus)) continue;
+    const bare = group.filter(
+      (item) =>
+        item.label &&
+        placements.has(item.id) &&
+        !placements.get(item.id)!.label,
+    );
+    if (!bare.length) continue;
+    const entry = more.get(cell.sector) ?? {
+      sector: cell.sector,
+      ids: [],
+      cell,
+    };
+    entry.ids.push(...bare.map(({ id }) => id));
+    more.set(cell.sector, entry);
+  }
+  for (const entry of more.values()) {
+    const text = `+${entry.ids.length}`;
+    const size = {
+      width: Math.ceil(labelWidth(text, RADAR_LABEL_FONT)) + 4,
+      height: 13,
+    };
+    // The outermost ring of the slice that holds a bare dot, from the rim in.
+    const cells = ordered
+      .map((group) => group[0].cell)
+      .filter(
+        (cell) =>
+          cell.sector === entry.sector && !hasFullLabels(cell.band, focus),
+      )
+      .sort(
+        (a, b) => RADAR_BANDS.indexOf(b.band) - RADAR_BANDS.indexOf(a.band),
+      );
+    search: for (const cell of cells) {
+      const { guards, spots } = cellOf(cell);
+      const rim = guards.screen.point({ angle: 0.5, radius: 1 });
+      const sorted = spots
+        .map((position) => ({ position, point: guards.screen.point(position) }))
+        .sort(
+          (a, b) =>
+            (a.point.x - rim.x) ** 2 +
+            (a.point.y - rim.y) ** 2 -
+            ((b.point.x - rim.x) ** 2 + (b.point.y - rim.y) ** 2),
+        );
+      for (const { position, point } of sorted) {
+        const rect = {
+          left: point.x - (size.width / 2) * unit,
+          right: point.x + (size.width / 2) * unit,
+          top: point.y - (size.height / 2) * unit,
+          bottom: point.y + (size.height / 2) * unit,
+        };
+        if (!guards.rectFits(rect)) continue;
+        const print = { circles: [], rects: [rect] };
+        if (
+          [...footprints.values()].some(
+            (other) => !footprintsClear(print, other, chipGap),
+          )
+        )
+          continue;
+        Object.assign(entry, { cell, position, rect, size });
+        break search;
+      }
+    }
+  }
   return {
     placements,
     visibleBands,
     footprints,
+    more,
     pills: shownPills,
   };
 }
+
+/**
+ * A slice's "+N": the outer dots whose labels had no room inside the circle.
+ * `position` in `cell`, `rect` (scene units, screen orientation at the resting
+ * rotation) and `size` (CSS pixels) say where its chip is drawn, when the
+ * slice has room for it.
+ */
+export type RadarSliceMore = {
+  sector: number;
+  ids: string[];
+  cell: Cell;
+  position?: Position;
+  rect?: Rect;
+  size?: LabelSize;
+};
 
 export type RadarLayout = ReturnType<typeof layoutRadar>;
 
@@ -3329,7 +3383,6 @@ export function labelSideInLayout(
     edges = boundaries,
     rotation = 0,
     focus = "today",
-    rim,
   }: RadarLayoutOptions = {},
   /** The sides it may take, by default every side the packer tries. */
   allowed?: readonly LabelSide[],
@@ -3345,7 +3398,6 @@ export function labelSideInLayout(
     edges,
     turn,
     focus,
-    rim,
   );
   // Outward first, then inward, as the packer tries them.
   for (const side of labelSides(own, cell.band, focus)) {

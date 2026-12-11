@@ -185,6 +185,22 @@
   width: 40px;
 }
 
+/* A bubble whose sub-items are all done: its outline at the normal weight,
+   the ✓ inside. */
+.radar-key-done circle {
+  fill: color-mix(in srgb, var(--muted) 16%, var(--radar-card));
+  stroke: var(--muted);
+  stroke-width: 1.5;
+}
+
+.radar-key-done path {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .radar-key-sizes circle {
   fill: color-mix(in srgb, var(--muted) 16%, var(--radar-card));
   stroke: var(--muted);
@@ -285,6 +301,15 @@
 
 .radar-zoom-controls button:disabled {
   color: var(--muted);
+}
+
+/* Today: on while the view rests zoomed into the Today band. */
+.radar-zoom-controls .radar-today-toggle[aria-pressed="true"] {
+  background: var(
+    --hover-tint,
+    color-mix(in srgb, var(--text) 8%, transparent)
+  );
+  font-weight: 650;
 }
 
 .radar {
@@ -1154,6 +1179,13 @@
   pointer-events: none;
 }
 
+/* Every sub-item done: the whole outline in the project colour at the normal
+   border weight, so it never reads as the selection ring; the ✓ inside says
+   it. */
+.radar-progress-ring[data-full] {
+  stroke-width: 2;
+}
+
 /* Without a project colour the outline is muted: the done share is the text
    colour, still clearly stronger. */
 .radar-progress-ring:not([data-project]) {
@@ -1567,4 +1599,15 @@ path.radar-bubble-token {
 
 .radar-chart[data-overview] .radar-upright {
   transform: rotate(var(--radar-counter-rotation));
+}
+
+/* A slice's "+N": outer dots whose labels had no room inside the circle. */
+.radar-slice-more text {
+  fill: var(--muted);
+  font-family: var(--body);
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--ring-soft);
+  stroke-width: 3.5px;
+  stroke-linejoin: round;
 }

@@ -103,6 +103,24 @@ export function fitCell(
   return { k, transform };
 }
 
+/**
+ * The magnification and translation that fit the Today disc, of `radius`
+ * scene units about the globe's centre, in the view: what "zoom into today"
+ * and the toolbar's Today button show.
+ */
+export function fitToday(radius: number, viewport: Viewport) {
+  const fitted =
+    (Math.min(viewport.width, viewport.height) * 0.92) /
+    Math.max(1, 2 * radius);
+  const k = Math.min(RADAR_MAX_SCALE, Math.max(1.25, fitted));
+  return zoomIdentity
+    .translate(
+      viewport.x + viewport.width / 2 - CENTER.x * k,
+      viewport.y + viewport.height / 2 - CENTER.y * k,
+    )
+    .scale(k);
+}
+
 /** The magnification from which a cell counts as the zoomed one. */
 export const cellLevelScale = (fit: number) =>
   Math.max(MIN_CELL_SCALE, fit * CELL_LEVEL);

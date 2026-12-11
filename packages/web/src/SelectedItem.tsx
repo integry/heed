@@ -20,6 +20,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { CloseButton } from "./workspace-controls";
 import type { Resource } from "./api";
 import { needsReason, type DependencyLink } from "./workspace-view";
 import type { DependencyPick } from "./DependencyPicker";
@@ -31,7 +32,6 @@ import {
   shortAgo,
   type AgentStateText,
 } from "./agent-state";
-import { eventSummary } from "./ItemActivity";
 import { ProjectBadge } from "./ProjectBadge";
 import { AgeTag } from "./AgeTag";
 
@@ -40,40 +40,6 @@ export function safeLink(value: string) {
   return url && (url.protocol === "https:" || url.protocol === "http:")
     ? url.href
     : undefined;
-}
-
-/**
- * An agent report's line in the item card. A note update whose text is the
- * note shown above it reads "Updated note" alone, so the card never repeats
- * the note.
- */
-/**
- * One report line. `question` is the open question the card already shows in
- * its "<agent> asks" box, so a handoff repeating it reads just "Flagged
- * handoff".
- */
-export function reportSummary(
-  event: Event,
-  note: string | null,
-  question?: string | null,
-) {
-  const detail = JSON.parse(event.detail ?? "null");
-  if (
-    event.kind === "handoff" &&
-    detail?.handoff &&
-    typeof detail.note === "string" &&
-    question &&
-    detail.note.trim() === question.trim()
-  )
-    return "Flagged handoff";
-  if (
-    event.kind === "note" &&
-    typeof detail?.new === "string" &&
-    note !== null &&
-    detail.new.trim() === note.trim()
-  )
-    return "Updated note";
-  return eventSummary(event, detail);
 }
 
 /** A report clamped to one line; a click shows the rest. */
@@ -141,6 +107,7 @@ type TitleEditOpener = "heading" | HTMLElement | SVGElement | null;
 
 function EditableTitle({
   title,
+  shown = title,
   rename,
   editRequest,
   editEnded,
@@ -153,6 +120,8 @@ function EditableTitle({
   /** Focus falls back to the card when the opener has gone. */
   card: RefObject<HTMLElement | null>;
   title: string;
+  /** What the heading reads: the short title, as the radar's label. */
+  shown?: string;
   rename?: (title: string) => void;
 }) {
   const [original, setOriginal] = useState<string | null>(null);
@@ -240,10 +209,10 @@ function EditableTitle({
           aria-label={`Rename ${title}`}
           onClick={() => open("heading")}
         >
-          {title}
+          {shown}
         </button>
       ) : (
-        title
+        shown
       )}
     </h2>
   );
@@ -430,22 +399,50 @@ function BlockedBox({
   );
 }
 
-const REPORT_KINDS = new Set<Event["kind"]>([
-  "created",
-  "note",
-  "status",
-  "handoff",
-  "reopened",
-]);
+/** A progress note's text, from its `note` event. */
+export function progressNote(event: Event) {
+  const detail = JSON.parse(event.detail ?? "null");
+  return typeof detail?.new === "string" ? detail.new.trim() : "";
+}
 
 /**
- * The last three things one agent reported on the item, newest first. Reports
- * from an earlier agent are left out, so none is attributed to the new one.
+ * The agent's last three progress notes, newest first: its `note` events with
+ * text, leaving out the note the card already shows. Audit events (created,
+ * status changes, handoffs) stay in History.
  */
-export function latestReports(events: readonly Event[], agent: string) {
+export function latestReports(
+  events: readonly Event[],
+  agent: string,
+  current?: string | null,
+) {
   return events
-    .filter((event) => event.actor === agent && REPORT_KINDS.has(event.kind))
+    .filter((event) => {
+      if (event.actor !== agent || event.kind !== "note") return false;
+      const text = progressNote(event);
+      return text !== "" && text !== current?.trim();
+    })
     .slice(0, 3);
+}
+
+/**
+ * A link's label by where it goes: "Open GitHub ↗", "Open ChatGPT thread ↗",
+ * otherwise "Open <host> ↗".
+ */
+export function linkLabel(href: string) {
+  const host = URL.parse(href)?.hostname.replace(/^www\./, "") ?? "";
+  const known: [RegExp, string][] = [
+    [/(^|\.)github\.com$/, "GitHub"],
+    [/(^|\.)gitlab\.com$/, "GitLab"],
+    [/^(chatgpt\.com|chat\.openai\.com)$/, "ChatGPT thread"],
+    [/^claude\.ai$/, "Claude thread"],
+    [/(^|\.)linear\.app$/, "Linear"],
+    [/(^|\.)atlassian\.net$/, "Jira"],
+    [/(^|\.)notion\.(so|site)$/, "Notion"],
+    [/^docs\.google\.com$/, "Google Docs"],
+    [/(^|\.)slack\.com$/, "Slack"],
+  ];
+  const name = known.find(([pattern]) => pattern.test(host))?.[1] ?? host;
+  return name ? `Open ${name} ↗` : "Open link ↗";
 }
 
 /** Moves focus into an open menu and closes it on Escape or outside clicks. */
@@ -757,8 +754,11 @@ export function SelectedItem({
   const verdict =
     latest && verdictMatches(latest, criteria) ? latest : undefined;
   const owner = itemOwner(item);
-  const reports = owner ? latestReports(events, owner) : [];
+  const reports = owner ? latestReports(events, owner, item.note) : [];
   const link = item.ref_url && safeLink(item.ref_url);
+  const linkText = link ? linkLabel(link) : "";
+  // The heading reads the short title, as the radar and the lists do.
+  const short = item.short_title?.trim() || item.title;
   const finished = item.status === "done" || item.status === "cancelled";
   const done = subItems.filter(
     ({ item: child }) => child.status === "done",
@@ -788,22 +788,19 @@ export function SelectedItem({
             </span>
             <AgeTag days={age ?? null} />
           </span>
-          <button
-            className="item-card-close"
-            type="button"
-            aria-label="Clear selection"
-            onClick={close}
-          >
-            ×
-          </button>
+          <CloseButton label="Clear selection" onClick={close} />
         </div>
         <EditableTitle
           title={item.title}
+          shown={short}
           rename={rename}
           editRequest={titleEditRequest}
           editEnded={titleEditEnded}
           card={cardRef}
         />
+        {short !== item.title && (
+          <p className="item-card-subtitle">{item.title}</p>
+        )}
         {(agent || state) && (
           <p className="selected-owner">
             {agent && <AgentState state={agent} />}
@@ -885,15 +882,25 @@ export function SelectedItem({
         {!question && reason && (
           <div className="item-card-question" role="note">
             <b>{reason}</b>
+            {link && (
+              <a
+                className="item-card-question-action"
+                href={link}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {linkText}
+              </a>
+            )}
           </div>
         )}
         {item.note && !(block && item.status === "blocked") && (
           <p className="selected-note">{item.note}</p>
         )}
-        {link && (
+        {link && !(!question && reason) && (
           <p className="selected-actions">
             <a href={link} target="_blank" rel="noreferrer">
-              Open link ↗
+              {linkText}
             </a>
           </p>
         )}
@@ -957,13 +964,7 @@ export function SelectedItem({
                     <time dateTime={event.at}>
                       {ago && ago !== "just now" ? `${ago} ago` : ago}
                     </time>
-                    <ReportText
-                      text={reportSummary(
-                        event,
-                        item.note,
-                        question ? item.handoff_note : null,
-                      )}
-                    />
+                    <ReportText text={progressNote(event)} />
                   </li>
                 );
               })}

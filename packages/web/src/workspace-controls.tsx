@@ -27,6 +27,33 @@ export function useAction() {
   return { busy, error, run };
 }
 
+/**
+ * The one close control every dialog and the item card use: a borderless ×
+ * in the top-right corner. Escape does the same.
+ */
+export function CloseButton({
+  label = "Close",
+  disabled,
+  onClick,
+}: {
+  label?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="close-control"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      ×
+    </button>
+  );
+}
+
 export function Panel({
   title,
   close,
@@ -56,14 +83,7 @@ export function Panel({
     >
       <div className="panel-heading">
         <h2 id="panel-title">{title}</h2>
-        <button
-          type="button"
-          className="subtle"
-          disabled={busy}
-          onClick={close}
-        >
-          Close
-        </button>
+        <CloseButton disabled={busy} onClick={close} />
       </div>
       {children}
     </dialog>

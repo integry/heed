@@ -243,6 +243,18 @@
   color: var(--attention);
 }
 
+/* While reviewing, the Needs you list is one line: its count. */
+.attention-review-needs {
+  padding-block: 8px;
+}
+
+.attention-review-needs h2 small {
+  color: var(--muted);
+  font: inherit;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
 .attention-hint {
   color: var(--faint);
   font: 400 11.5px var(--body);
@@ -300,7 +312,7 @@
   margin-left: auto;
   padding: 5px 11px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--button-radius);
   background: var(--page);
   color: var(--text);
   font-weight: 650;
@@ -468,7 +480,7 @@
   min-height: 30px;
   padding: 4px 11px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--button-radius);
   background: var(--card);
   color: var(--text);
   font-size: 13px;
@@ -476,13 +488,30 @@
   white-space: nowrap;
 }
 
-.attention-triage button {
-  border-radius: 999px;
-}
-
 .attention-triage button:hover,
 .attention-answers button:hover:not(:disabled) {
   border-color: var(--text);
+}
+
+/* The primary next step on a row, such as Check for a quiet agent. */
+.attention-answers button[data-primary] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-ink);
+}
+
+/* A quieter text action beside it, such as Mark done. */
+.attention-answers button.attention-secondary {
+  min-height: 30px;
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.attention-answers button.attention-secondary:hover {
+  color: var(--text);
 }
 
 .attention-title {
@@ -768,27 +797,41 @@
   padding-top: 2px;
 }
 
-.item-card-close {
-  flex: none;
-  min-width: 28px;
-  min-height: 28px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-size: 18px;
-  line-height: 1;
-}
-
-.item-card-close:hover {
-  color: var(--text);
-}
-
 .item-card h2 {
   margin: 0 0 6px;
   color: var(--text);
   font: 700 20px / 1.2 var(--display);
   text-wrap: balance;
+}
+
+/* The full title under the short heading, when the two differ. */
+.item-card-subtitle {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+/* The banner's inline action: open the item's link to check on it. */
+.item-card-question-action {
+  display: inline-block;
+  margin-top: 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.item-card-question[role="note"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.item-card-question[role="note"] .item-card-question-action {
+  margin-top: 0;
+  white-space: nowrap;
 }
 
 .item-card-question {
@@ -957,12 +1000,17 @@
 .item-card-mark {
   flex: none;
   width: 15px;
-  color: var(--faint);
+  color: var(--muted);
   text-align: center;
 }
 
+/* A criterion that wraps keeps its mark beside its first line. */
+.item-card-acceptance li {
+  align-items: baseline;
+}
+
 .item-card-acceptance small {
-  color: var(--faint);
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -1055,7 +1103,7 @@
   min-height: 36px;
   padding: 7px 14px;
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: var(--button-radius);
   background: var(--card);
   color: var(--text);
   font-weight: 650;
@@ -1292,6 +1340,55 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 2px;
+}
+
+/*
+ * A view command's note ("Zoomed into Today · Undo"): one quiet line in the
+ * prompts' place, in flow under the radar panel, so it never covers the
+ * radar toolbar.
+ */
+.view-toast {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.view-toast .toast {
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 500 12.5px / 1.3 var(--body);
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+.view-toast .toast > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.view-toast .toast .toast-undo {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.view-toast .toast .toast-undo:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+
+.view-toast .toast .toast-undo::before {
+  content: "· ";
+  color: var(--muted);
+  font-weight: 500;
 }
 
 /*

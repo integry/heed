@@ -12,6 +12,11 @@ export interface ToastMessage {
   key?: string;
   /** Clears after this many milliseconds and shows a bar draining to zero. */
   countdown?: number;
+  /**
+   * A view change's one-line note ("Zoomed into Today · Undo"). The text line
+   * draws it in its own row, in flow, so it never covers the radar toolbar.
+   */
+  quiet?: boolean;
 }
 
 export type Toast = ToastMessage & { id: number };
@@ -100,14 +105,18 @@ function ToastRow({
 export function ToastRegion({
   list,
   dismiss,
+  className = "toast-region",
+  label = "Confirmations",
 }: {
   list: readonly Toast[];
   dismiss: Toasts["dismiss"];
+  className?: string;
+  label?: string;
 }) {
   return (
     <section
-      className="toast-region"
-      aria-label="Confirmations"
+      className={className}
+      aria-label={label}
       // Using a toast must not count as chat activity.
       onClick={(event) => event.stopPropagation()}
     >
