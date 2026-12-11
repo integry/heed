@@ -175,9 +175,11 @@ it.each([true, false])(
       Response.json({ devLoginEnabled }, { status: 401 }),
     );
     mountHost();
-    expect(screen.getByRole("status").textContent).toContain(
-      "Checking your session",
-    );
+    // The session check paints the workspace's shell, not a separate card.
+    expect(
+      document.querySelector('.attention-app[data-cold-start="loading"]'),
+    ).toBeTruthy();
+    expect(screen.queryByText("Sign in to your workspace.")).toBeNull();
     expect(
       (
         await screen.findByRole("link", { name: "Sign in with Google" })
@@ -271,10 +273,12 @@ it("mounts host settings and header slots and drops workspace state on switch", 
       },
     ],
   });
-  const header = await screen.findByRole("banner");
-  expect(within(header).getByText("launch").closest("details")?.open).toBe(
+  // The session check's shell has a header too; the slots come with the
+  // workspace's.
+  expect((await screen.findByText("launch")).closest("details")?.open).toBe(
     false,
   );
+  const header = screen.getByRole("banner");
   openMenu();
   expect(within(header).getByText("Workspace user")).toBeTruthy();
   await waitFor(() => expect(TestSocket.current).not.toBe(previousSocket));
@@ -13258,7 +13262,7 @@ describe("radar cold start", () => {
     expect(chart().dataset.coldStart).toBe("settle");
     const nodes = settling();
     expect(nodes.length).toBeGreaterThan(0);
-    // Every bubble and its label carry their delay and outward offset.
+    // Every bubble and its label carry their delay.
     const rings = ["today", "this-week", "later", "backlog"];
     const order = nodes
       .map((node) => ({
@@ -13269,8 +13273,9 @@ describe("radar cold start", () => {
       .map(({ ring }) => ring);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     for (const node of nodes) {
-      expect(node.style.getPropertyValue("--settle-x")).toMatch(/px$/);
-      expect(node.style.getPropertyValue("--settle-y")).toMatch(/px$/);
+      expect(node.style.getPropertyValue("--settle-delay")).toMatch(/ms$/);
+      // They grow in place: no offset.
+      expect(node.style.getPropertyValue("--settle-x")).toBe("");
     }
     expect(
       document.querySelectorAll(".radar-bubble-label[data-settle]").length,
@@ -13319,5 +13324,121 @@ describe("radar cold start", () => {
     });
     act(() => socket.close(WORKSPACE_RESET_CLOSE_CODE));
     await waitFor(() => expect(chart().dataset.coldStart).toBe("loading"));
+    expect(appShell().dataset.coldStart).toBe("loading");
+    expect(document.querySelector(".shell-headline")).toBeTruthy();
+  });
+
+  const appShell = () => document.querySelector<HTMLElement>(".attention-app")!;
+
+  /** Everything that decides the radar's box: the page's slots and rows. */
+  function radarLayout() {
+    const children = (selector: string) =>
+      [...document.querySelector(selector)!.children].map(
+        (child) => `${child.tagName}.${child.className}`,
+      );
+    return {
+      app: children(".attention-app"),
+      header: children(".attention-header"),
+      stage: children(".attention-stage"),
+      field: children(".attention-field"),
+      sentence: children(".day-sentence"),
+      lens: children(".attention-lens"),
+      frame: children(".radar-frame"),
+      footer: children(".attention-footer"),
+      commandBar: children(".command-bar"),
+      // The boxes' own size props (the drawing inside fits whatever box it
+      // has, with room for the project tags reserved while loading).
+      sizes: [".attention-lens", ".radar", ".radar-frame", ".radar-chart"].map(
+        (selector) => {
+          const node = document.querySelector<HTMLElement>(selector)!;
+          return [node.style.cssText, node.getAttribute("width")];
+        },
+      ),
+      svg: ["width", "height", "class"].map((name) =>
+        document.querySelector(".radar-svg")!.getAttribute(name),
+      ),
+    };
+  }
+
+  it("shows only placeholders while loading: no headline, agent count or hint links", async () => {
+    await connect();
+    expect(appShell().dataset.coldStart).toBe("loading");
+    // No headline that the data might take back.
+    expect(
+      screen.queryByText(/Nothing needs you|Nothing is blocked/),
+    ).toBeNull();
+    expect(
+      document.querySelector(".day-sentence h1 .shell-headline"),
+    ).toBeTruthy();
+    // No agent pill saying "0 agents · idle", only its room.
+    expect(screen.queryByText(/0 agents|idle|Connect an agent/)).toBeNull();
+    expect(document.querySelector(".attention-meta .shell-pill")).toBeTruthy();
+    // No hint links and no first-run card.
+    expect(
+      within(
+        screen.getByRole("group", { name: "Quick prompts" }),
+      ).queryAllByRole("button"),
+    ).toEqual([]);
+    expect(screen.queryByText("plan tomorrow")).toBeNull();
+    expect(screen.queryByText("edit guidance")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Get started" })).toBeNull();
+    // Soft card shapes hold the right column.
+    const stream = screen.getByRole("complementary", { name: "Day stream" });
+    expect(stream.getAttribute("aria-busy")).toBe("true");
+    expect(
+      stream.querySelectorAll(".shell-card").length,
+    ).toBeGreaterThanOrEqual(2);
+    // A slow load says so in the radar's centre, never in a line that
+    // pushes the layout.
+    expect(
+      document.querySelector(".attention-footer .connection-status"),
+    ).toBeNull();
+    expect(chart().querySelector(".radar-loading-status")?.textContent).toMatch(
+      /workspace…$/,
+    );
+  });
+
+  it("keeps the radar's box the same from loading to loaded", async () => {
+    const socket = await connect();
+    const loading = radarLayout();
+    expect(loading.frame).toContain("DIV.radar-footer");
+    socket.receive(snapshot);
+    expect(appShell().dataset.coldStart).toBe("settle");
+    expect(document.querySelector(".shell-headline")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).not.toBe("");
+    // Same slots, same rows, same drawing area: only their contents change.
+    expect(radarLayout()).toEqual(loading);
+    // And the reveal's attribute comes off once it has played.
+    await waitFor(() => expect(appShell().dataset.coldStart).toBeUndefined(), {
+      timeout: 2000,
+    });
+    socket.receive({ ...snapshot, seq: snapshot.seq + 1 });
+    expect(appShell().dataset.coldStart).toBeUndefined();
+  });
+
+  it("paints the same shell while the session is checked", async () => {
+    let resolve!: (response: Response) => void;
+    fetchSession.mockImplementation((path: string) =>
+      path === "/api/me"
+        ? new Promise<Response>((done) => (resolve = done))
+        : Promise.resolve(Response.json([])),
+    );
+    render(<App />);
+    expect(screen.queryByText("Sign in to your workspace.")).toBeNull();
+    expect(appShell().dataset.coldStart).toBe("loading");
+    expect(chart().dataset.coldStart).toBe("loading");
+    const session = radarLayout();
+    expect(screen.queryByText(/Nothing needs you|0 agents/)).toBeNull();
+    const previousSocket = TestSocket.current;
+    resolve(
+      Response.json({ workspaceId: "default", email: "person@example.test" }),
+    );
+    await waitFor(() => expect(TestSocket.current).not.toBe(previousSocket));
+    // The workspace, still loading, has exactly the shell's boxes (its
+    // header adds only the wordmark's menu, which takes no room).
+    const workspace = radarLayout();
+    expect({ ...workspace, header: [] }).toEqual({ ...session, header: [] });
+    expect(workspace.header.length).toBe(session.header.length);
+    expect(document.querySelector(".attention-meta .shell-pill")).toBeTruthy();
   });
 });

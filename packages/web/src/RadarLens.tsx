@@ -20,6 +20,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
@@ -195,11 +196,25 @@ import { ITEM_DOUBLE_TAP_MS, useItemDoubleTap } from "./SelectedItem";
 import "./radar.css";
 import { useProjectColors } from "./ProjectBadge";
 import {
-  COLD_START_MAX_MS,
+  COLD_START_CLEAR_MS,
+  COLD_START_LOADING_BANDS,
+  coldStartRingsFrom,
   coldStartSettles,
   nextColdStartPhase,
   type ColdStartPhase,
 } from "./radar-cold-start";
+
+/**
+ * Stand-ins for the project tags while the workspace loads: one at each of
+ * twelve, three, six and nine o'clock, about as wide as a badge, a name and
+ * a count. The loading globe fits them, so it keeps about the size it has
+ * once the real tags arrive (which reach at least this far in most
+ * workspaces), rather than shrinking when they do.
+ */
+const LOADING_RIM_LABELS = Array.from({ length: 4 }, (_, index) => ({
+  angle: -Math.PI / 2 + (index * Math.PI) / 2,
+  width: 130,
+}));
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const sameOrder = (a: readonly string[], b: readonly string[]) =>
@@ -386,6 +401,7 @@ function RadarField({
   focus,
   shownFocus,
   shadeId,
+  ringsFrom,
 }: {
   projects: readonly Project[];
   /** Displayed project colours from `resolveProjectColors`. */
@@ -408,6 +424,11 @@ function RadarField({
   focus: number;
   shownFocus: number;
   shadeId: string;
+  /**
+   * The cold start's reveal: each band's outer radius at the start of its
+   * ease to `r` (see `coldStartRingsFrom`).
+   */
+  ringsFrom?: readonly number[];
 }) {
   const sectors = projects.length || 1;
   const slice = (sector: number) =>
@@ -433,6 +454,12 @@ function RadarField({
             data-band={band}
             data-focused={index === focus}
             opacity={0.55 + 0.45 * radarVisibility(index, shownFocus)}
+            data-ring-from={ringsFrom ? "" : undefined}
+            style={
+              ringsFrom
+                ? ({ "--ring-from": `${ringsFrom[index]}px` } as CSSProperties)
+                : undefined
+            }
           />
         );
       })}
@@ -1326,6 +1353,7 @@ export function RadarLens({
   highlightedId = null,
   emptyHint,
   loading = false,
+  loadingStatus,
 }: RadarLensProps) {
   // Auto and earlier-palette colours resolve against every project.
   const projectColors = useProjectColors(allProjects);
@@ -1467,12 +1495,28 @@ export function RadarLens({
     height: HEIGHT,
   });
   useLayoutEffect(() => {
-    if (!chart.current || typeof ResizeObserver === "undefined") return;
+    const element = chart.current;
+    if (!element) return;
+    // Measured before the first paint, so the rings are never drawn at the
+    // default size first and then grow once the observer reports.
+    const style = getComputedStyle(element);
+    const measured = {
+      width:
+        element.clientWidth -
+        (parseFloat(style.paddingLeft) || 0) -
+        (parseFloat(style.paddingRight) || 0),
+      height:
+        element.clientHeight -
+        (parseFloat(style.paddingTop) || 0) -
+        (parseFloat(style.paddingBottom) || 0),
+    };
+    if (measured.width > 0 && measured.height > 0) setSize(measured);
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       if (width > 0 && height > 0) setSize({ width, height });
     });
-    observer.observe(chart.current);
+    observer.observe(element);
     return () => observer.disconnect();
   }, []);
   // The zoom transform at the start of a gesture, for the drag layer.
@@ -1844,7 +1888,12 @@ export function RadarLens({
   /** The view that fits the globe and these rim labels on its slices. */
   const viewportFor = useCallback(
     (sliceWeights: readonly number[], labels: Map<string, RimLabel>) => {
-      if (!hasRimLabels) return radarViewport(width, height, inGoal);
+      // Loading, the globe is drawn at the size it will most likely have
+      // once project tags arrive, so it does not shrink when they do.
+      if (!hasRimLabels)
+        return loading && !inGoal
+          ? radarRimViewport(width, height, LOADING_RIM_LABELS)
+          : radarViewport(width, height, inGoal);
       const turn = (restAngle * Math.PI) / 180;
       return radarRimViewport(
         width,
@@ -1863,7 +1912,7 @@ export function RadarLens({
         }),
       );
     },
-    [hasRimLabels, width, height, inGoal, restAngle, savedProjects],
+    [hasRimLabels, loading, width, height, inGoal, restAngle, savedProjects],
   );
   // The view by load alone tells how large Today is on screen, and so how
   // much of the circle each slice needs for its Today bubbles and labels.
@@ -1971,9 +2020,13 @@ export function RadarLens({
   const bandFloor = usedBandFloor(radarPx);
   // A Today disc squeezed by another focus keeps room beside its tag.
   const todayFloor = todayDiscFloor(radarPx);
+  // Loading, the rings take the shape a typical workspace has (Today full,
+  // a few items further out), so they move only a little on the reveal.
+  const shapeBands = loading && !goal ? COLD_START_LOADING_BANDS : usedBands;
   const boundsFor = useCallback(
-    (value: number) => radarBoundaries(value, usedBands, bandFloor, todayFloor),
-    [usedBands, bandFloor, todayFloor],
+    (value: number) =>
+      radarBoundaries(value, shapeBands, bandFloor, todayFloor),
+    [shapeBands, bandFloor, todayFloor],
   );
   const baseEdges = useMemo(() => boundsFor(0), [boundsFor]);
   const edges = useMemo(() => boundsFor(layoutFocus), [boundsFor, layoutFocus]);
@@ -2638,22 +2691,37 @@ export function RadarLens({
     Boolean(preview),
   );
   if (coldStartPhase !== coldStart) setColdStart(coldStartPhase);
+  // The rings' sizes on screen while loading, kept for the reveal, where each
+  // ring eases from there to its final radius before the bubbles grow.
+  const [loadingRings, setLoadingRings] = useState<number[] | null>(null);
+  if (coldStartPhase === "loading") {
+    const radii = edges.slice(1).map((edge) => edge * viewport.scale);
+    if (
+      !loadingRings ||
+      radii.some((radius, index) => radius !== loadingRings[index])
+    )
+      setLoadingRings(radii);
+  }
+  const ringsFrom =
+    coldStartPhase === "settle" && !goal
+      ? coldStartRingsFrom(loadingRings, viewport.scale)
+      : undefined;
   useEffect(() => {
     if (coldStart !== "settle") return;
     // Only the browser waits: the attribute comes off once every bubble is
     // home, so nothing later can replay it.
     const done = setTimeout(
       () => setColdStart((phase) => (phase === "settle" ? null : phase)),
-      COLD_START_MAX_MS + 200,
+      COLD_START_CLEAR_MS,
     );
     return () => clearTimeout(done);
   }, [coldStart]);
   const settles = useMemo(
     () =>
       coldStartPhase === "settle" && !goal
-        ? coldStartSettles(drawOrder, CENTER, labelScale)
+        ? coldStartSettles(drawOrder)
         : undefined,
-    [coldStartPhase, goal, drawOrder, labelScale],
+    [coldStartPhase, goal, drawOrder],
   );
   const labelOrder = [
     ...displayed.filter(
@@ -4539,7 +4607,12 @@ export function RadarLens({
           )}
         </nav>
       )}
-      <div className="radar-frame">
+      <div
+        className="radar-frame"
+        // The key and zoom controls keep their room while loading, unseen,
+        // and fade in last in the reveal.
+        data-cold-start={coldStartPhase ?? undefined}
+      >
         <div
           ref={chart}
           className="radar-chart"
@@ -4785,6 +4858,7 @@ export function RadarLens({
                     focus={focus}
                     shownFocus={layoutFocus}
                     shadeId={shadeId}
+                    ringsFrom={ringsFrom}
                   />
                 )}
                 {arrows.length > 0 && (
@@ -5304,6 +5378,13 @@ export function RadarLens({
           <div className="sr-only" aria-live="polite">
             {dropText && dropAnnouncement(dropText, Boolean(finishing))}
           </div>
+          {coldStartPhase === "loading" && loadingStatus && (
+            // Only a slow load says so, after about 2.5 s (a CSS delay),
+            // in the radar's centre, where it moves nothing.
+            <p className="radar-loading-status" role="status">
+              {loadingStatus}
+            </p>
+          )}
           {tooltip && !preview && !picking && (
             <p className="radar-tooltip">{tooltip.text}</p>
           )}
