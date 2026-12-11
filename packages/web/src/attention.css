@@ -4,8 +4,8 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 8px;
-  padding: max(18px, env(safe-area-inset-top))
-    max(24px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom))
+  padding: max(20px, env(safe-area-inset-top))
+    max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
     max(24px, env(safe-area-inset-left));
 }
 
@@ -82,12 +82,22 @@
 }
 
 /*
- * The header, the grid and the text line share one centred width, so on a
- * wide monitor the radar stops growing at about 1100 px and the right column
- * at 440 px, and the text line centres under the grid rather than the page.
+ * One calm grid on a desktop: the header, the workspace row and the command
+ * area share one centred container, about 1360 px wide (1440 px on very wide
+ * screens). The workspace row is the radar card and the right column's rail
+ * card, side by side with one top and one bottom edge; the text line centres
+ * under the radar column, not the page.
  */
 .attention-app {
-  --layout-max: 1600px;
+  --layout-max: 1360px;
+  --rail-width: clamp(300px, 31vw, 380px);
+  --stage-gap: 16px;
+}
+
+@media (min-width: 1800px) {
+  .attention-app {
+    --layout-max: 1440px;
+  }
 }
 
 .attention-header,
@@ -100,15 +110,9 @@
 
 .attention-stage {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(300px, 31vw, 392px);
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) var(--rail-width);
+  gap: var(--stage-gap);
   min-height: 0;
-}
-
-@media (min-width: 1680px) {
-  .attention-stage {
-    grid-template-columns: minmax(0, 1fr) clamp(392px, 22vw, 440px);
-  }
 }
 
 .attention-field {
@@ -1316,13 +1320,15 @@
   background: var(--page);
 }
 
+/* The built version: a muted last line of the workspace menu. */
 .heed-version {
   display: block;
-  margin-block-start: 4px;
+  justify-self: stretch;
+  margin-block-start: 6px;
+  padding-block-start: 8px;
+  border-top: 1px solid var(--border);
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1.2;
-  text-align: end;
+  font: 400 11px / 1.2 var(--mono);
 }
 
 .attention-footer .connection-status {
@@ -2127,8 +2133,7 @@ button.chat-chip:hover {
   }
 
   .attention-meta time,
-  .agent-pill-what,
-  .heed-version {
+  .agent-pill-what {
     display: none;
   }
 
@@ -2799,5 +2804,113 @@ button.chat-chip:hover {
   from {
     opacity: 0;
     translate: 0 8px;
+  }
+}
+
+/*
+ * The desktop grid (wider than a phone; the phone keeps its List | Radar
+ * layout above).
+ */
+@media (min-width: 761px) {
+  /* The header row: the wordmark, then the headline block on the left,
+     flush with the radar card; the date and agent pill on the right, flush
+     with the rail's right edge and centred on the headline block. */
+  .attention-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--stage-gap);
+    row-gap: 2px;
+    align-items: center;
+  }
+
+  .attention-header > .wordmark-menu {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .attention-header > .day-sentence {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .attention-header > .attention-meta {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+  }
+
+  /* The right column is one full-height card, the radar card's twin: the
+     same surface, border and radius, the same top and bottom edges. Its
+     sections are bands inside it, split by hairlines; it scrolls inside. */
+  .attention-stream {
+    gap: 0;
+    padding: 0;
+    border: 1px solid var(--border, var(--ring));
+    border-radius: 16px;
+    background: var(--surface);
+  }
+
+  .attention-stream :is(.attention-card, .item-card, .shell-card) {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+
+  .attention-stream > .attention-card,
+  .attention-stream > .attention-up-next-compact > .attention-card {
+    padding: 12px 16px;
+  }
+
+  /* After the flattening above, so the bands keep their hairlines. */
+  .attention-stream > * + :is(*, .attention-card) {
+    border-top: 1px solid var(--card-line);
+  }
+
+  /* Needs you: an amber band at the top of the rail. */
+  .attention-stream > :is([data-group="needs"], .attention-needs-strip) {
+    background: color-mix(in srgb, var(--attention-soft) 55%, var(--surface));
+  }
+
+  .attention-stream
+    > :is([data-group="needs"], .attention-needs-strip)
+    + :is(*, .attention-card) {
+    border-top-color: color-mix(in srgb, var(--attention) 30%, var(--border));
+  }
+
+  .attention-stream > .attention-review-bar {
+    margin: 8px;
+  }
+
+  .attention-stream > .attention-review-bar + :is(*, .attention-card) {
+    border-top: 0;
+  }
+
+  /* While loading: placeholder lines in the rail, band by band. */
+  .attention-stream > .shell-card {
+    padding: 14px 16px;
+  }
+
+  /* The command area sits under the radar column: the text line centred
+     on it, the hint links flush left above the line. */
+  .attention-footer {
+    padding-inline-end: calc(var(--rail-width) + var(--stage-gap));
+  }
+
+  .command-bar {
+    width: min(640px, 100%);
+  }
+
+  .command-prompts,
+  .view-toast {
+    justify-content: flex-start;
+  }
+
+  /* A link's text, not its hover tint, lines up with the line's edge. */
+  .command-prompts,
+  .view-toast {
+    margin-inline-start: -8px;
   }
 }

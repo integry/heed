@@ -1892,6 +1892,55 @@ function Workspace({
     line.setSelectionRange(text.length, text.length);
   }
 
+  // The headline block: in the header row on a desktop, beside the date and
+  // agent pill; on a phone it scrolls with the list, above the radar.
+  const daySentence = (
+    <div className="day-sentence">
+      {loading ? (
+        <h1 aria-busy="true">
+          <HeadlinePlaceholder />
+        </h1>
+      ) : (
+        <h1 data-needs={derived.groups.needs.length > 0}>
+          {firstRun ? FIRST_RUN_HEADLINE : derived.sentence.attention}
+        </h1>
+      )}
+      <p className="day-counts">
+        {loading && <CountsPlaceholder />}
+        {[counts.today, counts.done].filter(Boolean).join(" · ")}
+        {counts.hidden && (
+          <>
+            {(counts.today || counts.done) && " · "}
+            <HiddenPopover
+              label={counts.hidden}
+              hidden={{ ...derived.hidden, empty: emptyProjects }}
+              projects={view.projects}
+              showEmptyProject={showEmptyProject}
+              showProject={
+                canEdit
+                  ? (id) =>
+                      connection.mutate({
+                        type: "UPDATE_PROJECT",
+                        project_id: id,
+                        input: { hidden: 0 },
+                      })
+                  : undefined
+              }
+              showItem={
+                canEdit ? (id) => updateItem(id, { hidden: false }) : undefined
+              }
+              openItem={selectStreamItem}
+            />
+          </>
+        )}
+        {counts.rolledOver &&
+          (counts.today || counts.done || counts.hidden
+            ? ` · ${counts.rolledOver}`
+            : counts.rolledOver)}
+      </p>
+    </div>
+  );
+
   const workspace = (
     <div
       className="attention-app"
@@ -1979,11 +2028,15 @@ function Workspace({
               </button>
             )}
             {HeaderEnd && <HeaderEnd {...slotProps} />}
+            <small className="heed-version">
+              Heed {import.meta.env.HEED_VERSION}
+            </small>
           </div>
         </details>
         {phone && listScrolled && (
           <p className="phone-summary">{compactCounts(derived.counts)}</p>
         )}
+        {!phone && daySentence}
         <div className="attention-meta">
           {/* The first-run card's Connect an agent does what this would. */}
           {loading && <AgentPillPlaceholder />}
@@ -2032,52 +2085,7 @@ function Workspace({
               command.setHistoryOpen(false);
           }}
         >
-          <div className="day-sentence">
-            {loading ? (
-              <h1 aria-busy="true">
-                <HeadlinePlaceholder />
-              </h1>
-            ) : (
-              <h1 data-needs={derived.groups.needs.length > 0}>
-                {firstRun ? FIRST_RUN_HEADLINE : derived.sentence.attention}
-              </h1>
-            )}
-            <p className="day-counts">
-              {loading && <CountsPlaceholder />}
-              {[counts.today, counts.done].filter(Boolean).join(" · ")}
-              {counts.hidden && (
-                <>
-                  {(counts.today || counts.done) && " · "}
-                  <HiddenPopover
-                    label={counts.hidden}
-                    hidden={{ ...derived.hidden, empty: emptyProjects }}
-                    projects={view.projects}
-                    showEmptyProject={showEmptyProject}
-                    showProject={
-                      canEdit
-                        ? (id) =>
-                            connection.mutate({
-                              type: "UPDATE_PROJECT",
-                              project_id: id,
-                              input: { hidden: 0 },
-                            })
-                        : undefined
-                    }
-                    showItem={
-                      canEdit
-                        ? (id) => updateItem(id, { hidden: false })
-                        : undefined
-                    }
-                    openItem={selectStreamItem}
-                  />
-                </>
-              )}
-              {counts.rolledOver &&
-                (counts.today || counts.done || counts.hidden
-                  ? ` · ${counts.rolledOver}`
-                  : counts.rolledOver)}
-            </p>
-          </div>
+          {phone && daySentence}
           <div
             className="attention-lens"
             onPointerOver={(event) => {
@@ -2411,9 +2419,6 @@ function Workspace({
             command.setSummary("");
           }}
         />
-        <small className="heed-version">
-          Heed {import.meta.env.HEED_VERSION}
-        </small>
       </footer>
 
       {panel === "agents" && (

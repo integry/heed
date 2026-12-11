@@ -464,7 +464,9 @@ function menuAction(name: string) {
 }
 
 async function findMenuAction(name: string) {
-  await screen.findByRole("banner");
+  // Wait for the workspace's own menu: while a workspace loads, the session
+  // shell's header is a banner too, but has no menu yet.
+  await screen.findByLabelText("Heed workspace menu");
   return menuAction(name);
 }
 
@@ -2960,13 +2962,17 @@ it("shows a short title on the radar and in the Stream, and the full title in th
   expect(label.parentElement?.lastElementChild).toBe(other);
 });
 
-it("shows the built web version below the text line", async () => {
+it("shows the built web version as the workspace menu's last line", async () => {
   const { container } = await openWorkspace();
-  const version = container.querySelector(".heed-version")!;
+  const versions = container.querySelectorAll(".heed-version");
+  expect(versions).toHaveLength(1);
+  const version = versions[0]!;
   expect(version.textContent).toMatch(/^Heed \d+\.\d+\.\d+/);
-  expect(
-    version.previousElementSibling?.classList.contains("command-bar"),
-  ).toBe(true);
+  // Not in the page corner: at the bottom of the "heed" wordmark menu.
+  expect(container.querySelector(".attention-footer .heed-version")).toBeNull();
+  const menu = version.closest(".wordmark-actions")!;
+  expect(menu.closest("details.wordmark-menu")).toBeTruthy();
+  expect(menu.lastElementChild).toBe(version);
 });
 
 function radarBubbleGeometry(bubble: Element) {
@@ -6871,6 +6877,29 @@ function mockViewport(desktop: boolean, reducedMotion = false) {
   };
 }
 
+it("heads the desktop page with the headline beside the date and agent pill, and keeps it in the phone's list", async () => {
+  const resize = mockViewport(true);
+  await openWorkspace();
+  const header = document.querySelector(".attention-header")!;
+  const sentence = header.querySelector(":scope > .day-sentence")!;
+  expect(sentence.querySelector("h1")).toBeTruthy();
+  // Wordmark above, then the headline block and the meta on one row.
+  expect([...header.children].map((child) => child.className)).toEqual([
+    "wordmark-menu",
+    "day-sentence",
+    "attention-meta",
+  ]);
+  // The radar card is the field's first box, beside the rail.
+  expect(
+    document.querySelector(".attention-field")!.firstElementChild?.className,
+  ).toBe("attention-lens");
+  resize(false);
+  expect(header.querySelector(".day-sentence")).toBeNull();
+  expect(
+    document.querySelector(".attention-field > .day-sentence h1"),
+  ).toBeTruthy();
+});
+
 it("keeps the mobile Radar priority handle usable while the summary is visible", async () => {
   mockViewport(false);
   await openWorkspace();
@@ -6968,8 +6997,9 @@ it("opens the empty attention field directly after sign-in", async () => {
   localStorage.setItem("heed.lens", "board");
   await openWorkspace(undefined, { ...snapshot, items: [] });
   const field = screen.getByRole("region", { name: "Attention field" });
+  // On a desktop the headline heads the page, in the header row.
   expect(
-    within(field).getByRole("heading", {
+    within(screen.getByRole("banner")).getByRole("heading", {
       name: "Nothing needs you.",
     }),
   ).toBeTruthy();
