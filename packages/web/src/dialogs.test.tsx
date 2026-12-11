@@ -295,6 +295,49 @@ it("H1, H2: guidance shows an example and Save is quiet until edited", () => {
   expect(save.hasAttribute("disabled")).toBe(false);
 });
 
+it("opens Settings, History and Guidance with the same ×, never focused", async () => {
+  // Live 0.4.47: Settings drew × as a ringed oval. Every dialog has the one
+  // CloseButton, and a dialog with no main field takes focus itself on open,
+  // so × is never focused (and ringed) by opening.
+  const check = (name: string, focusOnDialog: boolean) => {
+    const dialog = screen.getByRole("dialog", { name });
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    expect(close.className).toBe("close-control");
+    expect(close.textContent).toBe("×");
+    expect(document.activeElement).not.toBe(close);
+    if (focusOnDialog) expect(document.activeElement).toBe(dialog);
+  };
+  const settingsView = render(
+    <SettingsPanel
+      close={() => {}}
+      screenProps={{} as never}
+      screens={[
+        {
+          id: "account",
+          label: "Account",
+          group: "account",
+          component: () => <button>Sign out</button>,
+        },
+      ]}
+    />,
+  );
+  check("Settings", true);
+  settingsView.unmount();
+  renderHistory(() => [done]);
+  await screen.findByText(done.title);
+  check("Workspace history", false);
+  cleanup();
+  render(
+    <Guidance
+      settings={{ ...settings, guidance: "" }}
+      live
+      save={vi.fn()}
+      close={() => {}}
+    />,
+  );
+  check("Guidance", false);
+});
+
 it("H3: every dialog has the same × close control, and Escape closes it", () => {
   const close = vi.fn();
   render(

@@ -1197,6 +1197,15 @@ const BAND_SIZE_PASSES = 6;
 const EDGE_MARGIN = 3;
 const LABEL_EDGE_MARGIN = 2;
 /**
+ * How far a label box keeps inside the outer circle, in CSS pixels: 4 px from
+ * the inner edge of the rim's drawn stroke (1.4 px wide at most, half of it
+ * inside the radius), so no backlog label touches the outer border.
+ */
+export const RIM_LABEL_INSET = 4;
+/** Half the widest stroke the outer circle is drawn with (a focused band). */
+export const RIM_STROKE_INSIDE = 0.7;
+const RIM_LABEL_MARGIN = RIM_LABEL_INSET + RIM_STROKE_INSIDE;
+/**
  * How far the Today pill at twelve o'clock pushes the bubbles of the slice
  * under it in from Today's edge, past the edge margin, in CSS pixels, as
  * `sliceNeed` reckons it: to the pill's lower edge and its clearance below.
@@ -1472,13 +1481,18 @@ function cellGuards(
    */
   function rectFits(rect: Rect) {
     const margin = LABEL_EDGE_MARGIN * unit;
+    // At the outer circle, the rim's own clearance (see `RIM_LABEL_INSET`).
+    const outerMargin =
+      (labelOuter >= RADAR_RADIUS - 1e-6
+        ? RIM_LABEL_MARGIN
+        : LABEL_EDGE_MARGIN) * unit;
     // The cheapest checks first: the corner furthest from the centre inside
     // the circle, then every corner inside the slice.
     const left = rect.left - CENTER.x;
     const right = rect.right - CENTER.x;
     const top = rect.top - CENTER.y;
     const bottom = rect.bottom - CENTER.y;
-    const reach = labelOuter - margin;
+    const reach = labelOuter - outerMargin;
     if (reach < 0) return false;
     if (
       Math.max(left * left, right * right) +
@@ -3294,7 +3308,7 @@ export function layoutRadar(
       Math.max(Math.abs(rect.left - CENTER.x), Math.abs(rect.right - CENTER.x)),
       Math.max(Math.abs(rect.top - CENTER.y), Math.abs(rect.bottom - CENTER.y)),
     ) <=
-    RADAR_RADIUS - LABEL_EDGE_MARGIN * unit;
+    RADAR_RADIUS - RIM_LABEL_MARGIN * unit;
   for (const group of ordered) {
     const { cell } = group[0];
     const bare = group.filter((item) => !placements.has(item.id));

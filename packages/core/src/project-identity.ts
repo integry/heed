@@ -132,6 +132,17 @@ export const PROJECT_COLOR_HEX: Readonly<
   },
 };
 
+/**
+ * Inbox's neutral badge as drawn (`--project-inbox` in
+ * `packages/web/src/tokens.css`), dark theme then light. Inbox has no palette
+ * colour, but its badge is a colour in use: every palette colour is at least
+ * ΔE 20 from it in both themes, so no project's grey reads as Inbox's.
+ */
+export const INBOX_COLOR_HEX: Readonly<Record<"dark" | "light", string>> = {
+  dark: "#5c6270",
+  light: "#22252c",
+};
+
 /** CIELAB (D65) for an sRGB hex colour such as "#2a6fd6". */
 function lab(hex: string): [number, number, number] {
   const [r, g, b] = [1, 3, 5]
@@ -251,15 +262,55 @@ export function resolveProjectColors(
   return resolveColors(projects).resolved;
 }
 
+/**
+ * Whether two drawn colours read as one: closer than
+ * `SIMILAR_COLOR_DIFFERENCE` in either theme. "inbox" is Inbox's neutral.
+ */
+function clash(first: ProjectColor | "inbox", second: ProjectColor | "inbox") {
+  if (first === second) return true;
+  return (["dark", "light"] as const).some((theme) => {
+    const hex = (color: ProjectColor | "inbox") =>
+      color === "inbox"
+        ? INBOX_COLOR_HEX[theme]
+        : PROJECT_COLOR_HEX[theme][color];
+    return colorDifference(hex(first), hex(second)) < SIMILAR_COLOR_DIFFERENCE;
+  });
+}
+
+const clashCache = new Map<string, boolean>();
+function clashes(
+  first: ProjectColor | "inbox",
+  second: ProjectColor | "inbox",
+) {
+  const key = `${first}:${second}`;
+  let result = clashCache.get(key);
+  if (result === undefined) {
+    result = clash(first, second);
+    clashCache.set(key, result);
+  }
+  return result;
+}
+
 function resolveColors(projects: Iterable<ResolvableProject>) {
+  const list = [...projects];
   const counts = new Map<ProjectColor, number>(
     PROJECT_COLORS.map((color) => [color, 0]),
   );
   const resolved = new Map<string, ProjectColor>();
-  const ordered = displayOrder(projects);
+  const ordered = displayOrder(list);
+  // Inbox's neutral badge is a colour in use whenever the workspace has it.
+  const inUse: (ProjectColor | "inbox")[] = list.some(
+    ({ id }) => id === INBOX_ID,
+  )
+    ? ["inbox"]
+    : [];
+  /** Whether a colour reads apart from every colour already in use. */
+  const free = (color: ProjectColor) =>
+    inUse.every((used) => !clashes(color, used));
   const take = (id: string, color: ProjectColor) => {
     resolved.set(id, color);
     counts.set(color, counts.get(color)! + 1);
+    inUse.push(color);
   };
   // Shown projects take their colours first, then hidden ones.
   for (const group of [false, true]) {
@@ -269,12 +320,19 @@ function resolveColors(projects: Iterable<ResolvableProject>) {
       if (Boolean(project.hidden) !== group) continue;
       const mapped = normalizeProjectColor(project.color);
       if (!mapped) unnamed.push(project);
-      else if (!counts.get(mapped)) take(project.id, mapped);
+      else if (free(mapped)) take(project.id, mapped);
       else others.push(project);
     }
     for (const project of [...others, ...unnamed]) {
-      const fewest = Math.min(...counts.values());
       const mapped = normalizeProjectColor(project.color);
+      // A colour that reads apart from all in use, the project's own pick
+      // first; with none left, the least used, as before.
+      const apart = PROJECT_COLORS.filter(free);
+      if (apart.length) {
+        take(project.id, mapped && apart.includes(mapped) ? mapped : apart[0]);
+        continue;
+      }
+      const fewest = Math.min(...counts.values());
       take(
         project.id,
         mapped && counts.get(mapped) === fewest

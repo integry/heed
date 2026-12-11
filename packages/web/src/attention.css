@@ -541,8 +541,8 @@
 
 /* Inbox has no colour: a neutral tag, as on the rim. */
 .attention-project-badge:not([data-project]) {
-  background: var(--muted);
-  color: var(--card);
+  background: var(--project-inbox);
+  color: #fff;
 }
 
 .attention-project-badge[data-logo] {

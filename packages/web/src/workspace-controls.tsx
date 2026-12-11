@@ -29,7 +29,8 @@ export function useAction() {
 
 /**
  * The one close control every dialog and the item card use: a borderless ×
- * in the top-right corner. Escape does the same.
+ * in a fixed 28 px square in the top-right corner, ringed only for keyboard
+ * focus. Escape does the same.
  */
 export function CloseButton({
   label = "Close",
@@ -71,15 +72,18 @@ export function Panel({
   useEffect(() => {
     dialog.current?.showModal();
     // The dialog's main field, when it marks one, takes focus on open rather
-    // than the close control (showModal focuses the first control).
-    dialog.current
-      ?.querySelector<HTMLElement>("[data-autofocus]")
-      ?.focus({ preventScroll: true });
+    // than the close control (showModal focuses the first control). With no
+    // such field the dialog itself takes it, so × never opens ringed.
+    const field =
+      dialog.current?.querySelector<HTMLElement>("[data-autofocus]") ??
+      dialog.current;
+    field?.focus({ preventScroll: true });
   }, []);
   return (
     <dialog
       ref={dialog}
       className={className}
+      tabIndex={-1}
       onClose={close}
       onCancel={(event) => {
         if (busy) event.preventDefault();

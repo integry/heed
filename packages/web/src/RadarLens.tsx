@@ -151,6 +151,7 @@ import {
   RIM_LABEL,
   rimBadgeWidth,
   pinRimLabels,
+  RIM_PIN_PAD,
   rimLabelPlace,
   useRadarLabelMeasure,
   wrapRadarLabel,
@@ -803,6 +804,7 @@ function RadarProjectLabels({
   reorder,
   hover,
   overlay,
+  ringCounts,
 }: {
   ref: Ref<RadarRim>;
   initialAngle: number;
@@ -826,6 +828,11 @@ function RadarProjectLabels({
   hover?: (sector: number | null) => void;
   /** An unmasked layer over the drawing, for tags pinned inside the view. */
   overlay?: SVGSVGElement | null;
+  /**
+   * Zoomed to a ring, each project's count in that ring, which the tags show
+   * instead of the project's total; a project with none there is dimmed.
+   */
+  ringCounts?: ReadonlyMap<string, number>;
 }) {
   const [rotation, setRotation] = useState(initialAngle);
   const [zoom, setZoom] = useState(initialZoom);
@@ -903,13 +910,25 @@ function RadarProjectLabels({
       labels.has(project.id) &&
       !(sectors === 1 && project.id === INBOX_PROJECT_ID),
   );
+  /** A tag's count: in the ring zoomed to, else the project's total. */
+  const countOf = (id: string) =>
+    ringCounts ? (ringCounts.get(id) ?? 0) : labels.get(id)!.count;
+  /** A tag's width with the count it shows, in CSS pixels. */
+  const widthOf = (id: string) => {
+    const label = labels.get(id)!;
+    const digits = (count: number) => String(count).length;
+    return (
+      label.width +
+      (digits(countOf(id)) - digits(label.count)) * RIM_LABEL.countFont * 0.6
+    );
+  };
   // Magnified, a label that would leave the view is pinned inside its edge,
   // along its slice's direction, so every slice keeps a whole, readable tag.
   const pins = pinRimLabels(
     drawn.map(({ id }) => ({
       id,
       angle: angleOf(id),
-      width: labels.get(id)!.width,
+      width: widthOf(id),
     })),
     zoom,
     viewport,
@@ -922,13 +941,17 @@ function RadarProjectLabels({
     const lifted = liftedId === project.id;
     const middle = angleOf(project.id);
     const pin = pins.get(project.id);
+    // A pinned tag's leader runs from its slice's middle to the tag, in the
+    // globe's units as the unzoomed leader is.
+    const toGlobe = ({ x, y }: Point) => ({
+      x: (x - zoom.x) / zoom.k,
+      y: (y - zoom.y) / zoom.k,
+    });
     const place = pin
-      ? {
-          x: (pin.x - zoom.x) / zoom.k,
-          y: (pin.y - zoom.y) / zoom.k,
-          leader: [],
-        }
+      ? { ...toGlobe(pin), leader: pin.leader?.map(toGlobe) ?? [] }
       : rimLabelPlace(middle, label.width, scale);
+    const count = countOf(project.id);
+    const width = widthOf(project.id);
     const canEdit = openEditor && project.id !== INBOX_PROJECT_ID;
     const movable = reorder && project.id !== INBOX_PROJECT_ID;
     const px = 1 / scale;
@@ -956,16 +979,29 @@ function RadarProjectLabels({
         data-project={label.badge.color}
         data-lifted={lifted || undefined}
         data-pinned={pin ? true : undefined}
+        data-ring-empty={(ringCounts && count === 0) || undefined}
         onPointerEnter={() => hover?.(sector)}
         onPointerLeave={() => hover?.(null)}
       >
-        {!pin && (
+        {place.leader.length > 0 && (
           <polyline
             className="radar-project-leader"
             points={place.leader.map(({ x, y }) => `${x},${y}`).join(" ")}
           />
         )}
         <g transform={translate({ x: place.x, y: place.y })}>
+          {pin && (
+            // An opaque backdrop in the panel's colour: no ring line runs
+            // through a pinned tag.
+            <rect
+              className="radar-project-backdrop"
+              x={-RIM_PIN_PAD * px}
+              y={-(RIM_LABEL.badgeHeight / 2 + RIM_PIN_PAD) * px}
+              width={(width + 2 * RIM_PIN_PAD) * px}
+              height={(RIM_LABEL.badgeHeight + 2 * RIM_PIN_PAD) * px}
+              rx={6 * px}
+            />
+          )}
           <g
             transform={translate({ x: (label.badgeWidth / 2) * px, y: 0 })}
             data-canvas-drag={movable || undefined}
@@ -1049,7 +1085,7 @@ function RadarProjectLabels({
               dx={RIM_LABEL.spacing * px}
               fontSize={RIM_LABEL.countFont * px}
             >
-              {`· ${label.count}`}
+              {`· ${count}`}
             </tspan>
             <title>{project.name}</title>
           </text>
@@ -2937,6 +2973,24 @@ export function RadarLens({
     Math.abs(zoom.x - todayFit.x) < 0.5 &&
     Math.abs(zoom.y - todayFit.y) < 0.5;
   const zoomedProject = zoomed && projects[zoomed.cell.sector];
+  // Zoomed to a ring (Today, a focused band, or a cell's), the rim tags count
+  // that ring's items, not the project's total.
+  const zoomedRing: RadarBand | null =
+    goal || zoom.k <= 1
+      ? null
+      : todayZoomed
+        ? "today"
+        : zoomed && zoomedProject
+          ? zoomed.cell.band
+          : RADAR_BANDS[focus];
+  const ringCounts = useMemo(() => {
+    if (!zoomedRing) return undefined;
+    const counts = new Map<string, number>();
+    for (const { item } of roots)
+      if (bandById.get(item.id) === zoomedRing)
+        counts.set(item.project_id, (counts.get(item.project_id) ?? 0) + 1);
+    return counts;
+  }, [zoomedRing, roots, bandById]);
   // Zoomed into the whole of Today, the pressed Today button and the
   // TODAY ring label already name the view: no caption, least of all one
   // naming the project that happens to sit in the middle.
@@ -4880,6 +4934,7 @@ export function RadarLens({
                 viewport={viewport}
                 initialZoom={zoom}
                 overlay={rimOverlay}
+                ringCounts={ringCounts}
                 editingId={editedProject?.id}
                 openEditor={
                   live

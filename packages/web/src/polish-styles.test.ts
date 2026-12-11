@@ -55,9 +55,9 @@ it("fills History's active filter chip", () => {
 });
 
 it("rings × only for keyboard focus", () => {
-  expect(rule(stylesCss, ".close-control:focus:not(:focus-visible)")).toMatch(
-    /outline: none/,
-  );
+  expect(
+    rule(stylesCss, "button.close-control:focus:not(:focus-visible)"),
+  ).toMatch(/outline: none/);
 });
 
 it("sets the card's full title as body text, apart from the agent line", () => {
@@ -67,4 +67,45 @@ it("sets the card's full title as body text, apart from the agent line", () => {
   expect(rule(attentionCss, ".item-card-subtitle + .selected-owner")).toMatch(
     /margin-top: 8px/,
   );
+});
+
+it("draws × as one fixed square in every dialog, Settings included", () => {
+  // Live 0.4.47: in Settings, `.settings-panel button { width: fit-content }`
+  // squeezed × into a tall oval.
+  const close = rule(stylesCss, "button.close-control");
+  for (const size of [
+    "width: 28px",
+    "min-width: 28px",
+    "max-width: 28px",
+    "height: 28px",
+    "min-height: 28px",
+    "max-height: 28px",
+    "aspect-ratio: 1",
+    "padding: 0",
+    "border: 0",
+  ])
+    expect(close).toContain(size);
+  expect(stylesCss).toContain(".settings-panel button:not(.close-control) {");
+  expect(stylesCss).not.toMatch(/\.settings-panel \.close-control/);
+  expect(rule(stylesCss, "button.close-control:focus-visible")).toMatch(
+    /outline: 2px solid var\(--focus\)/,
+  );
+});
+
+it("backs a pinned rim tag in the panel colour and dims an empty ring's tag", () => {
+  expect(rule(radarCss, ".radar-project-backdrop")).toMatch(
+    /fill: var\(--surface\)/,
+  );
+  expect(rule(radarCss, ".radar-project-rim[data-ring-empty]")).toMatch(
+    /opacity: 0\.5/,
+  );
+});
+
+it("draws Inbox's badge in its own neutral, apart from slate", () => {
+  expect(
+    rule(radarCss, ".radar-project-badge:not([data-project]) rect"),
+  ).toMatch(/fill: var\(--project-inbox\)/);
+  expect(
+    rule(attentionCss, ".attention-project-badge:not([data-project])"),
+  ).toMatch(/background: var\(--project-inbox\)/);
 });
