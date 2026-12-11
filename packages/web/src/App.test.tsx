@@ -5697,6 +5697,19 @@ function selectItem(title: string) {
   return within(screen.getByRole("region", selectedRegion));
 }
 
+it("closes the item card with the dialogs' × control or Escape", async () => {
+  await openWorkspace();
+  const card = selectItem(goal.title);
+  const close = card.getByRole("button", { name: "Clear selection" });
+  // The same close control as every dialog (see Panel).
+  expect(close.className).toBe("close-control");
+  expect(close.textContent).toBe("×");
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() =>
+    expect(screen.queryByRole("region", selectedRegion)).toBeNull(),
+  );
+});
+
 it("edits the selected card title and clears the short radar title", async () => {
   const item = { ...goal, short_title: "Payments" };
   await openWorkspace(undefined, { ...snapshot, items: [item] });
@@ -6210,7 +6223,11 @@ it("searches and pages through history, then reopens an item with a reason", asy
   fireEvent.change(screen.getByRole("searchbox", { name: "Search history" }), {
     target: { value: "incident" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  // The search filters as you type: there is no Search button.
+  expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
+  await waitFor(() =>
+    expect(requests.at(-1)!.searchParams.get("q")).toBe("incident"),
+  );
   fireEvent.click(screen.getByRole("button", { name: project.name }));
   fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
   await screen.findByText(older.title);
@@ -6241,7 +6258,8 @@ it("searches and pages through history, then reopens an item with a reason", asy
     screen.getByRole("dialog", { name: "Workspace history" }),
   );
   expect(history.queryByText(older.title)).toBeNull();
-  fireEvent.click(history.getByRole("button", { name: "Back to stream" }));
+  expect(history.queryByRole("button", { name: "Back to stream" })).toBeNull();
+  fireEvent.click(history.getByRole("button", { name: "Close" }));
   expect(
     within(screen.getByRole("region", { name: "Up next today" })).getByRole(
       "button",
@@ -7599,8 +7617,7 @@ it("never replaces or clears a prefix the person has typed on", async () => {
   );
   await waitFor(() => expect(draft.value).toBe(""));
   expect(bodies).toEqual([]);
-  clickCell(2, "today");
-  expect(draft.value).toBe("");
+  // Escape above closed the item card, so the cell prefills at once.
   clickCell(2, "today");
   expect(draft.value).toBe("Zupaflow today: ");
 });
@@ -8002,6 +8019,37 @@ it.each([
     expect(pill.getAttribute("aria-expanded")).toBe("false");
   },
 );
+
+it("says how many agents are stalled in the pill, in the menu's amber", async () => {
+  // Live 0.4.45: the pill read "1 agent · idle" while its menu showed the
+  // agent as "Stalled · last seen 3h ago".
+  const quiet = {
+    ...goal,
+    progress: { done: 0, total: 0 },
+    id: "quiet",
+    title: "Migrate the billing tables",
+    status: "active",
+    agent_name: "Codex",
+    created_by: "agent",
+    last_heartbeat_at: "2024-04-03T09:00:00Z",
+  } as const;
+  await openWorkspace(undefined, {
+    ...snapshot,
+    items: [quiet],
+    settings: { ...snapshot.settings, agents_connected: 1 },
+  });
+  const header = within(screen.getByRole("banner"));
+  const pill = header.getByRole("button", { name: "1 agent, 1 stalled" });
+  expect(pill.textContent).not.toMatch(/idle/);
+  const stalled = pill.querySelector(".agent-pill-stalled");
+  expect(stalled?.textContent).toBe("1 stalled");
+  expect(
+    pill.querySelector(".agent-pill-dot")?.hasAttribute("data-stalled"),
+  ).toBe(true);
+  fireEvent.click(pill);
+  const menu = within(screen.getByRole("dialog", { name: "Agent status" }));
+  expect(menu.getByText("Stalled · last seen 3h ago")).toBeTruthy();
+});
 
 it("merges tokens and connected apps with working agents first", async () => {
   const panel = await openAgents();
@@ -9224,7 +9272,7 @@ it("frames the radar with its key and zoom group, and counts hidden projects in 
     within(zoom)
       .getAllByRole("button")
       .map((button) => button.textContent),
-  ).toEqual(["−", "Reset", "+"]);
+  ).toEqual(["Today", "−", "Reset", "+"]);
   // The hidden count sits in the header's count line.
   const count = screen.getByRole("button", { name: "1 hidden" });
   expect(count.closest(".day-counts")).toBeTruthy();
@@ -10137,8 +10185,13 @@ describe("right column", () => {
           .map(({ textContent }) => textContent),
       ).toEqual(["Keep today", "This week", "Drop"]);
     }
-    expect(rowItem(chart.title).hasAttribute("data-review")).toBe(false);
-    expect(rowItem(call.title).hasAttribute("data-review")).toBe(false);
+    // Only the rows under review are listed; the rest wait for the review.
+    expect(stream().queryByRole("button", { name: chart.title })).toBeNull();
+    expect(stream().queryByRole("button", { name: call.title })).toBeNull();
+    // Needs you keeps its reviewed row, and the others fold to one line.
+    expect(
+      stream().getByRole("region", { name: "1 more needs you" }).textContent,
+    ).toBe("1 more needs you · after the review");
     // A question under review can't be answered by mistake.
     expect(
       within(rowItem(research.title)).getByText(
@@ -10154,8 +10207,8 @@ describe("right column", () => {
       }),
     ).toBeNull();
     expect(
-      screen.getByRole("group", { name: `Answer ${call.title}` }),
-    ).toBeTruthy();
+      screen.queryByRole("group", { name: `Answer ${call.title}` }),
+    ).toBeNull();
 
     const triage = (title: string, name: string) =>
       fireEvent.click(
@@ -10173,8 +10226,10 @@ describe("right column", () => {
     expect(bar()?.textContent).toBe("↻ Reviewing rolled over · 2 left");
     upsert({ ...analytics, kept_on: today });
     expect(bar()?.textContent).toBe("↻ Reviewing rolled over · 2 left");
-    // Kept, it is no longer rolled over, so it shows no age tag.
-    expect(ageTag(analytics.title)).toBeNull();
+    // Kept, it is no longer rolled over, so it leaves the review list.
+    expect(
+      stream().queryByRole("button", { name: analytics.title }),
+    ).toBeNull();
 
     triage(twitter.title, "This week");
     expect(socket.latestRequest()).toMatchObject({
@@ -10190,8 +10245,13 @@ describe("right column", () => {
       input: { item_id: research.id, status: "cancelled" },
     });
     upsert({ ...research, status: "cancelled" });
-    // Nothing left: review mode ends by itself.
+    // Nothing left: review mode ends by itself, and every list is back.
     expect(bar()).toBeNull();
+    expect(ageTag(analytics.title)).toBeNull();
+    expect(rowItem(chart.title).hasAttribute("data-review")).toBe(false);
+    expect(
+      screen.getByRole("group", { name: `Answer ${call.title}` }),
+    ).toBeTruthy();
     expect(document.querySelector(".day-counts")?.textContent).toBe(
       "3 left today (1 needs you) · 1 hidden",
     );
@@ -10314,10 +10374,15 @@ describe("right column", () => {
         name: overdueDeadline.title,
       }),
     ).toBeNull();
-    expect(ageTag(overdueDeadline.title)).toBeNull();
+    // This week waits for the review to end, as every row not under review.
+    expect(
+      stream().queryByRole("button", { name: overdueDeadline.title }),
+    ).toBeNull();
     expect(stream().getByRole("status").firstElementChild?.textContent).toBe(
       "↻ Reviewing rolled over · 1 left",
     );
+    fireEvent.click(stream().getByRole("button", { name: "Done reviewing" }));
+    expect(ageTag(overdueDeadline.title)).toBeNull();
   });
 
   it("moves an overdue time along with the card's Move to This week", async () => {
@@ -10488,11 +10553,7 @@ describe("right column", () => {
         .map(
           (entry) => entry.querySelector(".item-card-report-text")?.textContent,
         ),
-    ).toEqual([
-      "Updated note · Report 4",
-      "Updated note · Report 3",
-      "Updated note · Report 2",
-    ]);
+    ).toEqual(["Report 4", "Report 3", "Report 2"]);
 
     // Acceptance criteria are status marks, not checkboxes.
     const criteria = within(
@@ -10905,15 +10966,22 @@ describe("right column", () => {
       within(actions)
         .getAllByRole("button")
         .map(({ textContent }) => textContent),
-    ).toEqual(["Mark done"]);
+    ).toEqual(["Check", "Mark done"]);
     expect(
       within(
         needs.getByRole("group", { name: `Answer ${silent.title}` }),
       ).getByRole("button", { name: "Mark done" }),
     ).toBeTruthy();
 
-    // The row itself opens the item: there is no separate Open button.
-    fireEvent.click(needs.getByRole("button", { name: quiet.title }));
+    // The row itself opens the item, as Check does.
+    fireEvent.click(within(actions).getByRole("button", { name: "Check" }));
+    expect(card().getByRole("note").textContent).toBe(
+      "Codex went quiet 3h ago: check on it",
+    );
+    fireEvent.click(card().getByRole("button", { name: "Clear selection" }));
+    fireEvent.click(
+      region("Needs you").getByRole("button", { name: quiet.title }),
+    );
     expect(card().getByRole("note").textContent).toBe(
       "Codex went quiet 3h ago: check on it",
     );
@@ -11074,7 +11142,7 @@ describe("right column", () => {
         .map(
           (entry) => entry.querySelector(".item-card-report-text")?.textContent,
         ),
-    ).toEqual(["Updated note · B report"]);
+    ).toEqual(["B report"]);
   });
 
   it("leaves out Latest from when the agent hasn't reported yet", async () => {
@@ -11169,7 +11237,10 @@ describe("right column", () => {
     fireEvent.click(
       stream().getByRole("button", { name: "Review 2 rolled over" }),
     );
-    expect(rowItem(analytics.title).hasAttribute("data-review")).toBe(false);
+    // Kept, it is not under review, so the review list leaves it out.
+    expect(
+      stream().queryByRole("button", { name: analytics.title }),
+    ).toBeNull();
     view.unmount();
 
     // Three days later it is back for review, nine days old.
@@ -11380,7 +11451,7 @@ describe("text line", () => {
     expect(send().hasAttribute("disabled")).toBe(false);
   });
 
-  it("offers plan tomorrow, zoom into today and edit guidance as pills above the line", async () => {
+  it("offers plan tomorrow and edit guidance as pills above the line, never a view change", async () => {
     const { submit } = await openCommandBar(
       Response.json({
         summary: "For tomorrow: Payment reliability.",
@@ -11388,11 +11459,10 @@ describe("text line", () => {
         needsClarification: false,
       }),
     );
-    expect(prompts()).toEqual([
-      "plan tomorrow",
-      "zoom into today",
-      "edit guidance",
-    ]);
+    expect(prompts()).toEqual(["plan tomorrow", "edit guidance"]);
+    expect(
+      screen.queryByRole("button", { name: "zoom into today" }),
+    ).toBeNull();
     expect(screen.queryByRole("button", { name: "what needs me?" })).toBeNull();
     expect(
       screen.queryByRole("button", { name: "what is blocked?" }),
@@ -11410,7 +11480,7 @@ describe("text line", () => {
 
   it("leaves out plan tomorrow without a command model", async () => {
     await openWorkspace();
-    expect(prompts()).toEqual(["zoom into today", "edit guidance"]);
+    expect(prompts()).toEqual(["edit guidance"]);
   });
 });
 
@@ -11582,8 +11652,7 @@ describe("phone layout", () => {
     const stage = document.querySelector<HTMLElement>(".attention-stage")!;
     const bar = () => document.querySelector<HTMLElement>(".command-bar")!;
     const line = screen.getByRole("textbox", { name: "Workspace command" });
-    const prompt = () =>
-      screen.getByRole("button", { name: "zoom into today" });
+    const prompt = () => screen.getByRole("button", { name: "edit guidance" });
     stage.scrollTop = 120;
     fireEvent.scroll(stage);
     expect(bar().dataset.compact).toBe("true");
@@ -11600,7 +11669,7 @@ describe("phone layout", () => {
     expect(bar().dataset.compact).toBeUndefined();
     expect(prompt()).toBe(target);
     fireEvent.click(target);
-    await screen.findByText("Today in focus.");
+    await screen.findByRole("dialog", { name: "Guidance" });
 
     // Leaving the prompts collapses the line again.
     fireEvent.blur(prompt(), { relatedTarget: document.body });
@@ -12139,7 +12208,7 @@ describe("the live 0.4.41 workspace", () => {
     mockViewport(true, true);
     await open041();
     fireEvent.click(stream().getByRole("button", { name: handOff.title }));
-    await card().findByRole("heading", { name: "Latest from ChatGPT" });
+    await card().findByText(/^Flagged handoff · /);
     expect(
       stream().getByRole("region", { name: "1 more needs you" }),
     ).toBeTruthy();
@@ -12176,43 +12245,34 @@ describe("the live 0.4.41 workspace", () => {
     ).not.toBe("0px");
   });
 
-  it("shows a note update that repeats the note as just Updated note", async () => {
+  it("leaves the current note and audit events out of Latest from", async () => {
     mockViewport(true, true);
     await open041();
     fireEvent.click(stream().getByRole("button", { name: handOff.title }));
-    const latest = await card().findByRole("heading", {
-      name: "Latest from ChatGPT",
-    });
-    const reports = within(latest.parentElement!).getAllByRole("button");
-    expect(reports.map(({ textContent }) => textContent)).toEqual([
-      "Updated note",
-      `Flagged handoff · ${JSON.parse(history[0]!.detail!).note}`,
-    ]);
-    // The note shows once, in the description box.
+    // History has them: the handoff and the note update.
+    await card().findByText(/^Flagged handoff · /);
+    // The note shows once, in the description box, and the handoff is the
+    // question box above; with no other progress note, there is no section.
+    expect(card().queryByRole("heading", { name: /^Latest from/ })).toBeNull();
     expect(
       card()
         .getAllByText((_, element) => element?.textContent === handOffNote)
-        .filter((element) => element.closest(".item-card-reports")),
-    ).toEqual([]);
-    // Any other report is one line until clicked.
-    const flagged = reports[1]!;
-    expect(flagged.className).toBe("item-card-report-text");
-    expect(flagged.getAttribute("aria-expanded")).toBe("false");
-    expect(flagged.title).toBe(flagged.textContent);
-    fireEvent.click(flagged);
-    expect(flagged.getAttribute("aria-expanded")).toBe("true");
+        .filter((element) => !element.closest(".selected-history")),
+    ).toHaveLength(1);
   });
 
-  it("shows a handoff that repeats the open question as just Flagged handoff", async () => {
+  it("lists an earlier progress note under Latest from, one line until clicked", async () => {
     mockViewport(true, true);
-    const asked: Event = {
-      ...history[0]!,
-      detail: JSON.stringify({ handoff: true, note: handOff.handoff_note }),
+    const earlier: Event = {
+      ...history[1]!,
+      id: 99,
+      at: "2024-04-03T08:00:00.000Z",
+      detail: JSON.stringify({ new: "Pushed the build scripts" }),
     };
     await openWorkspace(undefined, live041Snapshot, (path) =>
       Response.json(
         path === `/api/items/${handOff.id}/events`
-          ? [asked, history[1]!].toReversed()
+          ? [earlier, ...history].toReversed()
           : [],
       ),
     );
@@ -12220,17 +12280,15 @@ describe("the live 0.4.41 workspace", () => {
     const latest = await card().findByRole("heading", {
       name: "Latest from ChatGPT",
     });
-    // The question shows once, in the "ChatGPT asks" box above.
-    expect(
-      within(
-        card().getByRole("group", { name: `Question about ${handOff.title}` }),
-      ).getByText(handOff.handoff_note!),
-    ).toBeTruthy();
-    expect(
-      within(latest.parentElement!)
-        .getAllByRole("button")
-        .map(({ textContent }) => textContent),
-    ).toEqual(["Updated note", "Flagged handoff"]);
+    const reports = within(latest.parentElement!).getAllByRole("button");
+    expect(reports.map(({ textContent }) => textContent)).toEqual([
+      "Pushed the build scripts",
+    ]);
+    const [report] = reports;
+    expect(report!.className).toBe("item-card-report-text");
+    expect(report!.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(report!);
+    expect(report!.getAttribute("aria-expanded")).toBe("true");
   });
 
   it("lists items by their short title, as the radar does, with no Open button", async () => {
@@ -12257,8 +12315,12 @@ describe("the live 0.4.41 workspace", () => {
     expect(russian.title).toBe("");
 
     fireEvent.click(needs.getByRole("button", { name: handOff.title }));
-    expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
-      handOff.title,
+    // The card heads with the short title too, the full title under it.
+    const heading = card().getByRole("heading", { level: 2 });
+    expect(heading.textContent).toBe(handOff.short_title);
+    expect(heading.getAttribute("aria-label")).toBe(handOff.title);
+    expect(card().getByText(handOff.title).className).toBe(
+      "item-card-subtitle",
     );
     // The other one, in the bar under the card, also reads its short title.
     const chip = within(
@@ -12328,6 +12390,48 @@ describe("the live 0.4.44 workspace", () => {
   );
 });
 
+describe("the live workspace's backlog dots at 1400×850", () => {
+  it("counts no drawn dot in a +N, and names every dot it leaves unlabelled", async () => {
+    // Live regression (#207): ProPR's, Heed's and mcptest's backlog dots were
+    // drawn without labels and showed "+1", "+1" and "+2" chips beside them,
+    // which read as hidden items.
+    mockViewport(true, true);
+    mockRadarSize(938, 460);
+    const { container } = await openWorkspace(undefined, live044Snapshot);
+    const backlog = live044Snapshot.items.filter(
+      (item) => item.id.startsWith("live-backlog-") && !item.hidden,
+    );
+    const drawn = backlog.filter((item) =>
+      container.querySelector(`[data-radar-bubble="${item.id}"]`),
+    );
+    // A "+N" counts only items with no dot drawn.
+    const counted = [
+      ...container.querySelectorAll(".radar-slice-more text"),
+    ].reduce((sum, chip) => sum + Number(chip.textContent!.slice(1)), 0);
+    expect(counted).toBe(backlog.length - drawn.length);
+    // A dot whose label has no room keeps its dot, named by its title, with
+    // the title in its hover and focus tooltip.
+    for (const item of drawn) {
+      if (container.querySelector(`[data-label-for="${item.id}"]`)) continue;
+      const dot = container.querySelector<SVGGElement>(
+        `[data-radar-bubble="${item.id}"]`,
+      )!;
+      expect(dot.getAttribute("aria-label")).toBe(item.title);
+      expect(dot.getAttribute("tabindex")).toBe("0");
+      fireEvent.focus(dot);
+      expect(container.querySelector(".radar-tooltip")?.textContent).toContain(
+        item.title,
+      );
+      fireEvent.blur(dot);
+      fireEvent.pointerEnter(dot, { pointerType: "mouse" });
+      expect(container.querySelector(".radar-tooltip")?.textContent).toContain(
+        item.title,
+      );
+      fireEvent.pointerLeave(dot);
+    }
+  });
+});
+
 describe("the live 0.4.43 workspace", () => {
   const todayIds = [
     "russian",
@@ -12388,5 +12492,69 @@ describe("the live 0.4.43 workspace", () => {
     expect(new Set(others).size).toBe(1);
     expect(small).toBeLessThan(others[0]);
     expect(sizeKey()).toBe(true);
+  });
+
+  it("draws the ✓ bubble's ring at the normal weight and names it in the key", async () => {
+    // Live regression (0.4.45): "trading game + zupaflow integration", whose
+    // one sub-item is done, drew its whole outline in the heavy progress
+    // stroke, which read as selected, and the key never said what ✓ meant.
+    mockViewport(true, true);
+    mockRadarSize(960, 880);
+    const { container } = await openWorkspace(undefined, live043Snapshot);
+    const bubble = container.querySelector('[data-radar-bubble="zupaflow"]')!;
+    expect(
+      bubble.querySelector('.radar-bubble-token[data-kind="done"]'),
+    ).toBeTruthy();
+    expect(
+      bubble.querySelector(".radar-progress-ring")!.hasAttribute("data-full"),
+    ).toBe(true);
+    const css = readFileSync(`${import.meta.dirname}/radar.css`, "utf8");
+    expect(css).toMatch(
+      /\.radar-progress-ring\[data-full\]\s*\{\s*stroke-width:\s*2;/,
+    );
+    const key = within(screen.getByRole("list", { name: "Key" }));
+    expect(
+      key
+        .getAllByRole("listitem")
+        .some((item) => item.textContent === "all sub-items done"),
+    ).toBe(true);
+  });
+
+  it("leaves the ✓ out of the key while no bubble draws it", async () => {
+    await openWorkspace();
+    const key = within(screen.getByRole("list", { name: "Key" }));
+    expect(
+      key
+        .getAllByRole("listitem")
+        .some((item) => item.textContent === "all sub-items done"),
+    ).toBe(false);
+  });
+
+  it("zooms into Today from the toolbar's Today button and back", async () => {
+    mockViewport(true, true);
+    mockRadarSize(960, 880);
+    await openWorkspace(undefined, live043Snapshot);
+    const region = screen.getByRole("region", { name: "Attention field" });
+    const svg = region.querySelector<SVGSVGElement>("svg.radar-svg")!;
+    const zoom = within(region).getByRole("group", { name: "Radar zoom" });
+    const today = () =>
+      within(zoom).getByRole("button", { name: "Zoom into Today" });
+    expect(today().textContent).toBe("Today");
+    expect(today().getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(today());
+    await waitFor(() =>
+      expect(today().getAttribute("aria-pressed")).toBe("true"),
+    );
+    expect(zoomTransform(svg).k).toBeGreaterThan(1.2);
+    // The whole of Today is in view, so no caption names the project that
+    // happens to sit in the middle, over the TODAY ring label.
+    expect(
+      within(region).queryByRole("group", { name: "Zoomed cell" }),
+    ).toBeNull();
+    fireEvent.click(today());
+    await waitFor(() =>
+      expect(today().getAttribute("aria-pressed")).toBe("false"),
+    );
+    expect(zoomTransform(svg).k).toBe(1);
   });
 });

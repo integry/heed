@@ -5,12 +5,18 @@ import type { MountAppOptions, MountedApp } from "./web-options.js";
 
 export { ApiError, getJson, postJson, useResource } from "./api.js";
 export type { ApiHelpers, Resource } from "./api.js";
+export {
+  SETTINGS_GROUPS,
+  SettingsRow,
+  SettingsTextField,
+} from "./SettingsPanel.js";
 export type {
   AppUser,
   BuiltInScreenId,
   HeaderSlotProps,
   MountAppOptions,
   MountedApp,
+  SettingsGroup,
   SettingsScreen,
   SettingsScreenProps,
   SignInProps,

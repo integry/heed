@@ -1,11 +1,18 @@
 import { useApi } from "./api";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ReopenBodySchema,
+  projectCode,
+  projectColor,
+  resolveProjectColors,
   type HistoryItem,
   type HistoryPage,
 } from "@heedwork/core";
 import type { Project } from "@heedwork/core";
+import { ProjectBadge, type BadgeProject } from "./ProjectBadge";
+
+/** How long typing in the search field settles before history is fetched. */
+export const HISTORY_SEARCH_DELAY_MS = 250;
 
 interface HistoryProps {
   projects: readonly Project[];
@@ -14,7 +21,6 @@ interface HistoryProps {
   openIds: ReadonlySet<string>;
   pendingIds: ReadonlySet<string>;
   reopen: (id: string, reason: string) => boolean;
-  close: () => void;
 }
 
 function HistoryRow({
@@ -36,14 +42,17 @@ function HistoryRow({
   const [reason, setReason] = useState("");
   const valid = ReopenBodySchema.safeParse({ reason: reason.trim() }).success;
   const date = new Date(item.history_at);
+  const cancelled = item.status !== "done";
   return (
-    <li className="history-row">
+    <li className="history-row" data-status={item.status}>
       <div className="history-row-heading">
-        <div>
+        <div className="history-row-text">
           <p className="item-title">{item.title}</p>
           <p className="stream-meta">
             {project && <span>{project}</span>}
-            <span>{item.status === "done" ? "Done" : "Cancelled"}</span>
+            <span className={cancelled ? "history-status-badge" : undefined}>
+              {cancelled ? "Cancelled" : "Done"}
+            </span>
             <time dateTime={item.history_at}>
               {date.toLocaleDateString(undefined, {
                 dateStyle: "medium",
@@ -54,7 +63,7 @@ function HistoryRow({
         </div>
         {!editing && (
           <button
-            className="subtle"
+            className="subtle history-reopen"
             type="button"
             onClick={() => setEditing(true)}
           >
@@ -107,7 +116,7 @@ function HistoryResults({
   openIds,
   pendingIds,
   reopen,
-}: Omit<HistoryProps, "close"> & { query: string; project: string }) {
+}: HistoryProps & { query: string; project: string }) {
   const { getJson } = useApi();
   const [page, setPage] = useState<HistoryPage | null>(null);
   const [request, setRequest] = useState<{ before?: string }>({});
@@ -226,21 +235,43 @@ function HistoryResults({
   );
 }
 
-export function StreamHistory({ close, ...props }: HistoryProps) {
+/** A history filter chip's badge, in the project's own colour. */
+function badgesOf(projects: readonly Project[]) {
+  const colors = resolveProjectColors(projects);
+  return new Map<string, BadgeProject>(
+    projects.map((project) => [
+      project.id,
+      {
+        name: project.name,
+        code: projectCode(project),
+        color: projectColor(project, colors),
+        logo: project.logo,
+      },
+    ]),
+  );
+}
+
+/**
+ * The history dialog's body. The dialog's own title and close control are its
+ * only ones; the search filters as you type, after a short pause, so a word
+ * costs one request rather than one per key.
+ */
+export function StreamHistory(props: HistoryProps) {
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const [projectId, setProject] = useState("");
   const project = props.projects.some(({ id }) => id === projectId)
     ? projectId
     : "";
+  const badges = useMemo(() => badgesOf(props.projects), [props.projects]);
+  useEffect(() => {
+    const next = draft.trim();
+    if (next === query) return;
+    const timer = setTimeout(() => setQuery(next), HISTORY_SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [draft, query]);
   return (
     <>
-      <div className="section-heading stream-heading">
-        <h2 id="stream-heading">History</h2>
-        <button className="subtle" type="button" onClick={close}>
-          Back to stream
-        </button>
-      </div>
       <form
         className="history-filters"
         role="search"
@@ -250,34 +281,36 @@ export function StreamHistory({ close, ...props }: HistoryProps) {
         }}
       >
         <label>
-          Search history
+          <span className="sr-only">Search history</span>
           <input
             type="search"
+            placeholder="Search history"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
           />
         </label>
-        <button className="subtle" type="submit">
-          Search
-        </button>
       </form>
       <div
-        className="inline-actions history-projects"
+        className="history-projects"
         role="group"
         aria-label="Filter history by project"
       >
         {[{ id: "", name: "All projects" }, ...props.projects].map(
-          ({ id, name }) => (
-            <button
-              key={id}
-              type="button"
-              className="subtle"
-              aria-pressed={id === project}
-              onClick={() => setProject(id)}
-            >
-              {name}
-            </button>
-          ),
+          ({ id, name }) => {
+            const badge = badges.get(id);
+            return (
+              <button
+                key={id}
+                type="button"
+                className="history-project-chip"
+                aria-pressed={id === project}
+                onClick={() => setProject(id)}
+              >
+                {badge && <ProjectBadge project={badge} />}
+                <span>{name}</span>
+              </button>
+            );
+          },
         )}
       </div>
       <HistoryResults

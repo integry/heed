@@ -158,6 +158,12 @@ export function useCommandBar(
   getContext: () => CommandContext,
   getCanvas: () => ChatCanvas,
   notify: (text: string) => void,
+  /**
+   * Runs a typed or spoken view command ("zoom into today", "open <item>",
+   * "close") in the browser. True when it was one: the line clears and no
+   * exchange, model call or reply follows.
+   */
+  runView?: (text: string) => boolean,
 ) {
   const { postJson, requestJson } = useApi();
   const line = useRef<HTMLInputElement>(null);
@@ -378,6 +384,15 @@ export function useCommandBar(
   ) {
     const text = value.trim();
     if (!text) return false;
+    if (!answerTo && !suggested && source !== "option" && runView?.(text)) {
+      if (source === "typed") {
+        setDraft("");
+        setPrefilled(undefined);
+      }
+      setSummary("");
+      setValidation("");
+      return "view" as const;
+    }
     const current = currentChat.current;
     if (
       answerTo &&
@@ -741,13 +756,25 @@ export function useCommandBar(
 }
 
 /**
- * The quick prompts above the line. "plan tomorrow" needs the command model,
- * so it is offered only when one is configured.
+ * The quick prompts above the line: only actions on the work, never a pure
+ * view change (the radar's own controls and typed view commands do those).
+ * "plan tomorrow" needs the command model, "review rolled over" something
+ * rolled over, and "reply to <agent>" an open question.
  */
-export function commandPrompts(model: boolean): string[] {
+export function commandPrompts({
+  model,
+  rolledOver = 0,
+  replyTo,
+}: {
+  model: boolean;
+  rolledOver?: number;
+  /** The agent asking the first open question in Needs you. */
+  replyTo?: string;
+}): string[] {
   return [
     ...(model ? ["plan tomorrow"] : []),
-    "zoom into today",
+    ...(rolledOver > 0 ? ["review rolled over"] : []),
+    ...(replyTo ? [`reply to ${replyTo}`] : []),
     "edit guidance",
   ];
 }
@@ -1142,6 +1169,7 @@ export function CommandBar({
   exitReply,
   changeTarget,
   compact = false,
+  promptList,
 }: {
   command: Command;
   toasts: readonly Toast[];
@@ -1155,8 +1183,14 @@ export function CommandBar({
    * list scrolls or during review. Focusing the line brings the pills back.
    */
   compact?: boolean;
+  /** The quick prompts; by default those `commandPrompts` gives the model. */
+  promptList?: readonly string[];
 }) {
   const input = command.line;
+  // A view command's note sits in the prompts' row, in flow, so it never
+  // covers the radar toolbar; the others stack above the chat card.
+  const viewToasts = toasts.filter(({ quiet }) => quiet).slice(0, 1);
+  const stacked = toasts.filter(({ quiet }) => !quiet);
   const dock = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -1235,12 +1269,12 @@ export function CommandBar({
   }>();
   if (
     closed &&
-    (closed.exchanges !== exchanges || toasts.length > 0 || historyOpen)
+    (closed.exchanges !== exchanges || stacked.length > 0 || historyOpen)
   )
     setClosed(undefined);
 
   function close() {
-    for (const { id } of toasts) dismissToast(id);
+    for (const { id } of stacked) dismissToast(id);
     setClosed({ exchanges, height: overlay.current?.offsetHeight ?? 0 });
   }
 
@@ -1292,7 +1326,7 @@ export function CommandBar({
   ]);
 
   function submit(text?: string) {
-    if (command.submit(text)) reopen();
+    if (command.submit(text) === true) reopen();
   }
 
   // Suggestions sit above the line, so Tab has to be led to them and back.
@@ -1336,7 +1370,15 @@ export function CommandBar({
   const showPrompts = promptsAllowed && !condensed;
   return (
     <div className="command-bar" data-compact={condensed || undefined}>
-      {showPrompts && (
+      {viewToasts.length > 0 && (
+        <ToastRegion
+          className="view-toast"
+          label="View"
+          list={viewToasts}
+          dismiss={dismissToast}
+        />
+      )}
+      {showPrompts && !viewToasts.length && (
         <div
           ref={prompts}
           className="command-prompts"
@@ -1351,17 +1393,19 @@ export function CommandBar({
               setPromptFocused(false);
           }}
         >
-          {commandPrompts(command.model).map((prompt) => (
-            <button
-              key={prompt}
-              type="button"
-              className="prompt-pill"
-              disabled={!live}
-              onClick={() => submit(prompt)}
-            >
-              {prompt}
-            </button>
-          ))}
+          {(promptList ?? commandPrompts({ model: command.model })).map(
+            (prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                className="prompt-pill"
+                disabled={!live}
+                onClick={() => submit(prompt)}
+              >
+                {prompt}
+              </button>
+            ),
+          )}
         </div>
       )}
       <div
@@ -1382,7 +1426,7 @@ export function CommandBar({
           tabIndex={closed ? -1 : undefined}
           onClick={reopen}
         >
-          <ToastRegion list={toasts} dismiss={dismissToast} />
+          <ToastRegion list={stacked} dismiss={dismissToast} />
           {!closed && (
             <Conversation
               {...{ command, live, changeTarget, collapsed, close }}

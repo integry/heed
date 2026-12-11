@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
   isLive,
+  isStale,
   needsMe,
   workspaceInstant,
   type ConnectedApp,
@@ -13,8 +14,10 @@ import { shortAgo } from "./agent-state";
 /** What one agent is doing, derived from the items it reports on. */
 export interface AgentSummary {
   name: string;
-  state: "working" | "blocked" | "idle";
-  /** The item it is working on, waiting on, or touched last. */
+  state: "working" | "stalled" | "blocked" | "idle";
+  /**
+   * The item it is working on, went quiet on, waits on, or touched last.
+   */
   item?: Item;
   /**
    * When it was last active: the working item's heartbeat while it works,
@@ -35,6 +38,15 @@ function touched(item: Item) {
 
 const isOpen = ({ status }: Item) =>
   status !== "done" && status !== "cancelled";
+
+/**
+ * Whether the agent went quiet on this active item: the rule that raises its
+ * "<agent> went quiet 14h ago: check on it" row in Needs you (`needsMe`
+ * by `isStale`, without a handoff: `needsReason`'s stale case).
+ */
+export function wentQuiet(item: Item, now: number) {
+  return !item.hidden && item.handoff !== 1 && isStale(item, now);
+}
 
 /**
  * One row per agent: those named on items, plus any connected agents that
@@ -72,13 +84,24 @@ export function agentSummaries(
       };
     const seenAt = Math.max(-Infinity, ...items.map(heartbeat));
     const open = items.filter(isOpen).sort((a, b) => touched(b) - touched(a));
+    // Gone quiet on active work: amber, like its row in Needs you.
+    const quiet = open.find((item) => wentQuiet(item, now));
+    // "Last seen" is when it last reported on that work, as its Needs you
+    // row says, not a newer heartbeat on some other item.
+    if (quiet)
+      return {
+        name,
+        state: "stalled" as const,
+        item: quiet,
+        seenAt: heartbeat(quiet),
+      };
     // A blocked item is what an idle agent waits on, so it comes first.
     const blocked = open.find(({ status }) => status === "blocked");
     return blocked
       ? { name, state: "blocked" as const, item: blocked, seenAt }
       : { name, state: "idle" as const, item: open[0], seenAt };
   });
-  const rank = { working: 0, blocked: 1, idle: 2 };
+  const rank = { working: 0, stalled: 1, blocked: 2, idle: 3 };
   return summaries.sort(
     (a, b) =>
       rank[a.state] - rank[b.state] ||
@@ -92,8 +115,11 @@ const plural = (count: number) =>
 
 /**
  * The pill's text: "Codex working on Menu +1 · 3 agents" while any agent
- * works, otherwise "3 agents · idle". The count is the connected agents
- * when the workspace knows it.
+ * works, otherwise "3 agents · idle". While any agent is stalled (see
+ * `agentSummaries`), "idle" gives way to "1 stalled", in the menu's amber,
+ * and a working pill ends with it: the pill never reads idle while the menu
+ * shows an agent as Stalled. The count is the connected agents when the
+ * workspace knows it.
  */
 export function agentPillText(
   summaries: readonly AgentSummary[],
@@ -104,17 +130,27 @@ export function agentPillText(
   what?: string;
   more?: string;
   count: string;
+  stalled?: string;
 } {
   const working = summaries.filter(({ state }) => state === "working");
-  const count = Math.max(connectedCount ?? summaries.length, working.length);
+  const quiet = summaries.filter(({ state }) => state === "stalled").length;
+  const count = Math.max(
+    connectedCount ?? summaries.length,
+    working.length + quiet,
+  );
+  const stalled = quiet ? `${quiet} stalled` : undefined;
   const [first] = working;
-  if (!first) return { live: false, count: `${plural(count)} · idle` };
+  if (!first)
+    return stalled
+      ? { live: false, count: plural(count), stalled }
+      : { live: false, count: `${plural(count)} · idle` };
   return {
     live: true,
     lead: first.name,
     what: `working on ${first.item!.short_title || first.item!.title}`,
     more: working.length > 1 ? `+${working.length - 1}` : undefined,
     count: plural(count),
+    ...(stalled && { stalled }),
   };
 }
 
@@ -141,9 +177,10 @@ export function agentActivity(summary: AgentSummary, now: number) {
   const { state, item, seenAt } = summary;
   if (state === "working") return `${item!.title} · working now`;
   if (state === "blocked") return `Idle · waiting on ${item!.title} (blocked)`;
-  if (!Number.isFinite(seenAt)) return "Idle · not seen yet";
+  const label = state === "stalled" ? "Stalled" : "Idle";
+  if (!Number.isFinite(seenAt)) return `${label} · not seen yet`;
   const ago = shortAgo(seenAt, now);
-  return `Idle · last seen ${ago === "just now" ? ago : `${ago} ago`}`;
+  return `${label} · last seen ${ago === "just now" ? ago : `${ago} ago`}`;
 }
 
 /** Connected tokens and apps, fetched only while the popover is open. */
@@ -239,6 +276,7 @@ export function AgentStatus({
         <span
           className="agent-pill-dot"
           data-live={pill.live || undefined}
+          data-stalled={(!pill.live && Boolean(pill.stalled)) || undefined}
           aria-hidden="true"
         />
         <span className="agent-pill-text">
@@ -256,6 +294,15 @@ export function AgentStatus({
             </>
           )}
           {pill.count}
+          {pill.stalled && (
+            <>
+              <span className="agent-pill-sep" aria-hidden="true">
+                {" ·"}
+              </span>
+              <span className="sr-only">,</span>{" "}
+              <span className="agent-pill-stalled">{pill.stalled}</span>
+            </>
+          )}
         </span>
         <span className="agent-pill-caret" aria-hidden="true">
           ▾
@@ -317,13 +364,16 @@ export function AgentStatus({
           )}
           <button
             type="button"
-            className="text-control agent-popover-manage"
+            className="agent-popover-manage"
             onClick={() => {
               setOpen(false);
               manage();
             }}
           >
-            Manage agents
+            <span>Manage agents</span>
+            <span className="agent-popover-arrow" aria-hidden="true">
+              →
+            </span>
           </button>
         </div>
       )}

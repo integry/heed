@@ -287,6 +287,22 @@ function hasRolledOver(
   );
 }
 
+/**
+ * Review mode lists only what is being reviewed: rolled-over rows, and the
+ * parents that hold one, with their other children left out.
+ */
+export function reviewRows(
+  rows: StreamRow<CanvasItem>[],
+  rolledOver: ReadonlySet<string>,
+): StreamRow<CanvasItem>[] {
+  return rows.flatMap((row) => {
+    const children = reviewRows(row.children, rolledOver);
+    return rolledOver.has(row.item.id) || children.length
+      ? [{ ...row, children }]
+      : [];
+  });
+}
+
 function Rows({
   rows,
   id: listId,
@@ -490,16 +506,30 @@ function Rows({
                 </button>
               )}
             </div>
-            {/* The row itself opens the item, so only Mark done joins it. */}
-            {reasoned && !item.handoff && finish && (
+            {/* An agent that went quiet: Check opens the card, the same as
+                the row; Mark done is a quieter text action beside it. */}
+            {reasoned && !item.handoff && (
               <div
                 className="attention-answers"
                 role="group"
                 aria-label={`Act on ${item.title}`}
               >
-                <button type="button" onClick={() => finish(item)}>
-                  Mark done
+                <button
+                  type="button"
+                  data-primary
+                  onClick={() => select(item.id)}
+                >
+                  Check
                 </button>
+                {finish && (
+                  <button
+                    type="button"
+                    className="text-control attention-secondary"
+                    onClick={() => finish(item)}
+                  >
+                    Mark done
+                  </button>
+                )}
               </div>
             )}
             {question && answers && item.handoff === 1 && !inReview && (
@@ -943,10 +973,28 @@ export function AttentionStream({
     highlightedId,
     finish,
   };
+  // While reviewing, each list keeps only the rows under review; the rest
+  // come back when the review ends.
+  const shown = reviewing
+    ? (Object.fromEntries(
+        (Object.keys(labels) as AttentionGroup[]).map((group) => [
+          group,
+          reviewRows(groups[group], rolledOver),
+        ]),
+      ) as unknown as AttentionGroups)
+    : groups;
   const sections = (Object.keys(labels) as AttentionGroup[]).filter(
     (group) =>
-      groups[group].length > 0 || (group === "today" && rolledOver.size > 0),
+      shown[group].length > 0 ||
+      (!reviewing && group === "today" && rolledOver.size > 0),
   );
+  // Needs you collapses to one line while reviewing, as under an open card.
+  const waiting = reviewing
+    ? rowCount(groups.needs) - rowCount(shown.needs)
+    : 0;
+  const waitingLabel = shown.needs.length
+    ? `${waiting} more ${waiting === 1 ? "needs" : "need"} you`
+    : `Needs you · ${waiting}`;
 
   // "+N more" closes the card, then the lists scroll to that group.
   const showGroup = useRef<AttentionGroup | null>(null);
@@ -1021,6 +1069,17 @@ export function AttentionStream({
               </button>
             </div>
           )}
+          {waiting > 0 && (
+            <section
+              className="attention-card attention-needs-strip attention-review-needs"
+              aria-label={waitingLabel}
+            >
+              <h2>
+                {waitingLabel}
+                <small> · after the review</small>
+              </h2>
+            </section>
+          )}
           {sections.map((group) => (
             <section
               key={group}
@@ -1030,7 +1089,7 @@ export function AttentionStream({
             >
               <div className="attention-card-head">
                 <h2>
-                  {labels[group]} · {rowCount(groups[group])}
+                  {labels[group]} · {rowCount(shown[group])}
                 </h2>
                 {group === "today" &&
                   !reviewing &&
@@ -1056,9 +1115,9 @@ export function AttentionStream({
                   </button>
                 </div>
               )}
-              {groups[group].length > 0 ? (
+              {shown[group].length > 0 ? (
                 <Rows
-                  rows={groups[group]}
+                  rows={shown[group]}
                   group={group}
                   {...rowProps}
                   ordering={

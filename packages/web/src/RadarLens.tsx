@@ -51,6 +51,7 @@ import {
   RadarBubble,
   RadarBubbleLabel,
   RadarItemLabel,
+  checkPath,
   RadarProjectBadge,
   StateGlyph,
   rollUpBadge,
@@ -64,6 +65,7 @@ import { itemRing, ringLabels as ringNames } from "./workspace-view";
 import {
   bubbleRadius,
   bandBounds,
+  RADAR_LABEL_FONT,
   cellBounds,
   cellPoint,
   cellPosition,
@@ -112,7 +114,6 @@ import {
   type Cell,
   type Point,
   type Position,
-  type RimTags,
 } from "./radar-geometry";
 import { CANVAS_HOLD_MS, useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasZoom, useRadarZoom } from "./use-canvas-zoom";
@@ -123,6 +124,7 @@ import {
   childOrbit,
   childScale,
   fitCell,
+  fitToday,
   layoutCell,
   placeLabels,
   RADAR_BUBBLE_GROWTH,
@@ -149,7 +151,6 @@ import {
   RIM_LABEL,
   rimBadgeWidth,
   rimLabelPlace,
-  rimTags as rimTagsFor,
   useRadarLabelMeasure,
   wrapRadarLabel,
 } from "./radar-labels";
@@ -1500,7 +1501,9 @@ export function RadarLens({
               texts,
               fallback,
               // A variant too short to read is left out (see
-              // `itemLabelVariants`), and a label with none counts in "+N".
+              // `itemLabelVariants`). A dot with no label that fits keeps
+              // its dot, named by its accessible name and tooltip, and never
+              // counts in "+N".
               label: sizes(texts),
               ...(token &&
                 fallback !== texts && {
@@ -1819,29 +1822,6 @@ export function RadarLens({
 
   const showProjectBadges =
     goal && new Set(setup.map(({ item }) => item.project_id)).size > 1;
-  /**
-   * The project tags on the rim at the resting rotation, their leaders and
-   * the view, which an outer ring's labels may run out to (see `RimTags`).
-   */
-  const rimTags = useMemo((): RimTags | undefined => {
-    if (goal || !hasRimLabels) return undefined;
-    const turn = (restAngle * Math.PI) / 180;
-    return rimTagsFor(
-      projects.flatMap(({ id }, sector) => {
-        const label = rimLabels.get(id);
-        if (!label || (projects.length === 1 && id === INBOX_PROJECT_ID))
-          return [];
-        return [
-          {
-            angle: sliceMiddle(sector, projects.length, weights) + turn,
-            width: label.width,
-          },
-        ];
-      }),
-      viewport.scale,
-      viewport,
-    );
-  }, [goal, hasRimLabels, restAngle, projects, rimLabels, weights, viewport]);
   const signature = useMemo(
     () =>
       JSON.stringify([
@@ -1856,7 +1836,6 @@ export function RadarLens({
               baseEdges,
               edges,
               focusedBand,
-              rimTags ?? null,
               setup.map(
                 ({
                   id,
@@ -1892,7 +1871,6 @@ export function RadarLens({
       baseEdges,
       edges,
       focusedBand,
-      rimTags,
     ],
   );
   // Packed for the settled focus, so the focused band gets the full labels
@@ -1903,9 +1881,8 @@ export function RadarLens({
       base: baseEdges,
       rotation: restAngle,
       focus: focusedBand,
-      rim: rimTags,
     }),
-    [edges, baseEdges, restAngle, focusedBand, rimTags],
+    [edges, baseEdges, restAngle, focusedBand],
   );
   const buildLayout = () => ({
     signature,
@@ -2562,7 +2539,7 @@ export function RadarLens({
       const candidates = [
         selected,
         ...(texts
-          ? [texts.full, texts.narrow, texts.short, texts.tight]
+          ? [texts.full, texts.narrow, texts.short, texts.tight, texts.mini]
           : []
         ).filter((text) => text !== undefined),
       ];
@@ -2907,9 +2884,21 @@ export function RadarLens({
     viewport.scale,
     projects.length,
   ]);
+  /** The view the Today button and "zoom into today" settle on. */
+  const todayFit = fitToday(bandBounds("today", baseEdges).outer, viewport);
+  /** Whether the view rests zoomed into Today, as the Today button left it. */
+  const todayZoomed =
+    !goal &&
+    focus === 0 &&
+    Math.abs(zoom.k - todayFit.k) < 1e-3 &&
+    Math.abs(zoom.x - todayFit.x) < 0.5 &&
+    Math.abs(zoom.y - todayFit.y) < 0.5;
   const zoomedProject = zoomed && projects[zoomed.cell.sector];
+  // Zoomed into the whole of Today, the pressed Today button and the
+  // TODAY ring label already name the view: no caption, least of all one
+  // naming the project that happens to sit in the middle.
   const caption =
-    !goal && zoom.k > 1
+    !goal && zoom.k > 1 && !todayZoomed
       ? zoomed && zoomedProject
         ? `${zoomedProject.name} · ${RADAR_LABELS[zoomed.cell.band]}`
         : RADAR_LABELS[RADAR_BANDS[focus]]
@@ -3020,8 +3009,26 @@ export function RadarLens({
       aimZoom(null);
       resetZoom();
       setFocus(band === null ? 0 : RADAR_BANDS.indexOf(band));
+      // Today is already the overview's focus, so zooming into it magnifies
+      // the Today disc; otherwise the command would change nothing.
+      if (band === "today" && !goal) zoomToToday();
     },
   );
+  function zoomToToday() {
+    endRotation(true);
+    setTooltip(null);
+    setCellTarget(null);
+    zoomAnchor.current = null;
+    canvas.animateTo(todayFit);
+  }
+  /** The Today button: into the Today band, or back to the whole radar. */
+  function toggleToday() {
+    if (drag.dragging()) return;
+    aimZoom(null);
+    resetZoom();
+    setFocus(0);
+    if (!todayZoomed) zoomToToday();
+  }
   useEffect(() => {
     if (!radarZoom) return;
     applyZoom(radarZoom);
@@ -4650,6 +4657,42 @@ export function RadarLens({
                     />
                   </g>
                 )}
+                {overviewLabels &&
+                  [...(layout.radar?.more.values() ?? [])].map((more) => {
+                    // A slice's "+N": its items with no dot drawn, never a
+                    // dot drawn without a label (see `RadarSliceMore`).
+                    if (!more.position || !more.size) return null;
+                    const point = cellPoint(
+                      {
+                        ...more.cell,
+                        radial: bandBounds(more.cell.band, edges),
+                      },
+                      more.position,
+                    );
+                    const titles = more.ids
+                      .map((id) => items.get(id))
+                      .filter((item) => item !== undefined)
+                      .map((item) => item.short_title ?? item.title);
+                    return (
+                      <g
+                        key={`more-${more.sector}`}
+                        className="radar-slice-more"
+                        data-sector={more.sector}
+                        style={{ transform: radarNodeTransform(point) }}
+                      >
+                        <g transform={`scale(${1 / labelScale})`}>
+                          <title>{`${more.ids.length} more: ${titles.join(", ")}`}</title>
+                          <text
+                            textAnchor="middle"
+                            dy="0.35em"
+                            fontSize={RADAR_LABEL_FONT}
+                          >
+                            +{more.ids.length}
+                          </text>
+                        </g>
+                      </g>
+                    );
+                  })}
                 {labelOrder.map((bubble) => {
                   if (finishing && bubble.item.id === preview?.id) return null;
                   if (overviewLabels && bubble.slot) {
@@ -4928,6 +4971,24 @@ export function RadarLens({
                 {KEY_NAMES[state]}
               </li>
             ))}
+            {
+              // The key names the ✓ token only while a bubble draws it.
+              displayed.some(
+                (bubble) => overviewToken(bubble)?.token.kind === "done",
+              ) && (
+                <li>
+                  <svg
+                    viewBox="-9 -9 18 18"
+                    aria-hidden="true"
+                    className="radar-key-done"
+                  >
+                    <circle r={7.5} />
+                    <path d={checkPath(9)} />
+                  </svg>
+                  all sub-items done
+                </li>
+              )
+            }
             {showSizeKey && (
               <li>
                 <svg
@@ -4995,6 +5056,21 @@ export function RadarLens({
             aria-label="Radar zoom"
             role="group"
           >
+            {!goal && (
+              // Into the Today band, and back to the whole radar.
+              <button
+                type="button"
+                className="radar-today-toggle"
+                aria-label="Zoom into Today"
+                aria-pressed={todayZoomed}
+                title={
+                  todayZoomed ? "Back to the whole radar" : "Zoom into Today"
+                }
+                onClick={toggleToday}
+              >
+                Today
+              </button>
+            )}
             <button
               type="button"
               aria-label="Zoom out"

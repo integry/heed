@@ -60,12 +60,12 @@ import {
   type Cell,
   type LabelSize,
   type LabelVariant,
+  type Position,
 } from "./radar-geometry";
 import {
   circleGap,
   circleRectGap,
   rectGap,
-  segmentRectGap,
   type Circle,
   type Rect,
 } from "./radar-packing";
@@ -73,7 +73,6 @@ import {
   itemLabelVariants,
   MIN_LABEL_CHARS,
   radarRimViewport,
-  rimTags,
   type Measure,
 } from "./radar-labels";
 import { goal, now } from "./workspace-fixtures";
@@ -876,7 +875,8 @@ function titled(
 /**
  * A bubble goes without a label only where none fits: not even its narrowest
  * variant has room beside it, as packed. Labels are never hidden to make room
- * for a count, and no "+N" stands for them.
+ * for a count, and a slice's "+N" counts only items with no dot drawn, never
+ * a dot left bare.
  */
 function expectLabelledWhereRoom(
   items: readonly ReturnType<typeof titled>[],
@@ -884,10 +884,16 @@ function expectLabelledWhereRoom(
   scale: number,
   options: { edges?: number[]; focus?: (typeof RADAR_BANDS)[number] } = {},
 ) {
-  expect(layout).not.toHaveProperty("more");
+  const counted = [...layout.more.values()].flatMap(({ ids }) => ids).sort();
+  expect(counted).toEqual(
+    items
+      .filter((item) => !layout.placements.has(item.id))
+      .map(({ id }) => id)
+      .sort(),
+  );
   for (const item of items) {
     if (layout.placements.get(item.id)?.label) continue;
-    for (const variant of ["full", "short", "tight"] as const) {
+    for (const variant of ["full", "short", "tight", "mini"] as const) {
       const size = item.label[variant];
       if (size)
         expect(
@@ -1432,7 +1438,7 @@ it("keeps labels in neighbouring cells clear of each other", () => {
     }
 });
 
-it("labels the most important items in crowded slices, with no +N for the rest", () => {
+it("labels the most important items in crowded slices, a Today title never counted in +N", () => {
   // 20 Goforex and 14 Zupaflow items for Today, beside a quiet Inbox.
   const weights = [1, 20, 14].map(sliceWeight);
   const titles = [
@@ -1471,7 +1477,8 @@ it("labels the most important items in crowded slices, with no +N for the rest",
     const placed = drawn(items, layout, scale);
     // No label overlaps another label, bubble, badge or ring tag.
     expectClearance(placed, layout, scale);
-    // A label goes only where none fits, and no "+N" counts it.
+    // A label goes only where none fits; an outer dot left bare counts in
+    // its slice's "+N", a Today bubble never.
     expectLabelledWhereRoom(items, layout, scale);
     for (const sector of [1, 2]) {
       const cell = crowded.filter((item) => item.cell.sector === sector);
@@ -2362,7 +2369,7 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
       ]);
   });
 
-  describe("its outer dots at 1400×850, with the rim's room", () => {
+  describe("its outer dots at 1400×850, inside the circle", () => {
     // The project tags' widths in CSS pixels, in slice order, and the
     // outer labels as the live titles set them: mcptest's two, Heed's "Logo,
     // favicon & branding" cut to "Logo, favicon…" and ProPR's "Post
@@ -2381,14 +2388,12 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
       }));
     /**
      * The overview as `RadarLens` lays it out in a radar field of this size:
-     * the view by load, the slices as reserved on it, the view on those, and
-     * the layout with the tags on the rim.
+     * the view by load, the slices as reserved on it, and the view on those.
      */
     const overview = (width: number, height: number) => {
       const byLoad = radarRimViewport(width, height, boxes(loads));
       const weights = reserved(byLoad.scale);
       const view = radarRimViewport(width, height, boxes(weights));
-      const rim = rimTags(boxes(weights), view.scale, view);
       const items = itemsWith(weights).map((item) =>
         titles[item.id]
           ? {
@@ -2397,21 +2402,22 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
                 full: size(titles[item.id], 13),
                 short: size(titles[item.id], 13),
                 tight: size(titles[item.id], 13),
+                // About 8 characters and "…" (see `miniLabelText`).
+                mini: size(52, 13),
               },
             }
           : item,
       );
       return {
         scale: view.scale,
-        rim,
-        layout: layoutRadar(items, view.scale, { edges, rim }),
+        items,
+        layout: layoutRadar(items, view.scale, { edges }),
       };
     };
     const outerIds = specs
       .filter(([, band]) => band === "backlog")
       .map(([id]) => id);
-    // The field the radar has in the app at 1400×850, and the taller one
-    // the scale of the checks above was measured on.
+    // The field the radar has in the app at 1400×850, and a taller one.
     const fields = [
       [938, 460],
       [938, 547],
@@ -2432,32 +2438,26 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
       },
     );
 
-    /** Each outer dot's label as packed, from the most important. */
-    const outerLabels = (layout: ReturnType<typeof layoutRadar>) =>
-      outerIds.map(
-        (id) => [id, layout.placements.get(id)!.label?.variant] as const,
-      );
-
     it.each(fields)(
-      "keeps every label in the view, clear of the project tags and their leaders (%ix%i)",
+      "keeps every outer label inside the circle, clear of the others (%ix%i)",
       (width, height) => {
-        const { scale, rim, layout } = overview(width, height);
-        for (const [id, { rects }] of layout.footprints)
-          for (const rect of rects) {
-            expect(rect.left, id).toBeGreaterThanOrEqual(rim.frame.left);
-            expect(rect.right, id).toBeLessThanOrEqual(rim.frame.right);
-            expect(rect.top, id).toBeGreaterThanOrEqual(rim.frame.top);
-            expect(rect.bottom, id).toBeLessThanOrEqual(rim.frame.bottom);
-            for (const tag of rim.tags)
-              expect(rectGap(rect, tag) * scale, id).toBeGreaterThanOrEqual(
-                RADAR_CLEARANCE.label - 1e-6,
-              );
-            for (const leader of rim.leaders)
-              for (const [index, point] of leader.slice(1).entries())
-                expect(
-                  segmentRectGap(leader[index], point, rect) * scale,
-                  id,
-                ).toBeGreaterThanOrEqual(RADAR_CLEARANCE.label - 1e-6);
+        // Live regression (0.4.45): "Post propr.dev…" hung almost wholly
+        // outside the rim, and "Add random daily…" and "Logo, favicon…"
+        // crossed it.
+        const { scale, layout } = overview(width, height);
+        for (const id of outerIds)
+          for (const rect of layout.footprints.get(id)!.rects) {
+            const far = Math.hypot(
+              Math.max(
+                Math.abs(rect.left - CENTER.x),
+                Math.abs(rect.right - CENTER.x),
+              ),
+              Math.max(
+                Math.abs(rect.top - CENTER.y),
+                Math.abs(rect.bottom - CENTER.y),
+              ),
+            );
+            expect(far, id).toBeLessThanOrEqual(RADAR_RADIUS);
           }
         // Labels never overlap, nor run over a bubble.
         const prints = [...layout.footprints];
@@ -2478,47 +2478,67 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
       },
     );
 
-    it("labels every outer dot, past the rim where its slice has no room", () => {
-      // Live regression: Heed's and ProPR's dots and both of mcptest's were
-      // bare, though the room past the rim, short of the tags, was free.
-      // Both mcptest dots keep their rank's size.
-      const { scale, layout } = overview(...fields[1]);
-      expect(outerLabels(layout)).toEqual(outerIds.map((id) => [id, "full"]));
-      const tiers = bandRankedTiers(itemsWith(loads));
-      for (const id of ["backlog-1", "backlog-8"])
-        expect(layout.footprints.get(id)!.circles[0].r * scale).toBeCloseTo(
-          tierRadii("backlog", RADAR_RADIUS * scale)[tiers.get(id)!],
-          6,
-        );
-      // Heed's and ProPR's run out past the rim.
-      for (const id of ["backlog-2", "backlog-3"]) {
-        const [rect] = layout.footprints.get(id)!.rects;
-        const far = Math.hypot(
-          Math.max(
-            Math.abs(rect.left - CENTER.x),
-            Math.abs(rect.right - CENTER.x),
+    it.each(fields)(
+      "counts only items with no dot in +N, chips inside the circle (%ix%i)",
+      (width, height) => {
+        // Live regression (#207 at 1400×850): ProPR's, Heed's and mcptest's
+        // backlog dots were drawn without labels and counted as "+1", "+1"
+        // and "+2" beside them, ProPR's chip outside the rim at 8 o'clock.
+        // A "+N" counts only items with no dot drawn; a dot whose label has
+        // no room keeps its dot, named by its accessible name and tooltip.
+        const { scale, layout, items } = overview(width, height);
+        const noDot = items
+          .filter(({ id }) => !layout.placements.has(id))
+          .map(({ id }) => id);
+        const counted = [...layout.more.values()].flatMap(({ ids }) => ids);
+        expect(counted.sort()).toEqual(noDot.sort());
+        expect(
+          [...layout.more.values()].reduce(
+            (sum, { ids }) => sum + ids.length,
+            0,
           ),
-          Math.max(
-            Math.abs(rect.top - CENTER.y),
-            Math.abs(rect.bottom - CENTER.y),
-          ),
-        );
-        expect(far, id).toBeGreaterThan(RADAR_RADIUS);
-      }
-    });
-
-    it("names one mcptest dot where the field leaves room for only one", () => {
-      // In the smaller field the other has no side left: Today's edge above,
-      // Heed's tag on the left, its own leader below and its pair on the
-      // right. Heed's and ProPR's are named past the rim.
-      const { layout } = overview(...fields[0]);
-      const labelled = new Map(outerLabels(layout));
-      expect(labelled.get("backlog-2")).toBe("full");
-      expect(labelled.get("backlog-3")).toBe("full");
-      expect(
-        ["backlog-1", "backlog-8"].filter((id) => labelled.get(id)),
-      ).toHaveLength(1);
-    });
+        ).toBe(noDot.length);
+        // No dot drawn without a label is ever counted.
+        for (const id of outerIds)
+          if (layout.placements.has(id)) expect(counted, id).not.toContain(id);
+        for (const entry of layout.more.values()) {
+          // Each counted dot is in the slice the "+N" stands for.
+          for (const id of entry.ids)
+            expect(specs.find(([spec]) => spec === id)![2], id).toBe(
+              entry.sector,
+            );
+          // Every chip is drawn, inside the outer circle and clear of every
+          // bubble and label.
+          expect(entry.position, `sector ${entry.sector}`).toBeDefined();
+          expect(entry.size, `sector ${entry.sector}`).toBeDefined();
+          expect(entry.rect, `sector ${entry.sector}`).toBeDefined();
+          const rect = entry.rect!;
+          expect(
+            Math.hypot(
+              Math.max(
+                Math.abs(rect.left - CENTER.x),
+                Math.abs(rect.right - CENTER.x),
+              ),
+              Math.max(
+                Math.abs(rect.top - CENTER.y),
+                Math.abs(rect.bottom - CENTER.y),
+              ),
+            ),
+          ).toBeLessThanOrEqual(RADAR_RADIUS);
+          for (const [id, print] of layout.footprints) {
+            for (const box of print.rects)
+              expect(rectGap(rect, box) * scale, id).toBeGreaterThanOrEqual(
+                RADAR_CLEARANCE.label - 1e-6,
+              );
+            for (const circle of print.circles)
+              expect(
+                circleRectGap(circle, rect) * scale,
+                id,
+              ).toBeGreaterThanOrEqual(RADAR_CLEARANCE.labelCircle - 1e-6);
+          }
+        }
+      },
+    );
   });
 
   it("draws Katja's priority 10 larger than the eight 5s, and shows the size key", () => {
@@ -2533,4 +2553,234 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
     expect(new Set(bandRankedTiers(equal).values())).toEqual(new Set([1]));
     expect(drawnSizeCount(equal, true, (band) => hasFullLabels(band))).toBe(1);
   });
+});
+
+describe("the live 0.4.45 workspace, every item at a stored place", () => {
+  // The live slices clockwise from twelve o'clock: dig.vin, Trading Game,
+  // Goforex, mcptest, Heed, ProPR (with a logo, which only changes its rim
+  // tag) and solv.chat. Today as in 0.4.44; the backlog dig.vin 2, mcptest 2, Heed 1 and ProPR 1, the
+  // hidden item left off the radar. Every item has a stored `layout_pos`,
+  // which the seeded copies #204 checked did not.
+  const loads = [1.9, 3.7, 2.8, 1, 1, 2.8, 1.9];
+  const edges = [0, 250.25, 266.5, 282.75, 325];
+  const size = (width: number, height: number) => ({ width, height });
+  const oneLine = (width: number, narrow?: number, tight = width) => ({
+    full: size(width, 14),
+    ...(narrow && { narrow: size(narrow, 28) }),
+    short: size(width, 14),
+    tight: size(tight, 14),
+  });
+  const twoLines = (width: number, short: number, tight: number, sub = 0) => ({
+    full: size(width, 28 + sub),
+    short: size(short, 14 + sub),
+    tight: size(tight, 14 + sub),
+  });
+  const backlog = {
+    full: size(73, 13),
+    short: size(73, 13),
+    tight: size(73, 13),
+  };
+  type Spec = [
+    id: string,
+    band: "today" | "backlog",
+    sector: number,
+    priority: number,
+    label: Partial<Record<LabelVariant, LabelSize>>,
+    needs?: boolean,
+    token?: [number, Partial<Record<LabelVariant, LabelSize>>],
+  ];
+  const specs: Spec[] = [
+    ["russian", "today", 2, 5, oneLine(115, 71, 50)],
+    ["handoff-goforex", "today", 2, 5, oneLine(108, 61, 69), true],
+    ["twitter", "today", 5, 5, twoLines(81, 132, 46)],
+    [
+      "katja",
+      "today",
+      5,
+      10,
+      twoLines(81, 116, 43),
+      false,
+      [15, twoLines(81, 116, 43, 13)],
+    ],
+    ["solv-admin", "today", 6, 5, twoLines(85, 129, 41)],
+    ["analytics", "today", 0, 5, oneLine(112, 60, 68)],
+    ["ios", "today", 1, 5, oneLine(68)],
+    ["handoff-trading", "today", 1, 5, oneLine(108, 61, 69), true],
+    [
+      "zupaflow",
+      "today",
+      1,
+      5,
+      twoLines(111, 141, 80),
+      false,
+      [8.5, twoLines(111, 141, 80, 13)],
+    ],
+    ...(
+      [
+        [0, 5],
+        [0, 5],
+        [3, 5],
+        [3, 5],
+        [4, 5],
+        [5, 5],
+      ] as const
+    ).map(([sector, priority], index): Spec => [
+      `backlog-${index}`,
+      "backlog",
+      sector,
+      priority,
+      backlog,
+    ]),
+  ];
+  const itemsWith = (
+    weights: readonly number[],
+    place: (id: string) => Position | undefined,
+  ) =>
+    specs.map(([id, band, sector, priority, label, needs, token]) => ({
+      id,
+      priority,
+      position: place(id),
+      cell: { band, sector, sectors: weights.length, weights } as Cell,
+      label,
+      badge: Boolean(needs),
+      attention: needs ? 2 : 0,
+      ...(token && { token: { radius: token[0], label: token[1] } }),
+    }));
+  const scale = 0.704211;
+  const weights = (() => {
+    const items = itemsWith(loads, () => undefined);
+    const tiers = bandRankedTiers(items);
+    return reservedSliceWeights(
+      loads,
+      loads.map((_, sector) =>
+        overviewSliceNeed(
+          items.filter(({ cell }) => cell.sector === sector),
+          tiers,
+          0.709432,
+          edges,
+          sector === 0,
+        ),
+      ),
+    );
+  })();
+  /** Stored places as an earlier layout or drag left them, one set a seed. */
+  const storedPlaces = (seed: number) => {
+    let state = seed;
+    const next = () => (state = (state * 16807) % 2147483647) / 2147483647;
+    const places = new Map(
+      specs.map(([id]) => [id, { angle: next(), radius: next() }]),
+    );
+    return (id: string) => places.get(id);
+  };
+  const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
+  const todayIds = specs
+    .filter(([, band]) => band === "today")
+    .map(([id]) => id);
+
+  it.each(seeds)(
+    "keeps ProPR's labels, and every Today title, under their bubbles (stored places %i)",
+    (seed) => {
+      // Live regression (0.4.45): with a stored place on every item,
+      // "Set up hosted propr for Katja" and "Twitter publish release notes"
+      // flipped above their bubbles, though there was room below: a stored
+      // place pinned each bubble wherever any label fitted, and the search
+      // that spreads a slice's bubbles to keep their titles below only moved
+      // bubbles without one.
+      const layout = layoutRadar(
+        itemsWith(weights, storedPlaces(seed)),
+        scale,
+        {
+          edges,
+        },
+      );
+      for (const id of todayIds) {
+        const label = layout.placements.get(id)!.label;
+        expect([id, label?.side]).toEqual([id, "below"]);
+      }
+      for (const id of ["twitter", "katja"])
+        expect([id, layout.placements.get(id)!.label?.variant]).toEqual([
+          id,
+          "full",
+        ]);
+    },
+  );
+
+  it("keeps a stored place where every title still fits under its bubble", () => {
+    // A bubble the user placed stays where it is unless that costs a title.
+    const places = storedPlaces(1);
+    const free = layoutRadar(
+      itemsWith(weights, () => undefined),
+      scale,
+      {
+        edges,
+      },
+    );
+    const stored = (id: string) =>
+      id === "solv-admin" ? free.placements.get(id)!.position : places(id);
+    const layout = layoutRadar(itemsWith(weights, stored), scale, { edges });
+    expect(layout.placements.get("solv-admin")!.position).toEqual(
+      free.placements.get("solv-admin")!.position,
+    );
+  });
+
+  it.each(seeds)(
+    "keeps every line of a two-line label 6 px from every other bubble's outline (stored places %i)",
+    (seed) => {
+      // Live regression (0.4.45): "zupaflow integration", the second line
+      // of Trading Game's two-line label, sat 2 to 3 px above the "Test iOS
+      // app" bubble as drawn. Each line, the last one included, keeps the
+      // clearance from the outline, half of whose stroke lies outside the
+      // bubble's radius.
+      const layout = layoutRadar(
+        itemsWith(weights, storedPlaces(seed)),
+        scale,
+        {
+          edges,
+        },
+      );
+      for (const id of todayIds) {
+        const [rect] = layout.footprints.get(id)!.rects;
+        if (!rect) continue;
+        const line = 14 / scale;
+        for (let top = rect.top; top < rect.bottom - 1e-9; top += line) {
+          const lineRect = {
+            ...rect,
+            top,
+            bottom: Math.min(rect.bottom, top + line),
+          };
+          for (const [other, print] of layout.footprints) {
+            if (other === id) continue;
+            for (const circle of print.circles)
+              expect(
+                circleRectGap(circle, lineRect) * scale - DOT_OUTLINE / 2,
+                `${id}/${other}`,
+              ).toBeGreaterThanOrEqual(RADAR_CLEARANCE.labelCircle - 1e-6);
+          }
+        }
+      }
+    },
+  );
+
+  it.each(seeds)(
+    "keeps 4 px between the ring labels and every outer dot's outline (stored places %i)",
+    (seed) => {
+      // Live regression (0.4.45): the BACKLOG ring label sat squeezed
+      // between dig.vin's two dots.
+      const layout = layoutRadar(
+        itemsWith(weights, storedPlaces(seed)),
+        scale,
+        {
+          edges,
+        },
+      );
+      for (const [id, print] of layout.footprints) {
+        if (!id.startsWith("backlog")) continue;
+        for (const pill of layout.pills)
+          expect(
+            circleRectGap(print.circles[0], pill) * scale - DOT_OUTLINE / 2,
+            id,
+          ).toBeGreaterThanOrEqual(RADAR_CLEARANCE.pill - 1e-6);
+      }
+    },
+  );
 });

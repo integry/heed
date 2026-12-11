@@ -63,6 +63,22 @@
   animation: stream-pulse 2s ease-out infinite;
 }
 
+.agent-pill-dot[data-stalled],
+.agent-popover-dot[data-state="stalled"] {
+  background: var(--attention);
+}
+
+/* "1 stalled" in the pill, the same amber as the menu's Stalled row. */
+.agent-pill-stalled {
+  color: var(--attention);
+  font-weight: 600;
+}
+
+.agent-popover-row[data-state="stalled"] .agent-popover-what {
+  color: var(--attention);
+  font-weight: 600;
+}
+
 .agent-popover-dot[data-state="blocked"] {
   background: var(--muted);
 }
@@ -156,9 +172,31 @@ button.agent-popover-row:focus-visible {
   color: var(--muted);
 }
 
+/* Its own full-width row under a divider, so it reads as a way out. */
 .agent-popover-manage {
-  margin: 2px 8px 4px;
-  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  width: calc(100% + 12px);
+  margin: 6px -6px -6px;
+  padding: 10px 14px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 12px 12px;
+  background: transparent;
+  color: var(--text);
+  font: 600 13px / 1.3 var(--body);
+  text-align: start;
+  cursor: pointer;
+}
+
+.agent-popover-manage:is(:hover, :focus-visible) {
+  background: var(--hover-tint);
+}
+
+.agent-popover-arrow {
+  color: var(--muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

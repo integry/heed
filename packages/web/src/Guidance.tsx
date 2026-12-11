@@ -3,6 +3,10 @@ import { GuidanceTextSchema, MAX_GUIDANCE_LENGTH } from "@heedwork/core";
 import type { Settings } from "@heedwork/core";
 import { dateLabel, Panel, useAction } from "./workspace-controls";
 import { UnwantedRules } from "./NotWanted";
+
+/** A concrete example of guidance, shown while the field is empty. */
+export const GUIDANCE_PLACEHOLDER =
+  "Keep Today under 6 items. Don't interrupt me for copy edits. ProPR launch work comes first.";
 import type { SaveMutation } from "./workspace-controls";
 
 export function Guidance({
@@ -25,6 +29,7 @@ export function Guidance({
   const draft = edit ?? settings.guidance;
   const count = [...draft].length;
   const valid = GuidanceTextSchema.safeParse(draft).success;
+  const edited = draft !== settings.guidance;
   return (
     <Panel title="Guidance" close={close}>
       <p className="panel-intro">
@@ -34,7 +39,7 @@ export function Guidance({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!valid || draft === settings.guidance) return;
+          if (!valid || !edited) return;
           void run(async () => {
             await save(
               { type: "SET_GUIDANCE", input: { text: draft } },
@@ -51,6 +56,7 @@ export function Guidance({
             autoFocus
             rows={7}
             value={draft}
+            placeholder={GUIDANCE_PLACEHOLDER}
             disabled={busy}
             aria-invalid={!valid}
             aria-describedby="guidance-count"
@@ -77,8 +83,8 @@ export function Guidance({
             {saved ? "Guidance saved." : ""}
           </span>
           <button
-            className="primary"
-            disabled={!live || busy || !valid || draft === settings.guidance}
+            className={edited ? "primary" : "subtle"}
+            disabled={!live || busy || !valid || !edited}
           >
             {busy ? "Saving…" : "Save guidance"}
           </button>

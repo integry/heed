@@ -14,6 +14,8 @@ import {
   minimumLabelText,
   isLabelStub,
   MIN_LABEL_CHARS,
+  MIN_MINI_LABEL_CHARS,
+  miniLabelText,
   radarRimViewport,
   RIM_LABEL,
   rimBadgeWidth,
@@ -235,8 +237,9 @@ it("keeps at least 12 characters in an outer label, cut after a whole word", () 
   );
   expect(kept.short?.lines).toEqual(["Add the invoice…"]);
   expect(kept.tight).toEqual(kept.short);
-  for (const text of Object.values(kept))
-    expect(isLabelStub(text!.lines)).toBe(false);
+  // Only the last try before the dot goes without, `mini`, is shorter.
+  for (const variant of ["full", "short", "tight"] as const)
+    expect(isLabelStub(kept[variant]!.lines)).toBe(false);
   // Only "Add…" would fit the line: the label is the shortest readable cut
   // instead, a little wider than the line, never a stub and never none.
   const minimum = itemLabelVariants(
@@ -271,6 +274,51 @@ it("keeps at least 12 characters in an outer label, cut after a whole word", () 
       ),
     ),
   ).toEqual(["full", "short", "tight"]);
+});
+
+it("tries an outer label cut to about 8 characters before it goes", () => {
+  expect(MIN_MINI_LABEL_CHARS).toBe(8);
+  // A whole word where that keeps 8 to 12 characters.
+  expect(miniLabelText("Twitter publish", "outer", measure).lines).toEqual([
+    "Twitter…",
+  ]);
+  expect(
+    miniLabelText("Backtest the strategy", "outer", measure).lines,
+  ).toEqual(["Backtest…"]);
+  // Never ending on a joining word: a little of the next word instead.
+  expect(
+    miniLabelText("Add the invoice reminders", "outer", measure).lines,
+  ).toEqual(["Add the in…"]);
+  // Otherwise cut after 8 characters, never ending on a space or sign.
+  expect(
+    miniLabelText("Post propr.dev launch notes", "outer", measure).lines,
+  ).toEqual(["Post pro…"]);
+  expect(
+    miniLabelText("Logo, favicon & branding", "outer", measure).lines,
+  ).toEqual(["Logo, fa…"]);
+  // A short title stays whole.
+  expect(miniLabelText("Ship it", "outer", measure).lines).toEqual(["Ship it"]);
+  // It is offered as `mini`, narrower than the other cuts, and only outside
+  // Today and the focused band.
+  const variants = itemLabelVariants(
+    "Post propr.dev launch notes",
+    "outer",
+    undefined,
+    measure,
+  );
+  expect(variants.mini?.lines).toEqual(["Post pro…"]);
+  expect(variants.mini!.width).toBeLessThan(variants.tight!.width);
+  expect(
+    itemLabelVariants(
+      "Post propr.dev launch notes",
+      "today",
+      undefined,
+      measure,
+    ).mini,
+  ).toBeUndefined();
+  expect(
+    itemLabelVariants("Ship it", "outer", undefined, measure).mini,
+  ).toBeUndefined();
 });
 
 it("gives a highlighted outer item a readable label", () => {

@@ -41,7 +41,12 @@ import {
   type TokenMetadata,
   type UnwantedRuleProposal,
 } from "@heedwork/core";
-import { CommandBar, commandChangeLabel, useCommandBar } from "./CommandBar";
+import {
+  CommandBar,
+  commandChangeLabel,
+  commandPrompts,
+  useCommandBar,
+} from "./CommandBar";
 import { useToasts } from "./toasts";
 import { AttentionStream, type TriageAction } from "./AttentionStream";
 import { SelectedItem } from "./SelectedItem";
@@ -63,6 +68,7 @@ import {
   TokenSecret,
 } from "./CommandPanels";
 import { AgentsPanel } from "./AgentsPanel";
+import { SettingsPanel } from "./SettingsPanel";
 import { AgentStatus } from "./agent-status";
 import { projectColorsOf } from "./ProjectBadge";
 import { rolledOverAge } from "./AgeTag";
@@ -84,6 +90,8 @@ import {
 } from "./lenses";
 import { isRadarRowVisible, radarPath, radarTree } from "./RadarLens";
 import { StreamHistory } from "./stream-history";
+import { matchItem, parseViewCommand } from "./view-commands";
+import { RADAR_LABELS } from "./radar-geometry";
 import { createWorkspaceConnection } from "./workspace-connection";
 import {
   dateLabel,
@@ -338,6 +346,7 @@ function Workspace({
     },
     connection.getSnapshot,
     notify,
+    (text) => runViewCommand(text),
   );
   const { line } = command;
   useLayoutEffect(() => {
@@ -755,6 +764,8 @@ function Workspace({
     } else if (inGraph) closeGraph();
     else if (radarViews.length)
       leaveItemView(radarViews.at(-2)?.item.id ?? null);
+    // An open item card closes like a dialog does.
+    else if (inspected) closeItemCard();
     else return false;
     return true;
   });
@@ -1415,6 +1426,80 @@ function Workspace({
     if (!state.settings) return false;
     setActivePanel({ kind: "guidance" });
     return true;
+  }
+
+  /** The first open question in Needs you, which "reply to <agent>" answers. */
+  function firstQuestion(agent?: string) {
+    const rows = [...derived.groups.needs];
+    for (const row of rows) {
+      rows.push(...row.children);
+      const { item } = row;
+      if (
+        hasOpenHandoff(item) &&
+        (!agent ||
+          (item.agent_name ?? item.title).toLowerCase() === agent.toLowerCase())
+      )
+        return item;
+    }
+    return undefined;
+  }
+
+  /**
+   * Runs a typed view command in the browser: no model call and no chat
+   * exchange, at most a quiet one-line note. False when the text is not one
+   * (or names nothing here), so it goes on to the interpreter.
+   */
+  function runViewCommand(text: string) {
+    if (replyId) return false;
+    const wanted = parseViewCommand(text);
+    if (!wanted) return false;
+    const note = (text: string, undo?: () => void) =>
+      toasts.actions.show({ text, undo, quiet: true, key: "view-command" });
+    switch (wanted.type) {
+      case "zoom":
+        if (!zoomBand(wanted.band)) return false;
+        // Undo goes back to the whole radar.
+        if (wanted.band)
+          note(`Zoomed into ${RADAR_LABELS[wanted.band]}`, () =>
+            zoomBand(null),
+          );
+        return true;
+      case "open": {
+        const item = matchItem(wanted.query, view.items.values());
+        if (!item) return false;
+        selectStreamItem(item.id, true);
+        return true;
+      }
+      case "history":
+      case "hidden":
+        setActivePanel({ kind: wanted.type });
+        return true;
+      case "settings":
+        if (!options?.extraSettingsScreens?.length) return false;
+        setActivePanel({ kind: "host" });
+        return true;
+      case "guidance":
+        return openGuidance();
+      case "review":
+        if (!derived.rolledOver.size) {
+          note("Nothing rolled over.");
+          return true;
+        }
+        closeItemCard();
+        setReviewing(true);
+        return true;
+      case "reply": {
+        const item = firstQuestion(wanted.agent);
+        if (!item) return false;
+        typeReply(item);
+        return true;
+      }
+      case "close":
+        if (activePanel) setActivePanel(null);
+        else if (inspected) closeItemCard();
+        else if (reviewing) setReviewing(false);
+        return true;
+    }
   }
 
   async function executeCommand(
@@ -2182,6 +2267,11 @@ function Workspace({
         <CommandBar
           compact={phone && (listScrolled || reviewing)}
           command={command}
+          promptList={commandPrompts({
+            model: command.model,
+            rolledOver: reviewing ? 0 : derived.rolledOver.size,
+            replyTo: firstQuestion()?.agent_name ?? undefined,
+          })}
           toasts={toasts.list}
           dismissToast={toasts.actions.dismiss}
           changeTarget={commandChangeTarget}
@@ -2311,7 +2401,6 @@ function Workspace({
             live={live}
             openIds={openHistoryIds}
             pendingIds={pendingReopens}
-            close={closePanel}
             reopen={(item_id, reason) =>
               connection.mutate({
                 type: "REOPEN_ITEM",
@@ -2403,16 +2492,11 @@ function Workspace({
         </Panel>
       )}
       {panel === "host" && (
-        <Panel title="Settings" close={closePanel}>
-          {options?.extraSettingsScreens?.map(
-            ({ id, label, component: Screen }) => (
-              <section key={id} aria-label={label}>
-                <h3>{label}</h3>
-                <Screen {...screenProps} />
-              </section>
-            ),
-          )}
-        </Panel>
+        <SettingsPanel
+          screens={options?.extraSettingsScreens ?? []}
+          screenProps={screenProps}
+          close={closePanel}
+        />
       )}
     </div>
   );

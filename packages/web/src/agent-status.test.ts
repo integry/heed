@@ -5,6 +5,7 @@ import {
   agentPillText,
   agentPillTone,
   agentSummaries,
+  wentQuiet,
 } from "./agent-status";
 import { goal, now } from "./workspace-fixtures";
 
@@ -109,7 +110,7 @@ it("shows one working agent without +N", () => {
 });
 
 it("says idle with a grey dot when no agent is working", () => {
-  const summaries = agentSummaries([stale, dotQueued], now);
+  const summaries = agentSummaries([dotBlocked, dotQueued], now);
   expect(summaries.every(({ state }) => state !== "working")).toBe(true);
   expect(agentPillText(summaries, 3)).toEqual({
     live: false,
@@ -120,7 +121,35 @@ it("says idle with a grey dot when no agent is working", () => {
     count: "1 agent · idle",
   });
   // Without a connected count, the agents seen on items count.
-  expect(agentPillText(summaries).count).toBe("2 agents · idle");
+  const docs = item({ id: "docs", title: "Docs", agent_name: "Docs" });
+  expect(agentPillText(agentSummaries([dotBlocked, docs], now)).count).toBe(
+    "2 agents · idle",
+  );
+});
+
+it("says how many agents are stalled, never idle, while the menu shows one", () => {
+  // Live 0.4.45: the pill read "1 agent · idle" while the menu showed
+  // Nightly as "Stalled · last seen 3h ago".
+  const summaries = agentSummaries([stale, dotQueued], now);
+  expect(summaries.map(({ state }) => state)).toEqual(["stalled", "idle"]);
+  expect(agentPillText(summaries, 1)).toEqual({
+    live: false,
+    count: "1 agent",
+    stalled: "1 stalled",
+  });
+  expect(agentPillText(summaries, 3)).toMatchObject({
+    count: "3 agents",
+    stalled: "1 stalled",
+  });
+  // A working agent leads, and the stalled one still shows.
+  expect(agentPillText(agentSummaries([codex, stale], now), 2)).toEqual({
+    live: true,
+    lead: "Codex",
+    what: "working on Goforex chart",
+    more: undefined,
+    count: "2 agents",
+    stalled: "1 stalled",
+  });
 });
 
 it("lists connected agents with no items and says what each is doing", () => {
@@ -130,18 +159,18 @@ it("lists connected agents with no items and says what each is doing", () => {
   ]);
   expect(summaries.map(({ name }) => name)).toEqual([
     "codex",
-    "OpenAI Dot",
     "Nightly",
+    "OpenAI Dot",
     "Docs",
   ]);
   expect(summaries.map((summary) => agentActivity(summary, now))).toEqual([
     "Implement the Goforex chart analyser · working now",
+    "Stalled · last seen 3h ago",
     "Idle · waiting on mcptest article visualisation (blocked)",
-    "Idle · last seen 3h ago",
     "Idle · not seen yet",
   ]);
   // A blocked item wins over a newer queued one.
-  expect(summaries[1].item?.id).toBe("dot-blocked");
+  expect(summaries[2].item?.id).toBe("dot-blocked");
   expect(summaries[3].item).toBeUndefined();
 });
 
@@ -176,4 +205,37 @@ it("keeps the trigger flat while every agent is idle, tinted only for work or a 
   // Not once it is finished or hidden.
   expect(tone([{ ...asking, status: "done" }])).toBeUndefined();
   expect(tone([{ ...asking, hidden: 1 }])).toBeUndefined();
+});
+
+it("shows an agent that went quiet on active work as stalled, not idle", () => {
+  // The same rule raises "Nightly went quiet 3h ago: check on it" in Needs you.
+  const [summary] = agentSummaries([stale, dotQueued], now);
+  expect(summary).toMatchObject({
+    name: "Nightly",
+    state: "stalled",
+    item: { id: "stale" },
+  });
+  expect(agentActivity(summary, now)).toBe("Stalled · last seen 3h ago");
+  expect(wentQuiet(stale, now)).toBe(true);
+  // A question waiting on the user is not the agent going quiet.
+  expect(wentQuiet(item({ ...stale, handoff: 1 }), now)).toBe(false);
+  // Fresh work, finished work and hidden work are not stalled.
+  expect(wentQuiet(claude, now)).toBe(false);
+  expect(wentQuiet(item({ ...stale, status: "done" }), now)).toBe(false);
+  expect(wentQuiet(item({ ...stale, hidden: 1 }), now)).toBe(false);
+  // An agent with only queued work stays idle.
+  expect(agentSummaries([dotQueued], now)[0].state).toBe("idle");
+});
+
+it("dates a stalled agent by the work it went quiet on", () => {
+  // A newer heartbeat on finished work doesn't make it "last seen just now".
+  const finished = item({
+    ...stale,
+    id: "finished",
+    status: "done",
+    last_heartbeat_at: "2024-04-03T11:59:00Z",
+  });
+  const [summary] = agentSummaries([finished, stale], now);
+  expect(summary.state).toBe("stalled");
+  expect(agentActivity(summary, now)).toBe("Stalled · last seen 3h ago");
 });

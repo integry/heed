@@ -229,6 +229,26 @@ dialog::backdrop {
 .panel-heading {
   margin-bottom: 18px;
 }
+/* The one close control on every dialog and the item card (see CloseButton). */
+.close-control {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+}
+.close-control:hover {
+  background: var(--hover-tint);
+  color: var(--text);
+}
 textarea {
   display: block;
   width: 100%;
@@ -487,11 +507,57 @@ dialog {
   font-style: italic;
 }
 
+/* A history row: title and meta on the left, Reopen on the right. */
 .history-row-heading {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.history-row-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.history-reopen {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.history-row[data-status="cancelled"] .item-title {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.history-status-badge {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.history-projects {
+  display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.history-project-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+}
+.history-project-chip:hover {
+  background: var(--hover-tint);
+  color: var(--text);
+}
+.history-project-chip[aria-pressed="true"] {
+  border-color: var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-weight: 650;
 }
 
 .stream-empty {
@@ -521,10 +587,12 @@ dialog {
 .history-filters input {
   min-width: 0;
   width: 100%;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: var(--radius);
-  padding: 6px 9px;
+  min-height: 36px;
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
+  background: var(--card);
+  border-radius: 8px;
+  padding: 7px 10px;
   color: var(--text);
   font: inherit;
 }
@@ -627,4 +695,144 @@ dialog {
 .not-wanted small {
   font-family: var(--mono);
   font-size: 11px;
+}
+
+/* Settings dialog: host screens grouped into Account, Workspace, Usage &
+   billing and a danger section, with no browser-default list or link styling. */
+.settings-panel {
+  width: min(calc(100% - 32px), 560px);
+}
+.settings-group {
+  display: grid;
+  gap: 10px;
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+}
+.settings-group:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+.settings-group-title {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.settings-screen-title {
+  font-size: 0.93rem;
+  font-weight: 650;
+}
+.settings-group[data-group="danger"] {
+  margin-top: 8px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
+}
+.settings-group[data-group="danger"] .settings-group-title {
+  color: var(--danger);
+}
+.settings-group[data-group="danger"] button {
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  color: var(--danger);
+}
+.settings-panel ul,
+.settings-panel ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-panel li,
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.settings-panel li:last-child,
+.settings-row:last-child {
+  border-bottom: 0;
+}
+.settings-panel dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 16px;
+  margin: 0;
+}
+.settings-panel dt,
+.settings-row-key {
+  color: var(--muted);
+}
+.settings-panel dd {
+  margin: 0;
+  text-align: end;
+}
+.settings-row-value {
+  font-variant-numeric: tabular-nums;
+}
+.settings-row-bar {
+  flex-basis: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--hover-tint);
+}
+.settings-row-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--muted);
+}
+.settings-row-bar[data-full] > span {
+  background: var(--attention);
+}
+.settings-panel a {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  text-decoration: none;
+}
+.settings-panel a:hover {
+  background: var(--hover-tint);
+}
+.settings-panel button {
+  width: fit-content;
+  padding: 6px 12px;
+  font-size: 0.9rem;
+}
+.settings-panel .close-control {
+  padding: 0;
+  font-size: 20px;
+}
+.settings-panel label,
+.settings-field {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+.settings-field-input {
+  display: flex;
+  gap: 8px;
+}
+.settings-panel input:not([type="checkbox"], [type="radio"]) {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--text) 24%, transparent);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font:
+    400 0.93rem/1.4 system-ui,
+    sans-serif;
 }
