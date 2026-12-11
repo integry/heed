@@ -70,6 +70,11 @@ export function Panel({
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     dialog.current?.showModal();
+    // The dialog's main field, when it marks one, takes focus on open rather
+    // than the close control (showModal focuses the first control).
+    dialog.current
+      ?.querySelector<HTMLElement>("[data-autofocus]")
+      ?.focus({ preventScroll: true });
   }, []);
   return (
     <dialog

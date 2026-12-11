@@ -8,7 +8,7 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
-import { resolveProjectColors, rollUpRing } from "@heedwork/core";
+import { rollUpRing } from "@heedwork/core";
 import type { CanvasItem, ProjectColor } from "@heedwork/core";
 import type { LensProps } from "./lenses";
 import {
@@ -22,6 +22,7 @@ import { useCanvasDrag } from "./use-canvas-drag";
 import { useCanvasZoom } from "./use-canvas-zoom";
 import { itemRing, ringLabels } from "./workspace-view";
 import "./treemap.css";
+import { useProjectColors } from "./ProjectBadge";
 
 type TileControls = Pick<
   LensProps,
@@ -187,7 +188,7 @@ export function TreemapLens({
   const lastTap = useRef<{ key: string; time: number } | null>(null);
   const [path, setPath] = useState<string[]>([]);
   const [{ width, height }, setSize] = useState({ width: 800, height: 560 });
-  const colors = useMemo(() => resolveProjectColors(projects), [projects]);
+  const colors = useProjectColors(projects);
   const root = useMemo(
     () => buildTreemap(projects, tree, showGhosts),
     [projects, tree, showGhosts],

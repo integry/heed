@@ -1,8 +1,10 @@
 import { render } from "@testing-library/react";
 import { createElement } from "react";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { RadarBubbleLabel, type Bubble } from "./RadarBubble";
-import { CENTER, sliceMiddle } from "./radar-geometry";
+import { CENTER, radarViewport, sliceMiddle } from "./radar-geometry";
+import { fitToday } from "./radar-zoom";
+import { bandBounds } from "./radar-geometry";
 import {
   clipRimName,
   fitRadarLabel,
@@ -19,7 +21,9 @@ import {
   radarRimViewport,
   RIM_LABEL,
   rimBadgeWidth,
+  pinRimLabels,
   rimLabelPlace,
+  RIM_PIN_MARGIN,
   wrapWords,
 } from "./radar-labels";
 import { RADAR_RADIUS } from "./radar-geometry";
@@ -457,4 +461,86 @@ it("balances a wrapped title and offers a long line on two narrow ones", () => {
   expect(
     itemLabelVariants("Ship the page", "today", undefined, measure).narrow,
   ).toBeUndefined();
+});
+
+describe("rim labels zoomed into Today", () => {
+  // The live windows: 2113×1339 and 1400×850 CSS px (radar panel sizes).
+  for (const [width, height] of [
+    [1380, 1180],
+    [900, 700],
+  ] as const) {
+    it(`pins every label whole inside a ${width}×${height} view`, () => {
+      const viewport = radarViewport(width, height, false);
+      const zoom = fitToday(bandBounds("today").outer, viewport);
+      const sectors = 7;
+      const weights = Array.from({ length: sectors }, () => 1 / sectors);
+      const labels = Array.from({ length: sectors }, (_, sector) => ({
+        id: `p${sector}`,
+        angle: sliceMiddle(sector, sectors, weights),
+        // "solv.chat · 1" and longer names.
+        width: 110 + sector * 12,
+      }));
+      const pins = pinRimLabels(labels, zoom, viewport, viewport.scale);
+      // Zoomed in, the rim is far off screen: every label is pinned.
+      expect([...pins.keys()].sort()).toEqual(labels.map(({ id }) => id));
+      const margin = RIM_PIN_MARGIN / viewport.scale - 1e-6;
+      const half = RIM_LABEL.badgeHeight / 2 / viewport.scale;
+      const boxes = labels.map(({ id, width: pixels, angle }) => {
+        const pin = pins.get(id)!;
+        const box = {
+          left: pin.x,
+          right: pin.x + pixels / viewport.scale,
+          top: pin.y - half,
+          bottom: pin.y + half,
+        };
+        // Badge and name whole, inside the view's edge.
+        expect(box.left).toBeGreaterThanOrEqual(viewport.x + margin);
+        expect(box.right).toBeLessThanOrEqual(
+          viewport.x + viewport.width - margin,
+        );
+        expect(box.top).toBeGreaterThanOrEqual(viewport.y + margin);
+        expect(box.bottom).toBeLessThanOrEqual(
+          viewport.y + viewport.height - margin,
+        );
+        // Along its slice's direction from the globe's centre.
+        const center = {
+          x: zoom.k * CENTER.x + zoom.x,
+          y: zoom.k * CENTER.y + zoom.y,
+        };
+        const middle = {
+          x: (box.left + box.right) / 2 - center.x,
+          y: (box.top + box.bottom) / 2 - center.y,
+        };
+        expect(
+          middle.x * Math.cos(angle) + middle.y * Math.sin(angle),
+        ).toBeGreaterThan(0);
+        return box;
+      });
+      // No label covers another.
+      for (const [index, a] of boxes.entries())
+        for (const b of boxes.slice(index + 1))
+          expect(
+            a.right <= b.left ||
+              b.right <= a.left ||
+              a.bottom <= b.top ||
+              b.bottom <= a.top,
+          ).toBe(true);
+    });
+  }
+
+  it("leaves labels in place at rest and when the centre is off screen", () => {
+    const viewport = radarViewport(900, 700, false);
+    const labels = [{ id: "a", angle: -2.5, width: 110 }];
+    expect(
+      pinRimLabels(labels, { k: 1, x: 0, y: 0 }, viewport, viewport.scale).size,
+    ).toBe(0);
+    expect(
+      pinRimLabels(
+        labels,
+        { k: 4, x: -4 * CENTER.x + viewport.x, y: 0 },
+        viewport,
+        viewport.scale,
+      ).size,
+    ).toBe(0);
+  });
 });

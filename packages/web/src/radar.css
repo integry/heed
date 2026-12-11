@@ -304,11 +304,10 @@
 }
 
 /* Today: on while the view rests zoomed into the Today band. */
+/* Pressed, it is filled dark, so it reads apart from Reset beside it. */
 .radar-zoom-controls .radar-today-toggle[aria-pressed="true"] {
-  background: var(
-    --hover-tint,
-    color-mix(in srgb, var(--text) 8%, transparent)
-  );
+  background: var(--text);
+  color: var(--radar-card);
   font-weight: 650;
 }
 
@@ -416,6 +415,17 @@
   -webkit-touch-callout: none;
   cursor: grab;
   user-select: none;
+}
+
+/* Pinned project tags, above the drawing and outside its edge fade. */
+.radar-rim-overlay {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 /* Not inherited, so that a gesture does not restyle the scene on every frame. */
@@ -607,6 +617,40 @@
 
 .radar-project-label[role="button"]:is(:hover, :focus-visible) {
   text-decoration: underline;
+}
+
+/* A rim label pinned inside the view's edge while magnified sits over the
+   drawing: a halo in the card colour keeps its name readable. */
+.radar-project-rim[data-pinned]
+  :is(.radar-project-label, .radar-project-count) {
+  paint-order: stroke;
+  stroke: var(--radar-card);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+/* Zoomed into Today, the backlog band at the view's edges fades out, so no
+   half-shown dot, label or "+N" leaks into the corners. */
+.radar-chart
+  :is(.radar-node, .radar-item-label, .radar-slice-more)[data-band="backlog"] {
+  transition: opacity 160ms ease;
+}
+
+.radar-chart[data-today-zoomed]
+  :is(.radar-node, .radar-item-label, .radar-slice-more)[data-band="backlog"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radar-chart
+    :is(
+      .radar-node,
+      .radar-item-label,
+      .radar-slice-more
+    )[data-band="backlog"] {
+    transition: none;
+  }
 }
 
 /* A rim label being dragged to another place in the sector order. */

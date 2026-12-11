@@ -249,6 +249,10 @@ dialog::backdrop {
   background: var(--hover-tint);
   color: var(--text);
 }
+/* Its ring is for keyboard focus only, never for a dialog opening. */
+.close-control:focus:not(:focus-visible) {
+  outline: none;
+}
 textarea {
   display: block;
   width: 100%;
@@ -553,11 +557,26 @@ dialog {
   background: var(--hover-tint);
   color: var(--text);
 }
+/* The active filter is filled dark, so it reads at a glance. */
 .history-project-chip[aria-pressed="true"] {
-  border-color: var(--border);
-  background: var(--card);
-  color: var(--text);
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--page);
   font-weight: 650;
+}
+.history-project-chip[aria-pressed="true"]:hover {
+  background: var(--text);
+  color: var(--page);
+}
+.history-row .stream-meta {
+  align-items: center;
+}
+/* Each row's project: its badge, as on the radar and in the lists. */
+.history-row-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
 }
 
 .stream-empty {

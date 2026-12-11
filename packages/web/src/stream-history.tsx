@@ -1,15 +1,20 @@
 import { useApi } from "./api";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  INBOX_PROJECT_ID,
   ReopenBodySchema,
   projectCode,
   projectColor,
-  resolveProjectColors,
   type HistoryItem,
   type HistoryPage,
+  type ProjectColor,
 } from "@heedwork/core";
 import type { Project } from "@heedwork/core";
-import { ProjectBadge, type BadgeProject } from "./ProjectBadge";
+import {
+  ProjectBadge,
+  useProjectColors,
+  type BadgeProject,
+} from "./ProjectBadge";
 
 /** How long typing in the search field settles before history is fetched. */
 export const HISTORY_SEARCH_DELAY_MS = 250;
@@ -32,7 +37,7 @@ function HistoryRow({
   reopen,
 }: {
   item: HistoryItem;
-  project?: string;
+  project?: BadgeProject;
   timezone: string;
   live: boolean;
   pending: boolean;
@@ -49,7 +54,12 @@ function HistoryRow({
         <div className="history-row-text">
           <p className="item-title">{item.title}</p>
           <p className="stream-meta">
-            {project && <span>{project}</span>}
+            {project && (
+              <span className="history-row-project">
+                <ProjectBadge project={project} />
+                <span>{project.name}</span>
+              </span>
+            )}
             <span className={cancelled ? "history-status-badge" : undefined}>
               {cancelled ? "Cancelled" : "Done"}
             </span>
@@ -110,13 +120,17 @@ function HistoryRow({
 function HistoryResults({
   query,
   project,
-  projects,
+  badges,
   timezone,
   live,
   openIds,
   pendingIds,
   reopen,
-}: HistoryProps & { query: string; project: string }) {
+}: HistoryProps & {
+  query: string;
+  project: string;
+  badges: ReadonlyMap<string, BadgeProject>;
+}) {
   const { getJson } = useApi();
   const [page, setPage] = useState<HistoryPage | null>(null);
   const [request, setRequest] = useState<{ before?: string }>({});
@@ -189,7 +203,7 @@ function HistoryResults({
           <HistoryRow
             key={item.id}
             item={item}
-            project={projects.find(({ id }) => id === item.project_id)?.name}
+            project={badges.get(item.project_id)}
             timezone={timezone}
             live={live}
             pending={pendingIds.has(item.id)}
@@ -235,18 +249,25 @@ function HistoryResults({
   );
 }
 
-/** A history filter chip's badge, in the project's own colour. */
-function badgesOf(projects: readonly Project[]) {
-  const colors = resolveProjectColors(projects);
+/**
+ * Each project's badge for History's chips and rows, in the colour the radar
+ * draws it (the workspace's one colour map); Inbox is the neutral "IN".
+ */
+function badgesOf(
+  projects: readonly Project[],
+  colors: ReadonlyMap<string, ProjectColor>,
+) {
   return new Map<string, BadgeProject>(
     projects.map((project) => [
       project.id,
-      {
-        name: project.name,
-        code: projectCode(project),
-        color: projectColor(project, colors),
-        logo: project.logo,
-      },
+      project.id === INBOX_PROJECT_ID
+        ? { name: project.name, code: "IN" }
+        : {
+            name: project.name,
+            code: projectCode(project),
+            color: projectColor(project, colors),
+            logo: project.logo,
+          },
     ]),
   );
 }
@@ -263,7 +284,11 @@ export function StreamHistory(props: HistoryProps) {
   const project = props.projects.some(({ id }) => id === projectId)
     ? projectId
     : "";
-  const badges = useMemo(() => badgesOf(props.projects), [props.projects]);
+  const colors = useProjectColors(props.projects);
+  const badges = useMemo(
+    () => badgesOf(props.projects, colors),
+    [props.projects, colors],
+  );
   useEffect(() => {
     const next = draft.trim();
     if (next === query) return;
@@ -284,6 +309,7 @@ export function StreamHistory(props: HistoryProps) {
           <span className="sr-only">Search history</span>
           <input
             type="search"
+            data-autofocus
             placeholder="Search history"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
@@ -317,6 +343,7 @@ export function StreamHistory(props: HistoryProps) {
         key={JSON.stringify([query, project])}
         query={query}
         project={project}
+        badges={badges}
         {...props}
       />
     </>

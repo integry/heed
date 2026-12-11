@@ -1,15 +1,15 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   bandName,
   dependencyPaths,
   INBOX_PROJECT_ID,
   projectColor,
-  resolveProjectColors,
   type Band,
   type CanvasItem,
   type Dependency,
   type Project,
 } from "@heedwork/core";
+import { useProjectColors } from "./ProjectBadge";
 
 export interface DependencyPick {
   sourceId: string;
@@ -108,7 +108,7 @@ export function DependencyPicker({
         .filter(({ title }) => title.toLowerCase().includes(term))
         .slice(0, 6)
     : [];
-  const colors = useMemo(() => resolveProjectColors(projects), [projects]);
+  const colors = useProjectColors(projects);
 
   return (
     <div
