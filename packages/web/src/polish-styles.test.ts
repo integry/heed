@@ -238,19 +238,49 @@ it("animates the radar's cold start with transforms and opacity only", () => {
     ([, name]) => name,
   );
   expect(new Set(properties)).toEqual(
-    new Set(["fill-opacity", "opacity", "translate", "scale"]),
+    new Set(["fill-opacity", "opacity", "scale"]),
   );
   // The drop highlight, the drag ring tags and their pill never take part,
   // and a drag stops the settle.
   expect(block).not.toMatch(
     /radar-drop-ring|radar-drop-cell|radar-drag-ring-label|radar-drop-label|radar-band-pill/,
   );
+  // Each bubble grows from 0.4 with a slight overshoot, after the sector
+  // lines, and its label fades in just after it.
   expect(
     rule(
       radarCss,
-      '.radar-chart[data-cold-start="settle"]:not([data-dragging="true"]) :is(.radar-node, .radar-bubble-label)[data-settle]',
+      '.radar-chart[data-cold-start="settle"]:not([data-dragging="true"]) .radar-node[data-settle] > .radar-bubble',
     ),
-  ).toMatch(/animation: radar-settle 350ms ease-out/);
+  ).toMatch(
+    /animation: radar-settle-grow 320ms cubic-bezier\(0\.34, 1\.4, 0\.64, 1\)\s+calc\(220ms \+ var\(--settle-delay, 0ms\)\) both/,
+  );
+  expect(block).toMatch(
+    /@keyframes radar-settle-grow \{\s*from \{\s*scale: 0\.4;/,
+  );
+  expect(
+    rule(
+      radarCss,
+      '.radar-chart[data-cold-start="settle"]:not([data-dragging="true"]) .radar-bubble-label[data-settle]',
+    ),
+  ).toMatch(/calc\(360ms \+ var\(--settle-delay, 0ms\)\)/);
+  // The key and zoom controls keep their room while loading and come last.
+  expect(
+    rule(
+      radarCss,
+      '.radar-frame[data-cold-start="loading"] > .radar-footer > *',
+    ),
+  ).toMatch(/visibility: hidden/);
+  expect(
+    rule(
+      radarCss,
+      '.radar-frame[data-cold-start="settle"] > .radar-footer > *',
+    ),
+  ).toMatch(/animation: radar-cold-fade 200ms ease-out 640ms both/);
+  // A slow load's status shows after about 2.5 s, without a timer.
+  expect(rule(radarCss, ".radar-loading-status")).toMatch(
+    /position: absolute;[\s\S]*animation: radar-cold-fade 300ms ease-out 2\.5s both/,
+  );
   // Reduced motion: one quick fade, no pulse and no movement.
   const reduced = block.slice(
     block.indexOf("@media (prefers-reduced-motion: reduce)"),
@@ -271,4 +301,51 @@ it("makes first-run starter prompts look clickable but quiet", () => {
   expect(hover).toMatch(/border-color: var\(--border\)/);
   expect(hover).toMatch(/background: var\(--hover-tint\)/);
   expect(hover).not.toMatch(/var\(--primary\)/);
+});
+
+it("reveals the headline and the right column with transforms and opacity only", () => {
+  const start = attentionCss.indexOf(
+    "/*\n * The cold start (`radar-cold-start.ts`, `WorkspaceShell.tsx`).",
+  );
+  expect(start).toBeGreaterThanOrEqual(0);
+  const block = attentionCss.slice(start);
+  const keyframes = [...block.matchAll(/@keyframes [\w-]+ \{([\s\S]*?)\n\}/g)]
+    .map(([, body]) => body)
+    .join("\n");
+  const properties = [...keyframes.matchAll(/^\s*([\w-]+):/gm)].map(
+    ([, name]) => name,
+  );
+  expect(new Set(properties)).toEqual(new Set(["opacity", "translate"]));
+  // The headline rises 4 px over 200 ms; the cards 8 px, 60 ms apart.
+  expect(
+    rule(
+      attentionCss,
+      '.attention-app[data-cold-start="settle"] .day-sentence :is(h1, .day-counts)',
+    ),
+  ).toMatch(/animation: shell-rise-small 200ms ease-out both/);
+  expect(block).toMatch(
+    /@keyframes shell-rise-small \{\s*from \{\s*opacity: 0;\s*translate: 0 4px;/,
+  );
+  expect(block).toMatch(
+    /@keyframes shell-rise \{\s*from \{\s*opacity: 0;\s*translate: 0 8px;/,
+  );
+  const delays = [1, 2, 3].map((n) =>
+    parseFloat(
+      rule(
+        attentionCss,
+        `.attention-app[data-cold-start="settle"] .attention-stream > :nth-child(${n})`,
+      ).replace(/.*animation-delay: /, ""),
+    ),
+  );
+  expect(delays).toEqual([80, 140, 200]);
+  // Reduced motion: one plain 150 ms fade.
+  const reduced = block.slice(
+    block.indexOf("@media (prefers-reduced-motion: reduce)"),
+  );
+  expect(reduced.slice(0, reduced.indexOf("@keyframes"))).toMatch(
+    /animation: shell-fade 150ms ease-out both;\s*\}\s*\}\s*$/,
+  );
+  // The slots keep their height while empty, so nothing moves.
+  expect(rule(attentionCss, ".day-counts")).toMatch(/min-height: 1\.4em/);
+  expect(rule(attentionCss, ".command-prompts")).toMatch(/min-height: calc/);
 });

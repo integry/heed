@@ -98,6 +98,19 @@ import {
 } from "./lenses";
 import { isRadarRowVisible, radarPath, radarTree } from "./RadarLens";
 import { StreamHistory } from "./stream-history";
+import {
+  AgentPillPlaceholder,
+  CountsPlaceholder,
+  HeadlinePlaceholder,
+  PhoneTabs,
+  SessionShell,
+  StreamPlaceholder,
+} from "./WorkspaceShell";
+import {
+  COLD_START_CLEAR_MS,
+  nextColdStartPhase,
+  type ColdStartPhase,
+} from "./radar-cold-start";
 import { matchItem, parseViewCommand } from "./view-commands";
 import { RADAR_LABELS } from "./radar-geometry";
 import { createWorkspaceConnection } from "./workspace-connection";
@@ -479,6 +492,26 @@ function Workspace({
   // pulses its rings, and nothing reads the empty state as a new workspace.
   const loading = state.snapshotRevision === 0;
   const firstRun = !loading && isFirstRun(state.items.size, connectedCount);
+  // Until then the page is its own shell: the final layout with
+  // placeholders. The first snapshot reveals it once ("settle"), and the
+  // attribute comes off after, so nothing later can replay it.
+  const [coldStart, setColdStart] = useState<ColdStartPhase>(
+    loading ? "loading" : null,
+  );
+  const coldStartPhase = nextColdStartPhase(coldStart, loading);
+  const loadingStatus =
+    state.connection === "live"
+      ? "Loading workspace…"
+      : connectionLabels[state.connection];
+  if (coldStartPhase !== coldStart) setColdStart(coldStartPhase);
+  useEffect(() => {
+    if (coldStart !== "settle") return;
+    const done = setTimeout(
+      () => setColdStart((phase) => (phase === "settle" ? null : phase)),
+      COLD_START_CLEAR_MS,
+    );
+    return () => clearTimeout(done);
+  }, [coldStart]);
   // A finished command can ask for a zoom; each one applies once. The response
   // can arrive before the broadcast that shows its project.
   const zoomedExchange = useRef(-1);
@@ -1867,6 +1900,7 @@ function Workspace({
       data-phone-tab={phone ? (firstRun ? "list" : phoneTab) : undefined}
       data-first-run={firstRun || undefined}
       data-scrolled={(phone && listScrolled) || undefined}
+      data-cold-start={coldStartPhase ?? undefined}
     >
       <header className="attention-header">
         <details className="wordmark-menu">
@@ -1952,7 +1986,8 @@ function Workspace({
         )}
         <div className="attention-meta">
           {/* The first-run card's Connect an agent does what this would. */}
-          {!firstRun && (
+          {loading && <AgentPillPlaceholder />}
+          {!loading && !firstRun && (
             <AgentStatus
               items={view.items}
               projects={view.projects}
@@ -1968,21 +2003,10 @@ function Workspace({
         </div>
       </header>
 
-      {/* An empty workspace has nothing to switch between. */}
-      {phone && state.items.size > 0 && (
-        <div className="phone-tabs" role="tablist" aria-label="View">
-          {(["list", "radar"] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={phoneTab === tab}
-              onClick={() => choosePhoneTab(tab)}
-            >
-              {tab === "list" ? "List" : "Radar"}
-            </button>
-          ))}
-        </div>
+      {/* An empty workspace has nothing to switch between; while loading
+          the switch keeps its row, so nothing moves when the data comes. */}
+      {phone && (loading || state.items.size > 0) && (
+        <PhoneTabs tab={phoneTab} choose={choosePhoneTab} />
       )}
       <main
         className="attention-stage"
@@ -2009,10 +2033,17 @@ function Workspace({
           }}
         >
           <div className="day-sentence">
-            <h1 data-needs={derived.groups.needs.length > 0}>
-              {firstRun ? FIRST_RUN_HEADLINE : derived.sentence.attention}
-            </h1>
+            {loading ? (
+              <h1 aria-busy="true">
+                <HeadlinePlaceholder />
+              </h1>
+            ) : (
+              <h1 data-needs={derived.groups.needs.length > 0}>
+                {firstRun ? FIRST_RUN_HEADLINE : derived.sentence.attention}
+              </h1>
+            )}
             <p className="day-counts">
+              {loading && <CountsPlaceholder />}
               {[counts.today, counts.done].filter(Boolean).join(" · ")}
               {counts.hidden && (
                 <>
@@ -2142,6 +2173,11 @@ function Workspace({
               highlightedId={highlightedId}
               emptyHint={firstRun ? FIRST_RUN_RADAR_HINT : undefined}
               loading={loading}
+              loadingStatus={
+                loading && !(phone && phoneTab === "list")
+                  ? loadingStatus
+                  : undefined
+              }
             />
           </div>
           {dependencyError && showDependencyErrorInline && (
@@ -2150,176 +2186,184 @@ function Workspace({
             </p>
           )}
         </section>
-        <AttentionStream
-          groups={derived.groups}
-          rolledOver={derived.rolledOver}
-          notes={derived.notes}
-          timezone={timezone}
-          items={view.items}
-          projects={view.projects}
-          now={now}
-          selectedId={selectedId}
-          select={selectStreamItem}
-          editTitle={
-            canEdit ? (id) => selectStreamItem(id, false, true) : undefined
-          }
-          reorder={canEdit ? connection.mutate : undefined}
-          triage={canEdit ? triage : undefined}
-          reviewing={reviewing}
-          setReviewing={setReviewing}
-          highlightedId={highlightedId}
-          highlight={setLinkedId}
-          finish={canEdit ? (item) => finishItem(item, "done") : undefined}
-          answers={{
-            pending: pendingAnswers,
-            answer: answerLater,
-            reply: typeReply,
-            disabled: !live || command.busy,
-            replyDisabled: command.clarification,
-          }}
-          closeCard={inspected ? closeItemCard : () => setTeaching(null)}
-          start={
-            firstRun && (
-              <FirstRun
-                connect={() => setActivePanel({ kind: "agents" })}
-                say={fillLine}
-                disabled={!live || command.busy || Boolean(command.voice)}
-              />
-            )
-          }
-          card={
-            inspected ? (
-              <SelectedItem
-                key={inspected.id}
-                item={view.items.get(inspected.id) ?? inspected}
-                {...inspectedCard}
-                activity={activity}
-                titleEditRequest={selectedItem?.titleEditRequest}
-                titleEditEnded={() =>
-                  updateSelectedItem((current) =>
-                    current?.titleEditRequest === undefined
-                      ? current
-                      : { ...current, titleEditRequest: undefined },
-                  )
-                }
-                rename={
-                  canEdit
-                    ? (title) => updateItem(inspected.id, { title })
-                    : undefined
-                }
-                history={
-                  <ItemActivity
-                    item={inspected}
-                    activity={activity}
-                    timezone={timezone}
-                    live={live}
-                    save={connection.save}
-                  />
-                }
-                openGraph={openGraph}
-                links={inspectedLinks ?? undefined}
-                selectItem={selectStreamItem}
-                startDependencyPick={
-                  canPickDependency ? startDependencyPick : undefined
-                }
-                unlink={
-                  live
-                    ? (edge) =>
-                        connection.mutate({
-                          type: "SET_DEPENDENCY",
-                          input: { ...edge, action: "remove" },
-                        })
-                    : undefined
-                }
-                state={
-                  derived.notes.get(inspected.id)?.after
-                    ? "waiting"
-                    : derived.notes.get(inspected.id)?.ready
-                      ? "ready"
+        {loading ? (
+          <StreamPlaceholder
+            status={phone && phoneTab === "list" ? loadingStatus : undefined}
+          />
+        ) : (
+          <AttentionStream
+            groups={derived.groups}
+            rolledOver={derived.rolledOver}
+            notes={derived.notes}
+            timezone={timezone}
+            items={view.items}
+            projects={view.projects}
+            now={now}
+            selectedId={selectedId}
+            select={selectStreamItem}
+            editTitle={
+              canEdit ? (id) => selectStreamItem(id, false, true) : undefined
+            }
+            reorder={canEdit ? connection.mutate : undefined}
+            triage={canEdit ? triage : undefined}
+            reviewing={reviewing}
+            setReviewing={setReviewing}
+            highlightedId={highlightedId}
+            highlight={setLinkedId}
+            finish={canEdit ? (item) => finishItem(item, "done") : undefined}
+            answers={{
+              pending: pendingAnswers,
+              answer: answerLater,
+              reply: typeReply,
+              disabled: !live || command.busy,
+              replyDisabled: command.clarification,
+            }}
+            closeCard={inspected ? closeItemCard : () => setTeaching(null)}
+            start={
+              firstRun && (
+                <FirstRun
+                  connect={() => setActivePanel({ kind: "agents" })}
+                  say={fillLine}
+                  disabled={!live || command.busy || Boolean(command.voice)}
+                />
+              )
+            }
+            card={
+              inspected ? (
+                <SelectedItem
+                  key={inspected.id}
+                  item={view.items.get(inspected.id) ?? inspected}
+                  {...inspectedCard}
+                  activity={activity}
+                  titleEditRequest={selectedItem?.titleEditRequest}
+                  titleEditEnded={() =>
+                    updateSelectedItem((current) =>
+                      current?.titleEditRequest === undefined
+                        ? current
+                        : { ...current, titleEditRequest: undefined },
+                    )
+                  }
+                  rename={
+                    canEdit
+                      ? (title) => updateItem(inspected.id, { title })
                       : undefined
-                }
-                keep={
-                  canEdit
-                    ? () =>
-                        connection.mutate({
-                          type: "KEEP_ITEM",
-                          input: { item_id: inspected.id },
-                        })
-                    : undefined
-                }
-                deleteUnwanted={
-                  canEdit
-                    ? () => {
-                        connection.mutate({
-                          type: "DELETE_UNWANTED_ITEM",
-                          input: { item_id: inspected.id },
-                        });
-                        setSelectedItem(null);
-                      }
-                    : undefined
-                }
-                remove={
-                  canEdit
-                    ? () =>
-                        confirmMutation(
-                          {
-                            type: "DELETE_ITEM",
+                  }
+                  history={
+                    <ItemActivity
+                      item={inspected}
+                      activity={activity}
+                      timezone={timezone}
+                      live={live}
+                      save={connection.save}
+                    />
+                  }
+                  openGraph={openGraph}
+                  links={inspectedLinks ?? undefined}
+                  selectItem={selectStreamItem}
+                  startDependencyPick={
+                    canPickDependency ? startDependencyPick : undefined
+                  }
+                  unlink={
+                    live
+                      ? (edge) =>
+                          connection.mutate({
+                            type: "SET_DEPENDENCY",
+                            input: { ...edge, action: "remove" },
+                          })
+                      : undefined
+                  }
+                  state={
+                    derived.notes.get(inspected.id)?.after
+                      ? "waiting"
+                      : derived.notes.get(inspected.id)?.ready
+                        ? "ready"
+                        : undefined
+                  }
+                  keep={
+                    canEdit
+                      ? () =>
+                          connection.mutate({
+                            type: "KEEP_ITEM",
                             input: { item_id: inspected.id },
-                          },
-                          `Deleted “${inspected.title}” and any children.`,
-                        )
-                    : undefined
-                }
-                teachUnwanted={
-                  canEdit
-                    ? () =>
-                        void teachUnwanted(
-                          view.items.get(inspected.id) ?? inspected,
-                        ).catch((error: unknown) =>
-                          notify(
-                            error instanceof Error
-                              ? error.message
-                              : "Couldn’t delete the item.",
-                          ),
-                        )
-                    : undefined
-                }
-                finish={
-                  canEdit
-                    ? (status) => finishItem(inspected, status)
-                    : undefined
-                }
-                reopen={
-                  canEdit
-                    ? () =>
-                        connection.mutate({
-                          type: "REOPEN_ITEM",
-                          input: {
-                            item_id: inspected.id,
-                            reason: "Reopened from the item card",
-                          },
-                        })
-                    : undefined
-                }
-                close={closeItemCard}
-              />
-            ) : teaching ? (
-              <UnwantedProposal
-                teaching={teaching}
-                live={live}
-                save={connection.save}
-                done={(message) => {
-                  setTeaching(null);
-                  if (message) notify(message);
-                }}
-              />
-            ) : undefined
-          }
-        />
+                          })
+                      : undefined
+                  }
+                  deleteUnwanted={
+                    canEdit
+                      ? () => {
+                          connection.mutate({
+                            type: "DELETE_UNWANTED_ITEM",
+                            input: { item_id: inspected.id },
+                          });
+                          setSelectedItem(null);
+                        }
+                      : undefined
+                  }
+                  remove={
+                    canEdit
+                      ? () =>
+                          confirmMutation(
+                            {
+                              type: "DELETE_ITEM",
+                              input: { item_id: inspected.id },
+                            },
+                            `Deleted “${inspected.title}” and any children.`,
+                          )
+                      : undefined
+                  }
+                  teachUnwanted={
+                    canEdit
+                      ? () =>
+                          void teachUnwanted(
+                            view.items.get(inspected.id) ?? inspected,
+                          ).catch((error: unknown) =>
+                            notify(
+                              error instanceof Error
+                                ? error.message
+                                : "Couldn’t delete the item.",
+                            ),
+                          )
+                      : undefined
+                  }
+                  finish={
+                    canEdit
+                      ? (status) => finishItem(inspected, status)
+                      : undefined
+                  }
+                  reopen={
+                    canEdit
+                      ? () =>
+                          connection.mutate({
+                            type: "REOPEN_ITEM",
+                            input: {
+                              item_id: inspected.id,
+                              reason: "Reopened from the item card",
+                            },
+                          })
+                      : undefined
+                  }
+                  close={closeItemCard}
+                />
+              ) : teaching ? (
+                <UnwantedProposal
+                  teaching={teaching}
+                  live={live}
+                  save={connection.save}
+                  done={(message) => {
+                    setTeaching(null);
+                    if (message) notify(message);
+                  }}
+                />
+              ) : undefined
+            }
+          />
+        )}
       </main>
 
       <footer className="attention-footer">
-        {state.connection !== "live" && (
+        {/* While loading, a slow connection says so in the radar's centre
+            instead, where it moves nothing. */}
+        {!loading && state.connection !== "live" && (
           <p className="connection-status" role="status">
             {connectionLabels[state.connection]}
           </p>
@@ -2337,19 +2381,24 @@ function Workspace({
           compact={phone && (listScrolled || reviewing)}
           command={command}
           showMentions={showReplyMentions}
-          promptList={commandPrompts({
-            model: command.model,
-            // No chip for what a visible button already does: Up next's
-            // Review shows while the list does, with no card over it.
-            rolledOver:
-              reviewing ||
-              ((!phone || phoneTab === "list") && !inspected && !teaching)
-                ? 0
-                : derived.rolledOver.size,
-            replyTo: firstQuestion()?.agent_name ?? undefined,
-            // A new workspace has no guidance to edit yet; its card leads.
-            guidance: !firstRun,
-          })}
+          promptList={
+            // No hint links before the workspace is there.
+            loading
+              ? []
+              : commandPrompts({
+                  model: command.model,
+                  // No chip for what a visible button already does: Up next's
+                  // Review shows while the list does, with no card over it.
+                  rolledOver:
+                    reviewing ||
+                    ((!phone || phoneTab === "list") && !inspected && !teaching)
+                      ? 0
+                      : derived.rolledOver.size,
+                  replyTo: firstQuestion()?.agent_name ?? undefined,
+                  // A new workspace has no guidance to edit yet; its card leads.
+                  guidance: !firstRun,
+                })
+          }
           toasts={toasts.list}
           dismissToast={toasts.actions.dismiss}
           changeTarget={commandChangeTarget}
@@ -2755,6 +2804,10 @@ export function App({
     );
   }
 
+  // The first paint is already the workspace's layout, at its final size.
+  if (session.status === "loading")
+    return <SessionShell lens={registry[0]} status="Checking your session…" />;
+
   const SignIn = options?.signIn;
   if (session.status === "signed-out" && SignIn) {
     const { pathname, search, hash } = window.location;
@@ -2769,9 +2822,6 @@ export function App({
         <h1>
           <Wordmark />
         </h1>
-        {session.status === "loading" && (
-          <p role="status">Checking your session…</p>
-        )}
         {session.status === "error" && (
           <>
             <p role="alert">

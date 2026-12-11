@@ -97,6 +97,11 @@ export interface LensProps {
    * first snapshot after it plays the radar's cold start.
    */
   loading?: boolean;
+  /**
+   * While loading, what the radar says in its centre if the load is slow
+   * (it shows after about 2.5 s), such as "Connecting to workspace…".
+   */
+  loadingStatus?: string;
 }
 
 export interface Lens {
