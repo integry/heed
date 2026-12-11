@@ -56,9 +56,16 @@ describe("light theme surfaces", () => {
 
   it("draws the radar bands and lines darker than the panel", () => {
     const surface = luminance(hex(light, "--surface"));
-    for (const name of ["--ring-today", "--ring-band", "--line", "--ring"])
+    for (const name of [
+      "--ring-today",
+      "--ring-week",
+      "--ring-later",
+      "--ring-backlog",
+      "--line",
+      "--ring",
+    ])
       expect(luminance(hex(light, name))).toBeLessThan(surface);
-    expect(luminance(hex(light, "--ring-band"))).toBeLessThan(
+    expect(luminance(hex(light, "--ring-week"))).toBeLessThan(
       luminance(hex(light, "--ring-today")),
     );
   });
@@ -79,7 +86,9 @@ describe("light theme surfaces", () => {
           "--surface",
           "--card",
           "--ring-today",
-          "--ring-band",
+          "--ring-week",
+          "--ring-later",
+          "--ring-backlog",
         ])
           expect(
             contrast(hex(theme, text), hex(theme, background)),
@@ -94,6 +103,59 @@ describe("dark theme surfaces", () => {
       luminance(hex(dark, "--surface")),
     );
   });
+
+  // Live 0.4.51: Backlog and This week/Later drew within 2 of the panel's
+  // rgb(20,29,48), so only Today read as a ring.
+  const bands = [
+    "--ring-backlog",
+    "--ring-later",
+    "--ring-week",
+    "--ring-today",
+  ];
+
+  it("steps the radar bands up from a dark Backlog to Today", () => {
+    const fills = bands.map((name) => hex(dark, name));
+    expect(new Set(fills).size).toBe(bands.length);
+    for (let index = 1; index < bands.length; index++) {
+      expect(
+        luminance(fills[index]!),
+        `${bands[index]} above ${bands[index - 1]}`,
+      ).toBeGreaterThan(luminance(fills[index - 1]!));
+      expect(
+        contrast(fills[index]!, fills[index - 1]!),
+        `${bands[index]} against ${bands[index - 1]}`,
+      ).toBeGreaterThanOrEqual(1.07);
+    }
+  });
+
+  it("sets Backlog, the outermost band, apart from the panel", () => {
+    const surface = hex(dark, "--surface");
+    expect(
+      contrast(hex(dark, "--ring-backlog"), surface),
+    ).toBeGreaterThanOrEqual(1.07);
+    expect(luminance(hex(dark, "--ring-backlog"))).toBeLessThan(
+      luminance(surface),
+    );
+  });
+
+  it("keeps the ring strokes visible on every band", () => {
+    for (const band of [...bands, "--surface"])
+      expect(
+        contrast(hex(dark, "--line"), hex(dark, band)),
+        band,
+      ).toBeGreaterThanOrEqual(1.7);
+  });
+});
+
+it("gives each light band its own shade beside its neighbours", () => {
+  const order = [
+    "--ring-backlog",
+    "--ring-later",
+    "--ring-week",
+    "--ring-today",
+  ];
+  for (let index = 1; index < order.length; index++)
+    expect(hex(light, order[index]!)).not.toBe(hex(light, order[index - 1]!));
 });
 
 it("compares project colours as tokens.css draws them", () => {

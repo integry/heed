@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   isLive,
   isStale,
-  needsMe,
   workspaceInstant,
   type ConnectedApp,
   type Item,
@@ -167,18 +166,16 @@ export function agentPillLabel(pill: ReturnType<typeof agentPillText>) {
 }
 
 /**
- * How loud the header's agents trigger is: "working" while an agent works,
- * "needs" while an open item an agent reports on needs the user, otherwise
- * undefined, a flat borderless trigger.
+ * How loud the header's agents trigger is: amber ("needs") only while the pill
+ * itself says an agent stalled, teal ("working") while an agent works,
+ * otherwise undefined: a flat, neutral trigger. While the pill reads
+ * "N agents · idle" it is never amber, even when an agent's handoff waits:
+ * that question has its own amber row in Needs you and badge on the radar.
  */
 export function agentPillTone(
-  items: Iterable<Item>,
   summaries: readonly AgentSummary[],
-  now: number,
 ): "working" | "needs" | undefined {
-  for (const item of items)
-    if (item.agent_name && !item.hidden && isOpen(item) && needsMe(item, now))
-      return "needs";
+  if (summaries.some(({ state }) => state === "stalled")) return "needs";
   return summaries.some(({ state }) => state === "working")
     ? "working"
     : undefined;
@@ -238,7 +235,7 @@ export function AgentStatus({
   const connected = useConnectedNames(open && showConnections, connectedCount);
   const summaries = agentSummaries(items.values(), now, connected);
   const pill = agentPillText(summaries, connectedCount);
-  const tone = agentPillTone(items.values(), summaries, now);
+  const tone = agentPillTone(summaries);
 
   useEffect(() => {
     if (!open) return;

@@ -490,17 +490,17 @@
   stroke-width: 1;
 }
 
-/* The outer bands alternate, a shade apart, so each reads as its own ring. */
-.radar-band:not([data-band="today"]) {
-  fill: color-mix(
-    in srgb,
-    var(--ring-band, var(--ring-soft)) 55%,
-    var(--ring-today, var(--surface))
-  );
+/* Each outer band has its own fill, so each reads as its own ring. */
+.radar-band[data-band="this-week"] {
+  fill: var(--ring-week, var(--ring-soft));
 }
 
-.radar-band:is([data-band="this-week"], [data-band="backlog"]) {
-  fill: var(--ring-band, var(--ring-soft));
+.radar-band[data-band="later"] {
+  fill: var(--ring-later, var(--ring-soft));
+}
+
+.radar-band[data-band="backlog"] {
+  fill: var(--ring-backlog, var(--ring-soft));
 }
 
 .radar-band[data-focused="true"] {
@@ -552,17 +552,16 @@
   stroke: none;
 }
 
-.radar-band-label:not([data-band="today"]) .radar-band-pill {
-  fill: color-mix(
-    in srgb,
-    var(--ring-band, var(--ring-soft)) 55%,
-    var(--ring-today, var(--surface))
-  );
+.radar-band-label[data-band="this-week"] .radar-band-pill {
+  fill: var(--ring-week, var(--ring-soft));
 }
 
-.radar-band-label:is([data-band="this-week"], [data-band="backlog"])
-  .radar-band-pill {
-  fill: var(--ring-band, var(--ring-soft));
+.radar-band-label[data-band="later"] .radar-band-pill {
+  fill: var(--ring-later, var(--ring-soft));
+}
+
+.radar-band-label[data-band="backlog"] .radar-band-pill {
+  fill: var(--ring-backlog, var(--ring-soft));
 }
 
 /* Project labels sit outside the circle, each on a short leader. */
@@ -929,9 +928,12 @@
   cursor: pointer;
 }
 
-.radar-item-label[data-band="this-week"] text,
+.radar-item-label[data-band="this-week"] text {
+  stroke: var(--ring-week, var(--ring-soft));
+}
+
 .radar-item-label[data-band="backlog"] text {
-  stroke: var(--ring-soft);
+  stroke: var(--ring-backlog, var(--ring-soft));
 }
 
 .radar-item-title {
