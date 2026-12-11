@@ -102,6 +102,7 @@ import {
   readRadarPosition,
   ringLabel,
   ringLabelClearance,
+  RING_PILL_HEIGHT,
   scheduleForRing,
   sliceMiddle,
   sliceWeight,
@@ -116,6 +117,13 @@ import {
   type Position,
 } from "./radar-geometry";
 import { CANVAS_HOLD_MS, useCanvasDrag } from "./use-canvas-drag";
+import {
+  dropAnnouncement,
+  dropHighlightBounds,
+  dropTargetText,
+  MIN_DROP_HIGHLIGHT_PX,
+  spreadLabels,
+} from "./radar-drop-target";
 import { useCanvasZoom, useRadarZoom } from "./use-canvas-zoom";
 import {
   cellKey,
@@ -298,6 +306,11 @@ type Preview = {
   /** A move with the pointer back inside the bubble's original outline. */
   home?: boolean;
   touch?: boolean;
+  /**
+   * The pointer in the chart's CSS pixels and the chart's width, for the drop
+   * target's pill.
+   */
+  client?: Point & { width: number };
 };
 type FinishStatus = "done" | "cancelled";
 const FINISH_TARGETS = [
@@ -361,6 +374,8 @@ function RadarField({
   selectedProjectId,
   liftedProjectId,
   highlight,
+  dropRing,
+  minThickness,
   edges,
   focus,
   shownFocus,
@@ -374,7 +389,15 @@ function RadarField({
   selectedProjectId?: string;
   /** The project whose rim label is being dragged. */
   liftedProjectId?: string;
+  /** The cell a moved bubble would land in, in its own sector. */
   highlight: Cell | null;
+  /**
+   * The ring a moved bubble would land in, tinted all the way round; neutral
+   * when it is the item's own ring, so the drop changes no date.
+   */
+  dropRing?: { band: RadarBand; neutral: boolean; color?: string };
+  /** The least thickness, in scene units, a drop highlight is drawn with. */
+  minThickness: number;
   edges: number[];
   focus: number;
   shownFocus: number;
@@ -458,8 +481,41 @@ function RadarField({
         r={RADAR_RADIUS}
         fill={`url(#${shadeId})`}
       />
+      {dropRing &&
+        (() => {
+          const { inner, outer } = dropHighlightBounds(
+            bandBounds(dropRing.band, edges),
+            minThickness,
+          );
+          // The whole ring: an annulus, or Today's disc.
+          const circle = (r: number) =>
+            `M ${CENTER.x - r} ${CENTER.y} a ${r} ${r} 0 1 0 ${2 * r} 0 a ${r} ${r} 0 1 0 ${-2 * r} 0 Z`;
+          return (
+            <path
+              className="radar-drop-ring"
+              data-band={dropRing.band}
+              data-neutral={dropRing.neutral || undefined}
+              data-project={dropRing.neutral ? undefined : dropRing.color}
+              fillRule="evenodd"
+              d={
+                inner > 0 ? `${circle(outer)} ${circle(inner)}` : circle(outer)
+              }
+            />
+          );
+        })()}
       {highlight && (
-        <path d={pathForCell(highlight)} className="radar-drop-cell" />
+        <path
+          d={pathForCell({
+            ...highlight,
+            radial: dropHighlightBounds(
+              highlight.radial ?? bandBounds(highlight.band, edges),
+              minThickness,
+            ),
+          })}
+          className="radar-drop-cell"
+          data-neutral={dropRing?.neutral || undefined}
+          data-project={dropRing?.neutral ? undefined : dropRing?.color}
+        />
       )}
     </g>
   );
@@ -3629,6 +3685,12 @@ export function RadarLens({
       x: active.origin.x + cursor.x - active.start.x,
       y: active.origin.y + cursor.y - active.start.y,
     };
+    const frame = chart.current?.getBoundingClientRect();
+    const client = frame && {
+      x: event.clientX - frame.left,
+      y: event.clientY - frame.top,
+      width: frame.width,
+    };
     if (active.kind === "move")
       return {
         bubble,
@@ -3644,6 +3706,7 @@ export function RadarLens({
             dx * Math.sin(angle) + dy * Math.cos(angle),
           ),
           touch: active.touch,
+          client,
         },
       };
     const radius =
@@ -4315,6 +4378,58 @@ export function RadarLens({
     )
       highlight = cell;
   }
+  // The ring a move would land in, named beside the pointer and announced:
+  // feedback only, the drop itself is read again on release.
+  const movedBand = moving ? bandById.get(preview.id) : undefined;
+  let dropBand: RadarBand | null = null;
+  if (moving && !nestCandidate && !finishing && crumbTarget === null) {
+    if (home) dropBand = movedBand ?? null;
+    else if (goal) dropBand = goalDropTarget(preview.point) ?? null;
+    else dropBand = highlight?.band ?? null;
+  }
+  const dropUnchanged = dropBand !== null && (home || dropBand === movedBand);
+  const finishLabel =
+    finishing &&
+    FINISH_TARGETS.find(({ status }) => status === finishing)!.label;
+  const dropText = finishLabel
+    ? finishLabel
+    : dropBand
+      ? dropTargetText(
+          dropBand,
+          Math.max(now, Date.now()),
+          timezone,
+          dropUnchanged,
+        )
+      : null;
+  const dropRing =
+    !goal && dropBand
+      ? {
+          band: dropBand,
+          neutral: dropUnchanged,
+          color: highlight
+            ? identities.get(projectIds[highlight.sector])?.color
+            : undefined,
+        }
+      : undefined;
+  // Every ring's tag while a bubble moves over the rings, spread along the
+  // 12 o'clock axis so the thin outer rings' tags never overlap.
+  const dragRingLabels =
+    !goal && moving
+      ? (() => {
+          const labels = RADAR_BANDS.map((band) =>
+            ringLabel(band, edges, labelScale),
+          );
+          const ys = spreadLabels(
+            labels.map(({ point }) => point.y),
+            (RING_PILL_HEIGHT + 4) / labelScale,
+          );
+          return RADAR_BANDS.map((band, index) => ({
+            band,
+            label: labels[index],
+            y: ys[index],
+          }));
+        })()
+      : null;
 
   function focusBand(band: RadarBand) {
     if (drag.dragging()) return;
@@ -4396,6 +4511,8 @@ export function RadarLens({
           data-level={zoomedCell ? "cell" : undefined}
           data-today-zoomed={todayZoomed || undefined}
           data-dragging={Boolean(preview)}
+          // A bubble moves over the rings: every ring's tag is shown instead.
+          data-ring-drag={Boolean(dragRingLabels) || undefined}
           // Which bands hold items, and so have their full width.
           data-bands={goal ? undefined : usedKey}
           data-band-floor={goal ? undefined : bandFloor}
@@ -4622,6 +4739,8 @@ export function RadarLens({
                     selectedProjectId={editedProject?.id ?? selectedProjectId}
                     liftedProjectId={rimDrag?.id}
                     highlight={highlight}
+                    dropRing={dropRing}
+                    minThickness={MIN_DROP_HIGHLIGHT_PX / labelScale}
                     edges={edges}
                     focus={focus}
                     shownFocus={layoutFocus}
@@ -4958,6 +5077,42 @@ export function RadarLens({
                   })}
                 </g>
               )}
+              {dragRingLabels && (
+                <g className="radar-drag-ring-labels" aria-hidden="true">
+                  {dragRingLabels.map(({ band, label, y }) => {
+                    const halfWidth = label.halfWidth / labelScale;
+                    const halfHeight = label.halfHeight / labelScale;
+                    return (
+                      <g
+                        key={band}
+                        transform={translate({ x: label.point.x, y })}
+                        className="radar-drag-ring-label"
+                        data-band={band}
+                        data-target={dropBand === band || undefined}
+                        data-neutral={
+                          (dropBand === band && dropUnchanged) || undefined
+                        }
+                      >
+                        <rect
+                          className="radar-band-pill"
+                          x={-halfWidth}
+                          y={-halfHeight}
+                          width={2 * halfWidth}
+                          height={2 * halfHeight}
+                          rx={halfHeight}
+                        />
+                        <text
+                          textAnchor="middle"
+                          dy="0.35em"
+                          fontSize={10.5 / labelScale}
+                        >
+                          {label.text}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
+              )}
             </g>
             {!goal && (
               <RadarProjectLabels
@@ -5026,6 +5181,27 @@ export function RadarLens({
             </div>
           )}
           {showFinish && finishTargets(finishSubject!)}
+          {dropText && preview?.client && (
+            <p
+              className="radar-drop-label"
+              data-kind={
+                finishing ? "finish" : dropUnchanged ? "unchanged" : "ring"
+              }
+              data-band={finishing ? undefined : (dropBand ?? undefined)}
+              data-project={
+                finishing || dropUnchanged ? undefined : dropRing?.color
+              }
+              data-touch={preview.touch || undefined}
+              // Left of the pointer on the chart's right side, so it stays in.
+              data-flip={
+                preview.client.x > preview.client.width * 0.7 || undefined
+              }
+              style={{ left: preview.client.x, top: preview.client.y }}
+              aria-hidden="true"
+            >
+              {dropText}
+            </p>
+          )}
           {preview && !preview.touch && (
             <p
               className="radar-drag-hint"
@@ -5081,6 +5257,9 @@ export function RadarLens({
           </div>
           <div className="sr-only" aria-live="polite">
             {rimAnnouncement}
+          </div>
+          <div className="sr-only" aria-live="polite">
+            {dropText && dropAnnouncement(dropText, Boolean(finishing))}
           </div>
           {tooltip && !preview && !picking && (
             <p className="radar-tooltip">{tooltip.text}</p>

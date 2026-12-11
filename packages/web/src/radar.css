@@ -761,12 +761,115 @@
   }
 }
 
+/*
+ * Where a moved bubble would land. The whole target ring takes a light tint
+ * all the way round, and the cell in the item's sector a stronger fill and an
+ * outline in the project's colour. Both are drawn at least 14 px thick on
+ * screen (`MIN_DROP_HIGHLIGHT_PX`), so the thin This week and Later rings read
+ * when targeted. Back in the item's own ring the highlight stays neutral.
+ */
+.radar-drop-ring {
+  fill: color-mix(in srgb, var(--project, var(--text)) 12%, transparent);
+  stroke: color-mix(in srgb, var(--project, var(--text)) 35%, transparent);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.radar-drop-ring[data-neutral] {
+  fill: color-mix(in srgb, var(--muted) 10%, transparent);
+  stroke: none;
+}
+
 .radar-drop-cell {
   vector-effect: non-scaling-stroke;
-  fill: var(--muted);
-  fill-opacity: 0.2;
-  stroke: var(--text);
+  fill: color-mix(in srgb, var(--project, var(--muted)) 32%, transparent);
+  stroke: var(--project, var(--text));
   stroke-width: 2;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.radar-drop-cell[data-neutral] {
+  fill: color-mix(in srgb, var(--muted) 16%, transparent);
+  stroke: var(--muted);
+  stroke-dasharray: 5 4;
+}
+
+/* While a bubble moves over the rings, every ring's tag shows instead. */
+.radar-chart[data-ring-drag] .radar-ring-labels {
+  visibility: hidden;
+}
+
+.radar-drag-ring-labels {
+  pointer-events: none;
+}
+
+.radar-drag-ring-label[data-band="this-week"] .radar-band-pill {
+  fill: var(--ring-week, var(--ring-soft));
+}
+
+.radar-drag-ring-label[data-band="later"] .radar-band-pill {
+  fill: var(--ring-later, var(--ring-soft));
+}
+
+.radar-drag-ring-label[data-band="backlog"] .radar-band-pill {
+  fill: var(--ring-backlog, var(--ring-soft));
+}
+
+/* --muted on its own opaque ring colour stays AA over any highlight. */
+.radar-drag-ring-label text {
+  fill: var(--muted);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.radar-drag-ring-label[data-target] text {
+  fill: var(--text);
+  font-weight: 800;
+}
+
+.radar-drag-ring-label[data-target]:not([data-neutral]) .radar-band-pill {
+  stroke: var(--text);
+  stroke-width: 1.25px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* The target named beside the pointer: "This week · Sat 12 – Sun 13". */
+.radar-drop-label {
+  position: absolute;
+  z-index: 4;
+  margin: 0;
+  padding: 3px 9px;
+  border: 1px solid var(--project, var(--border, var(--ring)));
+  border-radius: 999px;
+  background: var(--card, var(--surface));
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(16px, 18px);
+}
+
+.radar-drop-label[data-flip] {
+  transform: translate(calc(-100% - 16px), 18px);
+}
+
+/* A finger covers the spot under it: the pill sits above it. */
+.radar-drop-label[data-touch] {
+  transform: translate(-50%, calc(-100% - 48px));
+}
+
+.radar-drop-label[data-kind="unchanged"] {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.radar-drop-label[data-kind="finish"] {
+  border-color: var(--text);
 }
 
 .radar-bubble {
