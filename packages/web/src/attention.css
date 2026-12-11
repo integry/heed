@@ -2058,13 +2058,16 @@ button.chat-chip:hover {
   }
 
   /* The List | Radar switch. */
+  /* A quiet segmented control: a muted track and, for the active option, a
+     card-white pill at the normal weight. Solid dark stays reserved for the
+     single primary action, such as "✓ Done". */
   .phone-tabs {
     display: flex;
     gap: 2px;
     padding: 2px;
     border: 1px solid var(--border);
     border-radius: 999px;
-    background: var(--surface);
+    background: var(--ring-soft);
   }
 
   .phone-tabs button {
@@ -2075,12 +2078,14 @@ button.chat-chip:hover {
     border-radius: 999px;
     background: transparent;
     color: var(--muted);
-    font: 600 13.5px / 1.2 var(--body);
+    font: 400 13.5px / 1.2 var(--body);
   }
 
   .phone-tabs button[aria-selected="true"] {
-    background: var(--text);
-    color: var(--page);
+    background: var(--card);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+    color: var(--text);
+    font-weight: 400;
   }
 
   /* List: the headline, Needs you, Up next, then the rolled-over banner. */

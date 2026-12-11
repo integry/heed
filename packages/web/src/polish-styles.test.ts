@@ -26,6 +26,18 @@ it("fills the Today button dark while the view is zoomed into Today", () => {
   expect(pressed).toMatch(/color: var\(--radar-card\)/);
 });
 
+it("gives the segmented control a quiet active option, never solid dark", () => {
+  // Solid dark is reserved for the single primary action, such as "✓ Done".
+  expect(rule(attentionCss, ".phone-tabs")).toMatch(
+    /background: var\(--ring-soft\)/,
+  );
+  const active = rule(attentionCss, '.phone-tabs button[aria-selected="true"]');
+  expect(active).toMatch(/background: var\(--card\)/);
+  expect(active).toMatch(/color: var\(--text\)/);
+  expect(active).toMatch(/font-weight: 400/);
+  expect(active).not.toMatch(/background: var\(--(text|primary)\)/);
+});
+
 it("fades the backlog band out, zoomed into Today", () => {
   const faded = rule(
     radarCss,
@@ -92,57 +104,12 @@ it("draws × as one fixed square in every dialog, Settings included", () => {
   );
 });
 
-it("backs a pinned rim tag in the panel colour and dims an empty ring's tag", () => {
+it("backs a pinned rim tag in the panel colour", () => {
   expect(rule(radarCss, ".radar-project-backdrop")).toMatch(
     /fill: var\(--surface\)/,
   );
-  expect(
-    rule(
-      radarCss,
-      ".radar-project-rim[data-ring-empty] > .radar-project-leader, .radar-project-rim[data-ring-empty] > g > :not(.radar-project-backdrop)",
-    ),
-  ).toMatch(/opacity: 0\.5/);
-});
-
-it("dims an empty ring's tag but keeps its backdrop opaque", () => {
-  // The rim tag as `RadarProjectLabels` draws it, pinned and empty.
-  document.body.innerHTML = `<svg>
-    <g class="radar-project-rim" data-pinned="true" data-ring-empty="true">
-      <polyline class="radar-project-leader"></polyline>
-      <g>
-        <rect class="radar-project-backdrop"></rect>
-        <g class="badge"></g>
-        <text class="radar-project-label"></text>
-      </g>
-    </g>
-  </svg>`;
-  // Every rule that sets an opacity for an empty ring's tag.
-  const selectors = [
-    ...radarCss
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .matchAll(/([^{}]+)\{([^}]*)\}/g),
-  ]
-    .filter(
-      ([, selector, body]) =>
-        selector.includes("data-ring-empty") && /opacity/.test(body),
-    )
-    .flatMap(([, selector]) => selector.split(",").map((part) => part.trim()));
-  expect(selectors.length).toBeGreaterThan(0);
-  const dimmed = (name: string) =>
-    selectors.some((selector) =>
-      document.querySelector(name)!.matches(selector),
-    );
-  // Group opacity would carry down to the backdrop and let the TODAY line
-  // show through: neither the group nor its backdrop is dimmed.
-  expect(dimmed(".radar-project-rim")).toBe(false);
-  expect(dimmed("g > g")).toBe(false);
-  expect(dimmed(".radar-project-backdrop")).toBe(false);
-  for (const part of [
-    ".radar-project-leader",
-    ".badge",
-    ".radar-project-label",
-  ])
-    expect([part, dimmed(part)]).toEqual([part, true]);
+  // Zoomed to a ring, an empty project's tag is not drawn, so nothing dims it.
+  expect(radarCss).not.toMatch(/data-ring-empty/);
 });
 
 it("draws Inbox's badge in its own neutral, apart from slate", () => {

@@ -830,7 +830,7 @@ function RadarProjectLabels({
   overlay?: SVGSVGElement | null;
   /**
    * Zoomed to a ring, each project's count in that ring, which the tags show
-   * instead of the project's total; a project with none there is dimmed.
+   * instead of the project's total; a project with none there has no tag.
    */
   ringCounts?: ReadonlyMap<string, number>;
 }) {
@@ -905,14 +905,17 @@ function RadarProjectLabels({
       : middles.get(id)! +
         (shifts.current.get(id)?.offset ?? 0) +
         ((rotation % 360) * Math.PI) / 180;
-  const drawn = rendered.filter(
-    (project) =>
-      labels.has(project.id) &&
-      !(sectors === 1 && project.id === INBOX_PROJECT_ID),
-  );
   /** A tag's count: in the ring zoomed to, else the project's total. */
   const countOf = (id: string) =>
     ringCounts ? (ringCounts.get(id) ?? 0) : labels.get(id)!.count;
+  // Zoomed to a ring, a project with nothing in it has no tag: a "· 0" tag
+  // only crowds the view's edge. Zoomed out, every project's tag returns.
+  const drawn = rendered.filter(
+    (project) =>
+      labels.has(project.id) &&
+      !(sectors === 1 && project.id === INBOX_PROJECT_ID) &&
+      !(ringCounts && countOf(project.id) === 0 && liftedId !== project.id),
+  );
   /** A tag's width with the count it shows, in CSS pixels. */
   const widthOf = (id: string) => {
     const label = labels.get(id)!;
@@ -941,14 +944,14 @@ function RadarProjectLabels({
     const lifted = liftedId === project.id;
     const middle = angleOf(project.id);
     const pin = pins.get(project.id);
-    // A pinned tag's leader runs from its slice's middle to the tag, in the
-    // globe's units as the unzoomed leader is.
-    const toGlobe = ({ x, y }: Point) => ({
-      x: (x - zoom.x) / zoom.k,
-      y: (y - zoom.y) / zoom.k,
-    });
+    // A pinned tag has no leader: its opaque tag already sits at its wedge,
+    // and a line from the slice read as a stray floating dash.
     const place = pin
-      ? { ...toGlobe(pin), leader: pin.leader?.map(toGlobe) ?? [] }
+      ? {
+          x: (pin.x - zoom.x) / zoom.k,
+          y: (pin.y - zoom.y) / zoom.k,
+          leader: [] as Point[],
+        }
       : rimLabelPlace(middle, label.width, scale);
     const count = countOf(project.id);
     const width = widthOf(project.id);
@@ -979,7 +982,6 @@ function RadarProjectLabels({
         data-project={label.badge.color}
         data-lifted={lifted || undefined}
         data-pinned={pin ? true : undefined}
-        data-ring-empty={(ringCounts && count === 0) || undefined}
         onPointerEnter={() => hover?.(sector)}
         onPointerLeave={() => hover?.(null)}
       >

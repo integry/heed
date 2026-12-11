@@ -85,16 +85,7 @@ export const RIM_PIN_MARGIN = 8;
 const RIM_PIN_GAP = 12;
 
 /** A rim label pinned inside the view: its box's left and middle. */
-export type RimPin = {
-  x: number;
-  y: number;
-  /**
-   * Its leader, as an unzoomed tag has: from the middle of its slice where
-   * that runs out to the tag, to the side of the tag's box nearest it.
-   * Absent where the tag already sits on its slice's middle.
-   */
-  leader?: [Point, Point];
-};
+export type RimPin = { x: number; y: number };
 
 /** A pinned tag's backdrop reaches this far past its box, in CSS pixels. */
 export const RIM_PIN_PAD = 4;
@@ -239,49 +230,9 @@ export function pinRimLabels(
     );
     spread(row, "x", (label) => label.width, low, high);
   }
-  const reach = (RIM_LABEL.leaderEnd - RIM_LABEL.leaderStart) / scale;
-  const pad = (RIM_PIN_PAD + RIM_LABEL.gap / 2) / scale;
-  const radius = zoom.k * RADAR_RADIUS;
-  for (const label of pinned) {
-    const left = label.x - label.width / 2;
-    const angle = labels.find(({ id }) => id === label.id)!.angle;
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
-    // The box, with its backdrop and a gap, and its point nearest the
-    // globe's centre.
-    const box = {
-      left: left - pad,
-      right: left + label.width + pad,
-      top: label.y - height / 2 - pad,
-      bottom: label.y + height / 2 + pad,
-    };
-    const near = {
-      x: Math.min(box.right, Math.max(box.left, center.x)),
-      y: Math.min(box.bottom, Math.max(box.top, center.y)),
-    };
-    // Where the slice's middle runs out: a leader's length short of the box,
-    // inside the view and the circle.
-    const exit = Math.min(
-      cos > 1e-9
-        ? (maxX - center.x) / cos
-        : cos < -1e-9
-          ? (minX - center.x) / cos
-          : Infinity,
-      sin > 1e-9
-        ? (maxY - center.y) / sin
-        : sin < -1e-9
-          ? (minY - center.y) / sin
-          : Infinity,
-    );
-    const distance = Math.hypot(near.x - center.x, near.y - center.y);
-    const along = Math.max(0, Math.min(distance - reach, exit, radius));
-    const from = { x: center.x + along * cos, y: center.y + along * sin };
-    const pin: RimPin = { x: left, y: label.y };
-    // A tag over the globe's centre itself has no slice to point at.
-    if (Math.hypot(near.x - from.x, near.y - from.y) * scale >= 4)
-      pin.leader = [from, near];
-    pins.set(label.id, pin);
-  }
+  // No leader: the opaque tag already sits at its wedge (see `RimPin`).
+  for (const label of pinned)
+    pins.set(label.id, { x: label.x - label.width / 2, y: label.y });
   return pins;
 }
 

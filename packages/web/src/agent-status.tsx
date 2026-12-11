@@ -155,6 +155,18 @@ export function agentPillText(
 }
 
 /**
+ * The pill's accessible name: its parts joined by commas, so neither the
+ * visible "·" nor a stray separator reaches a screen reader ("2 agents, 1
+ * stalled"; "Codex working on Menu +1, 3 agents").
+ */
+export function agentPillLabel(pill: ReturnType<typeof agentPillText>) {
+  const lead = pill.lead
+    ? [pill.lead, pill.what, pill.more].filter(Boolean).join(" ")
+    : undefined;
+  return [lead, pill.count, pill.stalled].filter(Boolean).join(", ");
+}
+
+/**
  * How loud the header's agents trigger is: "working" while an agent works,
  * "needs" while an open item an agent reports on needs the user, otherwise
  * undefined, a flat borderless trigger.
@@ -267,6 +279,7 @@ export function AgentStatus({
         ref={button}
         className="agent-pill"
         type="button"
+        aria-label={agentPillLabel(pill)}
         aria-expanded={open}
         aria-controls={open ? popoverId : undefined}
         data-live={(live && pill.live) || undefined}
@@ -288,18 +301,14 @@ export function AgentStatus({
                 <span className="agent-pill-more"> {pill.more}</span>
               )}
               <span className="agent-pill-sep" aria-hidden="true">
-                {" ·"}
+                {" · "}
               </span>
-              <span className="sr-only">,</span>{" "}
             </>
           )}
           {pill.count}
           {pill.stalled && (
             <>
-              <span className="agent-pill-sep" aria-hidden="true">
-                {" ·"}
-              </span>
-              <span className="sr-only">,</span>{" "}
+              {", "}
               <span className="agent-pill-stalled">{pill.stalled}</span>
             </>
           )}

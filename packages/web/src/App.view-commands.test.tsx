@@ -300,25 +300,32 @@ it("pins rim tags inside the view and hides the backlog band, zoomed into Today"
     const backdrop = rim.querySelector(".radar-project-backdrop")!;
     expect(backdrop).not.toBeNull();
     expect(backdrop.nextElementSibling).not.toBeNull();
-    // Live 0.4.47: "solv.chat · 1" floated with no link to its wedge: each
-    // pinned tag keeps a leader to its slice.
-    expect(rim.querySelector(".radar-project-leader")).not.toBeNull();
+    // Live 0.4.48: the pinned tags' leaders read as stray floating dashes;
+    // a pinned tag has none.
+    expect(rim.querySelector(".radar-project-leader")).toBeNull();
   }
   // Live 0.4.47: zoomed into Today, the tags counted every ring. They count
-  // Today's items, and a project with none there is dimmed.
+  // Today's items.
   expect(countOf("propr")).toBe("· 2");
   expect(countOf("digvin")).toBe("· 1");
-  expect(countOf("heed")).toBe("· 0");
-  const rimOf = (id: string) =>
-    document
-      .querySelector(`[data-project-label="${id}"]`)!
-      .closest(".radar-project-rim")!;
-  expect(rimOf("heed").hasAttribute("data-ring-empty")).toBe(true);
-  expect(rimOf("mcptest").hasAttribute("data-ring-empty")).toBe(true);
-  expect(rimOf("propr").hasAttribute("data-ring-empty")).toBe(false);
+  // Live 0.4.48: "Heed · 0" and "mcptest · 0" crowded the view, dimmed. A
+  // project with nothing in Today has no tag there.
+  const tagged = (id: string) =>
+    document.querySelector(`[data-project-label="${id}"]`) !== null;
+  expect(tagged("heed")).toBe(false);
+  expect(tagged("mcptest")).toBe(false);
+  expect(tagged("propr")).toBe(true);
+  expect(document.querySelector("[data-ring-empty]")).toBeNull();
   expect(
     document.querySelector(".radar-chart")!.hasAttribute("data-today-zoomed"),
   ).toBe(true);
+  // Zoomed out, they return, with their leaders.
+  fireEvent.click(screen.getByRole("button", { name: "Reset view" }));
+  await waitFor(() => expect(tagged("heed")).toBe(true));
+  expect(tagged("mcptest")).toBe(true);
+  expect(countOf("heed")).toBe("· 1");
+  for (const rim of rims())
+    expect(rim.querySelector(".radar-project-leader")).not.toBeNull();
 });
 
 it("gives a project the same colour on the radar and in History, with hidden and empty projects", async () => {
