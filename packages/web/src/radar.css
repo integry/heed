@@ -1787,12 +1787,14 @@ path.radar-bubble-token {
 /* The cold start (`radar-cold-start.ts`). While the workspace loads, the
    rings pulse softly, so the empty radar reads as loading, not empty, and
    the key and zoom controls keep their room unseen, so nothing moves when
-   they come. On the first snapshot the sector lines and project tags (and a
-   new workspace's hint) fade in, then each bubble grows into its spot from
-   0.4 with a slight overshoot, ring by ring from Today out, its label fading
-   in just after it; the key and zoom controls fade in last. Transforms and
-   opacity only; the drop highlight, drag ring tags and their pill are never
-   part of it, and a drag ends it at once. */
+   they come. On the first snapshot each ring eases from its loading radius
+   to its final one (300 ms, ease-out) while the sector lines and project
+   tags (and a new workspace's hint) fade in; once the rings are home each
+   bubble grows into its spot from 0.4 with a slight overshoot, ring by ring
+   from Today out, its label fading in just after it; the key and zoom
+   controls fade in last. Transforms, opacity and the rings' radii only; the
+   drop highlight, drag ring tags and their pill are never part of it, and a
+   drag ends it at once. */
 .radar-frame[data-cold-start="loading"] > .radar-footer > * {
   visibility: hidden;
 }
@@ -1832,6 +1834,12 @@ path.radar-bubble-token {
     animation-delay: 300ms;
   }
 
+  /* The ring eases to its radius (the `r` attribute) from where it was
+     drawn while loading. */
+  .radar-chart[data-cold-start="settle"] .radar-band[data-ring-from] {
+    animation: radar-ring-settle 300ms ease-out;
+  }
+
   .radar-chart[data-cold-start="settle"]
     :is(.radar-sector-line, .radar-project-labels, .radar-empty-hint) {
     animation: radar-cold-fade 150ms ease-out 120ms both;
@@ -1840,7 +1848,7 @@ path.radar-bubble-token {
   .radar-chart[data-cold-start="settle"]:not([data-dragging="true"])
     .radar-node[data-settle] {
     animation: radar-cold-fade 160ms ease-out
-      calc(220ms + var(--settle-delay, 0ms)) both;
+      calc(300ms + var(--settle-delay, 0ms)) both;
   }
 
   /* The bubble grows about its own centre (the node's origin), with a
@@ -1851,18 +1859,18 @@ path.radar-bubble-token {
     transform-box: view-box;
     transform-origin: 0 0;
     animation: radar-settle-grow 320ms cubic-bezier(0.34, 1.4, 0.64, 1)
-      calc(220ms + var(--settle-delay, 0ms)) both;
+      calc(300ms + var(--settle-delay, 0ms)) both;
   }
 
   /* Each label just after its bubble. */
   .radar-chart[data-cold-start="settle"]:not([data-dragging="true"])
     .radar-bubble-label[data-settle] {
     animation: radar-cold-fade 160ms ease-out
-      calc(360ms + var(--settle-delay, 0ms)) both;
+      calc(440ms + var(--settle-delay, 0ms)) both;
   }
 
   .radar-frame[data-cold-start="settle"] > .radar-footer > * {
-    animation: radar-cold-fade 200ms ease-out 640ms both;
+    animation: radar-cold-fade 200ms ease-out 680ms both;
   }
 }
 
@@ -1890,6 +1898,12 @@ path.radar-bubble-token {
 @keyframes radar-cold-fade {
   from {
     opacity: 0;
+  }
+}
+
+@keyframes radar-ring-settle {
+  from {
+    r: var(--ring-from);
   }
 }
 

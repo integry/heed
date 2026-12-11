@@ -230,7 +230,7 @@ it("animates the radar's cold start with transforms and opacity only", () => {
   expect(start).toBeGreaterThanOrEqual(0);
   const block = radarCss.slice(start);
   // Every animated property is a transform or opacity (the pulse fades the
-  // rings' fill), so nothing triggers layout.
+  // rings' fill), or a ring's radius, so nothing triggers layout.
   const keyframes = [...block.matchAll(/@keyframes [\w-]+ \{([\s\S]*?)\n\}/g)]
     .map(([, body]) => body)
     .join("\n");
@@ -238,7 +238,18 @@ it("animates the radar's cold start with transforms and opacity only", () => {
     ([, name]) => name,
   );
   expect(new Set(properties)).toEqual(
-    new Set(["fill-opacity", "opacity", "scale"]),
+    new Set(["fill-opacity", "opacity", "r", "scale"]),
+  );
+  // Each ring eases from its loading radius to its final one over 300 ms,
+  // and the bubbles start growing once it is there.
+  expect(
+    rule(
+      radarCss,
+      '.radar-chart[data-cold-start="settle"] .radar-band[data-ring-from]',
+    ),
+  ).toMatch(/animation: radar-ring-settle 300ms ease-out;/);
+  expect(block).toMatch(
+    /@keyframes radar-ring-settle \{\s*from \{\s*r: var\(--ring-from\);/,
   );
   // The drop highlight, the drag ring tags and their pill never take part,
   // and a drag stops the settle.
@@ -253,7 +264,7 @@ it("animates the radar's cold start with transforms and opacity only", () => {
       '.radar-chart[data-cold-start="settle"]:not([data-dragging="true"]) .radar-node[data-settle] > .radar-bubble',
     ),
   ).toMatch(
-    /animation: radar-settle-grow 320ms cubic-bezier\(0\.34, 1\.4, 0\.64, 1\)\s+calc\(220ms \+ var\(--settle-delay, 0ms\)\) both/,
+    /animation: radar-settle-grow 320ms cubic-bezier\(0\.34, 1\.4, 0\.64, 1\)\s+calc\(300ms \+ var\(--settle-delay, 0ms\)\) both/,
   );
   expect(block).toMatch(
     /@keyframes radar-settle-grow \{\s*from \{\s*scale: 0\.4;/,
@@ -263,7 +274,7 @@ it("animates the radar's cold start with transforms and opacity only", () => {
       radarCss,
       '.radar-chart[data-cold-start="settle"]:not([data-dragging="true"]) .radar-bubble-label[data-settle]',
     ),
-  ).toMatch(/calc\(360ms \+ var\(--settle-delay, 0ms\)\)/);
+  ).toMatch(/calc\(440ms \+ var\(--settle-delay, 0ms\)\)/);
   // The key and zoom controls keep their room while loading and come last.
   expect(
     rule(
@@ -276,7 +287,7 @@ it("animates the radar's cold start with transforms and opacity only", () => {
       radarCss,
       '.radar-frame[data-cold-start="settle"] > .radar-footer > *',
     ),
-  ).toMatch(/animation: radar-cold-fade 200ms ease-out 640ms both/);
+  ).toMatch(/animation: radar-cold-fade 200ms ease-out 680ms both/);
   // A slow load's status shows after about 2.5 s, without a timer.
   expect(rule(radarCss, ".radar-loading-status")).toMatch(
     /position: absolute;[\s\S]*animation: radar-cold-fade 300ms ease-out 2\.5s both/,
@@ -338,6 +349,13 @@ it("reveals the headline and the right column with transforms and opacity only",
     ),
   );
   expect(delays).toEqual([80, 140, 200]);
+  // The hint links under the radar fade in with the radar's key.
+  expect(
+    rule(
+      attentionCss,
+      '.attention-app[data-cold-start="settle"] .command-prompts > *',
+    ),
+  ).toMatch(/animation: shell-fade 200ms ease-out 680ms both/);
   // Reduced motion: one plain 150 ms fade.
   const reduced = block.slice(
     block.indexOf("@media (prefers-reduced-motion: reduce)"),

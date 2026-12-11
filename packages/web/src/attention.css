@@ -2736,10 +2736,11 @@ button.chat-chip:hover {
 }
 
 /*
- * The reveal on the first snapshot, about 850 ms in all, with the radar's
+ * The reveal on the first snapshot, about 900 ms in all, with the radar's
  * part in `radar.css`: the headline (and its counts line) fades in in its
- * placeholder's place with a 4 px rise, then the right column's cards rise 8 px in a short stagger,
- * Needs you first. Transforms and opacity only.
+ * placeholder's place with a 4 px rise, then the right column's cards rise
+ * 8 px in a short stagger, Needs you first; the hint links under the radar
+ * fade in last, with the radar's key. Transforms and opacity only.
  */
 @media (prefers-reduced-motion: no-preference) {
   .attention-app[data-cold-start="settle"] .day-sentence :is(h1, .day-counts) {
@@ -2761,12 +2762,22 @@ button.chat-chip:hover {
   .attention-app[data-cold-start="settle"] .attention-stream > :nth-child(3) {
     animation-delay: 200ms;
   }
+
+  /* The hint links under the radar come with the radar's key, last. */
+  .attention-app[data-cold-start="settle"] .command-prompts > * {
+    animation: shell-fade 200ms ease-out 680ms both;
+  }
 }
 
 /* Reduced motion: everything at once, one plain 150 ms fade. */
 @media (prefers-reduced-motion: reduce) {
   .attention-app[data-cold-start="settle"]
-    :is(.day-sentence h1, .day-sentence .day-counts, .attention-stream > *) {
+    :is(
+      .day-sentence h1,
+      .day-sentence .day-counts,
+      .attention-stream > *,
+      .command-prompts > *
+    ) {
     animation: shell-fade 150ms ease-out both;
   }
 }

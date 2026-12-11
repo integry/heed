@@ -20,6 +20,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent,
   type PointerEvent,
   type ReactNode,
@@ -196,6 +197,8 @@ import "./radar.css";
 import { useProjectColors } from "./ProjectBadge";
 import {
   COLD_START_CLEAR_MS,
+  COLD_START_LOADING_BANDS,
+  coldStartRingsFrom,
   coldStartSettles,
   nextColdStartPhase,
   type ColdStartPhase,
@@ -398,6 +401,7 @@ function RadarField({
   focus,
   shownFocus,
   shadeId,
+  ringsFrom,
 }: {
   projects: readonly Project[];
   /** Displayed project colours from `resolveProjectColors`. */
@@ -420,6 +424,11 @@ function RadarField({
   focus: number;
   shownFocus: number;
   shadeId: string;
+  /**
+   * The cold start's reveal: each band's outer radius at the start of its
+   * ease to `r` (see `coldStartRingsFrom`).
+   */
+  ringsFrom?: readonly number[];
 }) {
   const sectors = projects.length || 1;
   const slice = (sector: number) =>
@@ -445,6 +454,12 @@ function RadarField({
             data-band={band}
             data-focused={index === focus}
             opacity={0.55 + 0.45 * radarVisibility(index, shownFocus)}
+            data-ring-from={ringsFrom ? "" : undefined}
+            style={
+              ringsFrom
+                ? ({ "--ring-from": `${ringsFrom[index]}px` } as CSSProperties)
+                : undefined
+            }
           />
         );
       })}
@@ -1480,12 +1495,28 @@ export function RadarLens({
     height: HEIGHT,
   });
   useLayoutEffect(() => {
-    if (!chart.current || typeof ResizeObserver === "undefined") return;
+    const element = chart.current;
+    if (!element) return;
+    // Measured before the first paint, so the rings are never drawn at the
+    // default size first and then grow once the observer reports.
+    const style = getComputedStyle(element);
+    const measured = {
+      width:
+        element.clientWidth -
+        (parseFloat(style.paddingLeft) || 0) -
+        (parseFloat(style.paddingRight) || 0),
+      height:
+        element.clientHeight -
+        (parseFloat(style.paddingTop) || 0) -
+        (parseFloat(style.paddingBottom) || 0),
+    };
+    if (measured.width > 0 && measured.height > 0) setSize(measured);
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       if (width > 0 && height > 0) setSize({ width, height });
     });
-    observer.observe(chart.current);
+    observer.observe(element);
     return () => observer.disconnect();
   }, []);
   // The zoom transform at the start of a gesture, for the drag layer.
@@ -1989,9 +2020,13 @@ export function RadarLens({
   const bandFloor = usedBandFloor(radarPx);
   // A Today disc squeezed by another focus keeps room beside its tag.
   const todayFloor = todayDiscFloor(radarPx);
+  // Loading, the rings take the shape a typical workspace has (Today full,
+  // a few items further out), so they move only a little on the reveal.
+  const shapeBands = loading && !goal ? COLD_START_LOADING_BANDS : usedBands;
   const boundsFor = useCallback(
-    (value: number) => radarBoundaries(value, usedBands, bandFloor, todayFloor),
-    [usedBands, bandFloor, todayFloor],
+    (value: number) =>
+      radarBoundaries(value, shapeBands, bandFloor, todayFloor),
+    [shapeBands, bandFloor, todayFloor],
   );
   const baseEdges = useMemo(() => boundsFor(0), [boundsFor]);
   const edges = useMemo(() => boundsFor(layoutFocus), [boundsFor, layoutFocus]);
@@ -2656,6 +2691,21 @@ export function RadarLens({
     Boolean(preview),
   );
   if (coldStartPhase !== coldStart) setColdStart(coldStartPhase);
+  // The rings' sizes on screen while loading, kept for the reveal, where each
+  // ring eases from there to its final radius before the bubbles grow.
+  const [loadingRings, setLoadingRings] = useState<number[] | null>(null);
+  if (coldStartPhase === "loading") {
+    const radii = edges.slice(1).map((edge) => edge * viewport.scale);
+    if (
+      !loadingRings ||
+      radii.some((radius, index) => radius !== loadingRings[index])
+    )
+      setLoadingRings(radii);
+  }
+  const ringsFrom =
+    coldStartPhase === "settle" && !goal
+      ? coldStartRingsFrom(loadingRings, viewport.scale)
+      : undefined;
   useEffect(() => {
     if (coldStart !== "settle") return;
     // Only the browser waits: the attribute comes off once every bubble is
@@ -4808,6 +4858,7 @@ export function RadarLens({
                     focus={focus}
                     shownFocus={layoutFocus}
                     shadeId={shadeId}
+                    ringsFrom={ringsFrom}
                   />
                 )}
                 {arrows.length > 0 && (
