@@ -259,3 +259,16 @@ it("animates the radar's cold start with transforms and opacity only", () => {
     /animation: radar-cold-fade 150ms ease-out both;\s*\}\s*\}\s*$/,
   );
 });
+
+it("makes first-run starter prompts look clickable but quiet", () => {
+  const rest = rule(attentionCss, ".first-run-prompts button");
+  expect(rest).toMatch(/border: 1px solid transparent/);
+  expect(rest).toMatch(/background: transparent/);
+  const hover = rule(
+    attentionCss,
+    ".first-run-prompts button:not(:disabled):is(:hover, :focus-visible)",
+  );
+  expect(hover).toMatch(/border-color: var\(--border\)/);
+  expect(hover).toMatch(/background: var\(--hover-tint\)/);
+  expect(hover).not.toMatch(/var\(--primary\)/);
+});

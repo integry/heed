@@ -33,6 +33,16 @@
   background: var(--hover-tint);
 }
 
+/* The ring is for keyboard focus only, never left behind by a click. */
+.agent-pill:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.agent-pill:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .agent-pill[data-tone="working"] {
   background: color-mix(in srgb, var(--live) 16%, transparent);
 }
@@ -112,10 +122,11 @@
   inset: calc(100% + 8px) 0 auto auto;
   width: min(340px, calc(100vw - 32px));
   padding: 6px;
-  border: 1px solid var(--border);
+  /* A stronger edge and shadow than a card's, so it floats over Needs you. */
+  border: 1px solid var(--menu-border);
   border-radius: 12px;
   background: var(--card);
-  box-shadow: var(--shadow);
+  box-shadow: var(--menu-shadow);
   font: 400 13.5px / 1.35 var(--body);
 }
 
@@ -229,8 +240,7 @@ button.agent-popover-row:focus-visible {
   text-transform: uppercase;
 }
 
-.agents-section code,
-.agents-example {
+.agents-section code {
   font-family: var(--mono);
   overflow-wrap: anywhere;
 }
@@ -355,6 +365,16 @@ button.agent-popover-row:focus-visible {
   color: var(--text);
 }
 
+/* A quiet destructive text button: normal text, danger on hover or focus. */
+.agent-row-actions .agent-disconnect {
+  color: var(--text);
+}
+
+.agent-row-actions .agent-disconnect:hover,
+.agent-row-actions .agent-disconnect:focus-visible {
+  color: var(--danger);
+}
+
 .agent-row-error {
   padding-left: 16px;
   color: var(--attention);
@@ -416,8 +436,10 @@ button.agent-popover-row:focus-visible {
   border-radius: 8px;
   background: var(--page);
   font: 400 12px / 1.5 var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  /* One command stays on one line and scrolls inside its box. */
+  overflow-x: auto;
+  white-space: pre;
+  overflow-wrap: normal;
 }
 
 .agent-snippet .subtle {
@@ -428,10 +450,34 @@ button.agent-popover-row:focus-visible {
   font-size: 0.87rem;
 }
 
+/* "Or ask": a row button that puts the phrasing on the text line. */
 .agents-example {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--page);
-  font-size: 12px;
+  color: var(--text);
+  font: 400 12px / 1.5 var(--mono);
+  text-align: start;
+}
+
+.agents-example:is(:hover, :focus-visible) {
+  border-color: var(--ring);
+  background: var(--hover-tint);
+}
+
+.agents-example-prompt,
+.agents-example-arrow {
+  flex: none;
+  color: var(--muted);
+}
+
+.agents-example-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

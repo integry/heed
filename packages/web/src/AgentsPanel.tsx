@@ -28,6 +28,7 @@ const tabs = [
   { id: "claude", label: "Claude Code" },
   { id: "cursor", label: "Cursor" },
   { id: "codex", label: "Codex" },
+  { id: "chatgpt", label: "ChatGPT" },
   { id: "other", label: "Other" },
 ] as const;
 type TabId = (typeof tabs)[number]["id"];
@@ -63,6 +64,25 @@ export function agentRows(
       ...connection,
       summary: summaries[rank(connection.label)],
     }));
+}
+
+/** The text the Agents panel's "Or ask" row puts on the text line. */
+export const ASK_FOR_TOKEN = "create a token for my CI bot";
+/** The Steer pill's tooltip and accessible description. */
+export const STEER_DESCRIPTION = "Steer: can also change projects and guidance";
+
+/**
+ * The muted line under an agent's activity: "Signed in" or "Token", with the
+ * client's name only when it says something the agent's name doesn't.
+ */
+export function agentMeta(
+  row: Pick<AgentRow, "kind" | "label" | "client_name">,
+) {
+  if (row.kind === "token") return "Token";
+  const client = row.client_name?.trim();
+  return client && client.toLowerCase() !== row.label.trim().toLowerCase()
+    ? `Signed in · ${client}`
+    : "Signed in";
 }
 
 function readTab(): TabId {
@@ -187,6 +207,27 @@ function ConnectInstructions({ showList }: { showList: boolean }) {
         {appears}
       </>
     ),
+    chatgpt: (
+      <>
+        <li>
+          Copy this MCP address:
+          <Snippet label="ChatGPT connector address" text={url} />
+        </li>
+        <li>
+          In ChatGPT, open Settings → Apps &amp; Connectors → Advanced settings
+          and turn on Developer mode.
+        </li>
+        <li>
+          Back in Apps &amp; Connectors, choose Create. Name it Heed, paste the
+          address as the MCP server URL, choose OAuth and create it.
+        </li>
+        <li>
+          Sign in to Heed when ChatGPT asks. Give it a name you will recognise,
+          like chatgpt.
+        </li>
+        {appears}
+      </>
+    ),
     other: (
       <>
         <li>
@@ -263,9 +304,22 @@ function AgentListRow({
       <div className="agent-row-title">
         <span className="agent-status" data-state={state} aria-hidden="true" />
         <strong>{row.label}</strong>
-        <span className="agent-scope" data-scope={row.scope}>
-          {row.scope === "steer" ? "Steer" : "Report"}
-        </span>
+        {row.scope === "steer" ? (
+          <span
+            className="agent-scope"
+            data-scope="steer"
+            title={STEER_DESCRIPTION}
+          >
+            Steer
+            <span className="sr-only">
+              {STEER_DESCRIPTION.slice("Steer".length)}
+            </span>
+          </span>
+        ) : (
+          <span className="agent-scope" data-scope={row.scope}>
+            Report
+          </span>
+        )}
         {confirming ? (
           <span className="agent-row-actions" role="group">
             <span>Disconnect {row.label}?</span>
@@ -291,7 +345,7 @@ function AgentListRow({
           <span className="agent-row-actions">
             <button
               type="button"
-              className="text-control"
+              className="text-control agent-disconnect"
               aria-label={`Disconnect ${row.label}`}
               onClick={() => setConfirming(true)}
             >
@@ -303,9 +357,7 @@ function AgentListRow({
       <p className="agent-activity">
         {agentActivity(row.summary, now, projects)}
       </p>
-      <p className="agent-row-meta">
-        {row.kind === "app" ? `Signed in · ${row.client_name}` : "Token"}
-      </p>
+      <p className="agent-row-meta">{agentMeta(row)}</p>
       {error && (
         <p role="alert" className="agent-row-error">
           {error}
@@ -382,9 +434,15 @@ function ConnectedList({
 export function AgentsPanel({
   close,
   showConnections,
+  ask,
   ...list
 }: {
   close: () => void;
+  /**
+   * Closes the panel and puts the "Or ask" phrasing on the text line, focused
+   * and unsent.
+   */
+  ask: (text: string) => void;
   /** False when the host hides tokens and connected apps. */
   showConnections: boolean;
   items: ReadonlyMap<string, Item>;
@@ -401,9 +459,19 @@ export function AgentsPanel({
       {showConnections && (
         <section className="agents-section" aria-labelledby="agents-ask">
           <h3 id="agents-ask">Or ask</h3>
-          <p className="agents-example">
-            <span aria-hidden="true">›</span> create a token for my CI bot
-          </p>
+          <button
+            type="button"
+            className="agents-example"
+            onClick={() => ask(ASK_FOR_TOKEN)}
+          >
+            <span className="agents-example-prompt" aria-hidden="true">
+              ›
+            </span>
+            <span className="agents-example-text">{ASK_FOR_TOKEN}</span>
+            <span className="agents-example-arrow" aria-hidden="true">
+              →
+            </span>
+          </button>
           <p className="muted">
             For agents that can’t sign in, such as scripts and CI. The token is
             shown once, with the setup snippet.
