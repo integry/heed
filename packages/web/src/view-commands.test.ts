@@ -15,6 +15,20 @@ it("recognises the typed view commands and nothing that changes work", () => {
     type: "open",
     query: "failover drill",
   });
+  // Phones capitalise the first letter and speech transcribes "Open …"; the
+  // verb matches in any case and the query keeps its own.
+  expect(parsed("Open failover drill")).toEqual({
+    type: "open",
+    query: "failover drill",
+  });
+  expect(parsed("OPEN Client Repo")).toEqual({
+    type: "open",
+    query: "Client Repo",
+  });
+  expect(parsed("Show me the failover drill")).toEqual({
+    type: "open",
+    query: "the failover drill",
+  });
   expect(parsed("show history")).toEqual({ type: "history" });
   expect(parsed("history")).toEqual({ type: "history" });
   expect(parsed("show hidden")).toEqual({ type: "hidden" });
@@ -31,6 +45,7 @@ it("recognises the typed view commands and nothing that changes work", () => {
     "move the SDK upgrade to friday",
     "zoom into acme today",
     "open chat",
+    "Open Chat",
     "plan tomorrow",
     "what is blocked?",
     "reset workspace",

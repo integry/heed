@@ -146,6 +146,12 @@ it("opens an item by a loose name and closes it, all in the browser", async () =
   await type("close");
   ranInBrowser();
   expect(card()).toBeNull();
+  // A phone's auto-capitalised (or a spoken) "Open …" is the same command.
+  await type("Open failover");
+  ranInBrowser();
+  expect(
+    within(card()!).getByRole("heading", { name: tomorrow.title }),
+  ).toBeTruthy();
 });
 
 it("opens history, hidden items and guidance by name, and close shuts them", async () => {

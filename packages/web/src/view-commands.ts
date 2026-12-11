@@ -68,7 +68,10 @@ export function parseViewCommand(raw: string): ViewCommand | null {
     return { type: "close" };
   const reply = /^reply to (.+)$/.exec(text);
   if (reply) return { type: "reply", agent: reply[1] };
-  const open = /^(?:open|show me) (.+)$/.exec(raw.trim().replace(/\s+/g, " "));
+  // Matched on the raw line so the query keeps its case, but the verb is
+  // case-insensitive like every other view command: phones capitalise the
+  // first letter and speech transcribes "Open …".
+  const open = /^(?:open|show me) (.+)$/i.exec(raw.trim().replace(/\s+/g, " "));
   if (open && !/^chat$/i.test(open[1]))
     return { type: "open", query: open[1].replace(/^"(.+)"$/, "$1") };
   return null;
