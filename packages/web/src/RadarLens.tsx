@@ -1501,7 +1501,9 @@ export function RadarLens({
               texts,
               fallback,
               // A variant too short to read is left out (see
-              // `itemLabelVariants`), and a label with none counts in "+N".
+              // `itemLabelVariants`). A dot with no label that fits keeps
+              // its dot, named by its accessible name and tooltip, and never
+              // counts in "+N".
               label: sizes(texts),
               ...(token &&
                 fallback !== texts && {
@@ -2537,7 +2539,7 @@ export function RadarLens({
       const candidates = [
         selected,
         ...(texts
-          ? [texts.full, texts.narrow, texts.short, texts.tight]
+          ? [texts.full, texts.narrow, texts.short, texts.tight, texts.mini]
           : []
         ).filter((text) => text !== undefined),
       ];
@@ -4657,8 +4659,8 @@ export function RadarLens({
                 )}
                 {overviewLabels &&
                   [...(layout.radar?.more.values() ?? [])].map((more) => {
-                    // A slice's "+N": its outer dots whose labels had no
-                    // room inside the circle (see `RadarSliceMore`).
+                    // A slice's "+N": its items with no dot drawn, never a
+                    // dot drawn without a label (see `RadarSliceMore`).
                     if (!more.position || !more.size) return null;
                     const point = cellPoint(
                       {

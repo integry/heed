@@ -115,8 +115,11 @@ const plural = (count: number) =>
 
 /**
  * The pill's text: "Codex working on Menu +1 · 3 agents" while any agent
- * works, otherwise "3 agents · idle". The count is the connected agents
- * when the workspace knows it.
+ * works, otherwise "3 agents · idle". While any agent is stalled (see
+ * `agentSummaries`), "idle" gives way to "1 stalled", in the menu's amber,
+ * and a working pill ends with it: the pill never reads idle while the menu
+ * shows an agent as Stalled. The count is the connected agents when the
+ * workspace knows it.
  */
 export function agentPillText(
   summaries: readonly AgentSummary[],
@@ -127,17 +130,27 @@ export function agentPillText(
   what?: string;
   more?: string;
   count: string;
+  stalled?: string;
 } {
   const working = summaries.filter(({ state }) => state === "working");
-  const count = Math.max(connectedCount ?? summaries.length, working.length);
+  const quiet = summaries.filter(({ state }) => state === "stalled").length;
+  const count = Math.max(
+    connectedCount ?? summaries.length,
+    working.length + quiet,
+  );
+  const stalled = quiet ? `${quiet} stalled` : undefined;
   const [first] = working;
-  if (!first) return { live: false, count: `${plural(count)} · idle` };
+  if (!first)
+    return stalled
+      ? { live: false, count: plural(count), stalled }
+      : { live: false, count: `${plural(count)} · idle` };
   return {
     live: true,
     lead: first.name,
     what: `working on ${first.item!.short_title || first.item!.title}`,
     more: working.length > 1 ? `+${working.length - 1}` : undefined,
     count: plural(count),
+    ...(stalled && { stalled }),
   };
 }
 
@@ -263,6 +276,7 @@ export function AgentStatus({
         <span
           className="agent-pill-dot"
           data-live={pill.live || undefined}
+          data-stalled={(!pill.live && Boolean(pill.stalled)) || undefined}
           aria-hidden="true"
         />
         <span className="agent-pill-text">
@@ -280,6 +294,15 @@ export function AgentStatus({
             </>
           )}
           {pill.count}
+          {pill.stalled && (
+            <>
+              <span className="agent-pill-sep" aria-hidden="true">
+                {" ·"}
+              </span>
+              <span className="sr-only">,</span>{" "}
+              <span className="agent-pill-stalled">{pill.stalled}</span>
+            </>
+          )}
         </span>
         <span className="agent-pill-caret" aria-hidden="true">
           ▾

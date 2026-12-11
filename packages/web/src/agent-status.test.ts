@@ -110,7 +110,7 @@ it("shows one working agent without +N", () => {
 });
 
 it("says idle with a grey dot when no agent is working", () => {
-  const summaries = agentSummaries([stale, dotQueued], now);
+  const summaries = agentSummaries([dotBlocked, dotQueued], now);
   expect(summaries.every(({ state }) => state !== "working")).toBe(true);
   expect(agentPillText(summaries, 3)).toEqual({
     live: false,
@@ -121,7 +121,35 @@ it("says idle with a grey dot when no agent is working", () => {
     count: "1 agent · idle",
   });
   // Without a connected count, the agents seen on items count.
-  expect(agentPillText(summaries).count).toBe("2 agents · idle");
+  const docs = item({ id: "docs", title: "Docs", agent_name: "Docs" });
+  expect(agentPillText(agentSummaries([dotBlocked, docs], now)).count).toBe(
+    "2 agents · idle",
+  );
+});
+
+it("says how many agents are stalled, never idle, while the menu shows one", () => {
+  // Live 0.4.45: the pill read "1 agent · idle" while the menu showed
+  // Nightly as "Stalled · last seen 3h ago".
+  const summaries = agentSummaries([stale, dotQueued], now);
+  expect(summaries.map(({ state }) => state)).toEqual(["stalled", "idle"]);
+  expect(agentPillText(summaries, 1)).toEqual({
+    live: false,
+    count: "1 agent",
+    stalled: "1 stalled",
+  });
+  expect(agentPillText(summaries, 3)).toMatchObject({
+    count: "3 agents",
+    stalled: "1 stalled",
+  });
+  // A working agent leads, and the stalled one still shows.
+  expect(agentPillText(agentSummaries([codex, stale], now), 2)).toEqual({
+    live: true,
+    lead: "Codex",
+    what: "working on Goforex chart",
+    more: undefined,
+    count: "2 agents",
+    stalled: "1 stalled",
+  });
 });
 
 it("lists connected agents with no items and says what each is doing", () => {

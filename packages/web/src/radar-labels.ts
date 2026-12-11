@@ -457,7 +457,7 @@ export function isLabelStub(lines: readonly string[]) {
 }
 
 export type ItemLabelVariants = Partial<
-  Record<"full" | "narrow" | "short" | "tight", ItemLabelText>
+  Record<"full" | "narrow" | "short" | "tight" | "mini", ItemLabelText>
 >;
 
 /**
@@ -542,12 +542,67 @@ export function minimumLabelText(
 }
 
 /**
+ * An outer label's last try before its dot goes without one: about
+ * `MIN_MINI_LABEL_CHARS` characters and "…". It ends after a whole word where
+ * that keeps 8 to 12 characters, and otherwise mid-word after 8 ("Twitter…",
+ * "Logo, fa…"), so a dot in a tight spot keeps a readable start of its name.
+ */
+export function miniLabelText(
+  title: string,
+  kind: Exclude<ItemLabelKind, "selected">,
+  measure: Measure = labelWidth,
+): ItemLabelText {
+  const style = ITEM_LABEL[kind];
+  const clean = title.trim().replace(/\s+/g, " ");
+  const words = clean.split(" ").filter(Boolean);
+  let count = 0;
+  while (
+    count < words.length &&
+    (readLength(words.slice(0, count).join(" ")) < MIN_MINI_LABEL_CHARS ||
+      DANGLING.test(words[count - 1]))
+  )
+    count++;
+  const byWord = words.slice(0, count).join(" ");
+  let text: string;
+  if (count >= words.length && readLength(clean) <= MIN_LABEL_CHARS)
+    text = clean;
+  else if (readLength(byWord) <= MIN_LABEL_CHARS) text = `${byWord}…`;
+  else {
+    const parts = graphemes
+      ? Array.from(graphemes.segment(clean), ({ segment }) => segment)
+      : Array.from(clean);
+    let cut = parts.slice(0, MIN_MINI_LABEL_CHARS).join("").trimEnd();
+    // Never ending on a whole joining word ("Add the…"): a little of the
+    // next word instead ("Add the in…").
+    const next = parts.slice(MIN_MINI_LABEL_CHARS).join("").trimStart();
+    if (
+      cut.length < clean.length &&
+      clean[cut.length] === " " &&
+      DANGLING.test(cut.split(" ").at(-1)!)
+    )
+      cut = `${cut} ${Array.from(next).slice(0, 2).join("")}`;
+    text = `${cut.replace(/[\s,;:&+/-]+$/u, "")}…`;
+  }
+  return {
+    kind,
+    lines: [text],
+    width: Math.ceil(measure(text, style.font)),
+    height: style.line,
+  };
+}
+
+/** The shortest cut an outer label tries before it goes (see `miniLabelText`). */
+export const MIN_MINI_LABEL_CHARS = 8;
+
+/**
  * The overview label variants the packer chooses from, best first: as wrapped,
  * cut to one line, then cut to a narrow line. The cuts end in a word-boundary
  * ellipsis. In the outer rings, a cut that would be a stub (see `isLabelStub`)
  * gives way to the longer variant, and with no variant long enough the label
  * is the shortest readable cut (see `minimumLabelText`), a little wider than
- * the line, so every outer bubble with room beside it is named.
+ * the line, so every outer bubble with room beside it is named. Last, an outer
+ * label also has `mini`, about 8 characters and "…" (see `miniLabelText`),
+ * which it takes only where none of the others fits.
  */
 export function itemLabelVariants(
   title: string,
@@ -598,10 +653,13 @@ export function itemLabelVariants(
   const outerFull = readable(full) ?? minimumLabelText(title, kind, measure);
   const outerShort = readable(short) ?? outerFull;
   const outerTight = readable(tight) ?? outerShort;
+  // Before the dot goes without, a shorter cut of about 8 characters.
+  const mini = miniLabelText(title, kind, measure);
   return {
     ...(outerFull && { full: outerFull }),
     ...(outerShort && { short: outerShort }),
     ...(outerTight && { tight: outerTight }),
+    ...(mini.width < outerTight.width && { mini }),
   };
 }
 

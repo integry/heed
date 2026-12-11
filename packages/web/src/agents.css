@@ -63,8 +63,15 @@
   animation: stream-pulse 2s ease-out infinite;
 }
 
+.agent-pill-dot[data-stalled],
 .agent-popover-dot[data-state="stalled"] {
   background: var(--attention);
+}
+
+/* "1 stalled" in the pill, the same amber as the menu's Stalled row. */
+.agent-pill-stalled {
+  color: var(--attention);
+  font-weight: 600;
 }
 
 .agent-popover-row[data-state="stalled"] .agent-popover-what {

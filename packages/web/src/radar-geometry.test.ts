@@ -875,7 +875,8 @@ function titled(
 /**
  * A bubble goes without a label only where none fits: not even its narrowest
  * variant has room beside it, as packed. Labels are never hidden to make room
- * for a count, and an outer dot left bare counts in its slice's "+N".
+ * for a count, and a slice's "+N" counts only items with no dot drawn, never
+ * a dot left bare.
  */
 function expectLabelledWhereRoom(
   items: readonly ReturnType<typeof titled>[],
@@ -883,22 +884,16 @@ function expectLabelledWhereRoom(
   scale: number,
   options: { edges?: number[]; focus?: (typeof RADAR_BANDS)[number] } = {},
 ) {
-  const focus = options.focus ?? "today";
   const counted = [...layout.more.values()].flatMap(({ ids }) => ids).sort();
   expect(counted).toEqual(
     items
-      .filter(
-        (item) =>
-          !hasFullLabels(item.cell.band, focus) &&
-          layout.placements.has(item.id) &&
-          !layout.placements.get(item.id)!.label,
-      )
+      .filter((item) => !layout.placements.has(item.id))
       .map(({ id }) => id)
       .sort(),
   );
   for (const item of items) {
     if (layout.placements.get(item.id)?.label) continue;
-    for (const variant of ["full", "short", "tight"] as const) {
+    for (const variant of ["full", "short", "tight", "mini"] as const) {
       const size = item.label[variant];
       if (size)
         expect(
@@ -2407,6 +2402,8 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
                 full: size(titles[item.id], 13),
                 short: size(titles[item.id], 13),
                 tight: size(titles[item.id], 13),
+                // About 8 characters and "…" (see `miniLabelText`).
+                mini: size(52, 13),
               },
             }
           : item,
@@ -2482,21 +2479,36 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
     );
 
     it.each(fields)(
-      "counts every outer dot it cannot name in its slice's +N (%ix%i)",
+      "counts only items with no dot in +N, chips inside the circle (%ix%i)",
       (width, height) => {
-        const { scale, layout } = overview(width, height);
-        const bare = outerIds.filter((id) => !layout.placements.get(id)!.label);
+        // Live regression (#207 at 1400×850): ProPR's, Heed's and mcptest's
+        // backlog dots were drawn without labels and counted as "+1", "+1"
+        // and "+2" beside them, ProPR's chip outside the rim at 8 o'clock.
+        // A "+N" counts only items with no dot drawn; a dot whose label has
+        // no room keeps its dot, named by its accessible name and tooltip.
+        const { scale, layout, items } = overview(width, height);
+        const noDot = items
+          .filter(({ id }) => !layout.placements.has(id))
+          .map(({ id }) => id);
         const counted = [...layout.more.values()].flatMap(({ ids }) => ids);
-        expect(counted.sort()).toEqual(bare.sort());
+        expect(counted.sort()).toEqual(noDot.sort());
+        expect(
+          [...layout.more.values()].reduce(
+            (sum, { ids }) => sum + ids.length,
+            0,
+          ),
+        ).toBe(noDot.length);
+        // No dot drawn without a label is ever counted.
+        for (const id of outerIds)
+          if (layout.placements.has(id)) expect(counted, id).not.toContain(id);
         for (const entry of layout.more.values()) {
           // Each counted dot is in the slice the "+N" stands for.
           for (const id of entry.ids)
             expect(specs.find(([spec]) => spec === id)![2], id).toBe(
               entry.sector,
             );
-          // Every chip is drawn, so no bare dot goes uncounted on screen,
-          // and it stays inside the circle and clear of every bubble and
-          // label.
+          // Every chip is drawn, inside the outer circle and clear of every
+          // bubble and label.
           expect(entry.position, `sector ${entry.sector}`).toBeDefined();
           expect(entry.size, `sector ${entry.sector}`).toBeDefined();
           expect(entry.rect, `sector ${entry.sector}`).toBeDefined();

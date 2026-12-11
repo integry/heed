@@ -1074,9 +1074,10 @@ export function readRadarPosition(
 export type LabelSize = { width: number; height: number };
 /**
  * As wrapped; whole on two narrow lines (a long one-line title, in a small
- * cell); cut to one line; and cut to a narrow line.
+ * cell); cut to one line; cut to a narrow line; and, for an outer label only,
+ * cut to about 8 characters, its last try before its dot goes without.
  */
-export type LabelVariant = "full" | "narrow" | "short" | "tight";
+export type LabelVariant = "full" | "narrow" | "short" | "tight" | "mini";
 /**
  * Today labels sit under their bubble; outer ones beside it, outward, else
  * inward, else above or below it.
@@ -1140,6 +1141,7 @@ const LABEL_RANK: Record<LabelVariant, number> = {
   narrow: 1,
   short: 4,
   tight: 8,
+  mini: 12,
 };
 const LABEL_ABOVE = 2;
 const LABEL_NONE = 24;
@@ -1158,7 +1160,7 @@ function labelCost(
 
 /** Whether a label variant cuts its title short, with "…". */
 const isCut = (variant: LabelVariant | null) =>
-  variant === "short" || variant === "tight";
+  variant === "short" || variant === "tight" || variant === "mini";
 
 /** Whether an item has a label but no variant long enough to show. */
 const unreadable = (item: CellItem) =>
@@ -2351,6 +2353,9 @@ function packCell(
     { variant: "short" },
     { variant: "tight" },
   ];
+  // An outer label's `mini` cut is no part of packing a cell: it is tried
+  // only once the whole radar is packed, for a dot left without a label, so
+  // it never takes room the cells packed after it need.
   const ONE_LINE: Try[] = [{ variant: "short" }, { variant: "tight" }];
   const NONE: Try[] = [{ variant: null }];
   /**
@@ -3045,7 +3050,13 @@ export function layoutRadar(
     const small = (cellSizes.get(cellKey(item.cell)) ?? 0) <= 6;
     // The bubble keeps its size, and so its token inside or on the sub-line.
     const { label, sub } = labelAt(item, own.r, unit);
-    for (const variant of ["full", "narrow", "short", "tight"] as const) {
+    for (const variant of [
+      "full",
+      "narrow",
+      "short",
+      "tight",
+      "mini",
+    ] as const) {
       if (LABEL_RANK[variant] >= current) break;
       if (variant === "narrow" && !small) continue;
       const size = label?.[variant];
@@ -3136,7 +3147,7 @@ export function layoutRadar(
             cost: LABEL_NONE,
           });
           const tried: LabelSize[] = [];
-          for (const variant of ["full", "short", "tight"] as const) {
+          for (const variant of ["full", "short", "tight", "mini"] as const) {
             const size = label?.[variant];
             if (
               !size ||
@@ -3269,23 +3280,24 @@ export function layoutRadar(
       }
     }
   }
-  // An outer ring's dot whose label has no room inside the circle goes
-  // without, and counts in its slice's "+N": a small chip placed where it
-  // fits in the slice's outer rings, nearest the rim at the slice's middle,
-  // clear of every bubble, label and ring label pill. A slice with no clear
-  // spot still draws its chip, in the least crowded place inside the circle.
+  // A slice's "+N" counts only its items with no dot drawn. A dot whose
+  // label has no room keeps its dot, named by its accessible name and
+  // tooltip, and never counts: a "+N" beside a visible dot would read as N
+  // more hidden items. The chip goes where it fits in the slice's outer
+  // rings, nearest the rim at the slice's middle, clear of every bubble,
+  // label and ring label pill, and always inside the outer circle.
   const more = new Map<number, RadarSliceMore>();
   const chipGap = clearanceIn(unit);
   const noGap: Clearance = { circle: 0, label: 0, labelCircle: 0, pill: 0 };
+  const insideRim = (rect: Rect) =>
+    Math.hypot(
+      Math.max(Math.abs(rect.left - CENTER.x), Math.abs(rect.right - CENTER.x)),
+      Math.max(Math.abs(rect.top - CENTER.y), Math.abs(rect.bottom - CENTER.y)),
+    ) <=
+    RADAR_RADIUS - LABEL_EDGE_MARGIN * unit;
   for (const group of ordered) {
     const { cell } = group[0];
-    if (hasFullLabels(cell.band, focus)) continue;
-    const bare = group.filter(
-      (item) =>
-        item.label &&
-        placements.has(item.id) &&
-        !placements.get(item.id)!.label,
-    );
+    const bare = group.filter((item) => !placements.has(item.id));
     if (!bare.length) continue;
     const entry = more.get(cell.sector) ?? {
       sector: cell.sector,
@@ -3341,6 +3353,7 @@ export function layoutRadar(
             distance: (point.x - rim.x) ** 2 + (point.y - rim.y) ** 2,
           };
         })
+        .filter(({ rect }) => insideRim(rect))
         .sort((a, b) => a.distance - b.distance);
     });
     const clashes = (rect: Rect, gap: Clearance) => {
@@ -3371,9 +3384,22 @@ export function layoutRadar(
       const { cell, position, rect } = chosen;
       Object.assign(entry, { cell, position, rect, size });
     } else {
-      // A ring with no spots at all: the middle of the slice's outer ring.
+      // No spot inside the circle in any ring: the middle of the slice's
+      // Today disc, which always is.
+      const cell = { ...entry.cell, band: RADAR_BANDS[0] };
+      const point = cellOf(cell).guards.screen.point({
+        angle: 0.5,
+        radius: 0.5,
+      });
       Object.assign(entry, {
+        cell,
         position: { angle: 0.5, radius: 0.5 },
+        rect: {
+          left: point.x - (size.width / 2) * unit,
+          right: point.x + (size.width / 2) * unit,
+          top: point.y - (size.height / 2) * unit,
+          bottom: point.y + (size.height / 2) * unit,
+        },
         size,
       });
     }
@@ -3388,7 +3414,8 @@ export function layoutRadar(
 }
 
 /**
- * A slice's "+N": the outer dots whose labels had no room inside the circle.
+ * A slice's "+N": its items with no dot drawn. A dot drawn without a label
+ * never counts.
  * `position` in `cell`, `rect` (scene units, screen orientation at the resting
  * rotation) and `size` (CSS pixels) say where its chip is drawn; every entry
  * has a `position` and `size`, so each bare dot is counted on screen.

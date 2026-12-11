@@ -8020,6 +8020,37 @@ it.each([
   },
 );
 
+it("says how many agents are stalled in the pill, in the menu's amber", async () => {
+  // Live 0.4.45: the pill read "1 agent · idle" while its menu showed the
+  // agent as "Stalled · last seen 3h ago".
+  const quiet = {
+    ...goal,
+    progress: { done: 0, total: 0 },
+    id: "quiet",
+    title: "Migrate the billing tables",
+    status: "active",
+    agent_name: "Codex",
+    created_by: "agent",
+    last_heartbeat_at: "2024-04-03T09:00:00Z",
+  } as const;
+  await openWorkspace(undefined, {
+    ...snapshot,
+    items: [quiet],
+    settings: { ...snapshot.settings, agents_connected: 1 },
+  });
+  const header = within(screen.getByRole("banner"));
+  const pill = header.getByRole("button", { name: "1 agent, 1 stalled" });
+  expect(pill.textContent).not.toMatch(/idle/);
+  const stalled = pill.querySelector(".agent-pill-stalled");
+  expect(stalled?.textContent).toBe("1 stalled");
+  expect(
+    pill.querySelector(".agent-pill-dot")?.hasAttribute("data-stalled"),
+  ).toBe(true);
+  fireEvent.click(pill);
+  const menu = within(screen.getByRole("dialog", { name: "Agent status" }));
+  expect(menu.getByText("Stalled · last seen 3h ago")).toBeTruthy();
+});
+
 it("merges tokens and connected apps with working agents first", async () => {
   const panel = await openAgents();
   expect(
@@ -12357,6 +12388,48 @@ describe("the live 0.4.44 workspace", () => {
         ]).toEqual([id, "below"]);
     },
   );
+});
+
+describe("the live workspace's backlog dots at 1400×850", () => {
+  it("counts no drawn dot in a +N, and names every dot it leaves unlabelled", async () => {
+    // Live regression (#207): ProPR's, Heed's and mcptest's backlog dots were
+    // drawn without labels and showed "+1", "+1" and "+2" chips beside them,
+    // which read as hidden items.
+    mockViewport(true, true);
+    mockRadarSize(938, 460);
+    const { container } = await openWorkspace(undefined, live044Snapshot);
+    const backlog = live044Snapshot.items.filter(
+      (item) => item.id.startsWith("live-backlog-") && !item.hidden,
+    );
+    const drawn = backlog.filter((item) =>
+      container.querySelector(`[data-radar-bubble="${item.id}"]`),
+    );
+    // A "+N" counts only items with no dot drawn.
+    const counted = [
+      ...container.querySelectorAll(".radar-slice-more text"),
+    ].reduce((sum, chip) => sum + Number(chip.textContent!.slice(1)), 0);
+    expect(counted).toBe(backlog.length - drawn.length);
+    // A dot whose label has no room keeps its dot, named by its title, with
+    // the title in its hover and focus tooltip.
+    for (const item of drawn) {
+      if (container.querySelector(`[data-label-for="${item.id}"]`)) continue;
+      const dot = container.querySelector<SVGGElement>(
+        `[data-radar-bubble="${item.id}"]`,
+      )!;
+      expect(dot.getAttribute("aria-label")).toBe(item.title);
+      expect(dot.getAttribute("tabindex")).toBe("0");
+      fireEvent.focus(dot);
+      expect(container.querySelector(".radar-tooltip")?.textContent).toContain(
+        item.title,
+      );
+      fireEvent.blur(dot);
+      fireEvent.pointerEnter(dot, { pointerType: "mouse" });
+      expect(container.querySelector(".radar-tooltip")?.textContent).toContain(
+        item.title,
+      );
+      fireEvent.pointerLeave(dot);
+    }
+  });
 });
 
 describe("the live 0.4.43 workspace", () => {
