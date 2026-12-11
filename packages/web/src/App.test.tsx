@@ -464,7 +464,9 @@ function menuAction(name: string) {
 }
 
 async function findMenuAction(name: string) {
-  await screen.findByRole("banner");
+  // Wait for the workspace's own menu: while a workspace loads, the session
+  // shell's header is a banner too, but has no menu yet.
+  await screen.findByLabelText("Heed workspace menu");
   return menuAction(name);
 }
 
