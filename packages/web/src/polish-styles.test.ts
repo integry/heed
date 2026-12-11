@@ -32,7 +32,7 @@ it("gives the segmented control a quiet active option, never solid dark", () => 
     /background: var\(--ring-soft\)/,
   );
   const active = rule(attentionCss, '.phone-tabs button[aria-selected="true"]');
-  expect(active).toMatch(/background: var\(--card\)/);
+  expect(active).toMatch(/background: var\(--segment-active\)/);
   expect(active).toMatch(/color: var\(--text\)/);
   expect(active).toMatch(/font-weight: 400/);
   expect(active).not.toMatch(/background: var\(--(text|primary)\)/);
