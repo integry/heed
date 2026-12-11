@@ -2494,10 +2494,13 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
             expect(specs.find(([spec]) => spec === id)![2], id).toBe(
               entry.sector,
             );
-          // The chip, where drawn, stays inside the circle and clear of
-          // every bubble and label.
-          if (!entry.rect) continue;
-          const rect = entry.rect;
+          // Every chip is drawn, so no bare dot goes uncounted on screen,
+          // and it stays inside the circle and clear of every bubble and
+          // label.
+          expect(entry.position, `sector ${entry.sector}`).toBeDefined();
+          expect(entry.size, `sector ${entry.sector}`).toBeDefined();
+          expect(entry.rect, `sector ${entry.sector}`).toBeDefined();
+          const rect = entry.rect!;
           expect(
             Math.hypot(
               Math.max(

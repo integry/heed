@@ -44,11 +44,11 @@ it("opens the item a loose name points at, by its title or short title", () => {
       id: "builds",
       title: "Hand off Goforex repo access and automated builds to clients",
       short_title: "Client repo & builds",
-      status: "open",
+      status: "active",
     },
-    { id: "drill", title: "Run failover drill", status: "open" },
+    { id: "drill", title: "Run failover drill", status: "queued" },
     { id: "old-drill", title: "Run failover drill", status: "done" },
-    { id: "ga", title: "add google analytics", status: "open" },
+    { id: "ga", title: "add google analytics", status: "blocked" },
   ];
   const open = (query: string) => matchItem(query, items)?.id;
   expect(open("client repo")).toBe("builds");
@@ -57,4 +57,16 @@ it("opens the item a loose name points at, by its title or short title", () => {
   expect(open("google an")).toBe("ga");
   expect(open("the failover drill")).toBe("drill");
   expect(open("nothing like it")).toBeUndefined();
+});
+
+it("prefers the live item over a finished duplicate whatever the order", () => {
+  for (const finished of ["done", "cancelled"])
+    for (const live of ["queued", "active", "blocked"]) {
+      const items = [
+        { id: "old", title: "Run failover drill", status: finished },
+        { id: "new", title: "Run failover drill", status: live },
+      ];
+      expect(matchItem("failover drill", items)?.id).toBe("new");
+      expect(matchItem("failover drill", [...items].reverse())?.id).toBe("new");
+    }
 });

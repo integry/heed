@@ -3272,10 +3272,11 @@ export function layoutRadar(
   // An outer ring's dot whose label has no room inside the circle goes
   // without, and counts in its slice's "+N": a small chip placed where it
   // fits in the slice's outer rings, nearest the rim at the slice's middle,
-  // clear of every bubble, label and ring label pill. A slice with no room
-  // for the chip still counts them (see `RadarSliceMore`).
+  // clear of every bubble, label and ring label pill. A slice with no clear
+  // spot still draws its chip, in the least crowded place inside the circle.
   const more = new Map<number, RadarSliceMore>();
   const chipGap = clearanceIn(unit);
+  const noGap: Clearance = { circle: 0, label: 0, labelCircle: 0, pill: 0 };
   for (const group of ordered) {
     const { cell } = group[0];
     if (hasFullLabels(cell.band, focus)) continue;
@@ -3300,8 +3301,10 @@ export function layoutRadar(
       width: Math.ceil(labelWidth(text, RADAR_LABEL_FONT)) + 4,
       height: 13,
     };
-    // The outermost ring of the slice that holds a bare dot, from the rim in.
-    const cells = ordered
+    // The outermost ring of the slice that holds a bare dot, from the rim in,
+    // then the slice's other rings, from the rim in, for a slice too crowded
+    // out there.
+    const outer = ordered
       .map((group) => group[0].cell)
       .filter(
         (cell) =>
@@ -3310,35 +3313,69 @@ export function layoutRadar(
       .sort(
         (a, b) => RADAR_BANDS.indexOf(b.band) - RADAR_BANDS.indexOf(a.band),
       );
-    search: for (const cell of cells) {
+    const cells = [
+      ...outer,
+      ...[...RADAR_BANDS]
+        .reverse()
+        .filter((band) => !outer.some((cell) => cell.band === band))
+        .map((band) => ({ ...entry.cell, band })),
+    ];
+    // Every spot of those rings, nearest the rim at the slice's middle first.
+    const candidates = cells.flatMap((cell) => {
       const { guards, spots } = cellOf(cell);
       const rim = guards.screen.point({ angle: 0.5, radius: 1 });
-      const sorted = spots
-        .map((position) => ({ position, point: guards.screen.point(position) }))
-        .sort(
-          (a, b) =>
-            (a.point.x - rim.x) ** 2 +
-            (a.point.y - rim.y) ** 2 -
-            ((b.point.x - rim.x) ** 2 + (b.point.y - rim.y) ** 2),
-        );
-      for (const { position, point } of sorted) {
-        const rect = {
-          left: point.x - (size.width / 2) * unit,
-          right: point.x + (size.width / 2) * unit,
-          top: point.y - (size.height / 2) * unit,
-          bottom: point.y + (size.height / 2) * unit,
-        };
-        if (!guards.rectFits(rect)) continue;
-        const print = { circles: [], rects: [rect] };
-        if (
-          [...footprints.values()].some(
-            (other) => !footprintsClear(print, other, chipGap),
-          )
-        )
-          continue;
-        Object.assign(entry, { cell, position, rect, size });
-        break search;
-      }
+      return spots
+        .map((position) => {
+          const point = guards.screen.point(position);
+          const rect = {
+            left: point.x - (size.width / 2) * unit,
+            right: point.x + (size.width / 2) * unit,
+            top: point.y - (size.height / 2) * unit,
+            bottom: point.y + (size.height / 2) * unit,
+          };
+          return {
+            cell,
+            position,
+            rect,
+            fits: guards.rectFits(rect),
+            distance: (point.x - rim.x) ** 2 + (point.y - rim.y) ** 2,
+          };
+        })
+        .sort((a, b) => a.distance - b.distance);
+    });
+    const clashes = (rect: Rect, gap: Clearance) => {
+      const print = { circles: [], rects: [rect] };
+      let count = 0;
+      for (const other of footprints.values())
+        if (!footprintsClear(print, other, gap)) count++;
+      return count;
+    };
+    // First a spot with the full clearance, in the outer rings and then the
+    // rest, then one that only just clears everything. Failing both, the
+    // count is still drawn (a dot left with neither a name nor a count is
+    // lost from the radar): inside the circle where any spot is, over as few
+    // bubbles and labels as it can.
+    const chosen =
+      candidates.find(
+        ({ fits, rect }) => fits && clashes(rect, chipGap) === 0,
+      ) ??
+      candidates.find(({ fits, rect }) => fits && clashes(rect, noGap) === 0) ??
+      candidates.reduce<
+        ((typeof candidates)[number] & { cost: number }) | undefined
+      >((best, candidate) => {
+        const cost =
+          (candidate.fits ? 0 : 1000) + clashes(candidate.rect, noGap);
+        return best && best.cost <= cost ? best : { ...candidate, cost };
+      }, undefined);
+    if (chosen) {
+      const { cell, position, rect } = chosen;
+      Object.assign(entry, { cell, position, rect, size });
+    } else {
+      // A ring with no spots at all: the middle of the slice's outer ring.
+      Object.assign(entry, {
+        position: { angle: 0.5, radius: 0.5 },
+        size,
+      });
     }
   }
   return {
@@ -3353,8 +3390,8 @@ export function layoutRadar(
 /**
  * A slice's "+N": the outer dots whose labels had no room inside the circle.
  * `position` in `cell`, `rect` (scene units, screen orientation at the resting
- * rotation) and `size` (CSS pixels) say where its chip is drawn, when the
- * slice has room for it.
+ * rotation) and `size` (CSS pixels) say where its chip is drawn; every entry
+ * has a `position` and `size`, so each bare dot is counted on screen.
  */
 export type RadarSliceMore = {
   sector: number;

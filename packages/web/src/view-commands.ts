@@ -123,7 +123,9 @@ export function matchItem<T extends Titled>(
       score = Math.max(score, value);
     }
     if (!score) continue;
-    const open = item.status === undefined || item.status === "open";
+    // Unfinished work (queued, active, blocked) beats a done or cancelled
+    // duplicate, the same rule as the agents menu's isOpen.
+    const open = item.status !== "done" && item.status !== "cancelled";
     const ranked = score * 2 + (open ? 1 : 0);
     if (
       !best ||
