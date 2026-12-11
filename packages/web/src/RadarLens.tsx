@@ -8,7 +8,6 @@ import {
   PROJECT_COLORS,
   itemShape,
   projectIdentity,
-  resolveProjectColors,
   readTags,
 } from "@heedwork/core";
 import {
@@ -26,6 +25,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   bandsFor,
   effectiveSchedule,
@@ -150,6 +150,7 @@ import {
   radarTimeBadge,
   RIM_LABEL,
   rimBadgeWidth,
+  pinRimLabels,
   rimLabelPlace,
   useRadarLabelMeasure,
   wrapRadarLabel,
@@ -183,6 +184,7 @@ import {
 } from "./radar-token";
 import { ITEM_DOUBLE_TAP_MS, useItemDoubleTap } from "./SelectedItem";
 import "./radar.css";
+import { useProjectColors } from "./ProjectBadge";
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const sameOrder = (a: readonly string[], b: readonly string[]) =>
@@ -800,6 +802,7 @@ function RadarProjectLabels({
   liftedId,
   reorder,
   hover,
+  overlay,
 }: {
   ref: Ref<RadarRim>;
   initialAngle: number;
@@ -821,6 +824,8 @@ function RadarProjectLabels({
   reorder?: RimReorder;
   /** Tints a slice while its label is hovered. */
   hover?: (sector: number | null) => void;
+  /** An unmasked layer over the drawing, for tags pinned inside the view. */
+  overlay?: SVGSVGElement | null;
 }) {
   const [rotation, setRotation] = useState(initialAngle);
   const [zoom, setZoom] = useState(initialZoom);
@@ -887,151 +892,191 @@ function RadarProjectLabels({
   }, [liftedId]);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
-  return (
-    <g
-      className="radar-project-labels"
-      transform={zoom.k > 1 ? String(zoom) : undefined}
-    >
-      {rendered.map((project) => {
-        const sector = sectorOf.get(project.id)!;
-        const label = labels.get(project.id);
-        if (!label || (sectors === 1 && project.id === INBOX_PROJECT_ID))
-          return null;
-        const lifted = liftedId === project.id;
-        const middle =
-          lifted && dragAngle !== null
-            ? dragAngle
-            : middles.get(project.id)! +
-              (shifts.current.get(project.id)?.offset ?? 0) +
-              ((rotation % 360) * Math.PI) / 180;
-        const place = rimLabelPlace(middle, label.width, scale);
-        const canEdit = openEditor && project.id !== INBOX_PROJECT_ID;
-        const movable = reorder && project.id !== INBOX_PROJECT_ID;
-        const px = 1 / scale;
-        const open = (element: Element) => {
-          if (canEdit) openEditor(element, project.id);
-        };
-        const pointer = movable
-          ? {
-              onPointerDown: (event: PointerEvent<Element>) =>
-                reorder.start(event, project.id),
-              onPointerMove: reorder.move,
-              onPointerUp: (event: PointerEvent<Element>) =>
-                reorder.end(event, false),
-              onPointerCancel: (event: PointerEvent<Element>) =>
-                reorder.end(event, true),
-              onLostPointerCapture: (event: PointerEvent<Element>) =>
-                reorder.end(event, true),
-            }
-          : undefined;
-        return (
+  const angleOf = (id: string) =>
+    liftedId === id && dragAngle !== null
+      ? dragAngle
+      : middles.get(id)! +
+        (shifts.current.get(id)?.offset ?? 0) +
+        ((rotation % 360) * Math.PI) / 180;
+  const drawn = rendered.filter(
+    (project) =>
+      labels.has(project.id) &&
+      !(sectors === 1 && project.id === INBOX_PROJECT_ID),
+  );
+  // Magnified, a label that would leave the view is pinned inside its edge,
+  // along its slice's direction, so every slice keeps a whole, readable tag.
+  const pins = pinRimLabels(
+    drawn.map(({ id }) => ({
+      id,
+      angle: angleOf(id),
+      width: labels.get(id)!.width,
+    })),
+    zoom,
+    viewport,
+    viewport.scale,
+  );
+
+  const tag = (project: Project) => {
+    const sector = sectorOf.get(project.id)!;
+    const label = labels.get(project.id)!;
+    const lifted = liftedId === project.id;
+    const middle = angleOf(project.id);
+    const pin = pins.get(project.id);
+    const place = pin
+      ? {
+          x: (pin.x - zoom.x) / zoom.k,
+          y: (pin.y - zoom.y) / zoom.k,
+          leader: [],
+        }
+      : rimLabelPlace(middle, label.width, scale);
+    const canEdit = openEditor && project.id !== INBOX_PROJECT_ID;
+    const movable = reorder && project.id !== INBOX_PROJECT_ID;
+    const px = 1 / scale;
+    const open = (element: Element) => {
+      if (canEdit) openEditor(element, project.id);
+    };
+    const pointer = movable
+      ? {
+          onPointerDown: (event: PointerEvent<Element>) =>
+            reorder.start(event, project.id),
+          onPointerMove: reorder.move,
+          onPointerUp: (event: PointerEvent<Element>) =>
+            reorder.end(event, false),
+          onPointerCancel: (event: PointerEvent<Element>) =>
+            reorder.end(event, true),
+          onLostPointerCapture: (event: PointerEvent<Element>) =>
+            reorder.end(event, true),
+        }
+      : undefined;
+    return (
+      <g
+        key={project.id}
+        className="radar-project-rim"
+        data-sector={sector}
+        data-project={label.badge.color}
+        data-lifted={lifted || undefined}
+        data-pinned={pin ? true : undefined}
+        onPointerEnter={() => hover?.(sector)}
+        onPointerLeave={() => hover?.(null)}
+      >
+        {!pin && (
+          <polyline
+            className="radar-project-leader"
+            points={place.leader.map(({ x, y }) => `${x},${y}`).join(" ")}
+          />
+        )}
+        <g transform={translate({ x: place.x, y: place.y })}>
           <g
-            key={project.id}
-            className="radar-project-rim"
-            data-sector={sector}
-            data-project={label.badge.color}
-            data-lifted={lifted || undefined}
-            onPointerEnter={() => hover?.(sector)}
-            onPointerLeave={() => hover?.(null)}
+            transform={translate({ x: (label.badgeWidth / 2) * px, y: 0 })}
+            data-canvas-drag={movable || undefined}
+            data-canvas-no-double-zoom={movable || undefined}
+            {...pointer}
+            onClick={
+              movable
+                ? (event) => {
+                    event.stopPropagation();
+                    if (!reorder.consumeClick())
+                      open(
+                        event.currentTarget.parentElement!.querySelector(
+                          "text",
+                        )!,
+                      );
+                  }
+                : undefined
+            }
           >
-            <polyline
-              className="radar-project-leader"
-              points={place.leader.map(({ x, y }) => `${x},${y}`).join(" ")}
-            />
-            <g transform={translate({ x: place.x, y: place.y })}>
-              <g
-                transform={translate({ x: (label.badgeWidth / 2) * px, y: 0 })}
-                data-canvas-drag={movable || undefined}
-                data-canvas-no-double-zoom={movable || undefined}
-                {...pointer}
-                onClick={
-                  movable
-                    ? (event) => {
-                        event.stopPropagation();
-                        if (!reorder.consumeClick())
-                          open(
-                            event.currentTarget.parentElement!.querySelector(
-                              "text",
-                            )!,
-                          );
-                      }
-                    : undefined
-                }
-              >
-                <RadarProjectBadge project={label.badge} scale={scale} rim />
-              </g>
-              <text
-                x={(label.badgeWidth + RIM_LABEL.spacing) * px}
-                dy="0.35em"
-                fontSize={RIM_LABEL.font * px}
-                className="radar-project-label"
-                role={canEdit ? "button" : undefined}
-                tabIndex={canEdit ? 0 : undefined}
-                aria-label={canEdit ? `Edit ${project.name}` : undefined}
-                aria-description={
-                  movable
-                    ? "Drag or press Alt+Left or Alt+Right arrow to reorder."
-                    : undefined
-                }
-                aria-expanded={canEdit ? editingId === project.id : undefined}
-                data-project-label={project.id}
-                data-canvas-drag={canEdit || movable || undefined}
-                data-canvas-no-double-zoom
-                {...pointer}
-                onClick={
-                  canEdit || movable
-                    ? (event) => {
-                        event.stopPropagation();
-                        if (movable && reorder.consumeClick()) return;
-                        open(event.currentTarget);
-                      }
-                    : undefined
-                }
-                onKeyDown={
-                  canEdit || movable
-                    ? (event) => {
-                        if (
-                          movable &&
-                          event.altKey &&
-                          !event.ctrlKey &&
-                          !event.metaKey &&
-                          !event.shiftKey &&
-                          (event.key === "ArrowLeft" ||
-                            event.key === "ArrowRight")
-                        ) {
-                          event.preventDefault();
-                          reorder.step(
-                            project.id,
-                            event.key === "ArrowLeft" ? -1 : 1,
-                          );
-                          return;
-                        }
-                        if (
-                          canEdit &&
-                          (event.key === "Enter" || event.key === " ")
-                        ) {
-                          event.preventDefault();
-                          open(event.currentTarget);
-                        }
-                      }
-                    : undefined
-                }
-              >
-                <tspan className="radar-project-name">{label.name}</tspan>
-                <tspan
-                  className="radar-project-count"
-                  dx={RIM_LABEL.spacing * px}
-                  fontSize={RIM_LABEL.countFont * px}
-                >
-                  {`· ${label.count}`}
-                </tspan>
-                <title>{project.name}</title>
-              </text>
-            </g>
+            <RadarProjectBadge project={label.badge} scale={scale} rim />
           </g>
-        );
-      })}
-    </g>
+          <text
+            x={(label.badgeWidth + RIM_LABEL.spacing) * px}
+            dy="0.35em"
+            fontSize={RIM_LABEL.font * px}
+            className="radar-project-label"
+            role={canEdit ? "button" : undefined}
+            tabIndex={canEdit ? 0 : undefined}
+            aria-label={canEdit ? `Edit ${project.name}` : undefined}
+            aria-description={
+              movable
+                ? "Drag or press Alt+Left or Alt+Right arrow to reorder."
+                : undefined
+            }
+            aria-expanded={canEdit ? editingId === project.id : undefined}
+            data-project-label={project.id}
+            data-canvas-drag={canEdit || movable || undefined}
+            data-canvas-no-double-zoom
+            {...pointer}
+            onClick={
+              canEdit || movable
+                ? (event) => {
+                    event.stopPropagation();
+                    if (movable && reorder.consumeClick()) return;
+                    open(event.currentTarget);
+                  }
+                : undefined
+            }
+            onKeyDown={
+              canEdit || movable
+                ? (event) => {
+                    if (
+                      movable &&
+                      event.altKey &&
+                      !event.ctrlKey &&
+                      !event.metaKey &&
+                      !event.shiftKey &&
+                      (event.key === "ArrowLeft" || event.key === "ArrowRight")
+                    ) {
+                      event.preventDefault();
+                      reorder.step(
+                        project.id,
+                        event.key === "ArrowLeft" ? -1 : 1,
+                      );
+                      return;
+                    }
+                    if (
+                      canEdit &&
+                      (event.key === "Enter" || event.key === " ")
+                    ) {
+                      event.preventDefault();
+                      open(event.currentTarget);
+                    }
+                  }
+                : undefined
+            }
+          >
+            <tspan className="radar-project-name">{label.name}</tspan>
+            <tspan
+              className="radar-project-count"
+              dx={RIM_LABEL.spacing * px}
+              fontSize={RIM_LABEL.countFont * px}
+            >
+              {`· ${label.count}`}
+            </tspan>
+            <title>{project.name}</title>
+          </text>
+        </g>
+      </g>
+    );
+  };
+  const transform = zoom.k > 1 ? String(zoom) : undefined;
+  // Pinned tags go on the overlay, clear of the globe's magnified edge fade,
+  // so a tag pinned near the edge is never faded.
+  // Once any tag is pinned, every tag goes there, so one left in place near
+  // the edge is not faded either.
+  const onOverlay = overlay && pins.size > 0 ? drawn : [];
+  return (
+    <>
+      <g className="radar-project-labels" transform={transform}>
+        {drawn.filter((project) => !onOverlay.includes(project)).map(tag)}
+      </g>
+      {overlay &&
+        onOverlay.length > 0 &&
+        createPortal(
+          <g className="radar-project-labels" data-pinned transform={transform}>
+            {onOverlay.map(tag)}
+          </g>,
+          overlay,
+        )}
+    </>
   );
 }
 
@@ -1168,10 +1213,7 @@ export function RadarLens({
   highlightedId = null,
 }: RadarLensProps) {
   // Auto and earlier-palette colours resolve against every project.
-  const projectColors = useMemo(
-    () => resolveProjectColors(allProjects),
-    [allProjects],
-  );
+  const projectColors = useProjectColors(allProjects);
   // Keep the project tint even when the bubble has no badge.
   const identities = useMemo(
     () =>
@@ -1288,6 +1330,7 @@ export function RadarLens({
   const bandHint = useRef<HTMLDivElement>(null);
   const bandControls = useRef<HTMLDivElement>(null);
   const rim = useRef<RadarRim>(null);
+  const [rimOverlay, setRimOverlay] = useState<SVGSVGElement | null>(null);
   const rotateArrows = useRef<() => void>(null);
   const rotation = useRef(0);
   const rotating = useRef<RotationDrag | null>(null);
@@ -4280,6 +4323,7 @@ export function RadarLens({
           data-overview={!goal || undefined}
           data-magnified={(!goal && zoom.k > 1) || undefined}
           data-level={zoomedCell ? "cell" : undefined}
+          data-today-zoomed={todayZoomed || undefined}
           data-dragging={Boolean(preview)}
           // Which bands hold items, and so have their full width.
           data-bands={goal ? undefined : usedKey}
@@ -4678,6 +4722,7 @@ export function RadarLens({
                         key={`more-${more.sector}`}
                         className="radar-slice-more"
                         data-sector={more.sector}
+                        data-band={more.cell.band}
                         style={{ transform: radarNodeTransform(point) }}
                       >
                         <g transform={`scale(${1 / labelScale})`}>
@@ -4834,6 +4879,7 @@ export function RadarLens({
                 reorder={rimReorder}
                 viewport={viewport}
                 initialZoom={zoom}
+                overlay={rimOverlay}
                 editingId={editedProject?.id}
                 openEditor={
                   live
@@ -4844,6 +4890,15 @@ export function RadarLens({
               />
             )}
           </svg>
+          {!goal && (
+            // Project tags pinned inside the view while magnified, over the
+            // drawing's edge fade (see `pinRimLabels`).
+            <svg
+              ref={setRimOverlay}
+              className="radar-rim-overlay"
+              viewBox={`${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}`}
+            />
+          )}
           {projectPopover &&
             (editedProject && !goal ? (
               <RadarPopover

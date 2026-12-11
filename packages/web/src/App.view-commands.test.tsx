@@ -9,9 +9,16 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { CanvasItem, SocketMessage } from "@heedwork/core";
+import type { CanvasItem, Project, SocketMessage } from "@heedwork/core";
 import { App } from "./App";
-import { child, goal, snapshot, tomorrow } from "./workspace-fixtures";
+import {
+  child,
+  goal,
+  liveProjects,
+  liveSnapshot,
+  snapshot,
+  tomorrow,
+} from "./workspace-fixtures";
 
 class TestSocket extends EventTarget {
   static OPEN = 1;
@@ -109,10 +116,17 @@ it("zooms into Today for real, with a quiet Undo note and no model call", async 
   const svg = document.querySelector<SVGSVGElement>("svg.radar-svg")!;
   expect(zoomTransform(svg).k).toBe(1);
 
+  const today = screen.getByRole("button", { name: "Zoom into Today" });
+  expect(today.getAttribute("aria-pressed")).toBe("false");
   await type("zoom into today");
   ranInBrowser();
   // The view changed: Today fills the radar.
   expect(zoomTransform(svg).k).toBeGreaterThan(1);
+  // The Today button reads pressed, and the backlog band fades out.
+  expect(today.getAttribute("aria-pressed")).toBe("true");
+  expect(
+    document.querySelector(".radar-chart")!.hasAttribute("data-today-zoomed"),
+  ).toBe(true);
   // One quiet line in the prompts' place, not a reply or a stacked toast.
   const note = within(screen.getByRole("region", { name: "View" }));
   expect(note.getByRole("status").textContent).toBe("Zoomed into TodayUndo");
@@ -123,6 +137,10 @@ it("zooms into Today for real, with a quiet Undo note and no model call", async 
 
   fireEvent.click(note.getByRole("button", { name: "Undo" }));
   expect(zoomTransform(svg).k).toBe(1);
+  expect(today.getAttribute("aria-pressed")).toBe("false");
+  expect(
+    document.querySelector(".radar-chart")!.hasAttribute("data-today-zoomed"),
+  ).toBe(false);
   expect(screen.queryByRole("region", { name: "View" })).toBeNull();
 
   await type("zoom into today");
@@ -190,12 +208,31 @@ it("offers only actions on work as prompts, and runs them in the browser", async
   };
   await open([rolled, asking]);
   const prompts = within(screen.getByRole("group", { name: "Quick prompts" }));
+  // Up next shows its own Review button, so no chip repeats it.
+  expect(
+    screen.getByRole("button", { name: "Review 1 rolled over" }),
+  ).toBeTruthy();
   expect(prompts.getAllByRole("button").map((b) => b.textContent)).toEqual([
+    "plan tomorrow",
+    "reply to ChatGPT",
+    "edit guidance",
+  ]);
+  // With a card over the list, the button is gone and the chip offers it.
+  await type("open publish release notes");
+  expect(
+    screen.queryByRole("button", { name: "Review 1 rolled over" }),
+  ).toBeNull();
+  expect(
+    within(screen.getByRole("group", { name: "Quick prompts" }))
+      .getAllByRole("button")
+      .map((b) => b.textContent),
+  ).toEqual([
     "plan tomorrow",
     "review rolled over",
     "reply to ChatGPT",
     "edit guidance",
   ]);
+  await type("close");
 
   fireEvent.click(prompts.getByRole("button", { name: "reply to ChatGPT" }));
   await waitFor(() =>
@@ -216,4 +253,99 @@ it("leaves everything else to the interpreter and the model", async () => {
   await type("what should I do first?");
   await waitFor(() => expect(commands).toEqual(["what should I do first?"]));
   await screen.findByText("Model reply.");
+});
+
+it("pins rim tags inside the view and hides the backlog band, zoomed into Today", async () => {
+  render(<App />);
+  await waitFor(() => expect(TestSocket.current).toBeDefined());
+  TestSocket.current!.receive(liveSnapshot);
+  await screen.findByRole("textbox", { name: "Workspace command" });
+  const rims = () => [
+    ...document.querySelectorAll<SVGGElement>(".radar-project-rim"),
+  ];
+  expect(rims().length).toBeGreaterThan(1);
+  expect(rims().some((rim) => rim.hasAttribute("data-pinned"))).toBe(false);
+  // Backlog dots and labels carry their band, for the fade below.
+  expect(
+    document.querySelector('.radar-node[data-band="backlog"]'),
+  ).not.toBeNull();
+  await type("zoom into today");
+  // Every slice keeps its tag, pinned inside the view, with no leader
+  // running off it.
+  expect(rims().length).toBeGreaterThan(1);
+  for (const rim of rims()) {
+    expect(rim.hasAttribute("data-pinned")).toBe(true);
+    // Drawn over the globe's magnified edge fade, so never faded.
+    expect(rim.closest("svg")!.classList.contains("radar-rim-overlay")).toBe(
+      true,
+    );
+    expect(rim.querySelector(".radar-project-leader")).toBeNull();
+    expect(rim.querySelector(".radar-project-label")).not.toBeNull();
+  }
+  expect(
+    document.querySelector(".radar-chart")!.hasAttribute("data-today-zoomed"),
+  ).toBe(true);
+});
+
+it("gives a project the same colour on the radar and in History, with hidden and empty projects", async () => {
+  const projects: Project[] = [
+    ...liveProjects,
+    // An archived (hidden) project and one with no items, both naming
+    // colours already taken, ahead of the others in sort order.
+    { id: "archived", name: "Archived", color: "rose", sort: -2, hidden: 1 },
+    { id: "empty", name: "Empty", color: "violet", sort: -1, hidden: 0 },
+  ];
+  const historyItems = ["goforex", "solv", "inbox"].map((project_id) => ({
+    ...goal,
+    id: `done-${project_id}`,
+    title: `Finished in ${project_id}`,
+    project_id,
+    status: "done",
+    history_at: "2024-04-02T10:00:00Z",
+  }));
+  const defaultFetch = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (path: string, init?: RequestInit) =>
+    path.startsWith("/api/history")
+      ? Response.json({ items: historyItems, next_before: null })
+      : defaultFetch(path, init),
+  );
+  render(<App />);
+  await waitFor(() => expect(TestSocket.current).toBeDefined());
+  TestSocket.current!.receive({ ...liveSnapshot, projects });
+  await screen.findByRole("textbox", { name: "Workspace command" });
+  const radarColour = (id: string) =>
+    document
+      .querySelector(`[data-project-label="${id}"]`)!
+      .closest(".radar-project-rim")!
+      .getAttribute("data-project");
+
+  await type("show history");
+  const dialog = within(
+    screen.getByRole("dialog", { name: "Workspace history" }),
+  );
+  // Focus starts in the search field, not on ×.
+  expect(document.activeElement).toBe(
+    dialog.getByRole("searchbox", { name: "Search history" }),
+  );
+  const chips = within(
+    dialog.getByRole("group", { name: "Filter history by project" }),
+  );
+  const chipColour = (name: string) =>
+    chips
+      .getByRole("button", { name })
+      .querySelector(".attention-project-badge")!
+      .getAttribute("data-project");
+  for (const { id, name } of liveProjects.filter(({ id }) => id !== "inbox"))
+    expect(chipColour(name)).toBe(radarColour(id));
+  // Inbox is the neutral badge, never another project's colour.
+  expect(chipColour("Inbox")).toBeNull();
+  // Each row shows its project's badge, in the radar's colour.
+  const row = (await dialog.findByText("Finished in goforex")).closest("li")!;
+  expect(
+    row.querySelector(".attention-project-badge")!.getAttribute("data-project"),
+  ).toBe(radarColour("goforex"));
+  const inboxRow = dialog.getByText("Finished in inbox").closest("li")!;
+  expect(inboxRow.querySelector(".attention-project-badge")!.textContent).toBe(
+    "IN",
+  );
 });

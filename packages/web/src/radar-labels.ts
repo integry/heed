@@ -79,6 +79,159 @@ export function rimLabelPlace(angle: number, width: number, scale: number) {
   return { right, leader: [start, elbow, end], x: left, y: elbow.y };
 }
 
+/** How far a pinned rim label keeps from the view's edge, in CSS pixels. */
+export const RIM_PIN_MARGIN = 8;
+/** Between two rim labels pinned to the same edge, in CSS pixels. */
+const RIM_PIN_GAP = 12;
+
+/** A rim label pinned inside the view: its box's left and middle. */
+export type RimPin = { x: number; y: number };
+
+/**
+ * Where rim labels go in a magnified view whose globe centre is on screen:
+ * each label that would fall even partly outside the view is pinned just
+ * inside the view's edge, where its slice's middle direction from the centre
+ * leaves the view, badge and name whole. Labels pinned to one edge are spread
+ * along it so none covers another. `zoom` maps globe scene units to the
+ * view's scene units, `view` is the visible area in the latter and `scale` is
+ * CSS pixels per view unit. Returns the pinned labels by ID, in view units;
+ * labels left where they are, and every label when the globe centre is off
+ * screen (its slices' directions then say nothing), are absent.
+ */
+export function pinRimLabels(
+  labels: readonly (RimLabelBox & { id: string })[],
+  zoom: { k: number; x: number; y: number },
+  view: { x: number; y: number; width: number; height: number },
+  scale: number,
+): Map<string, RimPin> {
+  const pins = new Map<string, RimPin>();
+  if (zoom.k <= 1) return pins;
+  const margin = RIM_PIN_MARGIN / scale;
+  const height = RIM_LABEL.badgeHeight / scale;
+  const gap = RIM_PIN_GAP / scale;
+  const minX = view.x + margin;
+  const maxX = view.x + view.width - margin;
+  const minY = view.y + margin;
+  const maxY = view.y + view.height - margin;
+  const center = {
+    x: zoom.k * CENTER.x + zoom.x,
+    y: zoom.k * CENTER.y + zoom.y,
+  };
+  if (center.x < minX || center.x > maxX || center.y < minY || center.y > maxY)
+    return pins;
+  type Pinned = {
+    id: string;
+    width: number;
+    edge: "left" | "right" | "top" | "bottom";
+    x: number;
+    y: number;
+  };
+  const pinned: Pinned[] = [];
+  for (const { id, angle, width: pixels } of labels) {
+    const width = pixels / scale;
+    const place = rimLabelPlace(angle, pixels, scale * zoom.k);
+    const left = zoom.k * place.x + zoom.x;
+    const middle = zoom.k * place.y + zoom.y;
+    if (
+      left >= minX &&
+      left + width <= maxX &&
+      middle - height / 2 >= minY &&
+      middle + height / 2 <= maxY
+    )
+      continue;
+    // The box's centre runs out along the slice's direction until the box
+    // meets the view's edge.
+    const half = { x: width / 2, y: height / 2 };
+    const lowX = Math.min(minX + half.x, (minX + maxX) / 2);
+    const highX = Math.max(maxX - half.x, (minX + maxX) / 2);
+    const lowY = minY + half.y;
+    const highY = maxY - half.y;
+    const from = {
+      x: Math.min(highX, Math.max(lowX, center.x)),
+      y: Math.min(highY, Math.max(lowY, center.y)),
+    };
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const tx =
+      cos > 1e-9
+        ? (highX - from.x) / cos
+        : cos < -1e-9
+          ? (lowX - from.x) / cos
+          : Infinity;
+    const ty =
+      sin > 1e-9
+        ? (highY - from.y) / sin
+        : sin < -1e-9
+          ? (lowY - from.y) / sin
+          : Infinity;
+    const t = Math.max(0, Math.min(tx, ty));
+    const x = from.x + t * cos;
+    const y = from.y + t * sin;
+    const edge =
+      tx <= ty ? (cos > 0 ? "right" : "left") : sin > 0 ? "bottom" : "top";
+    pinned.push({ id, width, edge, x, y });
+  }
+  // Spread labels sharing an edge along it, then back inside the view.
+  const spread = (
+    row: Pinned[],
+    axis: "x" | "y",
+    size: (label: Pinned) => number,
+    low: number,
+    high: number,
+  ) => {
+    row.sort((a, b) => a[axis] - b[axis]);
+    for (let index = 1; index < row.length; index++) {
+      const before = row[index - 1];
+      const least = before[axis] + (size(before) + size(row[index])) / 2 + gap;
+      row[index][axis] = Math.max(row[index][axis], least);
+    }
+    for (let index = row.length - 1; index >= 0; index--) {
+      const label = row[index];
+      const next = row[index + 1];
+      const most = next
+        ? next[axis] - (size(label) + size(next)) / 2 - gap
+        : high - size(label) / 2;
+      label[axis] = Math.max(
+        low + size(label) / 2,
+        Math.min(label[axis], most),
+      );
+    }
+  };
+  for (const edge of ["left", "right"] as const)
+    spread(
+      pinned.filter((label) => label.edge === edge),
+      "y",
+      () => height,
+      minY,
+      maxY,
+    );
+  for (const edge of ["top", "bottom"] as const) {
+    // Labels already pinned to a side edge keep the corners.
+    const row = pinned.filter((label) => label.edge === edge);
+    const sides = pinned.filter(
+      (label) =>
+        (label.edge === "left" || label.edge === "right") &&
+        row.some((other) => Math.abs(other.y - label.y) < height + gap),
+    );
+    const low = Math.max(
+      minX,
+      ...sides
+        .filter(({ edge }) => edge === "left")
+        .map((label) => label.x + label.width / 2 + gap),
+    );
+    const high = Math.min(
+      maxX,
+      ...sides
+        .filter(({ edge }) => edge === "right")
+        .map((label) => label.x - label.width / 2 - gap),
+    );
+    spread(row, "x", (label) => label.width, low, high);
+  }
+  for (const label of pinned)
+    pins.set(label.id, { x: label.x - label.width / 2, y: label.y });
+  return pins;
+}
+
 function frameMargin(width: number, height: number) {
   return Math.min(FRAME_MARGIN, Math.min(width, height) / 20);
 }

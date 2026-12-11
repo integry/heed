@@ -493,14 +493,8 @@
   border-color: var(--text);
 }
 
-/* The primary next step on a row, such as Check for a quiet agent. */
-.attention-answers button[data-primary] {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: var(--primary-ink);
-}
-
-/* A quieter text action beside it, such as Mark done. */
+/* A quieter text action beside an outlined one, such as Mark done beside
+   Check. Rows carry no solid buttons: solid dark is the card's ✓ Done. */
 .attention-answers button.attention-secondary {
   min-height: 30px;
   padding: 4px 6px;
@@ -805,11 +799,18 @@
 }
 
 /* The full title under the short heading, when the two differ. */
+/* The full title under the short heading: body text, darker than the
+   metadata below it, with a small gap before the agent line. */
 .item-card-subtitle {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.35;
+  margin: 4px 0 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.item-card-subtitle + .selected-owner {
+  margin-top: 8px;
 }
 
 /* The banner's inline action: open the item's link to check on it. */

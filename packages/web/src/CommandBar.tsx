@@ -759,7 +759,9 @@ export function useCommandBar(
  * The quick prompts above the line: only actions on the work, never a pure
  * view change (the radar's own controls and typed view commands do those).
  * "plan tomorrow" needs the command model, "review rolled over" something
- * rolled over, and "reply to <agent>" an open question.
+ * rolled over, and "reply to <agent>" an open question. A chip never repeats a
+ * button already on screen: the caller passes no rolled-over count while Up
+ * next shows its own Review button.
  */
 export function commandPrompts({
   model,

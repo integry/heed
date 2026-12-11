@@ -70,7 +70,7 @@ import {
 import { AgentsPanel } from "./AgentsPanel";
 import { SettingsPanel } from "./SettingsPanel";
 import { AgentStatus } from "./agent-status";
-import { projectColorsOf } from "./ProjectBadge";
+import { ProjectColorsProvider, projectColorsOf } from "./ProjectBadge";
 import { rolledOverAge } from "./AgeTag";
 import {
   compactCounts,
@@ -417,6 +417,10 @@ function Workspace({
     return { ...selectWorkspace(view, now), now };
   }, [view, clock]);
   const { projects, tree, filtered, liveCount, timezone, now } = derived;
+  // Every project's colour, resolved once over the whole workspace (hidden,
+  // empty and Inbox included), for every surface: radar, lists, card, lenses
+  // and History read this one map.
+  const projectColors = projectColorsOf(state.projects);
   // Rolled-over review lives here, not in the Stream, so an item card opened
   // during review (from a row or a radar bubble) returns to it when closed.
   const [reviewRequested, setReviewing] = useState(false);
@@ -1054,7 +1058,7 @@ function Workspace({
         name: project.name,
         logo: project.logo,
         code: projectCode(project),
-        color: projectColor(project, projectColorsOf(view.projects)),
+        color: projectColor(project, projectColors),
       },
       band:
         item.status === "done"
@@ -1808,7 +1812,7 @@ function Workspace({
     }
   }
 
-  return (
+  const workspace = (
     <div
       className="attention-app"
       ref={shell}
@@ -2269,7 +2273,13 @@ function Workspace({
           command={command}
           promptList={commandPrompts({
             model: command.model,
-            rolledOver: reviewing ? 0 : derived.rolledOver.size,
+            // No chip for what a visible button already does: Up next's
+            // Review shows while the list does, with no card over it.
+            rolledOver:
+              reviewing ||
+              ((!phone || phoneTab === "list") && !inspected && !teaching)
+                ? 0
+                : derived.rolledOver.size,
             replyTo: firstQuestion()?.agent_name ?? undefined,
           })}
           toasts={toasts.list}
@@ -2499,6 +2509,11 @@ function Workspace({
         />
       )}
     </div>
+  );
+  return (
+    <ProjectColorsProvider value={projectColors}>
+      {workspace}
+    </ProjectColorsProvider>
   );
 }
 

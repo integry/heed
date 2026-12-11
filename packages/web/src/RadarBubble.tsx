@@ -645,6 +645,7 @@ export const RadarBubble = memo(function RadarBubble({
   return (
     <g
       className="radar-node"
+      data-band={bubble.slot?.cell.band}
       data-selected={selected || undefined}
       data-highlighted={highlighted || undefined}
       data-dimmed={(dimmed && !highlighted) || undefined}

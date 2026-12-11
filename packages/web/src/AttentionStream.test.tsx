@@ -92,8 +92,10 @@ it("offers Check on a stalled agent's row, with Mark done as a quieter text acti
     "Check",
     "Mark done",
   ]);
-  // Check is the primary step; Mark done is a borderless text action.
-  expect(check!.hasAttribute("data-primary")).toBe(true);
+  // Check is an ordinary outlined button, not a solid one (solid dark is
+  // kept for the card's ✓ Done); Mark done is a borderless text action.
+  expect(check!.hasAttribute("data-primary")).toBe(false);
+  expect(check!.className).toBe("");
   expect(done!.classList.contains("text-control")).toBe(true);
   fireEvent.click(check!);
   expect(select).toHaveBeenCalledWith(quiet.id);
@@ -119,11 +121,11 @@ it("lists only the rows under review and folds Needs you to one line while revie
   expect(summary.textContent).toBe("Needs you · 2 · after the review");
   expect(within(summary).queryAllByRole("button")).toEqual([]);
   expect(screen.queryByRole("region", { name: "Needs you" })).toBeNull();
-  // Up next shows only the rolled-over row, counted alone.
+  // Up next shows only the rolled-over row, with no "Up next today · N"
+  // sub-header: the "Reviewing rolled over · N left" bar titles the list.
   const today = screen.getByRole("region", { name: "Up next today" });
-  expect(within(today).getByRole("heading").textContent).toBe(
-    "Up next today · 1",
-  );
+  expect(within(today).queryByRole("heading")).toBeNull();
+  expect(today.textContent).not.toMatch(/Up next today/i);
   expect(within(today).queryByRole("button", { name: fresh.title })).toBeNull();
   expect(
     within(today).getByRole("group", { name: `Review ${old.title}` }),
@@ -144,6 +146,40 @@ it("keeps a rolled-over Needs you row reviewable and counts the rest on one line
   expect(needs.queryByRole("button", { name: quiet.title })).toBeNull();
   // Up next has nothing under review, so it waits for the review to end.
   expect(screen.queryByRole("region", { name: "Up next today" })).toBeNull();
+});
+
+it("hides the Up next sub-header but keeps Needs you's heading when both lists are under review", () => {
+  const rolled = { ...asking, scheduled_on: "2024-03-27" };
+  renderStream(
+    { needs: [row(rolled)], today: [row(old), row(fresh)] },
+    {
+      reviewing: true,
+      rolledOver: new Set([rolled.id, old.id]),
+      triage: () => {},
+    },
+  );
+  const needs = screen.getByRole("region", { name: "Needs you" });
+  expect(
+    within(needs).getByRole("heading", { name: "Needs you · 1" }),
+  ).toBeTruthy();
+  const today = screen.getByRole("region", { name: "Up next today" });
+  expect(within(today).queryByRole("heading")).toBeNull();
+  expect(today.textContent).not.toMatch(/Up next today/i);
+  expect(
+    within(today).getByRole("group", { name: `Review ${old.title}` }),
+  ).toBeTruthy();
+});
+
+it("keeps Needs you's heading when it is the only list under review", () => {
+  const rolled = { ...asking, scheduled_on: "2024-03-27" };
+  renderStream(
+    { needs: [row(rolled)], today: [row(fresh)] },
+    { reviewing: true, rolledOver: new Set([rolled.id]) },
+  );
+  const needs = screen.getByRole("region", { name: "Needs you" });
+  expect(
+    within(needs).getByRole("heading", { name: "Needs you · 1" }),
+  ).toBeTruthy();
 });
 
 it("keeps a parent whose sub-item is under review, without its other children", () => {

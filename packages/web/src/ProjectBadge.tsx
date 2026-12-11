@@ -1,3 +1,4 @@
+import { createContext, useContext, useMemo } from "react";
 import {
   INBOX_PROJECT_ID,
   projectCode,
@@ -28,6 +29,33 @@ export function projectColorsOf(projects: ReadonlyMap<string, Project>) {
     resolved.set(projects, colors);
   }
   return colors;
+}
+
+const ProjectColorsContext = createContext<ReadonlyMap<
+  string,
+  ProjectColor
+> | null>(null);
+
+/**
+ * Shares the one colour map the workspace resolved (see `projectColorsOf`)
+ * with every surface below it: the radar, the lists, the item card, the
+ * other lenses and History all read the same map, so a project has one
+ * colour everywhere, hidden and empty projects included.
+ */
+export const ProjectColorsProvider = ProjectColorsContext.Provider;
+
+/**
+ * The workspace's project colours: the shared map when one is provided, else
+ * one resolved from `projects` (a surface rendered on its own, as in tests).
+ */
+export function useProjectColors(
+  projects: readonly Project[],
+): ReadonlyMap<string, ProjectColor> {
+  const shared = useContext(ProjectColorsContext);
+  return useMemo(
+    () => shared ?? resolveProjectColors(projects),
+    [shared, projects],
+  );
 }
 
 /** What a list badge shows: a project's code, colour and logo. */

@@ -507,18 +507,16 @@ function Rows({
               )}
             </div>
             {/* An agent that went quiet: Check opens the card, the same as
-                the row; Mark done is a quieter text action beside it. */}
+                the row, as an ordinary outlined button (solid dark is kept
+                for the card's ✓ Done); Mark done is a quieter text action
+                beside it. */}
             {reasoned && !item.handoff && (
               <div
                 className="attention-answers"
                 role="group"
                 aria-label={`Act on ${item.title}`}
               >
-                <button
-                  type="button"
-                  data-primary
-                  onClick={() => select(item.id)}
-                >
+                <button type="button" onClick={() => select(item.id)}>
                   Check
                 </button>
                 {finish && (
@@ -1087,19 +1085,24 @@ export function AttentionStream({
               data-group={group}
               aria-label={labels[group]}
             >
-              <div className="attention-card-head">
-                <h2>
-                  {labels[group]} · {rowCount(shown[group])}
-                </h2>
-                {group === "today" &&
-                  !reviewing &&
-                  reorder &&
-                  groups.today.length > 1 && (
-                    <small className="attention-hint" aria-hidden="true">
-                      drag ⠿ to reorder
-                    </small>
-                  )}
-              </div>
+              {/* While reviewing, the "Reviewing rolled over · N left" bar
+                  titles Up next: no "Up next today · N" sub-header repeats
+                  it. Needs you keeps its heading. */}
+              {!(reviewing && group === "today") && (
+                <div className="attention-card-head">
+                  <h2>
+                    {labels[group]} · {rowCount(shown[group])}
+                  </h2>
+                  {group === "today" &&
+                    !reviewing &&
+                    reorder &&
+                    groups.today.length > 1 && (
+                      <small className="attention-hint" aria-hidden="true">
+                        drag ⠿ to reorder
+                      </small>
+                    )}
+                </div>
+              )}
               {group === "today" && !reviewing && rolledOver.size > 0 && (
                 <div className="attention-banner">
                   <span aria-hidden="true">↻</span>

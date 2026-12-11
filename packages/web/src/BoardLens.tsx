@@ -5,7 +5,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { radarBandsFor, resolveProjectColors } from "@heedwork/core";
+import { radarBandsFor } from "@heedwork/core";
 import type { CanvasItem } from "@heedwork/core";
 import type { RadarBand } from "@heedwork/core";
 import { boardMove, type BoardSlot } from "./board-move";
@@ -15,6 +15,7 @@ import { RADAR_BANDS, RADAR_LABELS } from "./radar-geometry";
 import { hasFixedOrder } from "./stream-move";
 import { useItemDrag } from "./use-item-drag";
 import "./board.css";
+import { useProjectColors } from "./ProjectBadge";
 
 function boardDropSlot(
   x: number,
@@ -55,7 +56,7 @@ export function BoardLens({
   const handles = useRef(new Map<string, HTMLButtonElement>());
   const formats = useMemo(() => itemTimeFormats(timezone), [timezone]);
   const visibleProjects = projects.filter(({ hidden }) => !hidden);
-  const colors = useMemo(() => resolveProjectColors(projects), [projects]);
+  const colors = useProjectColors(projects);
   const { placements, cells } = useMemo(() => {
     const roots = tree
       .map(({ item }) => item)
