@@ -8267,20 +8267,158 @@ it("merges tokens and connected apps with working agents first", async () => {
     "Docs",
     "CI bot",
   ]);
-  expect(rows.map((row) => row.dataset.working)).toEqual([
-    "true",
-    "false",
-    "false",
-    "false",
+  expect(rows.map((row) => row.dataset.state)).toEqual([
+    "working",
+    "idle",
+    "idle",
+    "idle",
   ]);
-  expect(rows[0].textContent).toContain(`Working on ${goal.title}`);
-  expect(rows[0].textContent).toContain("Signed in · Claude Code");
+  const line = (row: HTMLElement, name: string) =>
+    row.querySelector(`.${name}`)?.textContent;
+  expect(line(rows[0], "agent-activity")).toBe(`${goal.title} · working now`);
+  expect(line(rows[0], "agent-row-meta")).toBe("Signed in · Claude Code");
   expect(rows[0].textContent).toContain("Report");
-  expect(rows[1].textContent).toContain("Last seen 2 h ago");
-  expect(rows[1].textContent).toContain("Token");
+  expect(line(rows[1], "agent-activity")).toBe("Idle · last seen 2h ago");
+  expect(line(rows[1], "agent-row-meta")).toBe("Token");
   expect(rows[1].textContent).toContain("Steer");
-  expect(rows[2].textContent).toContain("Last seen 2 d ago");
-  expect(rows[3].textContent).toContain("Never used");
+  expect(line(rows[2], "agent-activity")).toBe("Idle · last seen 2d ago");
+  expect(line(rows[3], "agent-activity")).toBe("Idle · not seen yet");
+  // Disconnect is a quiet button on the name row, never in the meta line.
+  for (const row of rows) {
+    const title = row.querySelector(".agent-row-title")!;
+    expect(
+      within(title as HTMLElement).getByRole("button", {
+        name: /^Disconnect /,
+      }),
+    ).toBeTruthy();
+    expect(line(row, "agent-row-meta")).not.toMatch(/Disconnect/);
+  }
+});
+
+it("shows the same state and last-seen time as the agent menu", async () => {
+  // Live 0.4.52: the menu read "ChatGPT: Stalled · last seen 22h ago" and
+  // "Claude Code (heed): Idle · not seen yet", while Manage agents showed
+  // ChatGPT "Working on <full title>" and Claude Code "Last seen 18 h ago".
+  const project = { ...snapshot.projects[0], id: "goforex", name: "Goforex" };
+  const quiet = {
+    ...goal,
+    progress: { done: 0, total: 0 },
+    id: "quiet",
+    project_id: "goforex",
+    title: "Hand off Goforex repo access and automated builds to clients",
+    short_title: "Client repo & builds",
+    status: "active",
+    agent_name: "ChatGPT",
+    created_by: "agent",
+    last_heartbeat_at: "2024-04-02T14:00:00Z",
+  } as const;
+  await openWorkspace(
+    undefined,
+    {
+      ...snapshot,
+      projects: [...snapshot.projects, project],
+      items: [quiet],
+      settings: { ...snapshot.settings, agents_connected: 2 },
+    },
+    (path) =>
+      path === "/api/connected-apps"
+        ? Response.json([
+            {
+              id: "grant-chatgpt",
+              label: "ChatGPT",
+              client_name: "ChatGPT",
+              scope: "report",
+              last_used_at: "2024-04-02 14:00:00",
+            },
+            {
+              id: "grant-heed",
+              label: "Claude Code (heed)",
+              client_name: "Claude Code",
+              scope: "steer",
+              last_used_at: "2024-04-02 18:00:00",
+            },
+          ])
+        : Response.json([]),
+  );
+  const header = within(screen.getByRole("banner"));
+  fireEvent.click(header.getByRole("button", { name: /agent/i }));
+  const menu = within(screen.getByRole("dialog", { name: "Agent status" }));
+  await menu.findByText("Claude Code (heed)");
+  const menuRows = Array.from(
+    document.querySelectorAll<HTMLElement>(".agent-popover-row"),
+    (row) => [
+      row.dataset.state,
+      row.querySelector(".agent-popover-name")?.textContent,
+      row.querySelector(".agent-popover-what")?.textContent,
+    ],
+  );
+  expect(menuRows).toEqual([
+    ["stalled", "ChatGPT", "Stalled · last seen 22h ago"],
+    ["idle", "Claude Code (heed)", "Idle · last seen 18h ago"],
+  ]);
+  fireEvent.click(menu.getByRole("button", { name: "Manage agents" }));
+  const panel = within(screen.getByRole("dialog", { name: "Agents" }));
+  await panel.findByRole("heading", { name: "Connected · 2" });
+  const panelRows = Array.from(
+    document.querySelectorAll<HTMLElement>(".agent-row"),
+    (row) => [
+      row.dataset.state,
+      row.querySelector("strong")?.textContent,
+      row.querySelector(".agent-activity")?.textContent,
+    ],
+  );
+  expect(panelRows).toEqual(menuRows);
+  expect(
+    document
+      .querySelector(".agent-row .agent-status")
+      ?.getAttribute("data-state"),
+  ).toBe("stalled");
+});
+
+it("names a working agent's item by its short title and project", async () => {
+  const project = { ...snapshot.projects[0], id: "goforex", name: "Goforex" };
+  await openWorkspace(
+    undefined,
+    {
+      ...snapshot,
+      projects: [...snapshot.projects, project],
+      items: [
+        {
+          ...goal,
+          project_id: "goforex",
+          title: "Hand off Goforex repo access and automated builds to clients",
+          short_title: "Client repo & builds",
+          status: "active",
+          agent_name: "ChatGPT",
+          last_heartbeat_at: "2024-04-03T11:59:30Z",
+        },
+      ],
+      settings: { ...snapshot.settings, agents_connected: 1 },
+    },
+    (path) =>
+      path === "/api/connected-apps"
+        ? Response.json([
+            {
+              id: "grant-chatgpt",
+              label: "ChatGPT",
+              client_name: "ChatGPT",
+              scope: "report",
+              last_used_at: "2024-04-03 11:59:00",
+            },
+          ])
+        : Response.json([]),
+  );
+  const header = within(screen.getByRole("banner"));
+  fireEvent.click(header.getByRole("button", { name: /ChatGPT working on/ }));
+  const menu = within(screen.getByRole("dialog", { name: "Agent status" }));
+  expect(
+    menu.getByText("Client repo & builds (Goforex) · working now"),
+  ).toBeTruthy();
+  fireEvent.click(menu.getByRole("button", { name: "Manage agents" }));
+  const panel = within(screen.getByRole("dialog", { name: "Agents" }));
+  expect(
+    await panel.findByText("Client repo & builds (Goforex) · working now"),
+  ).toBeTruthy();
 });
 
 it.each([

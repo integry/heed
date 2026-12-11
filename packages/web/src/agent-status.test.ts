@@ -2,9 +2,11 @@
 
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import type { Item } from "@heedwork/core";
+import type { Item, TokenMetadata } from "@heedwork/core";
+import { agentRows } from "./AgentsPanel";
 import {
   agentActivity,
+  agentItemLabel,
   agentPillLabel,
   agentPillText,
   agentPillTone,
@@ -180,7 +182,7 @@ it("lists connected agents with no items and says what each is doing", () => {
     "Docs",
   ]);
   expect(summaries.map((summary) => agentActivity(summary, now))).toEqual([
-    "Implement the Goforex chart analyser · working now",
+    "Goforex chart · working now",
     "Stalled · last seen 3h ago",
     "Idle · waiting on mcptest article visualisation (blocked)",
     "Idle · not seen yet",
@@ -272,4 +274,87 @@ it("dates a stalled agent by the work it went quiet on", () => {
   const [summary] = agentSummaries([finished, stale], now);
   expect(summary.state).toBe("stalled");
   expect(agentActivity(summary, now)).toBe("Stalled · last seen 3h ago");
+});
+
+it("counts a connection's last use as a sighting, as the Agents panel does", () => {
+  // Live 0.4.52: the menu read "Claude Code (heed): Idle · not seen yet"
+  // while Manage agents said "Last seen 18 h ago" from the same sign-in.
+  const [summary] = agentSummaries([], now, [
+    { label: "Claude Code (heed)", last_used_at: "2024-04-02 18:00:00" },
+  ]);
+  expect(agentActivity(summary, now)).toBe("Idle · last seen 18h ago");
+  // A newer heartbeat wins over an older sign-in, and the reverse.
+  const [later] = agentSummaries([dotQueued], now, [
+    { label: "openai dot", last_used_at: "2024-04-03 11:30:00" },
+  ]);
+  expect(later.seenAt).toBe(Date.parse("2024-04-03T11:30:00Z"));
+  // Never used and never reported: not seen yet.
+  const [never] = agentSummaries([], now, [
+    { label: "CI bot", last_used_at: null },
+  ]);
+  expect(agentActivity(never, now)).toBe("Idle · not seen yet");
+});
+
+it("keeps a stalled agent stalled whatever its connection says", () => {
+  const [summary] = agentSummaries([stale], now, [
+    { label: "Nightly", last_used_at: "2024-04-03 11:59:00" },
+  ]);
+  expect(summary.state).toBe("stalled");
+  expect(agentActivity(summary, now)).toBe("Stalled · last seen 3h ago");
+});
+
+it("names items by short title and project, Inbox without one", () => {
+  const projects = new Map([["goforex", { name: "Goforex" }]]);
+  const handoff = item({
+    project_id: "goforex",
+    title: "Hand off Goforex repo access and automated builds to clients",
+    short_title: "Client repo & builds",
+  });
+  expect(agentItemLabel(handoff, projects)).toBe(
+    "Client repo & builds (Goforex)",
+  );
+  expect(agentItemLabel({ ...handoff, short_title: null }, projects)).toBe(
+    "Hand off Goforex repo access and automated builds to clients (Goforex)",
+  );
+  expect(agentItemLabel({ ...handoff, project_id: "inbox" }, projects)).toBe(
+    "Client repo & builds",
+  );
+  const [working] = agentSummaries([{ ...codex, project_id: "goforex" }], now);
+  expect(agentActivity(working, now, projects)).toBe(
+    "Goforex chart (Goforex) · working now",
+  );
+});
+
+it("gives the Agents panel the menu's state for every connection", () => {
+  const rows = agentRows(
+    [
+      { id: "t1", label: "Nightly", scope: "report", last_used_at: null },
+      {
+        id: "t2",
+        label: "CI bot",
+        scope: "report",
+        last_used_at: "2024-04-03 10:00:00",
+      },
+    ] as TokenMetadata[],
+    [
+      {
+        id: "g1",
+        label: "Codex",
+        client_name: "Codex",
+        scope: "steer",
+        last_used_at: null,
+      },
+    ],
+    [stale, codex],
+    now,
+  );
+  const summaries = agentSummaries([stale, codex], now, rows);
+  expect(rows.map(({ label, summary }) => [label, summary])).toEqual(
+    summaries.map((summary) => [summary.name, summary]),
+  );
+  expect(rows.map(({ summary }) => agentActivity(summary, now))).toEqual([
+    "Goforex chart · working now",
+    "Stalled · last seen 3h ago",
+    "Idle · last seen 2h ago",
+  ]);
 });

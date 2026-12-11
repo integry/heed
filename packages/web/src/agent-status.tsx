@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
+  INBOX_PROJECT_ID,
   isLive,
   isStale,
   workspaceInstant,
@@ -20,19 +21,50 @@ export interface AgentSummary {
   item?: Item;
   /**
    * When it was last active: the working item's heartbeat while it works,
-   * otherwise its latest heartbeat, or -Infinity when it has none.
+   * the heartbeat on the item it went quiet on while stalled, otherwise its
+   * latest heartbeat or its connection's last use, whichever is newer, or
+   * -Infinity when it has neither.
    */
   seenAt: number;
 }
 
-function heartbeat(item: Item) {
-  const at = workspaceInstant(item.last_heartbeat_at);
+/**
+ * A connected token or signed-in app, by label. Its last use counts as the
+ * agent being seen, so the header menu and the Agents panel agree.
+ */
+export interface AgentConnection {
+  label: string;
+  last_used_at: string | null;
+}
+
+function instant(value: string | null | undefined) {
+  const at = workspaceInstant(value ?? null);
   return Number.isFinite(at) ? at : -Infinity;
 }
 
+function heartbeat(item: Item) {
+  return instant(item.last_heartbeat_at);
+}
+
 function touched(item: Item) {
-  const at = workspaceInstant(item.updated_at);
-  return Math.max(heartbeat(item), Number.isFinite(at) ? at : -Infinity);
+  return Math.max(heartbeat(item), instant(item.updated_at));
+}
+
+/**
+ * How an agent row names an item: its short title, as the radar and the
+ * lists do, with its project in brackets ("Client repo & builds (Goforex)").
+ * Inbox items name no project.
+ */
+export function agentItemLabel(
+  item: Pick<Item, "title" | "short_title" | "project_id">,
+  projects?: ReadonlyMap<string, { name: string }>,
+) {
+  const title = item.short_title?.trim() || item.title;
+  const project =
+    item.project_id === INBOX_PROJECT_ID
+      ? undefined
+      : projects?.get(item.project_id)?.name;
+  return project ? `${title} (${project})` : title;
 }
 
 const isOpen = ({ status }: Item) =>
@@ -50,25 +82,40 @@ export function wentQuiet(item: Item, now: number) {
 /**
  * One row per agent: those named on items, plus any connected agents that
  * have no items yet. Working agents come first, most recently active first.
+ * The header's agent menu and the Agents panel both read their state and
+ * "last seen" from here, so the two never disagree.
  */
 export function agentSummaries(
   items: Iterable<Item>,
   now: number,
-  connected: readonly string[] = [],
+  connected: readonly (string | AgentConnection)[] = [],
 ): AgentSummary[] {
-  const byName = new Map<string, { name: string; items: Item[] }>();
-  for (const name of connected) {
+  const byName = new Map<
+    string,
+    { name: string; items: Item[]; usedAt: number }
+  >();
+  for (const connection of connected) {
+    const { label: name, last_used_at } =
+      typeof connection === "string"
+        ? { label: connection, last_used_at: null }
+        : connection;
     const key = name.toLowerCase();
-    if (!byName.has(key)) byName.set(key, { name, items: [] });
+    const entry = byName.get(key) ?? { name, items: [], usedAt: -Infinity };
+    entry.usedAt = Math.max(entry.usedAt, instant(last_used_at));
+    byName.set(key, entry);
   }
   for (const item of items) {
     if (!item.agent_name || item.hidden) continue;
     const key = item.agent_name.toLowerCase();
-    const entry = byName.get(key) ?? { name: item.agent_name, items: [] };
+    const entry = byName.get(key) ?? {
+      name: item.agent_name,
+      items: [],
+      usedAt: -Infinity,
+    };
     entry.items.push(item);
     byName.set(key, entry);
   }
-  const summaries = [...byName.values()].map(({ name, items }) => {
+  const summaries = [...byName.values()].map(({ name, items, usedAt }) => {
     const working = items
       .filter((item) => isLive(item, now))
       .sort((a, b) => heartbeat(b) - heartbeat(a))[0];
@@ -81,7 +128,9 @@ export function agentSummaries(
         item: working,
         seenAt: heartbeat(working),
       };
-    const seenAt = Math.max(-Infinity, ...items.map(heartbeat));
+    // A connection's last use is a sighting too: an agent that signed in
+    // 18 h ago and has reported nothing since was seen 18 h ago.
+    const seenAt = Math.max(usedAt, ...items.map(heartbeat));
     const open = items.filter(isOpen).sort((a, b) => touched(b) - touched(a));
     // Gone quiet on active work: amber, like its row in Needs you.
     const quiet = open.find((item) => wentQuiet(item, now));
@@ -181,11 +230,20 @@ export function agentPillTone(
     : undefined;
 }
 
-/** A popover row's second line. */
-export function agentActivity(summary: AgentSummary, now: number) {
+/**
+ * What an agent is doing, the second line of its row in both the header's
+ * agent menu and the Agents panel.
+ */
+export function agentActivity(
+  summary: AgentSummary,
+  now: number,
+  projects?: ReadonlyMap<string, { name: string }>,
+) {
   const { state, item, seenAt } = summary;
-  if (state === "working") return `${item!.title} · working now`;
-  if (state === "blocked") return `Idle · waiting on ${item!.title} (blocked)`;
+  if (state === "working")
+    return `${agentItemLabel(item!, projects)} · working now`;
+  if (state === "blocked")
+    return `Idle · waiting on ${agentItemLabel(item!, projects)} (blocked)`;
   const label = state === "stalled" ? "Stalled" : "Idle";
   if (!Number.isFinite(seenAt)) return `${label} · not seen yet`;
   const ago = shortAgo(seenAt, now);
@@ -193,7 +251,10 @@ export function agentActivity(summary: AgentSummary, now: number) {
 }
 
 /** Connected tokens and apps, fetched only while the popover is open. */
-function useConnectedNames(enabled: boolean, revision: unknown) {
+function useConnections(
+  enabled: boolean,
+  revision: unknown,
+): AgentConnection[] {
   const tokens = useResource<TokenMetadata[]>(
     enabled ? "/api/tokens" : null,
     revision,
@@ -202,14 +263,12 @@ function useConnectedNames(enabled: boolean, revision: unknown) {
     enabled ? "/api/connected-apps" : null,
     revision,
   );
-  return [
-    ...(apps.data ?? []).map(({ label }) => label),
-    ...(tokens.data ?? []).map(({ label }) => label),
-  ];
+  return [...(apps.data ?? []), ...(tokens.data ?? [])];
 }
 
 export function AgentStatus({
   items,
+  projects,
   now,
   live,
   connectedCount,
@@ -218,6 +277,7 @@ export function AgentStatus({
   manage,
 }: {
   items: ReadonlyMap<string, Item>;
+  projects?: ReadonlyMap<string, { name: string }>;
   now: number;
   live: boolean;
   /** Connected agents, when the workspace reports them. */
@@ -232,7 +292,7 @@ export function AgentStatus({
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const popoverId = useId();
-  const connected = useConnectedNames(open && showConnections, connectedCount);
+  const connected = useConnections(open && showConnections, connectedCount);
   const summaries = agentSummaries(items.values(), now, connected);
   const pill = agentPillText(summaries, connectedCount);
   const tone = agentPillTone(summaries);
@@ -334,7 +394,7 @@ export function AgentStatus({
                     <span className="agent-popover-text">
                       <span className="agent-popover-name">{summary.name}</span>
                       <span className="agent-popover-what">
-                        {agentActivity(summary, now)}
+                        {agentActivity(summary, now, projects)}
                       </span>
                     </span>
                   </>
