@@ -77,7 +77,14 @@ describe("the outer rings' labels", () => {
     (_, theme) => {
       const muted = channels(theme.get("--muted")!);
       const shade = theme.get("--radar-shade")!;
-      for (const fill of ["--ring-soft", "--ring-band", "--surface"]) {
+      for (const fill of [
+        "--ring-soft",
+        "--ring-today",
+        "--ring-week",
+        "--ring-later",
+        "--ring-backlog",
+        "--surface",
+      ]) {
         const ring = channels(theme.get(fill)!);
         expect(contrast(muted, ring), fill).toBeGreaterThanOrEqual(4.5);
         // The rim's shade at its strongest.
@@ -86,4 +93,25 @@ describe("the outer rings' labels", () => {
       }
     },
   );
+});
+
+it("fills each radar band, and its ring tag, from that band's own token", () => {
+  for (const [band, token] of [
+    ["this-week", "--ring-week"],
+    ["later", "--ring-later"],
+    ["backlog", "--ring-backlog"],
+  ]) {
+    expect(radarCss).toMatch(
+      new RegExp(
+        `\\.radar-band\\[data-band="${band}"\\] \\{\\s*fill: var\\(${token},`,
+      ),
+    );
+    expect(radarCss).toMatch(
+      new RegExp(
+        `\\.radar-band-label\\[data-band="${band}"\\] \\.radar-band-pill \\{\\s*fill: var\\(${token},`,
+      ),
+    );
+  }
+  // No outer band falls back to one shared fill.
+  expect(radarCss).not.toMatch(/--ring-band\b/);
 });

@@ -1,3 +1,6 @@
+/// <reference types="node" />
+
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import type { Item } from "@heedwork/core";
 import {
@@ -202,22 +205,40 @@ it("skips hidden items and finished work", () => {
   ]);
 });
 
-it("keeps the trigger flat while every agent is idle, tinted only for work or a need", () => {
-  const tone = (items: Item[]) =>
-    agentPillTone(items, agentSummaries(items, now), now);
+it("keeps the trigger flat while every agent is idle, tinted only for work or a stall", () => {
+  const tone = (items: Item[]) => agentPillTone(agentSummaries(items, now));
   // Idle and blocked agents: a flat trigger.
   expect(tone([dotBlocked, dotQueued])).toBeUndefined();
   expect(tone([])).toBeUndefined();
-  // An agent working tints it.
+  // An agent working tints it teal.
   expect(tone([codex, dotQueued])).toBe("working");
-  // Something an agent reports on needs the user: a handoff or a stale item.
-  const asking = item({ ...dotQueued, id: "asking", handoff: 1 });
-  expect(tone([asking])).toBe("needs");
-  expect(tone([codex, asking])).toBe("needs");
+  // An agent that went quiet on active work: amber, as the pill says "stalled".
   expect(tone([stale])).toBe("needs");
-  // Not once it is finished or hidden.
-  expect(tone([{ ...asking, status: "done" }])).toBeUndefined();
-  expect(tone([{ ...asking, hidden: 1 }])).toBeUndefined();
+  expect(tone([codex, stale])).toBe("needs");
+});
+
+it("never tints the pill amber while it reads idle", () => {
+  // Live 0.4.51 (dark): "2 agents · idle" sat on an amber fill because an
+  // agent's item held a handoff, which reads as the attention colour.
+  const asking = item({ ...dotQueued, id: "asking", handoff: 1 });
+  const summaries = agentSummaries([asking, dotBlocked], now);
+  expect(agentPillText(summaries, 2).count).toBe("2 agents · idle");
+  expect(agentPillTone(summaries)).toBeUndefined();
+  // Working stays teal; the handoff keeps its own row in Needs you.
+  expect(agentPillTone(agentSummaries([codex, asking], now))).toBe("working");
+  // Connected agents with no items yet: neutral too.
+  expect(agentPillTone(agentSummaries([], now, ["codex", "Docs"]))).toBe(
+    undefined,
+  );
+});
+
+it("draws the untoned pill on the page, keeping the amber for its needs tone", () => {
+  const css = readFileSync(`${import.meta.dirname}/agents.css`, "utf8");
+  expect(css).toMatch(/\.agent-pill \{[^}]*background: transparent;/);
+  const amber = [...css.matchAll(/([^{}]+)\{[^}]*--attention-soft[^}]*\}/g)];
+  expect(amber.length).toBeGreaterThan(0);
+  for (const [, selector] of amber)
+    expect(selector!.trim()).toMatch(/^\.agent-pill\[data-tone="needs"\]/);
 });
 
 it("shows an agent that went quiet on active work as stalled, not idle", () => {

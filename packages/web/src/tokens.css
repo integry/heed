@@ -31,10 +31,18 @@
      --card is about as dark as the track here, so the pill is lifted towards
      --text (color-mix(in srgb, var(--text) 12%, var(--card))). */
   --segment-active: #323a4e;
-  /* Radar band fills and the lines between bands and sectors. */
-  --ring-today: #1a2640;
-  --ring-band: #141e33;
-  --line: #3d4b6a;
+  /*
+   * Radar band fills and the lines between bands and sectors. Here the bands
+   * step up from Backlog, darker than the panel, to Today, the lightest, each
+   * at least 1.07:1 from its neighbours and Backlog from the panel, so every
+   * ring reads on its own (the light theme alternates two shades instead).
+   * --line stays at least 1.7:1 on every band, so the ring strokes show.
+   */
+  --ring-today: #1e2c48;
+  --ring-week: #19243b;
+  --ring-later: #121c34;
+  --ring-backlog: #0e1527;
+  --line: #425072;
   --radar-shade: rgb(0 0 0 / 26%);
   --radar-gloss: rgb(255 255 255 / 3.5%);
   --text: #f1ece1;
@@ -105,7 +113,10 @@
     --ring-soft: #e1dbcc;
     --segment-active: #ffffff;
     --ring-today: #ebe5d8;
-    --ring-band: #e1dbcc;
+    /* This week and Backlog share a shade; Later sits between them and Today. */
+    --ring-week: #e1dbcc;
+    --ring-later: #e6e0d1;
+    --ring-backlog: #e1dbcc;
     --line: #b3a991;
     --radar-shade: rgb(60 45 20 / 13%);
     --radar-gloss: rgb(255 255 255 / 30%);

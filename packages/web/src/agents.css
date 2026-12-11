@@ -1,7 +1,8 @@
 /*
  * The agent status trigger in the header and its popover. While every agent
- * is idle it is flat and borderless with a hover tint; it takes a tinted fill
- * only while an agent works (--live) or something needs the user
+ * is idle, or agents are only connected, it is flat and borderless on the
+ * page with a hover tint, never amber; it takes a tinted fill only while an
+ * agent works (--live) or an agent stalled, as the pill then says
  * (--attention).
  */
 .agent-status-menu {
