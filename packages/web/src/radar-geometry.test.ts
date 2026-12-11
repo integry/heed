@@ -19,6 +19,8 @@ import {
   RADAR_BAND_SHARES,
   RADAR_BANDS,
   RADAR_RADIUS,
+  RIM_LABEL_INSET,
+  RIM_STROKE_INSIDE,
   radarBoundaries,
   radarDrop,
   radarVisibility,
@@ -2347,6 +2349,9 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
       expect(circleGap(a, b), name).toBeGreaterThanOrEqual(
         RADAR_CLEARANCE.circle / scale - 1e-9,
       );
+      // At their rank's size in the outer rings: the rim's label inset
+      // never steps a bubble down (a label that fits only without it takes
+      // another side, a shorter cut, or goes).
       const tiers = bandRankedTiers(items);
       for (const [id, circle] of [
         ["backlog-1", a],
@@ -2417,10 +2422,12 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
     const outerIds = specs
       .filter(([, band]) => band === "backlog")
       .map(([id]) => id);
-    // The field the radar has in the app at 1400×850, and a taller one.
+    // The field the radar has in the app at 1400×850, a taller one, and the
+    // panel at 2113×1339.
     const fields = [
       [938, 460],
       [938, 547],
+      [1380, 1180],
     ] as const;
 
     it.each(fields)(
@@ -2457,7 +2464,13 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
                 Math.abs(rect.bottom - CENTER.y),
               ),
             );
-            expect(far, id).toBeLessThanOrEqual(RADAR_RADIUS);
+            // Live 0.4.47: "Post propr.dev…" and "Logo, favicon…" touched
+            // the border. Every box keeps 4 px inside the drawn stroke.
+            expect(far, id).toBeLessThanOrEqual(
+              RADAR_RADIUS -
+                (RIM_LABEL_INSET + RIM_STROKE_INSIDE) / scale +
+                1e-6,
+            );
           }
         // Labels never overlap, nor run over a bubble.
         const prints = [...layout.footprints];

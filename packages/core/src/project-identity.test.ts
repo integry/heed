@@ -14,6 +14,7 @@ import {
   PROJECT_COLOR_HEX,
   SIMILAR_COLOR_DIFFERENCE,
   colorDifference,
+  INBOX_COLOR_HEX,
 } from "./project-identity.js";
 
 it("derives a two-letter badge from the project name", () => {
@@ -93,6 +94,56 @@ it("keeps every pair of palette colours at least ΔE 20 apart in both themes", (
             ),
             `${theme} ${a} / ${b}`,
           ).toBeGreaterThanOrEqual(SIMILAR_COLOR_DIFFERENCE);
+});
+
+it("keeps Inbox's neutral badge ΔE 20 from every palette colour", () => {
+  // Live 0.4.47: Inbox's dark slate badge and solv.chat's grey (slate) read
+  // as one colour.
+  for (const theme of ["dark", "light"] as const)
+    for (const color of PROJECT_COLORS)
+      expect(
+        colorDifference(
+          PROJECT_COLOR_HEX[theme][color],
+          INBOX_COLOR_HEX[theme],
+        ),
+        `${theme} ${color} / inbox`,
+      ).toBeGreaterThanOrEqual(SIMILAR_COLOR_DIFFERENCE);
+});
+
+it("keeps every pair of colours in use ΔE 20 apart across the workspace", () => {
+  // The live 0.4.47 workspace in one map: Inbox, shown, hidden and empty
+  // projects, Polar red, Goforex rose and solv.chat slate among them.
+  const projects = [
+    { id: "inbox", name: "Inbox", color: null, sort: 0 },
+    { id: "digvin", name: "dig.vin", color: "blue", sort: 1 },
+    { id: "trading", name: "Trading Game", color: "green", sort: 2 },
+    { id: "goforex", name: "Goforex", color: "rose", sort: 3 },
+    { id: "mcptest", name: "mcptest", color: null, sort: 4 },
+    { id: "heed", name: "Heed", color: "violet", sort: 5 },
+    { id: "propr", name: "ProPR", color: "clay", sort: 6 },
+    { id: "solv", name: "solv.chat", color: "slate", sort: 7 },
+    { id: "polar", name: "Polar", color: "red", sort: 8, hidden: 1 },
+    { id: "old", name: "Old", color: null, sort: 9, hidden: 1 },
+  ];
+  const resolved = resolveProjectColors(projects);
+  const hexes = (theme: "dark" | "light") => [
+    INBOX_COLOR_HEX[theme],
+    ...[...resolved.values()].map((color) => PROJECT_COLOR_HEX[theme][color]),
+  ];
+  for (const theme of ["dark", "light"] as const) {
+    const list = hexes(theme);
+    for (const [index, a] of list.entries())
+      for (const b of list.slice(index + 1))
+        expect(
+          colorDifference(a, b),
+          `${theme} ${a} / ${b}`,
+        ).toBeGreaterThanOrEqual(SIMILAR_COLOR_DIFFERENCE);
+  }
+  // Existing projects keep their picks.
+  expect(resolved.get("goforex")).toBe("rose");
+  expect(resolved.get("polar")).toBe("red");
+  expect(resolved.get("solv")).toBe("slate");
+  expect(resolved.has("inbox")).toBe(false);
 });
 
 it("keeps amber and teal free for status", () => {

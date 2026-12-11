@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 
-import { PROJECT_COLOR_HEX, PROJECT_COLORS } from "@heedwork/core";
+import {
+  INBOX_COLOR_HEX,
+  PROJECT_COLOR_HEX,
+  PROJECT_COLORS,
+} from "@heedwork/core";
 import { describe, expect, it } from "vitest";
 
 const css = readFileSync(`${import.meta.dirname}/tokens.css`, "utf8");
@@ -102,6 +106,10 @@ it("compares project colours as tokens.css draws them", () => {
       PROJECT_COLOR_HEX.light[color],
     );
   }
+  expect(hex(dark, "--project-inbox").toLowerCase()).toBe(INBOX_COLOR_HEX.dark);
+  expect(hex(light, "--project-inbox").toLowerCase()).toBe(
+    INBOX_COLOR_HEX.light,
+  );
 });
 
 /** `color-mix(in srgb, a share, b)`, as the radar mixes a bubble's fill. */

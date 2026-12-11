@@ -269,9 +269,24 @@ it("pins rim tags inside the view and hides the backlog band, zoomed into Today"
   expect(
     document.querySelector('.radar-node[data-band="backlog"]'),
   ).not.toBeNull();
+  const countOf = (id: string) =>
+    document.querySelector(`[data-project-label="${id}"] .radar-project-count`)!
+      .textContent;
+  // At rest, a tag counts the project's items on the radar.
+  expect(countOf("propr")).toBe("· 3");
+  expect(countOf("heed")).toBe("· 1");
+  // A plain magnification (+) is not zoomed to a ring: the tags keep the
+  // projects' totals, and none is dimmed beside its visible backlog dots.
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(
+    document.querySelector(".radar-chart")!.hasAttribute("data-today-zoomed"),
+  ).toBe(false);
+  expect(countOf("propr")).toBe("· 3");
+  expect(countOf("heed")).toBe("· 1");
+  expect(document.querySelector("[data-ring-empty]")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Reset view" }));
   await type("zoom into today");
-  // Every slice keeps its tag, pinned inside the view, with no leader
-  // running off it.
+  // Every slice keeps its tag, pinned inside the view.
   expect(rims().length).toBeGreaterThan(1);
   for (const rim of rims()) {
     expect(rim.hasAttribute("data-pinned")).toBe(true);
@@ -279,9 +294,28 @@ it("pins rim tags inside the view and hides the backlog band, zoomed into Today"
     expect(rim.closest("svg")!.classList.contains("radar-rim-overlay")).toBe(
       true,
     );
-    expect(rim.querySelector(".radar-project-leader")).toBeNull();
     expect(rim.querySelector(".radar-project-label")).not.toBeNull();
+    // Live 0.4.47: the TODAY ring line ran through "Trading Game · 3"; an
+    // opaque backdrop sits under every pinned tag.
+    const backdrop = rim.querySelector(".radar-project-backdrop")!;
+    expect(backdrop).not.toBeNull();
+    expect(backdrop.nextElementSibling).not.toBeNull();
+    // Live 0.4.47: "solv.chat · 1" floated with no link to its wedge: each
+    // pinned tag keeps a leader to its slice.
+    expect(rim.querySelector(".radar-project-leader")).not.toBeNull();
   }
+  // Live 0.4.47: zoomed into Today, the tags counted every ring. They count
+  // Today's items, and a project with none there is dimmed.
+  expect(countOf("propr")).toBe("· 2");
+  expect(countOf("digvin")).toBe("· 1");
+  expect(countOf("heed")).toBe("· 0");
+  const rimOf = (id: string) =>
+    document
+      .querySelector(`[data-project-label="${id}"]`)!
+      .closest(".radar-project-rim")!;
+  expect(rimOf("heed").hasAttribute("data-ring-empty")).toBe(true);
+  expect(rimOf("mcptest").hasAttribute("data-ring-empty")).toBe(true);
+  expect(rimOf("propr").hasAttribute("data-ring-empty")).toBe(false);
   expect(
     document.querySelector(".radar-chart")!.hasAttribute("data-today-zoomed"),
   ).toBe(true);

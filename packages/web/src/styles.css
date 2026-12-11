@@ -229,28 +229,46 @@ dialog::backdrop {
 .panel-heading {
   margin-bottom: 18px;
 }
-/* The one close control on every dialog and the item card (see CloseButton). */
-.close-control {
+/* The one close control on every dialog and the item card (see CloseButton):
+   a fixed 28 px square whatever the dialog's own button rules, never an
+   oval, with no border or shadow. */
+button.close-control {
   flex: none;
   display: inline-grid;
   place-items: center;
+  box-sizing: border-box;
   width: 28px;
+  min-width: 28px;
+  max-width: 28px;
   height: 28px;
+  min-height: 28px;
+  max-height: 28px;
+  aspect-ratio: 1;
   margin-inline-start: auto;
   padding: 0;
   border: 0;
   border-radius: 8px;
+  box-shadow: none;
   background: transparent;
   color: var(--muted);
   font-size: 20px;
+  font-weight: 400;
   line-height: 1;
 }
-.close-control:hover {
+button.close-control:hover {
   background: var(--hover-tint);
   color: var(--text);
 }
 /* Its ring is for keyboard focus only, never for a dialog opening. */
-.close-control:focus:not(:focus-visible) {
+button.close-control:focus:not(:focus-visible) {
+  outline: none;
+}
+button.close-control:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+/* A dialog with no main field takes focus itself on open, with no ring. */
+dialog:focus {
   outline: none;
 }
 textarea {
@@ -821,14 +839,10 @@ dialog {
 .settings-panel a:hover {
   background: var(--hover-tint);
 }
-.settings-panel button {
+.settings-panel button:not(.close-control) {
   width: fit-content;
   padding: 6px 12px;
   font-size: 0.9rem;
-}
-.settings-panel .close-control {
-  padding: 0;
-  font-size: 20px;
 }
 .settings-panel label,
 .settings-field {
