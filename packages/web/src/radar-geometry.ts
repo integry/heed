@@ -1424,6 +1424,14 @@ function cellGuards(
   edges: readonly number[],
   turn: number,
   focus: RadarBand,
+  /**
+   * How far a label box keeps inside the outer circle, in CSS pixels: the
+   * rim's clearance as drawn (see `RIM_LABEL_INSET`) by default. Packing a
+   * cell uses the plain edge margin, so the rim's inset never makes a cell
+   * take a smaller bubble size: a label that fits only that way afterwards
+   * takes another side, a shorter cut or goes (see `layoutRadar`).
+   */
+  rimMargin = RIM_LABEL_MARGIN,
 ) {
   const screen = screenCell(cell, edges, turn);
   const { inner, outer, start, span, whole, rays } = screen;
@@ -1483,9 +1491,8 @@ function cellGuards(
     const margin = LABEL_EDGE_MARGIN * unit;
     // At the outer circle, the rim's own clearance (see `RIM_LABEL_INSET`).
     const outerMargin =
-      (labelOuter >= RADAR_RADIUS - 1e-6
-        ? RIM_LABEL_MARGIN
-        : LABEL_EDGE_MARGIN) * unit;
+      (labelOuter >= RADAR_RADIUS - 1e-6 ? rimMargin : LABEL_EDGE_MARGIN) *
+      unit;
     // The cheapest checks first: the corner furthest from the centre inside
     // the circle, then every corner inside the slice.
     const left = rect.left - CENTER.x;
@@ -1551,6 +1558,7 @@ function packCell(
     shrink: bandShrink = 1,
     largest = 1,
     final = false,
+    rimMargin = LABEL_EDGE_MARGIN,
   }: {
     /** The band whose labels hang under their bubbles, as Today's do. */
     focus?: RadarBand;
@@ -1564,6 +1572,12 @@ function packCell(
     largest?: number;
     /** The last try: the kept labels may go even with ring labels in place. */
     final?: boolean;
+    /**
+     * How far labels keep inside the outer circle, in CSS pixels: the plain
+     * edge margin, so the bubble size a cell takes never depends on the rim's
+     * drawn inset (see `cellGuards`).
+     */
+    rimMargin?: number;
   } = {},
 ): Packed | undefined {
   const { cell } = group[0];
@@ -1581,7 +1595,7 @@ function packCell(
   const capped = (shrinks: readonly number[]) => [
     ...new Set(shrinks.map((shrink) => Math.min(shrink, largest))),
   ];
-  const guards = cellGuards(cell, unit, pills, edges, turn, focus);
+  const guards = cellGuards(cell, unit, pills, edges, turn, focus, rimMargin);
   const { screen, angleIn, circleFits } = guards;
   const { rectFits } = guards;
   const gap = bandClearance(cell.band, focus, unit);
@@ -2923,6 +2937,23 @@ export function layoutRadar(
   // is cut, or goes, only where it would really run into something. The
   // focused band first, then each cell's most important items.
   const shownPills = pills(visibleBands);
+  /** Whether a box keeps the rim's drawn clearance (see `RIM_LABEL_INSET`). */
+  const insideRim = (rect: Rect) =>
+    Math.hypot(
+      Math.max(Math.abs(rect.left - CENTER.x), Math.abs(rect.right - CENTER.x)),
+      Math.max(Math.abs(rect.top - CENTER.y), Math.abs(rect.bottom - CENTER.y)),
+    ) <=
+    RADAR_RADIUS - RIM_LABEL_MARGIN * unit + 1e-9;
+  // Cells are packed with the plain edge margin at the rim, so bubble sizes
+  // never step down for the rim's inset. A label that then comes within the
+  // rim's drawn clearance goes here, its dot keeping its size, and the pass
+  // below gives it the best side, cut or spot that keeps clear of the rim.
+  for (const [id, print] of footprints) {
+    if (print.rects.every(insideRim)) continue;
+    const placement = placements.get(id);
+    if (placement) placement.label = null;
+    footprints.set(id, { ...print, rects: [] });
+  }
   const boxes = new Map(
     [...footprints].map(([id, print]) => [id, footprintBox(print)]),
   );
@@ -3269,6 +3300,7 @@ export function layoutRadar(
             packCell(cell, unit, shownPills, edges, turn, "labels", placed, {
               focus,
               shrink: shrinkOf(band),
+              rimMargin: RIM_LABEL_MARGIN,
             });
           if (!again) break;
           for (const entry of again) placed.push(entry.footprint);
@@ -3303,12 +3335,6 @@ export function layoutRadar(
   const more = new Map<number, RadarSliceMore>();
   const chipGap = clearanceIn(unit);
   const noGap: Clearance = { circle: 0, label: 0, labelCircle: 0, pill: 0 };
-  const insideRim = (rect: Rect) =>
-    Math.hypot(
-      Math.max(Math.abs(rect.left - CENTER.x), Math.abs(rect.right - CENTER.x)),
-      Math.max(Math.abs(rect.top - CENTER.y), Math.abs(rect.bottom - CENTER.y)),
-    ) <=
-    RADAR_RADIUS - RIM_LABEL_MARGIN * unit;
   for (const group of ordered) {
     const { cell } = group[0];
     const bare = group.filter((item) => !placements.has(item.id));

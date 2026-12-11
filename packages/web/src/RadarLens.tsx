@@ -2973,16 +2973,17 @@ export function RadarLens({
     Math.abs(zoom.x - todayFit.x) < 0.5 &&
     Math.abs(zoom.y - todayFit.y) < 0.5;
   const zoomedProject = zoomed && projects[zoomed.cell.sector];
-  // Zoomed to a ring (Today, a focused band, or a cell's), the rim tags count
-  // that ring's items, not the project's total.
-  const zoomedRing: RadarBand | null =
-    goal || zoom.k <= 1
-      ? null
-      : todayZoomed
-        ? "today"
-        : zoomed && zoomedProject
-          ? zoomed.cell.band
-          : RADAR_BANDS[focus];
+  // Zoomed to a ring (the whole of Today, or a zoomed cell's band), the rim
+  // tags count that ring's items, not the project's total. Any other
+  // magnification (+, the wheel, a pinch) keeps the totals: `zoomed` alone is
+  // only the cell under the view's middle, set at any zoom above 1×.
+  const zoomedRing: RadarBand | null = goal
+    ? null
+    : todayZoomed
+      ? "today"
+      : zoomedCell && projects[zoomedCell.sector]
+        ? zoomedCell.band
+        : null;
   const ringCounts = useMemo(() => {
     if (!zoomedRing) return undefined;
     const counts = new Map<string, number>();

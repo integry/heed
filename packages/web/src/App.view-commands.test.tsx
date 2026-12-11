@@ -275,6 +275,16 @@ it("pins rim tags inside the view and hides the backlog band, zoomed into Today"
   // At rest, a tag counts the project's items on the radar.
   expect(countOf("propr")).toBe("· 3");
   expect(countOf("heed")).toBe("· 1");
+  // A plain magnification (+) is not zoomed to a ring: the tags keep the
+  // projects' totals, and none is dimmed beside its visible backlog dots.
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(
+    document.querySelector(".radar-chart")!.hasAttribute("data-today-zoomed"),
+  ).toBe(false);
+  expect(countOf("propr")).toBe("· 3");
+  expect(countOf("heed")).toBe("· 1");
+  expect(document.querySelector("[data-ring-empty]")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Reset view" }));
   await type("zoom into today");
   // Every slice keeps its tag, pinned inside the view.
   expect(rims().length).toBeGreaterThan(1);

@@ -2349,22 +2349,18 @@ describe("the live 0.4.44 workspace, measured in Chromium", () => {
       expect(circleGap(a, b), name).toBeGreaterThanOrEqual(
         RADAR_CLEARANCE.circle / scale - 1e-9,
       );
-      // At their rank's size in the outer rings, or both a step smaller
-      // (0.88), as an outer cell takes the first size that labels every item:
-      // with the labels 4 px inside the rim's stroke, the larger window's
-      // slice labels both one step down.
+      // At their rank's size in the outer rings: the rim's label inset
+      // never steps a bubble down (a label that fits only without it takes
+      // another side, a shorter cut, or goes).
       const tiers = bandRankedTiers(items);
-      const shrinks = [a, b].map(
-        (circle, index) =>
-          (circle.r * scale) /
-          tierRadii("backlog", RADAR_RADIUS * scale)[
-            tiers.get(["backlog-1", "backlog-8"][index])!
-          ],
-      );
-      expect([0.88, 1].some((step) => Math.abs(shrinks[0] - step) < 1e-6)).toBe(
-        true,
-      );
-      expect(shrinks[1], name).toBeCloseTo(shrinks[0], 6);
+      for (const [id, circle] of [
+        ["backlog-1", a],
+        ["backlog-8", b],
+      ] as const)
+        expect(circle.r * scale).toBeCloseTo(
+          tierRadii("backlog", RADAR_RADIUS * scale)[tiers.get(id)!],
+          6,
+        );
     }
     // At 2100×1330 the slice has room for both labels.
     const [, loadScale, scale] = windows[1];

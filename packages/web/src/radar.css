@@ -637,8 +637,11 @@
 }
 
 /* Zoomed to a ring, a project with nothing in it is dimmed, its "· 0"
-   muted, so its tag does not read as holding work there. */
-.radar-project-rim[data-ring-empty] {
+   muted, so its tag does not read as holding work there. Only the tag's
+   content dims (leader, badge, name and count): its backdrop stays opaque,
+   so no ring line shows through a pinned tag. */
+.radar-project-rim[data-ring-empty] > .radar-project-leader,
+.radar-project-rim[data-ring-empty] > g > :not(.radar-project-backdrop) {
   opacity: 0.5;
 }
 
