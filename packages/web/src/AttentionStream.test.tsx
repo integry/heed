@@ -148,6 +148,40 @@ it("keeps a rolled-over Needs you row reviewable and counts the rest on one line
   expect(screen.queryByRole("region", { name: "Up next today" })).toBeNull();
 });
 
+it("hides the Up next sub-header but keeps Needs you's heading when both lists are under review", () => {
+  const rolled = { ...asking, scheduled_on: "2024-03-27" };
+  renderStream(
+    { needs: [row(rolled)], today: [row(old), row(fresh)] },
+    {
+      reviewing: true,
+      rolledOver: new Set([rolled.id, old.id]),
+      triage: () => {},
+    },
+  );
+  const needs = screen.getByRole("region", { name: "Needs you" });
+  expect(
+    within(needs).getByRole("heading", { name: "Needs you · 1" }),
+  ).toBeTruthy();
+  const today = screen.getByRole("region", { name: "Up next today" });
+  expect(within(today).queryByRole("heading")).toBeNull();
+  expect(today.textContent).not.toMatch(/Up next today/i);
+  expect(
+    within(today).getByRole("group", { name: `Review ${old.title}` }),
+  ).toBeTruthy();
+});
+
+it("keeps Needs you's heading when it is the only list under review", () => {
+  const rolled = { ...asking, scheduled_on: "2024-03-27" };
+  renderStream(
+    { needs: [row(rolled)], today: [row(fresh)] },
+    { reviewing: true, rolledOver: new Set([rolled.id]) },
+  );
+  const needs = screen.getByRole("region", { name: "Needs you" });
+  expect(
+    within(needs).getByRole("heading", { name: "Needs you · 1" }),
+  ).toBeTruthy();
+});
+
 it("keeps a parent whose sub-item is under review, without its other children", () => {
   const kid = { ...old, id: "kid", parent_id: fresh.id };
   const other = { ...base, id: "other", parent_id: fresh.id };

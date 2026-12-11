@@ -1085,9 +1085,10 @@ export function AttentionStream({
               data-group={group}
               aria-label={labels[group]}
             >
-              {/* While reviewing one list, the "Reviewing rolled over · N
-                  left" bar titles it: no sub-header repeats it. */}
-              {!(reviewing && sections.length === 1) && (
+              {/* While reviewing, the "Reviewing rolled over · N left" bar
+                  titles Up next: no "Up next today · N" sub-header repeats
+                  it. Needs you keeps its heading. */}
+              {!(reviewing && group === "today") && (
                 <div className="attention-card-head">
                   <h2>
                     {labels[group]} · {rowCount(shown[group])}
