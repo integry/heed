@@ -367,3 +367,71 @@ it("reveals the headline and the right column with transforms and opacity only",
   expect(rule(attentionCss, ".day-counts")).toMatch(/min-height: 1\.4em/);
   expect(rule(attentionCss, ".command-prompts")).toMatch(/min-height: calc/);
 });
+
+it("lays the desktop page out as one grid: a 380 px rail beside the radar", () => {
+  expect(attentionCss).toMatch(/--layout-max: 1360px/);
+  expect(attentionCss).toMatch(/--rail-width: clamp\(300px, 31vw, 380px\)/);
+  expect(attentionCss).toMatch(/--stage-gap: 16px/);
+  expect(rule(attentionCss, ".attention-stage")).toMatch(
+    /grid-template-columns: minmax\(0, 1fr\) var\(--rail-width\)/,
+  );
+  // The header row: the headline block left, the date and pill right,
+  // centred on it.
+  const header = mediaRule(
+    attentionCss,
+    "(min-width: 761px)",
+    ".attention-header",
+  );
+  expect(header).toMatch(/display: grid/);
+  expect(header).toMatch(/align-items: center/);
+});
+
+it("makes the desktop right column one full-height card, the radar card's twin", () => {
+  const rail = mediaRule(
+    attentionCss,
+    "(min-width: 761px)",
+    ".attention-stream",
+  );
+  const frame = rule(radarCss, ".radar-frame");
+  for (const declaration of [
+    "border: 1px solid var(--border, var(--ring))",
+    "border-radius: 16px",
+    "background: var(--surface)",
+  ]) {
+    expect(frame).toContain(declaration);
+    expect(rail).toContain(declaration);
+  }
+  // Its sections are bands inside it, not floating boxes.
+  expect(
+    mediaRule(
+      attentionCss,
+      "(min-width: 761px)",
+      ".attention-stream :is(.attention-card, .item-card, .shell-card)",
+    ),
+  ).toMatch(/border: 0/);
+  expect(
+    mediaRule(
+      attentionCss,
+      "(min-width: 761px)",
+      '.attention-stream > :is([data-group="needs"], .attention-needs-strip)',
+    ),
+  ).toMatch(/var\(--attention-soft\)/);
+});
+
+it("puts the desktop text line under the radar column, hint links flush left", () => {
+  expect(
+    mediaRule(attentionCss, "(min-width: 761px)", ".attention-footer"),
+  ).toMatch(
+    /padding-inline-end: calc\(var\(--rail-width\) \+ var\(--stage-gap\)\)/,
+  );
+  expect(mediaRule(attentionCss, "(min-width: 761px)", ".command-bar")).toMatch(
+    /width: min\(640px, 100%\)/,
+  );
+  expect(
+    mediaRule(
+      attentionCss,
+      "(min-width: 761px)",
+      ".command-prompts, .view-toast",
+    ),
+  ).toMatch(/justify-content: flex-start/);
+});

@@ -35,9 +35,10 @@ export function AgentPillPlaceholder() {
 }
 
 /**
- * The right column while loading: soft card shapes at its final width, and
- * on a phone's List view (where the radar is not shown) the quiet status of
- * a slow load.
+ * The right column while loading: soft card shapes at its final width (on a
+ * desktop, placeholder lines in the one full-height rail card), and on a
+ * phone's List view (where the radar is not shown) the quiet status of a
+ * slow load.
  */
 export function StreamPlaceholder({ status }: { status?: string }) {
   return (
@@ -118,6 +119,18 @@ export function SessionShell({ lens, status }: { lens: Lens; status: string }) {
     month: "short",
     day: "numeric",
   }).format(now);
+  // As in the workspace: in the header row on a desktop, in the list on a
+  // phone.
+  const daySentence = (
+    <div className="day-sentence">
+      <h1 aria-busy="true">
+        <HeadlinePlaceholder />
+      </h1>
+      <p className="day-counts">
+        <CountsPlaceholder />
+      </p>
+    </div>
+  );
   const Radar = lens.id === "radar" ? lens.component : undefined;
   const radarShown = !phone || tab === "radar";
   return (
@@ -130,6 +143,7 @@ export function SessionShell({ lens, status }: { lens: Lens; status: string }) {
         <div className="wordmark-menu">
           <span className="wordmark">heed</span>
         </div>
+        {!phone && daySentence}
         <div className="attention-meta">
           <AgentPillPlaceholder />
           <time>{date}</time>
@@ -142,14 +156,7 @@ export function SessionShell({ lens, status }: { lens: Lens; status: string }) {
           data-lens={lens.id}
           aria-label={lens.id === "radar" ? "Attention field" : lens.label}
         >
-          <div className="day-sentence">
-            <h1 aria-busy="true">
-              <HeadlinePlaceholder />
-            </h1>
-            <p className="day-counts">
-              <CountsPlaceholder />
-            </p>
-          </div>
+          {phone && daySentence}
           <div className="attention-lens">
             {Radar && (
               <Radar
@@ -186,9 +193,6 @@ export function SessionShell({ lens, status }: { lens: Lens; status: string }) {
       </main>
       <footer className="attention-footer">
         <ShellCommandBar />
-        <small className="heed-version">
-          Heed {import.meta.env.HEED_VERSION}
-        </small>
       </footer>
     </div>
   );
