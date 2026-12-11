@@ -30,6 +30,15 @@ describe("nextColdStartPhase", () => {
     expect(nextColdStartPhase(null, true)).toBe("loading");
     expect(nextColdStartPhase("settle", true)).toBe("loading");
   });
+
+  it("ends the settle for good when a drag starts during it", () => {
+    expect(nextColdStartPhase("settle", false, true)).toBeNull();
+    expect(nextColdStartPhase("loading", false, true)).toBeNull();
+    // Once ended, dropping the bubble does not bring it back.
+    expect(nextColdStartPhase(null, false, false)).toBeNull();
+    // A drag does not cut a load short.
+    expect(nextColdStartPhase("loading", true, true)).toBe("loading");
+  });
 });
 
 describe("coldStartSettles", () => {

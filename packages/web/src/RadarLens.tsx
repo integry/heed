@@ -2631,7 +2631,12 @@ export function RadarLens({
   const [coldStart, setColdStart] = useState<ColdStartPhase>(
     loading ? "loading" : null,
   );
-  const coldStartPhase = nextColdStartPhase(coldStart, loading);
+  // A drag ends the settle at once, so its drop cannot replay it.
+  const coldStartPhase = nextColdStartPhase(
+    coldStart,
+    loading,
+    Boolean(preview),
+  );
   if (coldStartPhase !== coldStart) setColdStart(coldStartPhase);
   useEffect(() => {
     if (coldStart !== "settle") return;

@@ -27,13 +27,17 @@ export type ColdStartPhase = "loading" | "settle" | null;
  * The next phase for a render. Loading (no snapshot yet) always pulses; the
  * first render after it settles; anything else stays as it is, so a radar
  * that mounts with its data already there (a lens switch) never plays it.
+ * A drag (`dragging`) during the settle ends it for good, so dropping the
+ * bubble before the settle would have finished cannot replay it.
  */
 export function nextColdStartPhase(
   phase: ColdStartPhase,
   loading: boolean,
+  dragging = false,
 ): ColdStartPhase {
   if (loading) return "loading";
-  return phase === "loading" ? "settle" : phase;
+  const next = phase === "loading" ? "settle" : phase;
+  return next === "settle" && dragging ? null : next;
 }
 
 type SettleBubble = {

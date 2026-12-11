@@ -13199,6 +13199,31 @@ describe("radar cold start", () => {
     expect(settling()).toEqual([]);
   });
 
+  it("ends the settle when a drag starts, so the drop does not replay it", async () => {
+    const socket = await connect();
+    socket.receive({ ...snapshot, items: [goal] });
+    expect(chart().dataset.coldStart).toBe("settle");
+    expect(settling().length).toBeGreaterThan(0);
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    const release = startRadarRingDrop(
+      radar.getByRole("button", { name: goal.title }),
+      true,
+    );
+    expect(chart().dataset.dragging).toBe("true");
+    expect(chart().dataset.coldStart).toBeUndefined();
+    expect(settling()).toEqual([]);
+    // Dropped well before the settle's own timer would have cleared it.
+    release();
+    expect(chart().dataset.dragging).toBe("false");
+    expect(chart().dataset.coldStart).toBeUndefined();
+    expect(settling()).toEqual([]);
+    expect(
+      document.querySelectorAll(".radar-bubble-label[data-settle]").length,
+    ).toBe(0);
+  });
+
   it("plays again after a workspace reset", async () => {
     const socket = await connect();
     socket.receive(snapshot);
