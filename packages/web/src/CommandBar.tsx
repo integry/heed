@@ -49,6 +49,8 @@ export function Microphone() {
 const CORRECTION_WINDOW_MS = 10 * 60 * 1000;
 const CHAT_IDLE_MS = 2 * 60 * 1000;
 const SESSION_LIMIT = 30;
+const STOPPED =
+  "Stopped. Anything the command had already changed stays; check the workspace.";
 const clarificationTooLong = `This request and its answers exceed ${COMMAND_TEXT_LIMIT} characters. Shorten your answer or use New command to restate the complete request.`;
 
 type CommandContext = { selected?: string; replyTo?: string };
@@ -196,6 +198,8 @@ export function useCommandBar(
   const sequence = useRef(0);
   const [latestId, setLatestId] = useState(0);
   const inFlight = useRef(false);
+  // Stop aborts the request in flight; its exchange then reads "Stopped."
+  const inFlightRequest = useRef<AbortController | null>(null);
   const previous = useRef<
     {
       text: string;
@@ -503,6 +507,8 @@ export function useCommandBar(
       });
     };
     update({ ...exchange, status: "thinking" });
+    const controller = new AbortController();
+    inFlightRequest.current = controller;
     try {
       const before = getCanvas();
       const { context, answerTo } = exchange;
@@ -547,7 +553,19 @@ export function useCommandBar(
         ) {
           recent.shift();
         }
-        result = await postJson<CommandResult>("/api/command", body);
+        // Stop settles at once, even if the fetch ignores the signal.
+        result = await new Promise<CommandResult>((resolve, reject) => {
+          if (controller.signal.aborted) return reject(new Error(STOPPED));
+          controller.signal.addEventListener(
+            "abort",
+            () => reject(new Error(STOPPED)),
+            { once: true },
+          );
+          postJson<CommandResult>("/api/command", body, controller.signal).then(
+            resolve,
+            reject,
+          );
+        });
         if (result.refusal && !result.summary.includes(result.refusal.message))
           result = {
             ...result,
@@ -615,16 +633,26 @@ export function useCommandBar(
       update({
         ...exchange,
         status: "failed",
-        error: cause instanceof Error ? cause.message : "The request failed.",
+        error: controller.signal.aborted
+          ? STOPPED
+          : cause instanceof Error
+            ? cause.message
+            : "The request failed.",
       });
     } finally {
       inFlight.current = false;
+      inFlightRequest.current = null;
     }
   });
 
   useEffect(() => {
     if (head?.status === "queued" && !undoAction.busy) void runExchange(head);
   }, [head, undoAction.busy]);
+
+  /** Aborts the command in flight. Queued ones still follow. */
+  function stop() {
+    inFlightRequest.current?.abort();
+  }
 
   function retry(id: number) {
     const current = currentChat.current;
@@ -729,6 +757,10 @@ export function useCommandBar(
     discardTranscript,
     error: validation || voiceError || undoAction.error,
     busy,
+    /** A command is waiting for its reply, shown in the bar, not the chat. */
+    working: head !== undefined && head.status !== "failed",
+    queuedCount: exchanges.filter(({ status }) => status === "queued").length,
+    stop,
     undoing: undoAction.busy,
     startVoice,
     stopVoice,
@@ -818,6 +850,18 @@ function ChatMessage({ text }: { text: string }) {
   );
 }
 
+/**
+ * A reply in full, as plain text: never clamped and never a button. A long
+ * one scrolls inside its own box past about eight lines.
+ */
+function ReplyText({ text }: { text: string }) {
+  return (
+    <span className="chat-message chat-reply-text" data-full="true">
+      {text}
+    </span>
+  );
+}
+
 type ChangeTarget = Partial<ChangeLabel> & { select?: () => void };
 
 type Command = ReturnType<typeof useCommandBar>;
@@ -849,16 +893,6 @@ function ChatExchange({
         <ChatMessage text={exchange.text} />
         {status === "queued" && <small>queued</small>}
       </div>
-      {status === "thinking" && (
-        <div className="chat-thinking" role="status" aria-label="Thinking">
-          thinking
-          <span aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-        </div>
-      )}
       {status === "failed" && (
         <div className="chat-reply">
           <p role="alert">{exchange.error}</p>
@@ -885,7 +919,7 @@ function ChatExchange({
           <div className="chat-reply">
             {exchange.result.summary && (
               <div role="status">
-                <ChatMessage text={exchange.result.summary} />
+                <ReplyText text={exchange.result.summary} />
               </div>
             )}
             <div className="chat-actions">
@@ -1062,7 +1096,9 @@ function Conversation({
     }
   }, [historyOpen, exchanges, clarificationId]);
 
-  if (!exchanges.length) return null;
+  // Nothing to read yet: the bar says "Working…" instead of an empty card.
+  if (!exchanges.some(({ status }) => status === "done" || status === "failed"))
+    return null;
   if (!historyOpen && collapsed && latest && !head) {
     return (
       <div className="chat-idle">
@@ -1172,6 +1208,7 @@ export function CommandBar({
   changeTarget,
   compact = false,
   promptList,
+  showMentions,
 }: {
   command: Command;
   toasts: readonly Toast[];
@@ -1187,6 +1224,11 @@ export function CommandBar({
   compact?: boolean;
   /** The quick prompts; by default those `commandPrompts` gives the model. */
   promptList?: readonly string[];
+  /**
+   * Called with the items the visible reply names, and with none once it is
+   * dismissed, collapsed or followed by another message.
+   */
+  showMentions?: (ids: readonly string[]) => void;
 }) {
   const input = command.line;
   // A view command's note sits in the prompts' row, in flow, so it never
@@ -1195,20 +1237,6 @@ export function CommandBar({
   const stacked = toasts.filter(({ quiet }) => !quiet);
   const dock = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const node = overlay.current;
-    const shell = node?.closest<HTMLElement>(".attention-app");
-    if (!node || !shell || typeof ResizeObserver === "undefined") return;
-    // The inspector and question cards sit above the chat and toasts.
-    const observer = new ResizeObserver(() => {
-      shell.style.setProperty(
-        "--command-overlay-height",
-        `${node.offsetHeight}px`,
-      );
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
   const hintId = useId();
   const [focused, setFocused] = useState(false);
   // Focus on a revealed quick prompt keeps a compact line expanded, so the
@@ -1265,10 +1293,7 @@ export function CommandBar({
 
   // Any message, reply or toast after the dismissal, or opening the thread,
   // ends it. Every change to the chat makes a new exchanges array.
-  const [closed, setClosed] = useState<{
-    exchanges: typeof exchanges;
-    height: number;
-  }>();
+  const [closed, setClosed] = useState<{ exchanges: typeof exchanges }>();
   if (
     closed &&
     (closed.exchanges !== exchanges || stacked.length > 0 || historyOpen)
@@ -1277,25 +1302,31 @@ export function CommandBar({
 
   function close() {
     for (const { id } of stacked) dismissToast(id);
-    setClosed({ exchanges, height: overlay.current?.offsetHeight ?? 0 });
+    setClosed({ exchanges });
   }
 
   useLayoutEffect(() => {
     const node = overlay.current;
-    const shell = node?.closest<HTMLElement>(".attention-app");
-    if (!closed || !node || !shell) return;
-    // Keep the single column's scroll room, so a scrolled radar stays put.
-    shell.style.setProperty("--command-closed-height", `${closed.height}px`);
+    if (!closed || !node) return;
     // Focus was in the card. Keep its place without opening the thread.
     if (document.activeElement === document.body)
       node.focus({ preventScroll: true });
-    return () => {
-      shell.style.removeProperty("--command-closed-height");
-    };
   }, [closed]);
 
   const latest = exchanges.at(-1);
   const collapsed = latest !== undefined && latest.id === collapsedId;
+  const mentions =
+    !closed && !collapsed && latest?.status === "done"
+      ? (latest.result.mentions ?? [])
+      : [];
+  const mentionKey = mentions.join(" ");
+  const reportMentions = useEffectEvent((ids: readonly string[]) =>
+    showMentions?.(ids),
+  );
+  useEffect(() => {
+    reportMentions(mentionKey ? mentionKey.split(" ") : []);
+  }, [mentionKey]);
+  useEffect(() => () => reportMentions([]), []);
   useEffect(() => {
     if (!latest || head || clarification || focused || collapsed) return;
     const { id, sentAt } = latest;
@@ -1370,6 +1401,15 @@ export function CommandBar({
   if (promptFocused && (!promptsAllowed || !live)) setPromptFocused(false);
   const condensed = compact && !focused && !promptFocused && !command.draft;
   const showPrompts = promptsAllowed && !condensed;
+  const typed = Boolean(command.draft.trim());
+  const stoppable = command.working && !typed;
+  const action = typed
+    ? "send"
+    : stoppable
+      ? "stop"
+      : command.microphone
+        ? "mic"
+        : "send";
   return (
     <div className="command-bar" data-compact={condensed || undefined}>
       {viewToasts.length > 0 && (
@@ -1479,6 +1519,9 @@ export function CommandBar({
         </div>
         <form
           className="command-controls"
+          // On a phone the bar shows one button: the microphone while the
+          // line is empty, Send once there is text, Stop while working.
+          data-action={action}
           onSubmit={(event) => {
             event.preventDefault();
             submit();
@@ -1529,6 +1572,19 @@ export function CommandBar({
             </span>
           )}
           <div className="command-field">
+            {command.working && !command.draft && (
+              <div
+                className="command-working"
+                role="status"
+                aria-label="Working"
+              >
+                <span className="command-spinner" aria-hidden="true" />
+                Working…
+                {command.queuedCount > 0 && (
+                  <small> · {command.queuedCount} queued</small>
+                )}
+              </div>
+            )}
             {command.prefillHint && (
               <div className="command-prefill-hint">
                 <span aria-hidden="true">{command.prefillHint}</span>
@@ -1541,11 +1597,13 @@ export function CommandBar({
               aria-describedby={command.prefillHint ? hintId : undefined}
               enterKeyHint="send"
               placeholder={
-                replyName
-                  ? `Reply to ${replyName}…`
-                  : command.canAnswer
-                    ? "Answer the question…"
-                    : "Tell Heed what to change…"
+                command.working
+                  ? ""
+                  : replyName
+                    ? `Reply to ${replyName}…`
+                    : command.canAnswer
+                      ? "Answer the question…"
+                      : "Tell Heed what to change…"
               }
               value={command.draft}
               maxLength={COMMAND_TEXT_LIMIT}
@@ -1576,9 +1634,22 @@ export function CommandBar({
               }}
             />
           </div>
-          <button className="command-send" disabled={!command.draft.trim()}>
-            Send
-          </button>
+          {stoppable ? (
+            <button
+              type="button"
+              className="command-send command-stop"
+              onClick={() => {
+                command.stop();
+                input.current?.focus({ preventScroll: true });
+              }}
+            >
+              Stop
+            </button>
+          ) : (
+            <button className="command-send" disabled={!typed}>
+              Send
+            </button>
+          )}
         </form>
       </div>
     </div>

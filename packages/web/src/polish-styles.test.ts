@@ -120,3 +120,88 @@ it("draws Inbox's badge in its own neutral, apart from slate", () => {
     rule(attentionCss, ".attention-project-badge:not([data-project])"),
   ).toMatch(/background: var\(--project-inbox\)/);
 });
+
+/** The declarations of `selector`'s first rule after `@media <media> {`. */
+function mediaRule(source: string, media: string, selector: string) {
+  const flat = source.replace(/\s+/g, " ");
+  const start = flat.indexOf(`@media ${media} {`);
+  expect(start, `no @media ${media}`).toBeGreaterThanOrEqual(0);
+  const body = flat.slice(start);
+  // The rule for exactly this selector, not one that ends with it.
+  const at = body.search(
+    new RegExp(`[{}/] ${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{`),
+  );
+  expect(at, `no rule for ${selector} in @media ${media}`).toBeGreaterThan(0);
+  return rule(body.slice(at + 2), selector);
+}
+
+it("shows a command reply in full, scrolling in its box past about eight lines", () => {
+  const reply = rule(attentionCss, ".chat-message.chat-reply-text");
+  expect(reply).toMatch(/display: block/);
+  expect(reply).toMatch(/max-height: calc\(8 \* 1\.35em\)/);
+  expect(reply).toMatch(/overflow: auto/);
+  expect(reply).toMatch(/-webkit-line-clamp: none/);
+});
+
+it("keeps the reply card in flow above the command bar, never over the radar toolbar", () => {
+  // Live 0.4.49: the card straddled the radar panel's foot and covered the
+  // key and the Today / − / Reset / + group.
+  const overlay = rule(attentionCss, ".command-overlay");
+  expect(overlay).not.toMatch(/position: absolute/);
+  expect(overlay).not.toMatch(/inset:/);
+  expect(overlay).toMatch(/order: -1/);
+  expect(rule(attentionCss, ".command-dock")).toMatch(/display: contents/);
+  // Its height stays capped; the radar panel above shrinks instead.
+  expect(rule(attentionCss, ".chat-thread")).toMatch(/max-height: calc\(/);
+});
+
+it("shows a muted spinner and Working… in the line while a command runs", () => {
+  expect(rule(attentionCss, ".command-working")).toMatch(
+    /color: var\(--muted\)/,
+  );
+  expect(rule(attentionCss, ".command-spinner")).toMatch(/animation:/);
+  expect(rule(attentionCss, ".command-send.command-stop")).toMatch(
+    /background: var\(--card\)/,
+  );
+});
+
+it("gives the phone's command dock an opaque background and a top border", () => {
+  const footer = mediaRule(
+    attentionCss,
+    "(max-width: 760px)",
+    ".attention-footer",
+  );
+  expect(footer).toMatch(/border-top: 1px solid var\(--border\)/);
+  expect(footer).toMatch(/background: var\(--page\)/);
+  // The list scrolls clear of the dock instead of under it.
+  expect(
+    mediaRule(attentionCss, "(max-width: 760px)", ".attention-stage"),
+  ).toMatch(/padding-bottom: 12px/);
+});
+
+it("shows one 40 px microphone or Send on a phone", () => {
+  const mic = mediaRule(
+    attentionCss,
+    "(max-width: 760px)",
+    ".command-bar .command-controls > .command-mic, .command-bar[data-compact] .command-controls > .command-mic",
+  );
+  expect(mic).toMatch(/width: 40px/);
+  expect(mic).toMatch(/height: 40px/);
+  expect(
+    mediaRule(
+      attentionCss,
+      "(max-width: 760px)",
+      '.command-controls[data-action="mic"] > .command-send, .command-controls:not([data-action="mic"]) > .command-mic',
+    ),
+  ).toMatch(/display: none/);
+});
+
+it("hides drag grips and the reorder hint on touch screens", () => {
+  expect(
+    mediaRule(
+      attentionCss,
+      "(pointer: coarse)",
+      ".attention-grip, .attention-card-head .attention-hint",
+    ),
+  ).toMatch(/display: none/);
+});

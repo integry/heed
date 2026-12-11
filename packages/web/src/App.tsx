@@ -107,7 +107,12 @@ import { connectSolv, type SolvConfig, type SolvView } from "./solv";
 import { useViewHistory, type OpenView } from "./view-history";
 import { workspaceView, type MutationInput } from "./workspace-state";
 import { useTrimmedLogos } from "./project-logo";
-import { countParts, dependencyLinks, selectWorkspace } from "./workspace-view";
+import {
+  countParts,
+  dependencyLinks,
+  mentionDimming,
+  selectWorkspace,
+} from "./workspace-view";
 import { scopeChain, visibleDependencies } from "./dependency-graph";
 
 type PanelState =
@@ -441,6 +446,20 @@ function Workspace({
           )
         : undefined,
     [reviewing, view.items, derived.rolledOver],
+  );
+  // While a command reply that names items shows ("plan tomorrow"), their
+  // bubbles stand out and the rest dim, as in review.
+  const [replyMentions, setReplyMentions] = useState<readonly string[]>([]);
+  const showReplyMentions = useCallback(
+    (ids: readonly string[]) =>
+      setReplyMentions((current) =>
+        current.join(" ") === ids.join(" ") ? current : ids,
+      ),
+    [],
+  );
+  const replyDimmed = useMemo(
+    () => mentionDimming(replyMentions, view.items),
+    [replyMentions, view.items],
   );
   // One connection can report under several agent names.
   const connected = state.settings?.agents_connected;
@@ -1915,7 +1934,8 @@ function Workspace({
         </div>
       </header>
 
-      {phone && (
+      {/* An empty workspace has nothing to switch between. */}
+      {phone && state.items.size > 0 && (
         <div className="phone-tabs" role="tablist" aria-label="View">
           {(["list", "radar"] as const).map((tab) => (
             <button
@@ -2084,7 +2104,7 @@ function Workspace({
               }
               startingItem={command.drafting}
               toasts={toasts.actions}
-              dimmedIds={reviewDimmed}
+              dimmedIds={reviewDimmed ?? (selectedId ? undefined : replyDimmed)}
               highlightedId={highlightedId}
             />
           </div>
@@ -2271,6 +2291,7 @@ function Workspace({
         <CommandBar
           compact={phone && (listScrolled || reviewing)}
           command={command}
+          showMentions={showReplyMentions}
           promptList={commandPrompts({
             model: command.model,
             // No chip for what a visible button already does: Up next's

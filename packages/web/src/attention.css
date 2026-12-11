@@ -403,6 +403,14 @@
   text-decoration: none;
 }
 
+/* Touch reorders by command ("move X to the top"), so no grips or hint. */
+@media (pointer: coarse) {
+  .attention-grip,
+  .attention-card-head .attention-hint {
+    display: none;
+  }
+}
+
 .attention-rows [data-reordering] {
   opacity: 0.55;
 }
@@ -1331,9 +1339,13 @@
   margin-inline: auto;
 }
 
-/* The chat and toasts float above the whole bar, prompt pills included. */
+/*
+ * The chat and toasts sit above the whole bar, prompt pills included, in
+ * flow: the radar panel above shrinks to make room, so a reply never covers
+ * the radar's toolbar or key.
+ */
 .command-dock {
-  min-width: 0;
+  display: contents;
 }
 
 .command-prompts {
@@ -1417,8 +1429,7 @@
 }
 
 .command-overlay {
-  position: absolute;
-  inset: auto 0 calc(100% + 8px);
+  order: -1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: start;
@@ -1433,6 +1444,10 @@
 
 .command-overlay > * {
   pointer-events: auto;
+}
+
+.command-overlay:empty {
+  display: none;
 }
 
 /* Toasts share the overlay's column with the chat card, so they never meet. */
@@ -1635,6 +1650,15 @@
 
 .chat-message[data-expanded="true"] {
   display: block;
+}
+
+/* A reply shows in full; past about eight lines it scrolls in its box. */
+.chat-message.chat-reply-text {
+  display: block;
+  max-height: calc(8 * 1.35em);
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-line-clamp: none;
 }
 
 .chat-message-toggle {
@@ -1950,6 +1974,44 @@ button.chat-chip:hover {
   pointer-events: none;
 }
 
+/* A command at work: a muted spinner and "Working…" in the line itself. */
+.command-working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 3px;
+  color: var(--muted);
+  font: 400 16px / 1.25 var(--body);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.command-working small {
+  font-size: 13px;
+}
+
+.command-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--border);
+  border-top-color: var(--muted);
+  border-radius: 50%;
+  animation: command-spin 0.9s linear infinite;
+}
+
+@keyframes command-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .command-spinner {
+    animation: none;
+  }
+}
+
 /* Send is primary only when there is something to send. */
 .command-send {
   min-height: 36px;
@@ -1967,6 +2029,13 @@ button.chat-chip:hover {
   background: var(--surface);
   color: var(--muted);
   cursor: default;
+}
+
+/* Stop aborts the command at work: a quiet secondary button. */
+.command-send.command-stop {
+  border-color: var(--border);
+  background: var(--card);
+  color: var(--text);
 }
 
 .command-bar[data-compact] .command-send {
@@ -2019,6 +2088,11 @@ button.chat-chip:hover {
     padding-block-end: max(8px, env(safe-area-inset-bottom));
     padding-inline: max(16px, env(safe-area-inset-left))
       max(16px, env(safe-area-inset-right));
+  }
+
+  /* An empty workspace has no List | Radar switch, so no row for it. */
+  .attention-app:not(:has(> .phone-tabs)) {
+    grid-template-rows: auto minmax(0, 1fr) auto;
   }
 
   /* One header line: the wordmark, the count once scrolled, and agents. */
@@ -2130,11 +2204,8 @@ button.chat-chip:hover {
     grid-template-rows: max-content max-content;
     align-content: start;
     gap: 10px;
-    /* Content under the chat and toasts can scroll clear of them. */
-    padding-bottom: max(
-      var(--command-overlay-height, 0px),
-      var(--command-closed-height, 0px)
-    );
+    /* The last row scrolls clear of the dock's top border. */
+    padding-bottom: 12px;
     overflow: auto;
   }
 
@@ -2165,6 +2236,39 @@ button.chat-chip:hover {
   .attention-field[data-lens="list"] .attention-lens {
     height: auto;
     max-height: 40dvh;
+  }
+
+  /*
+   * The dock (chat, suggestions, prompts and line) is opaque with a top
+   * border, so the list never shows through or under it.
+   */
+  .attention-footer {
+    width: auto;
+    max-width: none;
+    justify-self: stretch;
+    margin-inline: calc(-1 * max(16px, env(safe-area-inset-left)))
+      calc(-1 * max(16px, env(safe-area-inset-right)));
+    padding: 8px max(16px, env(safe-area-inset-right)) 0
+      max(16px, env(safe-area-inset-left));
+    border-top: 1px solid var(--border);
+    background: var(--page);
+  }
+
+  /* One button at a time: the microphone while empty, else Send or Stop. */
+  .command-bar .command-controls > .command-mic,
+  .command-bar[data-compact] .command-controls > .command-mic {
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+  }
+
+  .command-controls[data-action="mic"] > .command-send,
+  .command-controls:not([data-action="mic"]) > .command-mic {
+    display: none;
+  }
+
+  .command-controls:not([data-action="mic"]):has(> .command-mic) {
+    padding-inline-start: 16px;
   }
 
   /* Full width, so no page text shows in slivers around the stack. */
