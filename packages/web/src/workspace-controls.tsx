@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import type { createWorkspaceConnection } from "./workspace-connection";
 
 export type SaveMutation = ReturnType<typeof createWorkspaceConnection>["save"];
@@ -39,7 +39,7 @@ export function CloseButton({
 }: {
   label?: string;
   disabled?: boolean;
-  onClick: () => void;
+  onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
     <button
