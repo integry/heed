@@ -3877,6 +3877,79 @@ it("keeps today's radar drop when the bubble is released off the finish targets"
   expect(toastRegion().queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
+it("names and highlights the ring a radar move would land in, without writing", async () => {
+  await openWorkspace();
+  const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  const socket = TestSocket.current;
+  const bubble = radar.getByRole("button", { name: goal.title });
+  const origin = bubblePoint(bubble);
+  const chart = document.querySelector<HTMLElement>(".radar-chart")!;
+  const pill = () => document.querySelector<HTMLElement>(".radar-drop-label");
+  const ring = () => document.querySelector<SVGElement>(".radar-drop-ring");
+  const live = () =>
+    [...document.querySelectorAll(".sr-only[aria-live]")].map(
+      ({ textContent }) => textContent,
+    );
+  const tags = () =>
+    [...document.querySelectorAll<SVGGElement>(".radar-drag-ring-label")].map(
+      (tag) => ({
+        text: tag.textContent,
+        target: tag.dataset.target !== undefined,
+      }),
+    );
+  // At rest nothing names a drop.
+  expect(pill()).toBeNull();
+  expect(chart.dataset.ringDrag).toBeUndefined();
+
+  const drag = startRadarFinishDrag(bubble);
+  const point = cellPoint(
+    { band: "backlog", sector: 0, sectors: 1 },
+    { angle: 0.5, radius: 0.5 },
+  );
+  drag.move(point);
+  expect(pill()?.textContent).toBe("Backlog");
+  expect(pill()?.dataset.kind).toBe("ring");
+  expect(live()).toContain("Drop in Backlog");
+  // The whole ring is tinted, and the cell in the item's sector more strongly.
+  expect(ring()?.dataset.band).toBe("backlog");
+  expect(ring()?.dataset.neutral).toBeUndefined();
+  expect(document.querySelector(".radar-drop-cell")).toBeTruthy();
+  // All four ring tags show, Backlog's emphasised; the resting tags step aside.
+  expect(chart.dataset.ringDrag).toBe("true");
+  expect(tags()).toEqual([
+    { text: "TODAY", target: false },
+    { text: "THIS WEEK", target: false },
+    { text: "LATER", target: false },
+    { text: "BACKLOG", target: true },
+  ]);
+
+  // Back in its own ring: no change, and a neutral highlight.
+  drag.move(origin);
+  expect(pill()?.textContent).toBe("Today (no change)");
+  expect(pill()?.dataset.kind).toBe("unchanged");
+  expect(ring()?.dataset.band).toBe("today");
+  expect(ring()?.dataset.neutral).toBe("true");
+  expect(live()).toContain("Drop in Today (no change)");
+
+  // Over a finish target the pill names it.
+  drag.move(point, [finishTarget("done")!]);
+  expect(pill()?.textContent).toBe("Done");
+  expect(live()).toContain("Drop on Done");
+  expect(ring()).toBeNull();
+
+  // Feedback only: nothing was written until the drop, which writes once.
+  expect(socket.send).not.toHaveBeenCalled();
+  drag.move(point, []);
+  drag.release(point, []);
+  expect(socket.send).toHaveBeenCalledTimes(1);
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: goal.id, scheduled_on: null },
+  });
+  expect(pill()).toBeNull();
+  expect(document.querySelector(".radar-drag-ring-labels")).toBeNull();
+});
+
 const bubblePoint = (bubble: HTMLElement) => {
   const [x, y] = bubble
     .parentElement!.getAttribute("transform")!
