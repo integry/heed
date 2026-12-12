@@ -3930,7 +3930,23 @@ it("keeps today's radar drop when the bubble is released off the finish targets"
     type: "UPDATE_ITEM",
     input: { item_id: goal.id, scheduled_on: null },
   });
-  const confirmation = within(screen.getByRole("region", { name: "View" }));
+  expect(screen.queryByText(/Moved .* to Backlog/)).toBeNull();
+  const request = socket.latestRequest();
+  if (request.type !== "UPDATE_ITEM")
+    throw new Error("Expected an item update");
+  socket.receive({
+    type: "ITEM_UPSERT",
+    seq: 2,
+    item: {
+      ...goal,
+      scheduled_on: null,
+      layout_pos: JSON.stringify(request.input.layout_pos),
+    },
+  });
+  socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+  const confirmation = within(
+    await screen.findByRole("region", { name: "View" }),
+  );
   expect(confirmation.getByText(/Moved .* to Backlog/)).toBeTruthy();
   fireEvent.click(confirmation.getByRole("button", { name: "Undo" }));
   expect(socket.latestRequest()).toMatchObject({
@@ -3942,6 +3958,72 @@ it("keeps today's radar drop when the bubble is released off the finish targets"
     },
   });
 });
+
+it.each(["rejected", "rescheduled", "repositioned", "reset", "disconnected"])(
+  "does not undo a %s ring move",
+  async (scenario) => {
+    await openWorkspace();
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    const socket = TestSocket.current;
+    const drag = startRadarFinishDrag(
+      radar.getByRole("button", { name: goal.title }),
+    );
+    const point = cellPoint(
+      { band: "backlog", sector: 0, sectors: 1 },
+      { angle: 0.5, radius: 0.5 },
+    );
+    drag.move(point);
+    if (scenario === "disconnected") socket.readyState = 3;
+    drag.release(point, []);
+    if (scenario === "disconnected") {
+      expect(await screen.findByText(/Changes can be saved when/)).toBeTruthy();
+      expect(screen.queryByText(/Moved .* to Backlog/)).toBeNull();
+      expect(socket.send).not.toHaveBeenCalled();
+      return;
+    }
+    const request = socket.latestRequest();
+    if (request.type !== "UPDATE_ITEM")
+      throw new Error("Expected an item update");
+    if (scenario === "rejected") {
+      socket.receive({
+        type: "ERROR",
+        seq: 2,
+        requestId: request.requestId,
+        error: { code: "invalid_input", message: "Move rejected" },
+      });
+      expect(await screen.findByText("Move rejected")).toBeTruthy();
+      expect(screen.queryByText(/Moved .* to Backlog/)).toBeNull();
+    } else {
+      const moved = {
+        ...goal,
+        scheduled_on: null,
+        layout_pos: JSON.stringify(request.input.layout_pos),
+      };
+      socket.receive({ type: "ITEM_UPSERT", seq: 2, item: moved });
+      socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+      const undo = await screen.findByRole("button", { name: "Undo" });
+      if (scenario === "reset") {
+        act(() => socket.close(WORKSPACE_RESET_CLOSE_CODE));
+        expect(screen.queryByText(/Moved .* to Backlog/)).toBeNull();
+        expect(socket.send).toHaveBeenCalledTimes(1);
+        return;
+      }
+      socket.receive({
+        type: "ITEM_UPSERT",
+        seq: 4,
+        item:
+          scenario === "rescheduled"
+            ? { ...moved, scheduled_on: "2024-04-04" }
+            : { ...moved, layout_pos: '{"radar":{"angle":0.1,"radius":0.1}}' },
+      });
+      fireEvent.click(undo);
+      expect(screen.getByText(/The item changed/)).toBeTruthy();
+    }
+    expect(socket.send).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("always reads a drop over the rings as a ring move, never a finish", async () => {
   await openWorkspace();
@@ -13531,7 +13613,10 @@ describe("the live 0.4.43 workspace", () => {
   it("shows a waiting pill and omits the selected phone label while the sheet is open", async () => {
     mockViewport(false, true);
     mockRadarSize(350, 480);
-    const { container } = await openWorkspace(undefined, live043Snapshot);
+    const { container } = await openWorkspace(undefined, {
+      ...live043Snapshot,
+      settings: { ...live043Snapshot.settings, agents_connected: 0 },
+    });
     expect(container.querySelector(".agent-pill")?.textContent).toContain(
       "waiting for you",
     );

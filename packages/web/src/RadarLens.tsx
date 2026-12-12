@@ -4498,17 +4498,6 @@ export function RadarLens({
     return true;
   }
 
-  function confirmRing(item: CanvasItem, band: RadarBand, undo: () => void) {
-    toasts.show({
-      text: `Moved “${item.short_title ?? item.title}” to ${RADAR_LABELS[band]}.`,
-      // Use the prompts' existing line: growing the footer would resize
-      // the entire drawing for the duration of this confirmation.
-      quiet: true,
-      key: "view-command",
-      undo,
-    });
-  }
-
   function release(event: PointerEvent<SVGSVGElement>) {
     const result = dragPreview(event, drag.finish(event));
     setCrumbTarget(null);
@@ -4542,12 +4531,8 @@ export function RadarLens({
       const currentBand = bandById.get(item.id);
       if (target && target !== currentBand) {
         const date = scheduleForRing(target, dropTime, timezone);
-        if (canApplySchedule(item, target, date, dropTime)) {
-          reschedule(item.id, date);
-          confirmRing(item, target, () =>
-            reschedule(item.id, item.scheduled_on, item.kept_on),
-          );
-        }
+        if (canApplySchedule(item, target, date, dropTime))
+          reschedule(item.id, date, { band: target });
       } else if (distance(next.point, CENTER) <= GOAL_RADIUS) {
         moveRadar(
           item.id,
@@ -4579,9 +4564,13 @@ export function RadarLens({
       if (!drop) return;
       const { band: target, ...placement } = drop;
       if (canApplySchedule(item, target, placement.scheduled_on, dropTime)) {
-        const undo = moveRadar(item.id, placement);
-        if (undo && placement.scheduled_on !== undefined)
-          confirmRing(item, target, undo);
+        if (placement.scheduled_on === undefined) moveRadar(item.id, placement);
+        else
+          reschedule(item.id, placement.scheduled_on, {
+            band: target,
+            position: placement.position,
+            project: placement.project,
+          });
       }
     }
   }

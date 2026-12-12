@@ -374,7 +374,7 @@ export function AgentStatus({
     close: () => setOpen(false),
   });
 
-  if (connectedCount === 0 && !pill.live)
+  if (connectedCount === 0 && !pill.live && !pill.waiting)
     return (
       <button
         className="agent-pill"
@@ -408,7 +408,7 @@ export function AgentStatus({
           aria-hidden="true"
         />
         <span className="agent-pill-text">
-          {pill.lead && (
+          {pill.lead && !pill.waiting && (
             <>
               <b className="agent-pill-lead">{pill.lead}</b>{" "}
               <span className="agent-pill-what">{pill.what}</span>
@@ -426,6 +426,12 @@ export function AgentStatus({
               {", "}
               <span className="agent-pill-waiting">{pill.waiting}</span>
             </>
+          )}
+          {pill.waiting && pill.lead && (
+            <span className="agent-pill-what">
+              {" "}
+              · {pill.lead} {pill.what} {pill.more}
+            </span>
           )}
           {pill.stalled && (
             <>

@@ -59,15 +59,19 @@ export interface LensProps {
   select: (id: string | null) => void;
   editTitle?: (id: string) => void;
   move: (mutation: StreamMove) => boolean;
-  reschedule: (id: string, date: string | null, keptOn?: string | null) => void;
+  reschedule: (
+    id: string,
+    date: string | null,
+    ring?: {
+      band: RadarBand;
+      position?: RadarPlacement["position"];
+      project?: string;
+    },
+  ) => void;
   moveProject: (id: string, projectId: string) => void;
   setPriority: (id: string, priority: number) => void;
   setPosition: (id: string, position: Record<string, number>) => void;
-  moveRadar: (
-    id: string,
-    drop: RadarPlacement,
-    layoutKey?: string,
-  ) => (() => void) | void;
+  moveRadar: (id: string, drop: RadarPlacement, layoutKey?: string) => void;
   /** Bubble shapes by item tag. */
   tagShapes?: TagShapes;
   /** Moves an item under another item, or to the top level with null. */
