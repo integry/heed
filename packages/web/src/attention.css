@@ -3041,7 +3041,8 @@ button.chat-chip:hover {
 
 /*
  * The reveal on the first snapshot, about 900 ms in all, with the radar's
- * part in `radar.css`: the headline (and its counts line) fades in in its
+ * part in `radar.css`: the headline and cards paint fully opaque in the same commit
+ * as their placeholders disappear. The headline takes its
  * placeholder's place with a 4 px rise, then the right column's cards rise
  * 8 px in a short stagger, Needs you first; the hint links under the radar
  * fade in last, with the radar's key. Transforms and opacity only.
@@ -3077,15 +3078,9 @@ button.chat-chip:hover {
   }
 }
 
-/* Reduced motion: everything at once, one plain 150 ms fade. */
+/* Reduced motion: show the headline and cards immediately, without travel. */
 @media (prefers-reduced-motion: reduce) {
-  .attention-app[data-cold-start="settle"]
-    :is(
-      .day-sentence h1,
-      .day-sentence .day-counts,
-      .attention-stream > *,
-      .command-prompts > *
-    ) {
+  .attention-app[data-cold-start="settle"] .command-prompts > * {
     animation: shell-fade 150ms ease-out both;
   }
 }
@@ -3098,14 +3093,12 @@ button.chat-chip:hover {
 
 @keyframes shell-rise-small {
   from {
-    opacity: 0;
     translate: 0 4px;
   }
 }
 
 @keyframes shell-rise {
   from {
-    opacity: 0;
     translate: 0 8px;
   }
 }

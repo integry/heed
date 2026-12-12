@@ -86,6 +86,8 @@
 }
 
 .dependency-node {
+  display: flex;
+  flex-direction: column;
   position: absolute;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -113,6 +115,30 @@
 .dependency-node:has(.dependency-card[aria-pressed="true"]) {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+.dependency-more {
+  align-self: flex-start;
+  max-width: calc(100% - 24px);
+  margin: 0 0 4px 8px;
+  min-height: 26px;
+  border: none;
+  padding: 2px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.dependency-viewport[data-narrow="true"] .dependency-more {
+  margin-bottom: 19px;
+}
+
+.dependency-card:has(+ .dependency-more) {
+  min-height: 0;
+  padding-block: 2px;
 }
 
 .dependency-card {
@@ -235,6 +261,7 @@
   right: 50%;
   transform: translate(50%, -50%);
 }
-.dependency-viewport[data-narrow="true"] .dependency-card {
+.dependency-viewport[data-narrow="true"]
+  .dependency-card:not(:has(+ .dependency-more)) {
   padding: 5px 10px 15px;
 }

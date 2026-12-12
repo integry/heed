@@ -1,3 +1,4 @@
+import { consumeDismissal } from "./popover";
 import { useApi } from "./api";
 import {
   useCallback,
@@ -1323,6 +1324,16 @@ export function CommandBar({
 
   useEffect(() => {
     if (!historyOpen) return;
+    function outsideTap(event: PointerEvent) {
+      if (
+        event.pointerType !== "touch" ||
+        !(event.target instanceof Node) ||
+        dock.current?.contains(event.target)
+      )
+        return;
+      consumeDismissal(event);
+      setHistoryOpen(false);
+    }
     function onClick(event: MouseEvent) {
       if (!(event.target instanceof Element)) return;
       if (!dock.current?.contains(event.target)) setHistoryOpen(false);
@@ -1330,9 +1341,11 @@ export function CommandBar({
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape" && !event.isComposing) setHistoryOpen(false);
     }
+    document.addEventListener("pointerdown", outsideTap, true);
     document.addEventListener("click", onClick, true);
     document.addEventListener("keydown", onKeyDown);
     return () => {
+      document.removeEventListener("pointerdown", outsideTap, true);
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("keydown", onKeyDown);
     };

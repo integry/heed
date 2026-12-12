@@ -1,3 +1,4 @@
+import { consumeDismissal } from "./popover";
 import { HandoffActions, type PendingAnswer } from "./HandoffActions";
 import {
   classifyJudgeProbability,
@@ -457,11 +458,14 @@ function useMenu(open: boolean, close: () => void) {
       if (
         event.target instanceof Node &&
         !menu.current?.parentElement?.contains(event.target)
-      )
+      ) {
+        consumeDismissal(event);
         close();
+      }
     }
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () =>
+      document.removeEventListener("pointerdown", onPointerDown, true);
   }, [open, close]);
   return menu;
 }

@@ -49,12 +49,19 @@ function omittedPrerequisites(
   visible: ReadonlyMap<string, CanvasItem>,
   edges: readonly Dependency[],
 ) {
-  const otherNeeds = new Map<string, number>();
+  const otherNeeds = new Map<string, string[]>();
   for (const { item_id, blocked_by_id } of edges) {
     if (!members.has(item_id) || members.has(blocked_by_id)) continue;
     const blocker = visible.get(blocked_by_id);
-    if (blocker && blocker.status !== "done" && blocker.status !== "cancelled")
-      otherNeeds.set(item_id, (otherNeeds.get(item_id) ?? 0) + 1);
+    if (
+      blocker &&
+      blocker.status !== "done" &&
+      blocker.status !== "cancelled"
+    ) {
+      const ids = otherNeeds.get(item_id) ?? [];
+      ids.push(blocked_by_id);
+      otherNeeds.set(item_id, ids);
+    }
   }
   return otherNeeds;
 }

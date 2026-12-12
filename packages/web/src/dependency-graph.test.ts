@@ -54,8 +54,8 @@ it("includes nested descendants and direct external neighbors in both directions
   expect(scoped.edges).toEqual(outsideEdges);
   expect(scoped.otherNeeds).toEqual(
     new Map([
-      [upstream.id, 1],
-      [downstream.id, 1],
+      [upstream.id, [unrelated.id]],
+      [downstream.id, [unrelated.id]],
     ]),
   );
 });
@@ -168,7 +168,7 @@ it("counts only visible unfinished side prerequisites without expanding the chai
     edge(done.id, b.id),
     edge(cancelled.id, b.id),
   ]);
-  expect(graph.otherNeeds).toEqual(new Map([[b.id, 1]]));
+  expect(graph.otherNeeds).toEqual(new Map([[b.id, [side.id]]]));
   expect(graph.nodes.has(side.id)).toBe(false);
 });
 

@@ -335,10 +335,10 @@ it("reveals the headline and the right column with transforms and opacity only",
     ),
   ).toMatch(/animation: shell-rise-small 200ms ease-out both/);
   expect(block).toMatch(
-    /@keyframes shell-rise-small \{\s*from \{\s*opacity: 0;\s*translate: 0 4px;/,
+    /@keyframes shell-rise-small \{\s*from \{\s*translate: 0 4px;/,
   );
   expect(block).toMatch(
-    /@keyframes shell-rise \{\s*from \{\s*opacity: 0;\s*translate: 0 8px;/,
+    /@keyframes shell-rise \{\s*from \{\s*translate: 0 8px;/,
   );
   const delays = [1, 2, 3].map((n) =>
     parseFloat(

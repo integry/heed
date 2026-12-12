@@ -1,3 +1,4 @@
+import { consumeDismissal } from "./popover";
 import { zoomIdentity, type ZoomTransform } from "d3-zoom";
 import { nestProblem, nestTarget } from "./radar-nesting";
 import { shapeContains, shapeReach } from "./radar-shapes";
@@ -633,8 +634,10 @@ function RadarPopover({
         event.target instanceof Node &&
         !element.contains(event.target) &&
         !anchor.contains(event.target)
-      )
+      ) {
+        consumeDismissal(event);
         closePopover();
+      }
     }
     function escape(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.isComposing) return;
