@@ -228,6 +228,11 @@ it("broadcasts MCP, human HTTP and report changes to both sockets across hiberna
   } = await response.json<{
     result: { structuredContent: { item_id: string } };
   }>();
+  for (const client of [first, second])
+    expect(await client.next()).toMatchObject({
+      type: "SETTINGS_UPDATE",
+      settings: { agents_connected: 1 },
+    });
   const upsert = await first.next();
   expect(upsert).toMatchObject({
     type: "ITEM_UPSERT",
@@ -603,11 +608,11 @@ it("delivers token plaintext only in the creation reply", async () => {
       default_project_id: "inbox",
     },
   });
-  // Both sockets learn that one more agent is connected, without the token.
+  // Creation alone connects no agent and discloses no secret to other sockets.
   for (const socket of [first, second])
     expect(await socket.next()).toMatchObject({
       type: "SETTINGS_UPDATE",
-      settings: { agents_connected: 1 },
+      settings: { agents_connected: 0 },
     });
   const reply = await first.next();
   expect(reply).toMatchObject({

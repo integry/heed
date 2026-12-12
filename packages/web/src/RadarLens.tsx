@@ -3025,15 +3025,25 @@ export function RadarLens({
         : undefined,
     [coldStartPhase, goal, drawOrder],
   );
-  const labelOrder = [
-    ...displayed.filter(
-      ({ item }) => item.id !== topLabelId && item.id !== highlightedId,
-    ),
-    ...displayed.filter(
-      ({ item }) => item.id === highlightedId && item.id !== topLabelId,
-    ),
-    ...displayed.filter(({ item }) => item.id === topLabelId),
-  ];
+  // Only thin the phone overview. Keep every bubble's accessible name and
+  // badge, and bring titles back on ring focus, zoom or goal drill-down.
+  const densePhone =
+    phone &&
+    !goal &&
+    focus === 0 &&
+    zoom.k <= 1 &&
+    (bandCounts.get("today") ?? 0) >= 15;
+  const labelOrder = densePhone
+    ? []
+    : [
+        ...displayed.filter(
+          ({ item }) => item.id !== topLabelId && item.id !== highlightedId,
+        ),
+        ...displayed.filter(
+          ({ item }) => item.id === highlightedId && item.id !== topLabelId,
+        ),
+        ...displayed.filter(({ item }) => item.id === topLabelId),
+      ];
   // Below 2× the overview draws its own labels: under Today's bubbles and
   // beside the outer rings', as packed.
   const overviewLabels = !goal && zoom.k < RADAR_TITLE_SCALE;
@@ -3052,7 +3062,7 @@ export function RadarLens({
   function overviewToken(
     bubble: Bubble,
   ): { token: BubbleToken; font: number } | null {
-    if (!overviewLabels || !bubble.slot) return null;
+    if (densePhone || !overviewLabels || !bubble.slot) return null;
     const token = bubbleToken(bubble.item, timeFormatter);
     if (!token) return null;
     const shape = itemShape(readTags(bubble.item.tags), tagShapes);

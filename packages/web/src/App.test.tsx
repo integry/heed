@@ -780,6 +780,51 @@ it("clears the line, shows working in the line, and drains queued commands in or
   expect(thread.dataset.open).toBe("false");
 });
 
+const heavySnapshot = {
+  ...snapshot,
+  seq: 2,
+  items: Array.from({ length: 18 }, (_, i) => ({
+    ...goal,
+    id: `task-${i}`,
+    title: `Publish release notes ${i}`,
+    progress: { done: 0, total: 0 },
+    ...(i < 5 && { handoff: 1 as const, handoff_note: "Approve?" }),
+  })),
+};
+
+it("keeps a dismissed heavy-day reply hidden until a new reply, with history on demand", async () => {
+  const { draft, send } = await openCommandBar(
+    commandResult("Release notes ready."),
+    commandResult("Review scheduled."),
+  );
+  act(() => TestSocket.current.receive(heavySnapshot));
+  send("Prepare release notes");
+  await screen.findByText("Release notes ready.");
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  act(() => draft.focus());
+  fireEvent.click(draft);
+  expect(screen.queryByText("Release notes ready.")).toBeNull();
+  send("Schedule the review");
+  await screen.findByText("Review scheduled.");
+  expect(screen.queryByText("Release notes ready.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /1 earlier/ }));
+  expect(screen.getByText("Release notes ready.")).toBeTruthy();
+});
+
+it("hides only dense phone overview labels, not the accessible bubbles", async () => {
+  mockViewport(false, true);
+  await openWorkspace(undefined, heavySnapshot);
+  fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+  expect(
+    document.querySelector("[data-radar-bubble]")?.getAttribute("aria-label"),
+  ).toMatch(/Publish release notes/);
+  expect(document.querySelector(".radar-bubble-label")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Zoom into Today" }));
+  await waitFor(() =>
+    expect(document.querySelector(".radar-bubble-label")).toBeTruthy(),
+  );
+});
+
 it("opens session history on focus and returns to compact on empty blur", async () => {
   const { draft, send } = await openCommandBar(
     commandResult("Release notes ready."),
@@ -8123,6 +8168,15 @@ it("creates a report token with one field and discards its secret when closed", 
   );
   const secret = within(screen.getByRole("dialog", { name: "Token created" }));
   expect(secret.getByDisplayValue(createdToken.token)).toBeTruthy();
+  expect(secret.getByText("Build agent").parentElement?.textContent).toBe(
+    "Name: Build agent · Access: Report only",
+  );
+  expect(
+    secret.getByText("CI / HTTP setup").parentElement?.querySelector("pre")
+      ?.textContent,
+  ).toBe(
+    `${window.location.origin}/mcp\nAuthorization: Bearer ${createdToken.token}`,
+  );
   expect(secret.getByRole("button", { name: "Copy token" })).toBeTruthy();
   fireEvent.click(secret.getByRole("button", { name: "Close" }));
   expect(screen.queryByDisplayValue(createdToken.token)).toBeNull();
@@ -8174,7 +8228,9 @@ it.each([true, false])(
         },
       }),
     );
-    expect(screen.getByRole("dialog", { name: "Token created" })).toBeTruthy();
+    expect(
+      screen.getByRole("dialog", { name: "Token created" }).textContent,
+    ).toContain("Name: Release agent · Access: Steer");
   },
 );
 
@@ -8864,7 +8920,7 @@ function agentsApi(path: string) {
   return Response.json([]);
 }
 
-async function openAgents(agents_connected: number | undefined = 4) {
+async function openAgents(agents_connected: number | undefined = 3) {
   await openWorkspace(
     undefined,
     {
@@ -8891,10 +8947,10 @@ async function openAgents(agents_connected: number | undefined = 4) {
 }
 
 it("opens the Agents panel from the header's agent status pill", async () => {
-  const panel = await openAgents(4);
+  const panel = await openAgents(3);
   expect(
     screen.getByRole("button", {
-      name: `Build agent working on ${goal.title}, 4 agents`,
+      name: `Build agent working on ${goal.title}, 3 agents`,
     }),
   ).toBeTruthy();
   expect(screen.queryByRole("dialog", { name: "Agent status" })).toBeNull();
@@ -9130,7 +9186,10 @@ it("says how many agents are stalled in the pill, in the menu's amber", async ()
 it("merges tokens and connected apps with working agents first", async () => {
   const panel = await openAgents();
   expect(
-    await panel.findByRole("heading", { name: "Connected · 4" }),
+    await panel.findByRole("heading", { name: "Connected · 3" }),
+  ).toBeTruthy();
+  expect(
+    panel.getByRole("heading", { name: "Unused tokens · 1" }),
   ).toBeTruthy();
   const rows = panel
     .getAllByRole("listitem")
@@ -9373,6 +9432,7 @@ it("counts an agent with no connection of its own in the pill, the menu and the 
 });
 
 it.each([
+  ["CI bot", { type: "REVOKE_TOKEN", input: { token_id: "token-ci" } }],
   ["Nightly", { type: "REVOKE_TOKEN", input: { token_id: "token-nightly" } }],
   ["Docs", { type: "REVOKE_CONNECTED_APP", input: { grant_id: "grant-docs" } }],
 ])("asks inline before disconnecting %s", async (label, mutation) => {
@@ -12914,7 +12974,7 @@ describe("agent status pill", () => {
                 id: "t2",
                 label: "Nightly",
                 scope: "report",
-                last_used_at: null,
+                last_used_at: "2024-04-03T11:00:00Z",
               },
             ])
           : Response.json([]),
@@ -12927,7 +12987,8 @@ describe("agent status pill", () => {
     const popover = within(
       screen.getByRole("dialog", { name: "Agent status" }),
     );
-    await popover.findByText("CI bot");
+    await popover.findByText("Nightly");
+    expect(popover.queryByText("CI bot")).toBeNull();
     const rows = () =>
       Array.from(
         document.querySelectorAll<HTMLElement>(".agent-popover-row"),
@@ -12941,10 +13002,7 @@ describe("agent status pill", () => {
       ["working", "Build agent", `${goal.title} · working now`],
       ["working", "Docs bot", "Write the docs · working now"],
       ["blocked", "Nightly", `Idle · waiting on ${child.title} (blocked)`],
-      ["idle", "CI bot", "Idle · not seen yet"],
     ]);
-    // An agent without an item is not a button.
-    expect(popover.queryByRole("button", { name: /CI bot/ })).toBeNull();
     fireEvent.click(popover.getByRole("button", { name: /^Nightly/ }));
     expect(screen.queryByRole("dialog", { name: "Agent status" })).toBeNull();
     expect(

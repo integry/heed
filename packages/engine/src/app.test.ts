@@ -1415,6 +1415,10 @@ it.each(["HTTP", "MCP"])(
         );
       }
       expect(await next()).toMatchObject({
+        type: "SETTINGS_UPDATE",
+        settings: { agents_connected: 1 },
+      });
+      expect(await next()).toMatchObject({
         type: "ITEM_UPSERT",
         item: { id: item_id, status: "done" },
       });

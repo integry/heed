@@ -250,6 +250,7 @@ export function useCommandBar(
   const [prefilled, setPrefilled] = useState<{
     text: string;
     revision: number;
+    showHistory: boolean;
     parentId?: string;
     edited?: boolean;
   }>();
@@ -263,10 +264,15 @@ export function useCommandBar(
     Boolean(prefilled) && !prefilled?.edited && draft === prefilled?.text;
   const canPrefill = !busy && !voice && !request && (!draft || untouched);
 
-  function prefill(text: string, parentId?: string) {
+  function prefill(text: string, parentId?: string, showHistory = true) {
     if (!canPrefill) return false;
     setDraft(text);
-    setPrefilled({ text, parentId, revision: ++prefillCount.current });
+    setPrefilled({
+      text,
+      parentId,
+      showHistory,
+      revision: ++prefillCount.current,
+    });
     // Focus within the click, so phones open the keyboard.
     line.current?.focus({ preventScroll: true });
     return true;
@@ -283,7 +289,9 @@ export function useCommandBar(
     if (!prefilled || prefilled.edited || input?.value !== prefilled.text)
       return;
     // Apply the prefill's history state after the radar click has finished.
-    setHistoryOpen(currentChat.current.exchanges.length > 0);
+    setHistoryOpen(
+      prefilled.showHistory && currentChat.current.exchanges.length > 0,
+    );
     input.setSelectionRange(prefilled.text.length, prefilled.text.length);
     if (window.matchMedia?.("(max-width: 760px)").matches)
       input.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -1247,6 +1255,7 @@ export function CommandBar({
   dismissConversation,
   changeTarget,
   compact = false,
+  compactHistory = false,
   promptList,
   showMentions,
   placeholder = "Tell Heed what to change…",
@@ -1271,6 +1280,8 @@ export function CommandBar({
    * list scrolls or during review. Focusing the line brings the pills back.
    */
   compact?: boolean;
+  /** On heavy days the thread opens only through an explicit history control. */
+  compactHistory?: boolean;
   /** The quick prompts; by default those `commandPrompts` gives the model. */
   promptList?: readonly string[];
   /**
@@ -1704,10 +1715,10 @@ export function CommandBar({
               maxLength={COMMAND_TEXT_LIMIT}
               autoComplete="off"
               onFocus={() => {
-                openHistory();
+                if (!compactHistory) openHistory();
                 setFocused(true);
               }}
-              onClick={openHistory}
+              onClick={compactHistory ? undefined : openHistory}
               onBlur={(event) => {
                 setLastActivity(Date.now());
                 setFocused(false);
@@ -1716,6 +1727,7 @@ export function CommandBar({
               }}
               onChange={(event) => {
                 reopen();
+                if (compactHistory) setHistoryOpen(false);
                 command.setDraft(event.target.value);
               }}
               onKeyDown={(event) => {

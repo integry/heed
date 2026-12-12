@@ -165,6 +165,16 @@ it("shows a muted spinner and Working… in the line while a command runs", () =
   );
 });
 
+it("keeps room for Up next beside a scrollable queue of questions", () => {
+  const selector =
+    '.attention-stream:not([data-review]) > [data-group="needs"]:has(+ [data-group="today"])';
+  expect(rule(attentionCss, selector)).toContain("max-height: 40%");
+  expect(rule(attentionCss, selector)).toContain("overflow-y: auto");
+  expect(mediaRule(attentionCss, "(max-width: 760px)", selector)).toContain(
+    "max-height: calc(var(--attention-height, 100dvh) * 0.3)",
+  );
+});
+
 it("gives the phone's command dock an opaque background and a top border", () => {
   const footer = mediaRule(
     attentionCss,

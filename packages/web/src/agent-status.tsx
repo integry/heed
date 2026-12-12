@@ -190,7 +190,7 @@ export function agentSummaries(
 /**
  * The workspace's connected agents: the one list the header's agent menu and
  * the Agents dialog show, and the header pill counts (the server's
- * `agents_connected` counts the same connections). Every token and signed-in
+ * `agents_connected` counts the same connections). Every used token and signed-in
  * app, plus any agent named on an item that is working, waiting for the user
  * or went quiet right now, which reports through one of them. An agent named
  * only on older items, idle, with no connection of its own, is left out
@@ -316,7 +316,10 @@ function useConnections(
   );
   // Unknown until both have loaded (or when the host hides them).
   if (!apps.data || !tokens.data) return undefined;
-  return [...apps.data, ...tokens.data];
+  return [
+    ...apps.data,
+    ...tokens.data.filter((token) => token.last_used_at != null),
+  ];
 }
 
 export function AgentStatus({

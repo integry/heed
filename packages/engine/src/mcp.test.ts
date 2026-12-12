@@ -756,7 +756,11 @@ it("places projects by name through move_project and refuses report scope", asyn
 it("counts API tokens and connected apps, but not the text line's assistant", async () => {
   const connected = () => workspace.countConnectedAgents();
   const before = await connected();
-  const { id } = await workspace.createToken("Counted agent");
+  const { id, token } = await workspace.createToken("Counted agent");
+  expect(await connected()).toBe(before);
+  await call(token, "list_projects");
+  expect(await connected()).toBe(before + 1);
+  await call(token, "list_projects");
   expect(await connected()).toBe(before + 1);
   await workspace.issueAssistantAccessToken("https://heed.test/mcp", {
     id: "user",

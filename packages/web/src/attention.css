@@ -347,6 +347,15 @@ button.wordmark-trigger:hover,
   box-shadow: var(--shadow);
 }
 
+/* Let the questions scroll independently only when a day plan follows.
+   The phone list flows with its page; the desktop rail has a definite height. */
+.attention-stream:not([data-review])
+  > [data-group="needs"]:has(+ [data-group="today"]) {
+  max-height: 40%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
 /* Strongest emphasis: what needs a decision. */
 .attention-card[data-group="needs"],
 .attention-needs-strip {
@@ -2303,6 +2312,16 @@ button.chat-chip:hover {
   margin-block: 12px;
 }
 
+.token-identity {
+  overflow-wrap: anywhere;
+}
+
+/* Let long config lines scroll in their own pre, not the whole dialog. */
+.token-setup,
+.token-secret {
+  min-width: 0;
+}
+
 .token-secret {
   font-family: var(--mono);
 }
@@ -2319,6 +2338,11 @@ button.chat-chip:hover {
 }
 
 @media (max-width: 760px) {
+  .attention-stream:not([data-review])
+    > [data-group="needs"]:has(+ [data-group="today"]) {
+    max-height: calc(var(--attention-height, 100dvh) * 0.3);
+  }
+
   .attention-app {
     grid-template-rows: auto auto minmax(0, 1fr) auto;
     gap: 6px;
