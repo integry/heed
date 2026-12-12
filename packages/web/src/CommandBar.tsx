@@ -1123,7 +1123,13 @@ function Conversation({
   } = command;
   const completed = exchanges.filter((entry) => entry.status === "done");
   const last = completed.at(-1);
-  const latest = last?.id === closedClarificationId ? undefined : last;
+  // Fold before the next reply arrives. Otherwise the radar first packs a
+  // new item against both the previous reply and the pending command, then
+  // keeps that cramped layout when the card returns to one exchange.
+  const foldPrevious =
+    head && head.status !== "failed" && !head.answerTo && !head.suggested;
+  const latest =
+    last?.id === closedClarificationId || foldPrevious ? undefined : last;
   const earlierCount = completed.length - (latest ? 1 : 0);
   const pending = exchanges.filter((entry) => entry.status !== "done");
   const scroll = useRef<HTMLDivElement>(null);

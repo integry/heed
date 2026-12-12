@@ -1059,7 +1059,8 @@ it("shows a long reply in full as plain text and scrolls a new command into view
   const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
   vi.spyOn(thread, "scrollHeight", "get").mockReturnValue(800);
   send("Summarize the rollout risks");
-  expect(screen.getByText(summary)).toBeTruthy();
+  expect(screen.queryByText(summary)).toBeNull();
+  expect(screen.getByRole("button", { name: /1 earlier/ })).toBeTruthy();
   expect(screen.getByRole("status", { name: "Working" })).toBeTruthy();
   expect(thread.dataset.open).toBe("false");
   expect(thread.scrollTop).toBe(800);
@@ -2987,7 +2988,8 @@ it.each([
 );
 
 it.each([
-  [true, 932, 540],
+  [true, 932, 410],
+  [true, 932, 500],
   [false, 358, 440],
 ] as const)(
   "labels both sparse day and week items without a highlight (desktop: %s)",

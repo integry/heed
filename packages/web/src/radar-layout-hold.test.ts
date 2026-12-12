@@ -51,6 +51,8 @@ describe("seedFromPacking", () => {
       previous,
     );
     expect(seededA.position).toEqual({ angle: 0.4, radius: 0.6 });
+    expect(seededA).toHaveProperty("seeded", true);
+    expect(seededB).not.toHaveProperty("seeded");
     // A stored place is the person's: it stays.
     expect(seededB.position).toEqual(stored.position);
     // Moved to another ring: packed afresh there.
