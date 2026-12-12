@@ -199,6 +199,12 @@ import {
   type BubbleToken,
 } from "./radar-token";
 import { ITEM_DOUBLE_TAP_MS, useItemDoubleTap } from "./SelectedItem";
+import {
+  holdsLayout,
+  packingCell,
+  seedFromPacking,
+  type ChartSize,
+} from "./radar-layout-hold";
 import "./radar.css";
 import { useProjectColors } from "./ProjectBadge";
 import { usePhone } from "./phone-layout";
@@ -1565,9 +1571,11 @@ export function RadarLens({
       clearTimeout(goalTimer.current);
     };
   }, []);
-  const [{ width, height }, setSize] = useState({
+  const [{ width, height, measured: sized }, setSize] = useState({
     width: WIDTH,
     height: HEIGHT,
+    // Until the chart is measured, the default size is only a guess.
+    measured: false,
   });
   useLayoutEffect(() => {
     const element = chart.current;
@@ -1585,11 +1593,12 @@ export function RadarLens({
         (parseFloat(style.paddingTop) || 0) -
         (parseFloat(style.paddingBottom) || 0),
     };
-    if (measured.width > 0 && measured.height > 0) setSize(measured);
+    if (measured.width > 0 && measured.height > 0)
+      setSize({ ...measured, measured: true });
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
-      if (width > 0 && height > 0) setSize({ width, height });
+      if (width > 0 && height > 0) setSize({ width, height, measured: true });
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -1820,6 +1829,22 @@ export function RadarLens({
       phone,
     ],
   );
+  // The size the overview is packed at. A resize within `holdsLayout` (a
+  // reply opening under the radar, say) only scales the drawing, so no bubble
+  // changes place; the overview is packed at the chart's own size again when
+  // what it shows changes or the chart changes size by more than that.
+  const [fit, setFit] = useState({ width, height, sized, labelled });
+  if (
+    fit.labelled !== labelled ||
+    fit.sized !== sized ||
+    !holdsLayout(fit, { width, height })
+  )
+    setFit({ width, height, sized, labelled });
+  const fitSize = useMemo(
+    () => ({ width: fit.width, height: fit.height }),
+    [fit.width, fit.height],
+  );
+  const chartSize = useMemo(() => ({ width, height }), [width, height]);
   // The overview's shape: bands without items shrink to a strip, nearly empty
   // ones part way (see `radarBandShares`), and each project's slice widens
   // with its Today load. One digit a band: its items, up to a full band.
@@ -1875,7 +1900,7 @@ export function RadarLens({
       (projects[0] && projects[0].id !== INBOX_PROJECT_ID));
   /** The project labels on the rim, for slices of these weights. */
   const rimLabelsFor = useCallback(
-    (sliceWeights: readonly number[]) => {
+    (sliceWeights: readonly number[], size: ChartSize) => {
       const measure = measureLabel ?? labelWidth;
       const turn = (restAngle * Math.PI) / 180;
       const parts = savedProjects.map((project, sector) => {
@@ -1909,8 +1934,8 @@ export function RadarLens({
       const names =
         hasRimLabels && !phone
           ? fitRimNames(
-              width,
-              height,
+              size.width,
+              size.height,
               drawn.map(({ angle, fixed, project }) => ({
                 angle,
                 fixed,
@@ -1974,8 +1999,6 @@ export function RadarLens({
       projectColors,
       projectCounts,
       measureLabel,
-      width,
-      height,
       restAngle,
       hasRimLabels,
       phone,
@@ -1983,7 +2006,11 @@ export function RadarLens({
   );
   /** The view that fits the globe and these rim labels on its slices. */
   const viewportFor = useCallback(
-    (sliceWeights: readonly number[], labels: Map<string, RimLabel>) => {
+    (
+      sliceWeights: readonly number[],
+      labels: Map<string, RimLabel>,
+      { width, height }: ChartSize,
+    ) => {
       const turn = (restAngle * Math.PI) / 180;
       const drawnAngles = savedProjects.flatMap(({ id }, sector) => {
         const label = labels.get(id);
@@ -2025,26 +2052,18 @@ export function RadarLens({
         drawnAngles.map(({ angle, label }) => ({ angle, width: label.width })),
       );
     },
-    [
-      hasRimLabels,
-      loading,
-      width,
-      height,
-      inGoal,
-      restAngle,
-      savedProjects,
-      phone,
-    ],
+    [hasRimLabels, loading, inGoal, restAngle, savedProjects, phone],
   );
   // The view by load alone tells how large Today is on screen, and so how
   // much of the circle each slice needs for its Today bubbles and labels.
+  // Both at the size the overview is packed at (see `fit`).
   const loadRimLabels = useMemo(
-    () => rimLabelsFor(savedLoadWeights),
-    [rimLabelsFor, savedLoadWeights],
+    () => rimLabelsFor(savedLoadWeights, fitSize),
+    [rimLabelsFor, savedLoadWeights, fitSize],
   );
   const loadViewport = useMemo(
-    () => viewportFor(savedLoadWeights, loadRimLabels),
-    [viewportFor, savedLoadWeights, loadRimLabels],
+    () => viewportFor(savedLoadWeights, loadRimLabels, fitSize),
+    [viewportFor, savedLoadWeights, loadRimLabels, fitSize],
   );
   /**
    * The angle each project's slice needs (see `overviewSliceNeed`), on the
@@ -2103,19 +2122,51 @@ export function RadarLens({
     () => reserve(savedProjects, savedLoadWeights),
     [reserve, savedProjects, savedLoadWeights],
   );
+  // The rim labels and view as drawn, at the chart's own size.
+  const sameSize = fitSize.width === width && fitSize.height === height;
   const rimLabels = useMemo(
     () =>
-      savedWeights === savedLoadWeights
+      savedWeights === savedLoadWeights && sameSize
         ? loadRimLabels
-        : rimLabelsFor(savedWeights),
-    [savedWeights, savedLoadWeights, loadRimLabels, rimLabelsFor],
+        : rimLabelsFor(savedWeights, chartSize),
+    [
+      savedWeights,
+      savedLoadWeights,
+      sameSize,
+      loadRimLabels,
+      rimLabelsFor,
+      chartSize,
+    ],
   );
   const viewport = useMemo(
     () =>
-      savedWeights === savedLoadWeights
+      savedWeights === savedLoadWeights && sameSize
         ? loadViewport
-        : viewportFor(savedWeights, rimLabels),
-    [savedWeights, savedLoadWeights, loadViewport, viewportFor, rimLabels],
+        : viewportFor(savedWeights, rimLabels, chartSize),
+    [
+      savedWeights,
+      savedLoadWeights,
+      sameSize,
+      loadViewport,
+      viewportFor,
+      rimLabels,
+      chartSize,
+    ],
+  );
+  /**
+   * The overview's scale at the size it is packed at: the drawing's own,
+   * unless a resize within `holdsLayout` only scales the drawing.
+   */
+  const layoutScale = useMemo(
+    () =>
+      sameSize
+        ? viewport.scale
+        : viewportFor(
+            savedWeights,
+            rimLabelsFor(savedWeights, fitSize),
+            fitSize,
+          ).scale,
+    [sameSize, viewport, viewportFor, savedWeights, rimLabelsFor, fitSize],
   );
   // Rotation steps rest on the saved order's slices, so a label drag's
   // preview never turns the globe.
@@ -2135,9 +2186,12 @@ export function RadarLens({
     () => labelled.map((entry) => ({ ...entry, cell: sliceCell(entry.cell) })),
     [labelled, sliceCell],
   );
-  const labelScale = viewport.scale * zoom.k;
+  // Labels and bubble chrome are sized at the scale the overview was packed
+  // at, so a resize within `holdsLayout` scales the whole picture, labels
+  // included, and nothing it packed apart can touch.
+  const labelScale = layoutScale * zoom.k;
   /** The radar's radius on screen at 1×, which the bubble tiers scale with. */
-  const radarPx = RADAR_RADIUS * viewport.scale;
+  const radarPx = RADAR_RADIUS * layoutScale;
   // A band with items keeps room on screen for its bubbles and labels.
   const bandFloor = usedBandFloor(radarPx);
   // A Today disc squeezed by another focus keeps room beside its tag.
@@ -2164,7 +2218,7 @@ export function RadarLens({
         goal
           ? setup.map(({ id }) => id)
           : [
-              viewport.scale,
+              layoutScale,
               restAngle,
               weights,
               baseEdges,
@@ -2200,7 +2254,7 @@ export function RadarLens({
       phone,
       goal,
       setup,
-      viewport.scale,
+      layoutScale,
       restAngle,
       weights,
       baseEdges,
@@ -2220,13 +2274,47 @@ export function RadarLens({
     }),
     [edges, baseEdges, restAngle, focusedBand, phone],
   );
-  const buildLayout = () => ({
-    signature,
-    radar: goal ? undefined : layoutRadar(setup, viewport.scale, packing),
-    packed: goal ? layoutGoal(setup) : undefined,
-  });
-  const [layout, setLayout] = useState(buildLayout);
-  if (layout.signature !== signature) setLayout(buildLayout());
+  const buildLayout = (previous?: {
+    scale: number;
+    focus: RadarBand;
+    rotation: number;
+    cells: ReadonlyMap<string, { position: Position; cell: string }>;
+  }) => {
+    // Packed again at another size, for the same focus and turn: each bubble
+    // starts where it was, so none trades places (see `seedFromPacking`).
+    const seeded =
+      !goal &&
+      previous &&
+      previous.scale !== layoutScale &&
+      previous.focus === focusedBand &&
+      previous.rotation === restAngle
+        ? seedFromPacking(setup, previous.cells)
+        : setup;
+    const radar = goal ? undefined : layoutRadar(seeded, layoutScale, packing);
+    return {
+      signature,
+      scale: layoutScale,
+      focus: focusedBand,
+      rotation: restAngle,
+      cells: new Map(
+        setup.flatMap((entry) => {
+          const placed = radar?.placements.get(entry.id);
+          return placed
+            ? [
+                [
+                  entry.id,
+                  { position: placed.position, cell: packingCell(entry) },
+                ] as const,
+              ]
+            : [];
+        }),
+      ),
+      radar,
+      packed: goal ? layoutGoal(setup) : undefined,
+    };
+  };
+  const [layout, setLayout] = useState(() => buildLayout());
+  if (layout.signature !== signature) setLayout(buildLayout(layout));
 
   const visibleBands = layout.radar?.visibleBands ?? [];
   // The size key promises a difference only where one is drawn: bubbles in
@@ -4060,7 +4148,7 @@ export function RadarLens({
       ...snapStart(
         point,
         cell,
-        cell ? tierRadii(cell.band, radarPx)[1] / viewport.scale : undefined,
+        cell ? tierRadii(cell.band, radarPx)[1] / layoutScale : undefined,
       ),
       color: project && identities.get(project.id)?.color,
     };
@@ -4267,9 +4355,22 @@ export function RadarLens({
     return Boolean(!pickSource && live && finish && item && isOpen(item));
   }
 
-  /** The finish target under the pointer for a bubble being moved. */
+  /**
+   * The finish target under the pointer for a bubble being moved. The targets
+   * sit in the radar's toolbar, below the drawing, so a pointer over the
+   * drawing (any ring) never finishes: a drop on a ring is always a ring move.
+   */
   function finishAt(event: PointerEvent, id: string): FinishStatus | null {
     if (!canFinish(id)) return null;
+    const frame = chart.current?.getBoundingClientRect();
+    if (
+      frame &&
+      event.clientX >= frame.left &&
+      event.clientX < frame.right &&
+      event.clientY >= frame.top &&
+      event.clientY < frame.bottom
+    )
+      return null;
     const status = dropZoneAt(event, "drop-finish");
     return status === "done" || status === "cancelled" ? status : null;
   }
@@ -5434,7 +5535,6 @@ export function RadarLens({
               </button>
             </div>
           )}
-          {showFinish && finishTargets(finishSubject!)}
           {dropText && preview?.client && (
             <p
               className="radar-drop-label"
@@ -5457,16 +5557,12 @@ export function RadarLens({
             </p>
           )}
           {preview && !preview.touch && (
-            <p
-              className="radar-drag-hint"
-              data-above-finish={showFinish}
-              aria-hidden="true"
-            >
+            <p className="radar-drag-hint" aria-hidden="true">
               Esc to cancel
             </p>
           )}
           {finishing && bubbleById.get(preview!.id) && (
-            // Keeps the finishing bubble visible above the finish targets.
+            // Keeps the finishing bubble's look above the chart's overlays.
             <div className="radar-drag-layer" aria-hidden="true" inert>
               <svg
                 className="radar-svg"
@@ -5534,7 +5630,16 @@ export function RadarLens({
             />
           )}
         </div>
-        <div className="radar-footer" data-key-open={keyOpen || undefined}>
+        <div
+          className="radar-footer"
+          data-key-open={keyOpen || undefined}
+          data-finishing={showFinish || undefined}
+        >
+          {
+            // While a bubble moves, the Done and Won't do targets stand in
+            // for the toolbar, below the rings, so they never cover a ring.
+            showFinish && finishTargets(finishSubject!)
+          }
           <button
             type="button"
             className="radar-key-toggle"

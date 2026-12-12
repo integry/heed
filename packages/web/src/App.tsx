@@ -47,6 +47,7 @@ import {
   commandChangeLabel,
   commandPrompts,
   useCommandBar,
+  type LocalCommandResult,
 } from "./CommandBar";
 import { useToasts } from "./toasts";
 import { AttentionStream, type TriageAction } from "./AttentionStream";
@@ -80,7 +81,11 @@ import {
 import { AgentsPanel } from "./AgentsPanel";
 import { SettingsPanel } from "./SettingsPanel";
 import { AgentStatus } from "./agent-status";
-import { ProjectColorsProvider, projectColorsOf } from "./ProjectBadge";
+import {
+  badgeProject,
+  ProjectColorsProvider,
+  projectColorsOf,
+} from "./ProjectBadge";
 import { rolledOverAge } from "./AgeTag";
 import {
   compactCounts,
@@ -115,6 +120,7 @@ import {
 } from "./radar-cold-start";
 import { matchItem, parseViewCommand } from "./view-commands";
 import { RADAR_LABELS } from "./radar-geometry";
+import { commandUndo } from "./command-undo";
 import { createWorkspaceConnection } from "./workspace-connection";
 import {
   dateLabel,
@@ -350,6 +356,8 @@ function Workspace({
         /** Whether the item was in the workspace snapshot, not only a card. */
         onCanvas: boolean;
         cancel: () => void;
+        /** Takes the answer back before it is sent (the card's Undo). */
+        withdraw: () => void;
       }
     >(),
   );
@@ -1152,6 +1160,8 @@ function Workspace({
         ? {
             options: handoffOptions(item),
             pending,
+            replying: replyTarget?.id === item.id,
+            withdraw: () => withdrawAnswer(item.id),
             answer: (text: string) => answerLater(item, text),
             reply: () => typeReply(item),
             disabled: !live || command.busy,
@@ -1367,24 +1377,40 @@ function Workspace({
         ),
       );
     }, ANSWER_DELAY_MS);
-    answerTimers.current.set(item.id, { timer, question, onCanvas, cancel });
+    const withdraw = () => {
+      clearTimeout(timer);
+      forget();
+    };
+    answerTimers.current.set(item.id, {
+      timer,
+      question,
+      onCanvas,
+      cancel,
+      withdraw: () => {
+        withdraw();
+        toasts.actions.dismiss(toast);
+      },
+    });
     setPendingAnswers((current) => new Map(current).set(item.id, text));
-    toasts.actions.show({
+    const toast = toasts.actions.show({
       text: `Sending “${text}” to ${asker(item)}`,
       key: `answer:${item.id}`,
       countdown: ANSWER_DELAY_MS,
-      undo: () => {
-        clearTimeout(timer);
-        forget();
-      },
+      undo: withdraw,
     });
+  }
+
+  /** Takes back an answer still waiting out its undo delay. */
+  function withdrawAnswer(id: string) {
+    answerTimers.current.get(id)?.withdraw();
   }
 
   /** Puts the text line in reply mode for an item's question. */
   function typeReply(item: Item) {
     setReplyId(item.id);
     command.setDraft("");
-    command.setSummary(`Replying to ${item.agent_name ?? item.title}.`);
+    // The line's context names the question (see `replyContext`).
+    command.setSummary("");
     command.line.current?.focus({ preventScroll: true });
   }
 
@@ -1586,7 +1612,7 @@ function Workspace({
   async function executeCommand(
     text: string,
     { selected, replyTo }: { selected?: string; replyTo?: string },
-  ): Promise<string | Pick<CommandResult, "summary" | "changes"> | undefined> {
+  ): Promise<string | LocalCommandResult | undefined> {
     const selectedItem = selected
       ? (view.items.get(selected) ??
         (selected === inspected?.id ? inspected : undefined))
@@ -1597,6 +1623,12 @@ function Workspace({
       : undefined;
     if (replyTo && (!reply || !hasOpenHandoff(reply)))
       return "That question is no longer open.";
+    // A typed reply waits out the same undo delay as a suggested answer, so
+    // the card shows it at once and it can be taken back.
+    if (reply && text.trim()) {
+      answerLater(reply, text.trim());
+      return "";
+    }
     if (!reply && assistant.current && /^open chat$/i.test(text))
       return assistant.current.open();
     const context = {
@@ -1712,7 +1744,20 @@ function Workspace({
           confirmMutation(intent.mutation, intent.text);
           return "";
         }
-        return saveCommand(intent.mutation, intent.text);
+        {
+          // Read before the change: the inverse puts the old values back.
+          const targetId =
+            "item_id" in intent.mutation.input
+              ? intent.mutation.input.item_id
+              : undefined;
+          const target = targetId
+            ? (view.items.get(targetId) ??
+              (inspected?.id === targetId ? inspected : undefined))
+            : undefined;
+          const undo = commandUndo(intent.mutation, target);
+          const result = await saveCommand(intent.mutation, intent.text);
+          return undo ? { ...result, undo } : result;
+        }
       case "reopen-history": {
         const query = new URLSearchParams({
           q: intent.name.startsWith('"')
@@ -2185,6 +2230,8 @@ function Workspace({
             finish={canEdit ? (item) => finishItem(item, "done") : undefined}
             answers={{
               pending: pendingAnswers,
+              replying: replyTarget?.id,
+              withdraw: withdrawAnswer,
               answer: answerLater,
               reply: typeReply,
               disabled: !live || command.busy,
@@ -2377,6 +2424,14 @@ function Workspace({
           live={live}
           placeholder={firstRun ? FIRST_RUN_PLACEHOLDER : undefined}
           replyName={replyTarget?.agent_name ?? replyTarget?.title}
+          replyContext={
+            replyTarget && {
+              agent: replyTarget.agent_name ?? undefined,
+              // As its Needs you row names it.
+              title: replyTarget.short_title?.trim() || replyTarget.title,
+              project: badgeProject(replyTarget.project_id, view.projects),
+            }
+          }
           exitReply={() => {
             setReplyId(undefined);
             command.setDraft("");

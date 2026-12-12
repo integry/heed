@@ -3741,7 +3741,9 @@ it.each([
     expect(screen.getByRole("region", selectedRegion)).toBe(card);
     for (const status of ["done", "cancelled"] as const) {
       const target = finishTarget(status)!;
-      expect(target.closest(".radar-chart")).toBeTruthy();
+      // In the toolbar below the drawing, never over a ring.
+      expect(target.closest(".radar-chart")).toBeNull();
+      expect(target.closest(".radar-footer")).toBeTruthy();
       drag.move(point, [target]);
       expect(target.dataset.target).toBe("true");
     }
@@ -3778,8 +3780,12 @@ it("shows the finish targets only while a bubble is moved", async () => {
   expect(
     finishTarget("done")!.closest<HTMLElement>(".radar-finish")!.dataset.goal,
   ).toBe("true");
-  // They overlay the chart.
-  expect(finishTarget("done")!.closest(".radar-chart")).toBeTruthy();
+  // They stand in for the toolbar below the drawing, so they never cover a
+  // ring; the toolbar keeps its place and only hides its controls.
+  expect(finishTarget("done")!.closest(".radar-chart")).toBeNull();
+  const footer = finishTarget("done")!.closest<HTMLElement>(".radar-footer")!;
+  expect(footer.dataset.finishing).toBe("true");
+  expect(footer.querySelector(".radar-zoom-controls")).toBeTruthy();
   // The canvas holds capture, so re-ordering the dragged bubble on top
   // (which releases the bubble's own capture) does not end the drag.
   expect(drag.capture).toHaveBeenCalledWith(1);
@@ -3927,6 +3933,36 @@ it("keeps today's radar drop when the bubble is released off the finish targets"
   expect(toastRegion().queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
+it("always reads a drop over the rings as a ring move, never a finish", async () => {
+  await openWorkspace();
+  const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  const socket = TestSocket.current;
+  const chart = document.querySelector<HTMLElement>(".radar-chart")!;
+  Object.defineProperty(chart, "getBoundingClientRect", {
+    configurable: true,
+    value: () => new DOMRect(-2000, -2000, 4000, 4000),
+  });
+  const drag = startRadarFinishDrag(
+    radar.getByRole("button", { name: goal.title }),
+  );
+  const point = cellPoint(
+    { band: "backlog", sector: 0, sectors: 1 },
+    { angle: 0.5, radius: 0.5 },
+  );
+  drag.move(point);
+  // Even if a target were reported under a pointer that is over the drawing,
+  // the ring wins.
+  const target = finishTarget("cancelled")!;
+  drag.move(point, [target]);
+  expect(target.dataset.target).toBe("false");
+  drag.release(point, [target]);
+  expect(socket.send).toHaveBeenCalledTimes(1);
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: goal.id, scheduled_on: null },
+  });
+});
+
 it("names and highlights the ring a radar move would land in, without writing", async () => {
   await openWorkspace();
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
@@ -4008,6 +4044,33 @@ const bubblePoint = (bubble: HTMLElement) => {
     .map(Number);
   return { x, y };
 };
+
+it("keeps every radar bubble in place while a reply shrinks the chart and after it closes", async () => {
+  const resize = mockRadarSize(800, 655);
+  await openWorkspace(undefined, live041Snapshot);
+  const places = () =>
+    Object.fromEntries(
+      [...document.querySelectorAll<HTMLElement>("[data-radar-bubble]")].map(
+        (bubble) => [bubble.dataset.radarBubble, bubblePoint(bubble)],
+      ),
+    );
+  // Every label as drawn, in scene units.
+  const labels = () =>
+    [...document.querySelectorAll("[data-label-for]")].map(
+      (label) => label.outerHTML,
+    );
+  const before = places();
+  const labelled = labels();
+  expect(Object.keys(before).length).toBeGreaterThan(10);
+  // A reply opening under the radar takes some of its height: the whole
+  // drawing scales, labels included, and no bubble is packed again elsewhere.
+  resize(800, 480);
+  expect(places()).toEqual(before);
+  expect(labels()).toEqual(labelled);
+  resize(800, 655);
+  expect(places()).toEqual(before);
+  expect(labels()).toEqual(labelled);
+});
 
 it("cancels a radar move with Escape and ignores the release that follows", async () => {
   const question = {
@@ -7110,7 +7173,8 @@ it("groups the day and shows an item summary that follows selection in both dire
   fireEvent.click(row);
   const summary = within(screen.getByRole("region", selectedRegion));
   expect(summary.getByRole("heading", { name: review.title })).toBeTruthy();
-  expect(summary.getByText("Build agent")).toBeTruthy();
+  // Its question waits on the user: its agent is not working on it.
+  expect(summary.getByText("Build agent · waiting for you")).toBeTruthy();
   expect(summary.getByText(review.note)).toBeTruthy();
   expect(summary.getByText("Retry test passes")).toBeTruthy();
   expect(summary.getByRole("link").getAttribute("href")).toBe(review.ref_url);
@@ -7428,7 +7492,35 @@ it.each([
     fireEvent.click(question.getByRole("button", { name: "Reply…" }));
     expect(commandInput().placeholder).toBe("Reply to Release agent…");
     expect(document.activeElement).toBe(commandInput());
-    await sendCommand(text);
+    // The line names the question: who asked it, the project and the item.
+    const context = document.querySelector(".command-reply-context")!;
+    expect(context.textContent).toMatch(/^Replying to Release agent · /);
+    expect(context.querySelector(".attention-project-badge")).toBeTruthy();
+    expect(context.querySelector(".command-reply-title")!.textContent).toBe(
+      item.title,
+    );
+    // The question being answered is outlined until it is sent.
+    const replying = () =>
+      document.querySelector(
+        visibility === "hidden"
+          ? ".item-card-question[data-replying]"
+          : `[data-attention-item="${item.id}"][data-replying]`,
+      );
+    expect(replying()).toBeTruthy();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await sendCommand(text);
+      expect(replying()).toBeNull();
+      expect(document.querySelector(".command-reply-context")).toBeNull();
+      // Shown on the question at once, with Undo, while it waits to send.
+      expect(
+        question.getByText(`Sending “${text}” to Release agent…`),
+      ).toBeTruthy();
+      expect(TestSocket.current.send).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    } finally {
+      vi.useRealTimers();
+    }
   }
   const socket = TestSocket.current;
   expect(socket.latestRequest()).toMatchObject({
@@ -7449,6 +7541,35 @@ it.each([
   );
   expect(screen.queryByRole("group", card)).toBeNull();
   expect(screen.queryByRole("group", row)).toBeNull();
+});
+
+it("takes a typed reply back from the Needs you card before it is sent", async () => {
+  const item = {
+    ...goal,
+    status: "blocked",
+    handoff: 1,
+    handoff_note: "Which repo?",
+    agent_name: "ChatGPT",
+  } as const;
+  await openWorkspace(undefined, { ...snapshot, items: [item] });
+  const needs = within(screen.getByRole("region", { name: "Needs you" }));
+  fireEvent.click(needs.getByRole("button", { name: "Reply…" }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await sendCommand("The client one");
+    fireEvent.click(
+      within(
+        needs.getByRole("group", { name: "Sending to ChatGPT" }),
+      ).getByRole("button", { name: "Undo" }),
+    );
+    expect(needs.queryByText(/Sending “The client one”/)).toBeNull();
+    expect(toastRegion().queryByText(/Sending “The client one”/)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(TestSocket.current.send).not.toHaveBeenCalled();
+  expect(needs.getByRole("button", { name: "Reply…" })).toBeTruthy();
 });
 
 it("keeps one selected question as visibility changes and removes it when terminal", async () => {
@@ -7514,6 +7635,68 @@ it("starts item creation without answering the open handoff in reply mode", asyn
     }),
   );
   expect(question.isConnected).toBe(true);
+});
+
+it("names a typed move in plain words and undoes it with the old day", async () => {
+  await openWorkspace();
+  const socket = TestSocket.current;
+  await sendCommand(`move ${goal.title} to tomorrow`);
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: goal.id },
+  });
+  await act(async () =>
+    socket.receive({
+      type: "ACK",
+      seq: 2,
+      requestId: socket.latestRequest().requestId,
+    }),
+  );
+  const chat = await screen.findByRole("region", {
+    name: "Command conversation",
+  });
+  expect(
+    within(chat).getByText(
+      /^Moved “Payment reliability” to tomorrow \((Sun|Mon|Tue|Wed|Thu|Fri|Sat)\)\.$/,
+    ),
+  ).toBeTruthy();
+  fireEvent.click(within(chat).getByRole("button", { name: "Undo" }));
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: goal.id, scheduled_on: goal.scheduled_on },
+  });
+  await act(async () =>
+    socket.receive({
+      type: "ACK",
+      seq: 3,
+      requestId: socket.latestRequest().requestId,
+    }),
+  );
+  await screen.findByText("Command undone.");
+});
+
+it("offers the finish Undo after a typed done", async () => {
+  await openWorkspace();
+  const socket = TestSocket.current;
+  await sendCommand(`done ${goal.title}`);
+  await act(async () =>
+    socket.receive({
+      type: "ACK",
+      seq: 2,
+      requestId: socket.latestRequest().requestId,
+    }),
+  );
+  const chat = await screen.findByRole("region", {
+    name: "Command conversation",
+  });
+  expect(
+    within(chat).getByText("Marked “Payment reliability” done."),
+  ).toBeTruthy();
+  fireEvent.click(within(chat).getByRole("button", { name: "Undo" }));
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UNDO_FINISH",
+    input: { item_id: goal.id },
+  });
 });
 
 it("applies built-in commands before handing unknown input to the host", async () => {
@@ -8800,6 +8983,64 @@ it("names a working agent's item by its short title and project", async () => {
   const panel = within(screen.getByRole("dialog", { name: "Agents" }));
   expect(
     await panel.findByText("Client repo & builds (Goforex) · working now"),
+  ).toBeTruthy();
+});
+
+it("counts an agent with no connection of its own in the pill, the menu and the dialog", async () => {
+  // One signed-in app, ChatGPT (`agents_connected` 1), while Codex works
+  // under a name no connection carries: the menu and the dialog list both,
+  // so the pill must not say "1 agent".
+  await openWorkspace(
+    undefined,
+    {
+      ...snapshot,
+      items: [
+        {
+          ...goal,
+          status: "active",
+          agent_name: "Codex",
+          last_heartbeat_at: "2024-04-03T11:59:30Z",
+        },
+        // An idle claude-code, named only on an old finished item, is no
+        // connected agent anywhere.
+        {
+          ...child,
+          status: "done",
+          agent_name: "claude-code",
+          last_heartbeat_at: "2024-03-20T10:00:00Z",
+        },
+      ],
+      settings: { ...snapshot.settings, agents_connected: 1 },
+    },
+    (path) =>
+      path === "/api/connected-apps"
+        ? Response.json([
+            {
+              id: "grant-chatgpt",
+              label: "ChatGPT",
+              client_name: "ChatGPT",
+              scope: "report",
+              last_used_at: "2024-04-03 11:00:00",
+            },
+          ])
+        : Response.json([]),
+  );
+  const header = within(screen.getByRole("banner"));
+  const pill = await header.findByRole("button", {
+    name: `Codex working on ${goal.title}, 2 agents`,
+  });
+  fireEvent.click(pill);
+  const menu = within(screen.getByRole("dialog", { name: "Agent status" }));
+  expect(
+    Array.from(
+      document.querySelectorAll(".agent-popover-name"),
+      (name) => name.textContent,
+    ),
+  ).toEqual(["Codex", "ChatGPT"]);
+  fireEvent.click(menu.getByRole("button", { name: "Manage agents" }));
+  const panel = within(screen.getByRole("dialog", { name: "Agents" }));
+  expect(
+    await panel.findByRole("heading", { name: "Connected · 2" }),
   ).toBeTruthy();
 });
 
@@ -12315,6 +12556,12 @@ describe("agent status pill", () => {
               {
                 id: "t1",
                 label: "CI bot",
+                scope: "report",
+                last_used_at: null,
+              },
+              {
+                id: "t2",
+                label: "Nightly",
                 scope: "report",
                 last_used_at: null,
               },

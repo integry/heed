@@ -11,8 +11,10 @@ import {
   agentPillText,
   agentPillTone,
   agentSummaries,
+  connectedAgents,
   wentQuiet,
 } from "./agent-status";
+import { agentState, assignedState } from "./agent-state";
 import { goal, now } from "./workspace-fixtures";
 
 const item = (patch: Partial<Item>): Item => ({ ...goal, ...patch });
@@ -203,6 +205,7 @@ it("skips hidden items and finished work", () => {
       state: "idle",
       item: undefined,
       seenAt: Date.parse("2024-04-03T10:00:00Z"),
+      connected: false,
     },
   ]);
 });
@@ -433,4 +436,106 @@ it("gives Or ask a hover state, as a row button", () => {
   expect(rule(agentsCss, ".agents-example:is(:hover, :focus-visible)")).toMatch(
     /background: var\(--hover-tint\)/,
   );
+});
+
+/** The 0.4.56 walkthrough: ChatGPT signed in and asking a live question, an
+ * old claude-code item idle, and one connection. */
+const asking = item({
+  id: "handoff-goforex",
+  title: "Hand off Goforex repo access and automated builds to clients",
+  short_title: "Client repo & builds",
+  project_id: "goforex",
+  status: "active",
+  handoff: 1,
+  agent_name: "ChatGPT",
+  last_heartbeat_at: "2024-04-03T11:58:00Z",
+});
+const oldClaude = item({
+  id: "old-claude",
+  title: "Old refactor",
+  agent_name: "claude-code",
+  updated_at: "2024-04-01T10:00:00Z",
+});
+const chatgptApp = {
+  kind: "app" as const,
+  id: "g1",
+  label: "ChatGPT",
+  client_name: "ChatGPT",
+  scope: "steer" as const,
+  last_used_at: "2024-04-03T11:58:00Z",
+  created_at: "2024-04-01T00:00:00Z",
+};
+
+it("says an agent waits for the user, not that it works, on its open question", () => {
+  const [summary] = agentSummaries([asking], now);
+  expect(summary.state).toBe("waiting");
+  expect(
+    agentActivity(summary, now, new Map([["goforex", { name: "Goforex" }]])),
+  ).toBe("Client repo & builds (Goforex) · waiting for you");
+  // The pill never calls it working either.
+  expect(agentPillText([summary], 1)).toEqual({
+    live: false,
+    count: "1 agent · idle",
+  });
+  expect(agentState(asking, now)).toEqual({
+    text: "ChatGPT · waiting for you",
+    live: false,
+  });
+  // Working on something else still reads as working.
+  expect(
+    agentSummaries([asking, { ...codex, agent_name: "ChatGPT" }], now)[0].state,
+  ).toBe("working");
+});
+
+it("names no owner on the user's own item that waits on them", () => {
+  // `ask` on the user's own item flags a handoff; no agent touches it.
+  const own = item({ agent_name: null, handoff: 1, status: "queued" });
+  expect(agentState(own, now)).toBeNull();
+  expect(assignedState(own, now)).toBeNull();
+  // An agent's waiting sub-item still names its agent.
+  expect(assignedState(asking, now)).toEqual({
+    text: "assigned to ChatGPT · waiting for you",
+    live: false,
+  });
+});
+
+it("counts the same connected agents in the pill, the menu and the dialog", () => {
+  const items = [asking, oldClaude];
+  const connections = [chatgptApp];
+  const menu = connectedAgents(items, now, connections);
+  // The idle claude-code, named only on an old item with no connection of
+  // its own, is no connected agent.
+  expect(menu.map(({ name }) => name)).toEqual(["ChatGPT"]);
+  const rows = agentRows([], [chatgptApp], items, now);
+  expect(rows.map(({ label }) => label)).toEqual(["ChatGPT"]);
+  // The server counts the same connections: one.
+  expect(agentPillText(menu, connections.length).count).toBe("1 agent · idle");
+  // Without the connections, every agent named on an item still shows.
+  expect(
+    connectedAgents(items, now, undefined).map(({ name }) => name),
+  ).toEqual(["ChatGPT", "claude-code"]);
+});
+
+it("lists an agent working under a name no connection carries in the dialog too", () => {
+  const items = [codex, oldClaude];
+  const rows = agentRows([], [chatgptApp], items, now);
+  expect(rows.map(({ kind, label }) => [kind, label])).toEqual([
+    ["agent", "Codex"],
+    ["app", "ChatGPT"],
+  ]);
+  expect(agentMeta(rows[0])).toBe("Reports through another connection");
+  expect(
+    connectedAgents(items, now, [chatgptApp]).map(({ name }) => name),
+  ).toEqual(["Codex", "ChatGPT"]);
+});
+
+it("counts an agent with no connection of its own the same in the pill, the menu and the dialog", () => {
+  // One signed-in app (`agents_connected` 1) while Codex works under a name
+  // no connection carries: the pill counts the menu's list, not the server's.
+  const items = [codex, oldClaude];
+  const menu = connectedAgents(items, now, [chatgptApp]);
+  const rows = agentRows([], [chatgptApp], items, now);
+  expect(menu).toHaveLength(2);
+  expect(rows).toHaveLength(menu.length);
+  expect(agentPillText(menu, menu.length).count).toBe(`${rows.length} agents`);
 });

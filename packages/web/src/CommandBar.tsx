@@ -22,8 +22,13 @@ import type {
   CommandSuggestion,
   Item,
   Project,
+  WorkspaceMutation,
 } from "@heedwork/core";
-import { projectColorsOf } from "./ProjectBadge";
+import {
+  ProjectBadge,
+  projectColorsOf,
+  type BadgeProject,
+} from "./ProjectBadge";
 import { voiceAvailable, voiceTranscript } from "./command-voice";
 import { ToastRegion } from "./toasts";
 import type { Toast, Toasts } from "./toasts";
@@ -149,6 +154,14 @@ function continuation(request: Clarification, answer: string) {
   };
 }
 
+/**
+ * A command run in the browser: its reply, what changed, and the mutation
+ * that undoes it when the existing operations can express one.
+ */
+export type LocalCommandResult = Pick<CommandResult, "summary" | "changes"> & {
+  undo?: WorkspaceMutation;
+};
+
 export function useCommandBar(
   save: SaveMutation,
   transcription: boolean,
@@ -156,7 +169,7 @@ export function useCommandBar(
   execute: (
     text: string,
     context: CommandContext,
-  ) => Promise<string | Pick<CommandResult, "summary" | "changes"> | undefined>,
+  ) => Promise<string | LocalCommandResult | undefined>,
   getContext: () => CommandContext,
   getCanvas: () => ChatCanvas,
   notify: (text: string) => void,
@@ -187,10 +200,14 @@ export function useCommandBar(
   }
   const [historyOpen, setHistoryOpen] = useState(false);
   const [closedClarificationId, setClosedClarificationId] = useState<number>();
-  const [undoTarget, setUndoTarget] = useState<{
-    id: number;
-    undoId: string;
-  }>();
+  // The command a reply's Undo takes back: a server command by its undo ID,
+  // or a browser command by its inverse mutation.
+  const [undoTarget, setUndoTarget] = useState<
+    { id: number } & (
+      | { undoId: string; mutation?: never }
+      | { undoId?: never; mutation: WorkspaceMutation }
+    )
+  >();
   const [voice, setVoice] = useState<"listening" | "transcribing">();
   const [voiceError, setVoiceError] = useState("");
   const [validation, setValidation] = useState("");
@@ -592,6 +609,8 @@ export function useCommandBar(
             context,
           }
         : undefined;
+      if (typeof local === "object" && local.undo)
+        setUndoTarget({ id: exchange.id, mutation: local.undo });
       if (local === undefined && result.changes.length) {
         setUndoTarget(
           result.undoId
@@ -690,7 +709,10 @@ export function useCommandBar(
       inFlight.current = true;
       try {
         await save(
-          { type: "UNDO_COMMAND", input: { id: undoTarget.undoId } },
+          undoTarget.mutation ?? {
+            type: "UNDO_COMMAND",
+            input: { id: undoTarget.undoId },
+          },
           { callerReportsError: true },
         );
       } finally {
@@ -1210,6 +1232,7 @@ export function CommandBar({
   dismissToast,
   live,
   replyName,
+  replyContext,
   exitReply,
   changeTarget,
   compact = false,
@@ -1222,6 +1245,12 @@ export function CommandBar({
   dismissToast: Toasts["dismiss"];
   live: boolean;
   replyName?: string;
+  /** Which question a reply answers: who asked it, and the item. */
+  replyContext?: {
+    agent?: string;
+    title: string;
+    project?: BadgeProject;
+  };
   exitReply: () => void;
   changeTarget: (change: CommandChange) => ChangeTarget;
   /**
@@ -1524,6 +1553,28 @@ export function CommandBar({
             <div className="command-feedback">
               {error && <p role="alert">{error}</p>}
               {message && <p role="status">{message}</p>}
+              {replyContext && (
+                <p className="command-reply-context" role="status">
+                  <span>
+                    Replying to {replyContext.agent ?? "the agent"}
+                    {" · "}
+                  </span>
+                  {replyContext.project && (
+                    <>
+                      <ProjectBadge
+                        project={replyContext.project}
+                        title={replyContext.project.name}
+                      />
+                      <span className="sr-only">
+                        {replyContext.project.name}:{" "}
+                      </span>
+                    </>
+                  )}
+                  <span className="command-reply-title">
+                    {replyContext.title}
+                  </span>
+                </p>
+              )}
               {replyName && (
                 <button
                   type="button"

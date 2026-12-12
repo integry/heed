@@ -23,6 +23,7 @@
 }
 
 .radar-footer {
+  position: relative;
   display: flex;
   flex: none;
   flex-wrap: wrap;
@@ -411,7 +412,6 @@
 }
 
 .radar-chart {
-  --radar-finish-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   position: relative;
   flex: 1;
   min-height: 0;
@@ -1522,15 +1522,6 @@ path.radar-bubble-token {
   user-select: none;
 }
 
-.radar-drag-hint[data-above-finish="true"] {
-  bottom: calc(var(--radar-finish-bottom) + 68px + 6px);
-}
-
-.radar-chart:has(.radar-finish[data-goal="true"])
-  .radar-drag-hint[data-above-finish="true"] {
-  bottom: calc(var(--radar-finish-bottom) + 56px + 6px);
-}
-
 /* Inside an item, dropping outside its circle lifts the item one level. */
 .radar-goal-field[data-lift="true"] {
   stroke: var(--live);
@@ -1545,10 +1536,19 @@ path.radar-bubble-token {
   border-radius: 4px;
 }
 
-/* Finish targets appear across the bottom of the chart while moving a bubble. */
+/*
+ * While a bubble moves, the Done and Won't do targets take the toolbar's
+ * place below the drawing, so they never cover a ring. The toolbar keeps its
+ * height (its controls are only hidden), so the drawing never resizes.
+ */
+.radar-footer[data-finishing] > :not(.radar-finish) {
+  visibility: hidden;
+}
+
 .radar-finish {
   position: absolute;
-  inset: auto 10px var(--radar-finish-bottom);
+  z-index: 1;
+  inset: 4px 8px;
   display: flex;
   gap: 8px;
   animation: radar-finish-in 140ms ease-out;
@@ -1561,7 +1561,8 @@ path.radar-bubble-token {
   justify-content: center;
   gap: 8px;
   min-width: 0;
-  height: 68px;
+  min-height: 0;
+  height: 100%;
   padding: 0 10px;
   border: 2px solid var(--ring);
   border-radius: var(--radius);
@@ -1574,10 +1575,6 @@ path.radar-bubble-token {
   user-select: none;
   -webkit-tap-highlight-color: transparent;
   transition: height 140ms ease-out;
-}
-
-.radar-finish[data-goal="true"] .radar-finish-target {
-  height: 56px;
 }
 
 .radar-finish-glyph {
@@ -1597,12 +1594,6 @@ path.radar-bubble-token {
 [data-drop-finish="cancelled"][data-target="true"] {
   background: var(--ring);
   border-color: var(--muted);
-}
-
-@media (pointer: coarse) {
-  .radar-finish-target {
-    min-height: 56px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

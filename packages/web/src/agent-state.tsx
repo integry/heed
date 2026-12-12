@@ -1,5 +1,6 @@
 import {
   HandoffOptionsSchema,
+  hasOpenHandoff,
   isLive,
   workspaceInstant,
   type Item,
@@ -8,7 +9,16 @@ import {
 type AgentItem = Pick<
   Item,
   "agent_name" | "created_by" | "status" | "last_heartbeat_at"
->;
+> &
+  Partial<Pick<Item, "handoff">>;
+
+/**
+ * Whether an agent's item waits on the user (an open question), so its agent
+ * row says "waiting for you", not "working now", as its bubble shows "!".
+ */
+export function waitsOnUser(item: Pick<Item, "status"> & { handoff?: number }) {
+  return hasOpenHandoff({ handoff: item.handoff ?? 0, status: item.status });
+}
 
 /** The agent on an item; the user's own items name no owner. */
 export function itemOwner(item: Pick<Item, "agent_name" | "created_by">) {
@@ -39,6 +49,9 @@ export function agentState(
   now: number,
 ): AgentStateText | null {
   const owner = itemOwner(item);
+  // Items the user created name no owner, even while they wait on the user.
+  if (owner && waitsOnUser(item))
+    return { text: `${owner} · waiting for you`, live: false };
   if (isLive(item, now))
     return { text: `${owner ?? "Agent"} · working now`, live: true };
   if (!owner) return null;
@@ -57,6 +70,11 @@ export function assignedState(
   now: number,
 ): AgentStateText | null {
   const owner = itemOwner(item);
+  if (owner && waitsOnUser(item))
+    return {
+      text: `assigned to ${owner} · waiting for you`,
+      live: false,
+    };
   if (isLive(item, now))
     return {
       text: `assigned to ${owner ?? "an agent"} · working now`,

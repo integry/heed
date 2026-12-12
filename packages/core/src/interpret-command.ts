@@ -130,6 +130,44 @@ const priorities = new Map([
   ["low", 2],
 ]);
 
+const shortWeekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const shortMonths = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+/**
+ * A command's date in plain words, as a reply names it: the words typed with
+ * the day they mean ("tomorrow (Sat)", "Friday (Dec 18)", "next week (Mon,
+ * Dec 14)"), or the day alone for a calendar date ("Fri, Dec 18").
+ */
+export function commandDateWords(
+  text: string,
+  date: string,
+  dates: Pick<ReturnType<typeof workspaceCalendar>, "today" | "tomorrow">,
+) {
+  const day = new Date(`${date}T00:00:00Z`);
+  const weekday = shortWeekdays[day.getUTCDay()];
+  const monthDay = `${shortMonths[day.getUTCMonth()]} ${day.getUTCDate()}`;
+  const name = text.toLowerCase();
+  if (date === dates.today) return `today (${weekday})`;
+  if (date === dates.tomorrow) return `tomorrow (${weekday})`;
+  if (name === "next week") return `next week (${weekday}, ${monthDay})`;
+  if (weekdays.includes(name))
+    return `${name.charAt(0).toUpperCase()}${name.slice(1)} (${monthDay})`;
+  return `${weekday}, ${monthDay}`;
+}
+
 function commandDate(
   text: string,
   dates: ReturnType<typeof workspaceCalendar>,
@@ -567,11 +605,13 @@ export function interpretCommand(
       Extract<WorkspaceMutation, { type: "UPDATE_ITEM" }>["input"],
       "item_id"
     >,
+    // The reply naming the change; "Updated “X”." when there are no plainer words.
+    reply: (title: string) => string = (title) => `Updated “${title}”.`,
   ) =>
     item(name, ({ id, title }) =>
       mutate(
         { type: "UPDATE_ITEM", input: { item_id: id, ...input } },
-        `Updated “${title}”.`,
+        reply(title),
       ),
     );
   const project = (
@@ -719,7 +759,7 @@ export function interpretCommand(
             },
           },
           action === "cancel"
-            ? `Cancelled “${title}”.`
+            ? `Marked “${title}” won’t do.`
             : `Marked “${title}” done.`,
         );
       if (action === "clear handoff")
@@ -744,7 +784,11 @@ export function interpretCommand(
           : { hidden: action === "hide" };
       return mutate(
         { type: "UPDATE_ITEM", input: { item_id, ...input } },
-        `Updated “${title}”.`,
+        action === "unschedule"
+          ? `Unscheduled “${title}”.`
+          : action === "hide"
+            ? `Hid “${title}”.`
+            : `Showed “${title}”.`,
       );
     });
   }
@@ -753,9 +797,12 @@ export function interpretCommand(
   if (schedule) {
     const date = commandDate(schedule[2], dates());
     return date
-      ? patch(schedule[1], {
-          scheduled_on: date,
-        })
+      ? patch(
+          schedule[1],
+          { scheduled_on: date },
+          (title) =>
+            `Moved “${title}” to ${commandDateWords(schedule[2], date, dates())}.`,
+        )
       : { type: "message", text: "Enter a valid calendar date." };
   }
 
@@ -767,9 +814,13 @@ export function interpretCommand(
     (match[1] || !/^\d+$/.test(text))
   ) {
     const [, name, value] = match;
-    return patch(name, {
-      priority: priorities.get(value.toLowerCase()) ?? Number(value),
-    });
+    const priority = priorities.get(value.toLowerCase()) ?? Number(value);
+    return patch(
+      name,
+      { priority },
+      (title) =>
+        `Set “${title}” to ${/^\d+$/.test(value) ? `priority ${priority}` : `${value.toLowerCase()} priority`}.`,
+    );
   }
 
   if (
@@ -781,7 +832,11 @@ export function interpretCommand(
     const [, verb, value] = match;
     switch (verb.toLowerCase()) {
       case "rename":
-        return patch(undefined, { title: value });
+        return patch(
+          undefined,
+          { title: value },
+          (title) => `Renamed “${title}” to “${value}”.`,
+        );
       case "link":
         return patch(undefined, {
           ref_url: value.toLowerCase() === "clear" ? null : value,
@@ -838,7 +893,11 @@ export function interpretCommand(
   }
 
   if (command === "flexible")
-    return patch(undefined, { time_type: "flexible", time_at: null });
+    return patch(
+      undefined,
+      { time_type: "flexible", time_at: null },
+      (title) => `Made “${title}” flexible.`,
+    );
   if ((match = timePattern.exec(text))) {
     const [, kind, day, time] = match;
     const date = commandDate(day, dates());

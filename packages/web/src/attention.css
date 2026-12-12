@@ -590,6 +590,13 @@ button.wordmark-trigger:hover,
     0 0 0 1px var(--attention);
 }
 
+/* The question the text line is replying to, until it is sent or cancelled. */
+.attention-rows > li[data-replying],
+.item-card-question[data-replying] {
+  outline: 2px solid var(--attention);
+  outline-offset: -2px;
+}
+
 .attention-triage,
 .attention-answers {
   display: flex;
@@ -2202,6 +2209,34 @@ button.chat-chip:hover {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+
+/* "Replying to ChatGPT · [TG] Client repo & builds" */
+.command-reply-context {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.command-reply-context + .text-control {
+  flex: none;
+  white-space: nowrap;
+}
+
+.command-reply-context .attention-project-badge {
+  flex: none;
+}
+
+.command-reply-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-weight: 600;
 }
 
 .selected-activity,
