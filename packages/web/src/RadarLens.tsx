@@ -67,6 +67,7 @@ import { rectGap, type Rect } from "./radar-packing";
 import { opaqueBounds, sizedSvg } from "./project-logo";
 import { listTitle, itemRing, ringLabels as ringNames } from "./workspace-view";
 import {
+  badgeCircle,
   bubbleRadius,
   bandBounds,
   RADAR_LABEL_FONT,
@@ -82,6 +83,8 @@ import {
   layoutGoal,
   layoutRadar,
   labelBox,
+  labelReach,
+  outerLabelFits,
   labelSide,
   labelSideInLayout,
   labelWidth,
@@ -3035,8 +3038,15 @@ export function RadarLens({
     [coldStartPhase, goal, drawOrder],
   );
   // Thin only the overview, not ring focus, zoom or goal drill-down.
-  const denseOverview =
-    !goal && focus === 0 && zoom.k <= 1 && (bandCounts.get("today") ?? 0) >= 15;
+  const atOverview = !goal && focus === 0 && zoom.k <= 1;
+  const denseOverview = atOverview && (bandCounts.get("today") ?? 0) >= 15;
+  // Busy outer slices do not imply a busy Today.
+  const guardOuter =
+    atOverview &&
+    !phone &&
+    displayed.some(
+      (bubble) => bubble.slot && bubble.slot.cell.band !== "today",
+    );
   const densePhone = denseOverview && phone;
   const labelOrder = densePhone
     ? []
@@ -3153,7 +3163,10 @@ export function RadarLens({
     // A highlighted item whose label the slice had to hide shows it anyway,
     // on top, cut to one narrow line; an outer title with no readable variant
     // (see `itemLabelVariants`) gets the shortest readable cut instead.
-    if (item.id === highlightedId || (denseOverview && item.id === tooltip?.id))
+    if (
+      item.id === highlightedId ||
+      ((denseOverview || (guardOuter && !full)) && item.id === tooltip?.id)
+    )
       return {
         text:
           texts.tight ??
@@ -3178,7 +3191,7 @@ export function RadarLens({
   // At high density leave breathing room for the halo on each title.
   // Reserve space in reading priority, without moving bubbles on hover.
   const omitted = new Set<string>();
-  if (denseOverview && !phone) {
+  if ((denseOverview && !phone) || guardOuter) {
     const priority = (bubble: Bubble) => {
       const id = bubble.item.id;
       if (
@@ -3197,6 +3210,17 @@ export function RadarLens({
     };
     const occupied: Rect[] = [];
     const rim = bandBounds("today", edges).outer;
+    const unit = 1 / labelScale;
+    const obstacles = guardOuter
+      ? displayed.flatMap((bubble) => {
+          const id = bubble.item.id;
+          const point = rotatePoint(bubble.point, restAngle);
+          const disc = { id, ...point, r: bubble.radius };
+          return stateBadge(bubble.item, bubble.ring, bubble.rollupBadge, now)
+            ? [disc, { id, ...badgeCircle(point, bubble.radius, unit) }]
+            : [disc];
+        })
+      : [];
     for (const bubble of [...displayed].sort(
       (a, b) => priority(b) - priority(a) || b.item.priority - a.item.priority,
     )) {
@@ -3207,18 +3231,18 @@ export function RadarLens({
         bubble.radius,
         label.text,
         label.side,
-        1 / labelScale,
+        unit,
       );
-      const reach = Math.hypot(
-        Math.max(Math.abs(box.left - CENTER.x), Math.abs(box.right - CENTER.x)),
-        Math.max(Math.abs(box.top - CENTER.y), Math.abs(box.bottom - CENTER.y)),
-      );
+      const today = bubble.slot?.cell.band === "today";
       const rank = priority(bubble);
-      const gap = (rank === 1 ? 10 : 4) / labelScale;
+      const gap = (rank === 1 ? 10 : 4) * unit;
       if (
         rank < 4 &&
+        (denseOverview || !today) &&
         (occupied.some((other) => rectGap(box, other) < gap) ||
-          (bubble.slot?.cell.band === "today" && reach + gap / 2 > rim))
+          (today
+            ? labelReach(box) + gap / 2 > rim
+            : !outerLabelFits(box, rim, unit, bubble.item.id, obstacles)))
       )
         omitted.add(bubble.item.id);
       else occupied.push(box);
