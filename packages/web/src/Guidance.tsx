@@ -6,7 +6,7 @@ import { UnwantedRules } from "./NotWanted";
 
 /** A concrete example of guidance, shown while the field is empty. */
 export const GUIDANCE_PLACEHOLDER =
-  "Keep Today under 6 items. Don't interrupt me for copy edits. ProPR launch work comes first.";
+  "Keep Today under 6 items. Don't interrupt me for copy edits. Client launch work comes first.";
 import type { SaveMutation } from "./workspace-controls";
 
 export function Guidance({

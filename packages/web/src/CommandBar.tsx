@@ -478,6 +478,10 @@ export function useCommandBar(
       suggested: suggested?.suggestion,
       status: "queued",
     };
+    // Keep an answer beside its question, but don't let consecutive new
+    // commands grow the history into the radar's space.
+    if (!answerTo && !suggested && current.exchanges.length)
+      setHistoryOpen(false);
     setLatestId(exchange.id);
     const entries =
       current.exchanges.length >= SESSION_LIMIT && oldest
@@ -1119,7 +1123,13 @@ function Conversation({
   } = command;
   const completed = exchanges.filter((entry) => entry.status === "done");
   const last = completed.at(-1);
-  const latest = last?.id === closedClarificationId ? undefined : last;
+  // Fold before the next reply arrives. Otherwise the radar first packs a
+  // new item against both the previous reply and the pending command, then
+  // keeps that cramped layout when the card returns to one exchange.
+  const foldPrevious =
+    head && head.status !== "failed" && !head.answerTo && !head.suggested;
+  const latest =
+    last?.id === closedClarificationId || foldPrevious ? undefined : last;
   const earlierCount = completed.length - (latest ? 1 : 0);
   const pending = exchanges.filter((entry) => entry.status !== "done");
   const scroll = useRef<HTMLDivElement>(null);
@@ -1646,8 +1656,8 @@ export function CommandBar({
           data-action={action}
           onSubmit={(event) => {
             event.preventDefault();
-            submit();
             input.current?.focus({ preventScroll: true });
+            submit();
           }}
         >
           {command.prefillRevision !== undefined && (

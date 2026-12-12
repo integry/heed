@@ -1097,6 +1097,8 @@ export type PackedLabel = {
 };
 
 type CellItem = LayoutItem & {
+  /** A resize hint, not a position placed by the user. */
+  seeded?: boolean;
   cell: Cell;
   /**
    * The label as wrapped, cut to one line and to a narrow one, in CSS pixels.
@@ -1555,7 +1557,13 @@ function cellGuards(
       ].every(([x, y]) => inSlice(x, y))
     )
       return false;
-    if (labelInner > 0 && pointRectDistance(CENTER, rect) < labelInner + margin)
+    // Match the visible Today rim guard before choosing a side. Otherwise
+    // a valid alternate position can be lost when the highlight fades.
+    const innerMargin = focus === "today" ? rimMargin * unit : margin;
+    if (
+      labelInner > 0 &&
+      pointRectDistance(CENTER, rect) < labelInner + innerMargin
+    )
       return false;
     if (
       !whole &&
@@ -2810,6 +2818,13 @@ export function layoutRadar(
         shrink: shrinkOf(band),
         largest,
         final,
+        // A sparse outer cell has room to try the visible clearance from
+        // the outset rather than losing its title after the initial pack.
+        ...(items.length <= 6 &&
+          band !== "today" &&
+          focus === "today" && {
+            rimMargin: RIM_LABEL_MARGIN,
+          }),
       });
     // A band squeezed by another focus may have no room for its labels at
     // all: its bubbles and badges alone, still apart.
@@ -3074,13 +3089,21 @@ export function layoutRadar(
       const guards = cellGuards(cell, unit, shownPills, edges, turn, focus);
       const { inner, outer, span } = guards.screen;
       const spots: Position[] = [];
+      // On a small radar a single outer title may have only a pixel or
+      // two of clearance along the curve. Search that arc more closely
+      // without increasing the cost of crowded layouts.
+      const fine =
+        items.length <= 6 && cell.band !== "today" && cellSizes.get(key) === 1;
       const rows = 16;
       for (let row = 0; row < rows; row++) {
         const radius = (row + 0.5) / rows;
         const distance = inner + radius * (outer - inner);
         const columns = Math.max(
           1,
-          Math.min(90, Math.ceil((distance * span) / (6 * unit))),
+          Math.min(
+            fine ? 480 : 90,
+            Math.ceil((distance * span) / ((fine ? 1 : 6) * unit)),
+          ),
         );
         for (let column = 0; column < columns; column++)
           spots.push({ angle: (column + 0.5) / columns, radius });
@@ -3151,8 +3174,13 @@ export function layoutRadar(
       );
     // Elsewhere in a cell of a few items, nearest first, the bubble at its
     // size; a crowded cell has no open space to find.
+    const count = cellSizes.get(cellKey(item.cell)) ?? 0;
+    // A lone auto-placed outer bubble can move to fit its whole title
+    // without trading places. Never move a manually positioned item.
+    const movableSeed =
+      item.seeded && count === 1 && items.length <= 6 && !fullLabels;
     const sorted =
-      item.position || (cellSizes.get(cellKey(item.cell)) ?? 0) > 6
+      (item.position && !movableSeed) || count > 6
         ? []
         : spots
             .map((position) => ({ position, point: screen.point(position) }))
@@ -3182,7 +3210,7 @@ export function layoutRadar(
         if (fit) return { ...fit, position };
       }
     };
-    const small = (cellSizes.get(cellKey(item.cell)) ?? 0) <= 6;
+    const small = count <= 6;
     // The bubble keeps its size, and so its token inside or on the sub-line.
     const { label, sub } = labelAt(item, own.r, unit);
     for (const variant of [

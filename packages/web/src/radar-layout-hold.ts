@@ -42,7 +42,7 @@ export function seedFromPacking<
     if (entry.position) return entry;
     const last = previous.get(entry.id);
     return last && last.cell === packingCell(entry)
-      ? { ...entry, position: last.position }
+      ? { ...entry, position: last.position, seeded: true }
       : entry;
   });
 }

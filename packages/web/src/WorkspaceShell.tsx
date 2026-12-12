@@ -81,6 +81,7 @@ export function PhoneTabs({
   tab: PhoneTab;
   choose?: (tab: PhoneTab) => void;
 }) {
+  if (!choose) return <div className="phone-tabs" aria-hidden="true" />;
   return (
     <div className="phone-tabs" role="tablist" aria-label="View">
       {(["list", "radar"] as const).map((option) => (
@@ -89,8 +90,7 @@ export function PhoneTabs({
           type="button"
           role="tab"
           aria-selected={tab === option}
-          disabled={!choose}
-          onClick={() => choose?.(option)}
+          onClick={() => choose(option)}
         >
           {option === "list" ? "List" : "Radar"}
         </button>

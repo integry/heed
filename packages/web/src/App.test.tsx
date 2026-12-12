@@ -761,12 +761,14 @@ it("clears the line, shows working in the line, and drains queued commands in or
     },
   ]);
   const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
-  expect(thread.dataset.open).toBe("true");
+  expect(thread.dataset.open).toBe("false");
   vi.spyOn(thread, "scrollHeight", "get").mockReturnValue(640);
   second.resolve(commandResult("Checked the changelog."));
   await screen.findByText("Checked the changelog.");
   expect(thread.scrollTop).toBe(640);
   expect(draft.value).toBe("Work in progress");
+  expect(screen.queryByText("Prepared the release.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /1 earlier/ }));
   expect(screen.getByText("Prepared the release.")).toBeTruthy();
 
   fireEvent.keyDown(draft, { key: "Escape" });
@@ -979,6 +981,25 @@ it("hides only dense phone overview labels, not the accessible bubbles", async (
   );
 });
 
+it("keeps three consecutive commands compact until earlier replies are requested", async () => {
+  const { send } = await openCommandBar(
+    commandResult("Draft added."),
+    commandResult("Call added."),
+    commandResult("I didn't catch that."),
+  );
+  send("Draft the Q1 plan");
+  await screen.findByText("Draft added.");
+  send("Call the bank tomorrow");
+  await screen.findByText("Call added.");
+  send("Finish it then call the agent");
+  await screen.findByText("I didn't catch that.");
+  expect(screen.queryByText("Draft added.")).toBeNull();
+  expect(screen.queryByText("Call added.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /2 earlier/ }));
+  expect(screen.getByText("Draft added.")).toBeTruthy();
+  expect(screen.getByText("Call added.")).toBeTruthy();
+});
+
 it("opens session history on focus and returns to compact on empty blur", async () => {
   const { draft, send } = await openCommandBar(
     commandResult("Release notes ready."),
@@ -994,7 +1015,9 @@ it("opens session history on focus and returns to compact on empty blur", async 
   await screen.findByText("Review scheduled.");
 
   const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
-  expect(thread.dataset.open).toBe("true");
+  expect(thread.dataset.open).toBe("false");
+  expect(screen.queryByText("Release notes ready.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /1 earlier/ }));
   act(() => thread.focus());
   expect(thread.dataset.open).toBe("true");
 
@@ -1036,9 +1059,10 @@ it("shows a long reply in full as plain text and scrolls a new command into view
   const thread = document.querySelector<HTMLDivElement>(".chat-thread")!;
   vi.spyOn(thread, "scrollHeight", "get").mockReturnValue(800);
   send("Summarize the rollout risks");
-  expect(screen.getByText(summary)).toBeTruthy();
+  expect(screen.queryByText(summary)).toBeNull();
+  expect(screen.getByRole("button", { name: /1 earlier/ })).toBeTruthy();
   expect(screen.getByRole("status", { name: "Working" })).toBeTruthy();
-  expect(thread.dataset.open).toBe("true");
+  expect(thread.dataset.open).toBe("false");
   expect(thread.scrollTop).toBe(800);
 });
 
@@ -2964,6 +2988,39 @@ it.each([
 );
 
 it.each([
+  [true, 932, 410],
+  [true, 932, 500],
+  [false, 358, 440],
+] as const)(
+  "labels both sparse day and week items without a highlight (desktop: %s)",
+  async (desktop, width, height) => {
+    mockViewport(desktop);
+    mockRadarSize(width, height);
+    const item = { ...goal, progress: { done: 0, total: 0 } };
+    const { container } = await openWorkspace(undefined, {
+      ...snapshot,
+      items: [
+        { ...item, id: "item1", title: "Draft the Q1 plan" },
+        {
+          ...item,
+          id: "item3",
+          title: "Call the bank",
+          scheduled_on: "2024-04-04",
+        },
+      ],
+    });
+    const titles = [
+      ...container.querySelectorAll(".radar-item-label .radar-item-title"),
+    ].map((label) =>
+      [...label.querySelectorAll("tspan")]
+        .map((line) => line.textContent)
+        .join(" "),
+    );
+    expect(titles.sort()).toEqual(["Call the bank", "Draft the Q1 plan"]);
+  },
+);
+
+it.each([
   [320, 272, 245],
   [360, 360, 560],
   [390, 390, 560],
@@ -3030,9 +3087,8 @@ it.each([
       const lines = [...label!.querySelectorAll(".radar-item-title tspan")].map(
         (line) => line.textContent,
       );
-      // A phone cuts its labels at about 12 characters.
-      if (phone) expect(lines.join(" ")).toMatch(/^Review( paym)?…$/);
-      else if (width === 1440)
+      // Even on a phone a lone item gets the whole title where it fits.
+      if (phone || width === 1440)
         expect(lines.join(" ")).toBe("Review payment reconciliation");
       else
         expect(lines.join(" ")).toMatch(
@@ -6807,6 +6863,9 @@ it("enforces the guidance limit and applies settings broadcasts to an open edito
   await sendCommand("edit guidance");
   const editor = within(screen.getByRole("dialog", { name: "Guidance" }));
   const textarea = editor.getByLabelText("Instructions for your agents");
+  expect(textarea.getAttribute("placeholder")).toContain(
+    "Client launch work comes first.",
+  );
   const save = editor.getByRole("button", {
     name: "Save guidance",
   }) as HTMLButtonElement;
@@ -14335,6 +14394,15 @@ describe("radar cold start", () => {
     await waitFor(() => expect(TestSocket.current).not.toBe(previousSocket));
     return TestSocket.current;
   }
+
+  it("reserves the phone switch row without advertising views before the snapshot", async () => {
+    mockViewport(false);
+    const socket = await connect();
+    expect(document.querySelector(".phone-tabs")?.textContent).toBe("");
+    expect(screen.queryByRole("tablist")).toBeNull();
+    socket.receive(snapshot);
+    expect(screen.getByRole("tab", { name: "Radar" })).toBeTruthy();
+  });
 
   it("pulses the rings while loading, with no first-run card or hint yet", async () => {
     const socket = await connect();

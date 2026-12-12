@@ -371,9 +371,16 @@ export function phoneTodayLabels(
   sub: string | undefined,
   measure: Measure,
   budget = 1,
+  offerFull = false,
 ): ItemLabelVariants {
   const cut = phoneLabelTitle(title);
-  const variants = itemLabelVariants(cut, "today", sub, measure, budget);
+  const variants = itemLabelVariants(
+    offerFull ? title : cut,
+    "today",
+    sub,
+    measure,
+    budget,
+  );
   const chars = phoneCharacters(cut);
   let end = 0;
   let letters = 0;
