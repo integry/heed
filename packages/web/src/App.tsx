@@ -59,7 +59,9 @@ import {
   isFirstRun,
 } from "./FirstRun";
 import { SelectedItem } from "./SelectedItem";
+import { usePhoneSheet } from "./phone-sheet";
 import { HiddenPopover } from "./HiddenPopover";
+import { WorkspaceMenu } from "./WorkspaceMenu";
 import {
   agentState,
   asker,
@@ -1109,6 +1111,15 @@ function Workspace({
     setListScrolled(false);
   };
   const inspectedCard = inspected && cardDetails(inspected);
+  // On a phone's Radar view the open card is a bottom sheet over the radar:
+  // a tap outside it or a swipe down closes it (see `usePhoneSheet`).
+  usePhoneSheet(
+    phone &&
+      phoneTab === "radar" &&
+      !firstRun &&
+      Boolean(inspected || teaching),
+    () => (inspected ? closeItemCard() : setTeaching(null)),
+  );
 
   /** What the item card shows beyond the item itself. */
   function cardDetails(item: Item) {
@@ -1829,10 +1840,12 @@ function Workspace({
             return "";
           case "show completed ghosts":
           case "hide completed ghosts":
-            setShowGhosts(intent.command === "show completed ghosts");
-            return intent.command === "show completed ghosts"
-              ? "Showing completed ghosts."
-              : "Completed ghosts hidden.";
+          case "show finished items":
+          case "hide finished items": {
+            const show = intent.command.startsWith("show ");
+            setShowGhosts(show);
+            return show ? "Showing finished items." : "Finished items hidden.";
+          }
           case "enable notifications":
             allowed("notifications");
             setActivePanel({ kind: "push" });
@@ -1997,87 +2010,38 @@ function Workspace({
       data-cold-start={coldStartPhase ?? undefined}
     >
       <header className="attention-header">
-        <details className="wordmark-menu">
-          <summary aria-label="Heed workspace menu">
-            <Wordmark />
-          </summary>
-          <div
-            className="wordmark-actions"
-            onClick={(event) => {
-              if (
-                event.target instanceof Element &&
-                event.target.closest("button, a")
-              )
-                event.currentTarget.closest("details")?.removeAttribute("open");
-            }}
-          >
-            {HeaderStart && <HeaderStart {...slotProps} />}
-            {lens.id === "dependencies" && radarLens && (
-              <button
-                className="text-control"
-                type="button"
-                onClick={closeGraph}
-              >
-                Back to Radar
-              </button>
-            )}
-            <button
-              className="text-control"
-              type="button"
-              onClick={() => {
-                setReplyId(undefined);
-                command.newCommand();
-                command.setDraft("add ");
-                command.line.current?.focus({ preventScroll: true });
-              }}
-              disabled={!live || command.busy || Boolean(command.voice)}
-            >
-              Add item
-            </button>
-            <button
-              className="text-control"
-              type="button"
-              onClick={() => setActivePanel({ kind: "history" })}
-            >
-              History
-            </button>
-            <button
-              className="text-control"
-              type="button"
-              onClick={() => setActivePanel({ kind: "hidden" })}
-            >
-              Hidden items
-            </button>
-            <button
-              className="text-control"
-              type="button"
-              onClick={() => setShowGhosts(!showGhosts)}
-            >
-              {showGhosts ? "Hide completed ghosts" : "Show completed ghosts"}
-            </button>
-            <button
-              className="text-control"
-              type="button"
-              onClick={() => setActivePanel({ kind: "guidance" })}
-              disabled={!state.settings}
-            >
-              Guidance
-            </button>
-            {!!options?.extraSettingsScreens?.length && (
-              <button
-                className="text-control"
-                type="button"
-                onClick={() => setActivePanel({ kind: "host" })}
-              >
-                Settings
-              </button>
-            )}
-            {HeaderEnd && <HeaderEnd {...slotProps} />}
-            <small className="heed-version">
-              Heed {import.meta.env.HEED_VERSION}
-            </small>
-          </div>
-        </details>
+        <WorkspaceMenu
+          wordmark={<Wordmark />}
+          lensId={lens.id}
+          headerStart={HeaderStart && <HeaderStart {...slotProps} />}
+          headerEnd={HeaderEnd && <HeaderEnd {...slotProps} />}
+          backToRadar={
+            lens.id === "dependencies" && radarLens ? closeGraph : undefined
+          }
+          addItem={() => {
+            // Focus first: focusing the line reopens the conversation, which
+            // a new command then closes.
+            command.line.current?.focus({ preventScroll: true });
+            setReplyId(undefined);
+            command.newCommand();
+            command.setDraft("add ");
+          }}
+          addDisabled={!live || command.busy || Boolean(command.voice)}
+          openHistory={() => setActivePanel({ kind: "history" })}
+          openHidden={() => setActivePanel({ kind: "hidden" })}
+          hiddenCount={derived.counts.hidden}
+          showFinished={showGhosts}
+          toggleFinished={() => setShowGhosts(!showGhosts)}
+          openAgents={() => setActivePanel({ kind: "agents" })}
+          openGuidance={() => setActivePanel({ kind: "guidance" })}
+          guidanceDisabled={!state.settings}
+          openSettings={
+            options?.extraSettingsScreens?.length
+              ? () => setActivePanel({ kind: "host" })
+              : undefined
+          }
+          version={import.meta.env.HEED_VERSION}
+        />
         {phone && listScrolled && (
           <p className="phone-summary">{compactCounts(derived.counts)}</p>
         )}
@@ -2494,10 +2458,11 @@ function Workspace({
       )}
       {panel === "hidden" && (
         <Panel title="Hidden items" close={closePanel}>
-          {!hidden.projects.length &&
-          !hidden.items.length &&
-          !emptyProjects.length ? (
-            <p className="empty">No hidden items.</p>
+          {/* Only what the person hid: a project left off the radar for
+              having nothing drawn is not hidden (the header's "N hidden"
+              popover offers to show it). */}
+          {!hidden.projects.length && !hidden.items.length ? (
+            <p className="empty">Nothing is hidden.</p>
           ) : (
             <>
               {hidden.projects.length > 0 && (
@@ -2527,33 +2492,9 @@ function Workspace({
                   </ul>
                 </section>
               )}
-              {emptyProjects.length > 0 && (
-                // Left off the radar for having nothing drawn, not hidden:
-                // Show gives one back its slice on this device.
-                <section aria-label="Empty projects">
-                  <h3>Empty projects</h3>
-                  <ul className="item-list hidden-list">
-                    {emptyProjects.map((project) => (
-                      <li key={project.id}>
-                        <span>{project.name} (empty)</span>
-                        <button
-                          className="subtle"
-                          type="button"
-                          aria-label={`Show ${project.name} (empty)`}
-                          onClick={() => showEmptyProject(project.id)}
-                        >
-                          Show
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
               {hidden.items.length > 0 && (
                 <section aria-label="Hidden items">
-                  {(hidden.projects.length > 0 || emptyProjects.length > 0) && (
-                    <h3>Items</h3>
-                  )}
+                  {hidden.projects.length > 0 && <h3>Items</h3>}
                   <ul className="item-list hidden-list">
                     {hidden.items.map((item) => (
                       <li key={item.id}>

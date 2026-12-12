@@ -162,6 +162,12 @@ import {
   pinRimLabels,
   RIM_PIN_PAD,
   rimLabelPlace,
+  clampPhoneRim,
+  phoneRadarViewport,
+  phoneRimBox,
+  phoneRimPlace,
+  PHONE_RIM,
+  phoneLabelTitle,
   useRadarLabelMeasure,
   wrapRadarLabel,
 } from "./radar-labels";
@@ -201,6 +207,7 @@ import {
 } from "./radar-layout-hold";
 import "./radar.css";
 import { useProjectColors } from "./ProjectBadge";
+import { usePhone } from "./phone-layout";
 import {
   COLD_START_CLEAR_MS,
   COLD_START_LOADING_BANDS,
@@ -220,6 +227,11 @@ import {
 const LOADING_RIM_LABELS = Array.from({ length: 4 }, (_, index) => ({
   angle: -Math.PI / 2 + (index * Math.PI) / 2,
   width: 130,
+}));
+/** The same stand-ins for a phone's compact badges. */
+const LOADING_PHONE_RIM = LOADING_RIM_LABELS.map(({ angle }) => ({
+  angle,
+  ...phoneRimBox(24, 0),
 }));
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -879,6 +891,11 @@ export type RimLabel = {
   badgeWidth: number;
   /** The whole label, in CSS pixels. */
   width: number;
+  /**
+   * A phone's compact badge (see `PHONE_RIM`): the chip over its count, just
+   * outside the rim, with no name or leader. Its box's height in pixels.
+   */
+  compactHeight?: number;
 };
 
 const angleDelta = (angle: number) =>
@@ -1014,6 +1031,8 @@ function RadarProjectLabels({
   /** A tag's width with the count it shows, in CSS pixels. */
   const widthOf = (id: string) => {
     const label = labels.get(id)!;
+    if (label.compactHeight !== undefined)
+      return phoneRimBox(label.badgeWidth, countOf(id)).width;
     const digits = (count: number) => String(count).length;
     return (
       label.width +
@@ -1033,6 +1052,27 @@ function RadarProjectLabels({
     viewport.scale,
   );
 
+  /**
+   * A phone's compact badge, just outside the rim at its slice's middle and
+   * kept inside the view while it is not magnified (see `phoneRimPlace`):
+   * its box's left and middle, in scene units, with no leader.
+   */
+  const compactPlace = (angle: number, width: number, height: number) => {
+    const box = { angle, width, height };
+    let point = phoneRimPlace(box, RADAR_RADIUS * scale);
+    if (zoom.k === 1)
+      point = clampPhoneRim(
+        point,
+        box,
+        viewport.width * viewport.scale,
+        viewport.height * viewport.scale,
+      );
+    return {
+      x: CENTER.x + (point.x - width / 2) / scale,
+      y: CENTER.y + point.y / scale,
+      leader: [] as Point[],
+    };
+  };
   const tag = (project: Project) => {
     const sector = sectorOf.get(project.id)!;
     const label = labels.get(project.id)!;
@@ -1041,15 +1081,18 @@ function RadarProjectLabels({
     const pin = pins.get(project.id);
     // A pinned tag has no leader: its opaque tag already sits at its wedge,
     // and a line from the slice read as a stray floating dash.
+    const count = countOf(project.id);
+    const width = widthOf(project.id);
+    const compact = label.compactHeight;
     const place = pin
       ? {
           x: (pin.x - zoom.x) / zoom.k,
           y: (pin.y - zoom.y) / zoom.k,
           leader: [] as Point[],
         }
-      : rimLabelPlace(middle, label.width, scale);
-    const count = countOf(project.id);
-    const width = widthOf(project.id);
+      : compact !== undefined
+        ? compactPlace(middle, width, compact)
+        : rimLabelPlace(middle, label.width, scale);
     const canEdit = openEditor && project.id !== INBOX_PROJECT_ID;
     const movable = reorder && project.id !== INBOX_PROJECT_ID;
     const px = 1 / scale;
@@ -1093,14 +1136,23 @@ function RadarProjectLabels({
             <rect
               className="radar-project-backdrop"
               x={-RIM_PIN_PAD * px}
-              y={-(RIM_LABEL.badgeHeight / 2 + RIM_PIN_PAD) * px}
+              y={-((compact ?? RIM_LABEL.badgeHeight) / 2 + RIM_PIN_PAD) * px}
               width={(width + 2 * RIM_PIN_PAD) * px}
-              height={(RIM_LABEL.badgeHeight + 2 * RIM_PIN_PAD) * px}
+              height={
+                ((compact ?? RIM_LABEL.badgeHeight) + 2 * RIM_PIN_PAD) * px
+              }
               rx={6 * px}
             />
           )}
           <g
-            transform={translate({ x: (label.badgeWidth / 2) * px, y: 0 })}
+            transform={translate(
+              compact !== undefined
+                ? {
+                    x: (width / 2) * px,
+                    y: ((RIM_LABEL.badgeHeight - compact) / 2) * px,
+                  }
+                : { x: (label.badgeWidth / 2) * px, y: 0 },
+            )}
             data-canvas-drag={movable || undefined}
             data-canvas-no-double-zoom={movable || undefined}
             {...pointer}
@@ -1121,9 +1173,23 @@ function RadarProjectLabels({
             <RadarProjectBadge project={label.badge} scale={scale} rim />
           </g>
           <text
-            x={(label.badgeWidth + RIM_LABEL.spacing) * px}
+            x={
+              compact !== undefined
+                ? (width / 2) * px
+                : (label.badgeWidth + RIM_LABEL.spacing) * px
+            }
+            y={
+              compact !== undefined
+                ? ((compact - PHONE_RIM.countHeight) / 2) * px
+                : undefined
+            }
             dy="0.35em"
-            fontSize={RIM_LABEL.font * px}
+            fontSize={
+              (compact !== undefined ? PHONE_RIM.countFont : RIM_LABEL.font) *
+              px
+            }
+            textAnchor={compact !== undefined ? "middle" : undefined}
+            data-compact={compact !== undefined || undefined}
             className="radar-project-label"
             role={canEdit ? "button" : undefined}
             tabIndex={canEdit ? 0 : undefined}
@@ -1176,14 +1242,20 @@ function RadarProjectLabels({
                 : undefined
             }
           >
-            <tspan className="radar-project-name">{label.name}</tspan>
-            <tspan
-              className="radar-project-count"
-              dx={RIM_LABEL.spacing * px}
-              fontSize={RIM_LABEL.countFont * px}
-            >
-              {`· ${count}`}
-            </tspan>
+            {compact !== undefined ? (
+              <tspan className="radar-project-count">{count}</tspan>
+            ) : (
+              <>
+                <tspan className="radar-project-name">{label.name}</tspan>
+                <tspan
+                  className="radar-project-count"
+                  dx={RIM_LABEL.spacing * px}
+                  fontSize={RIM_LABEL.countFont * px}
+                >
+                  {`· ${count}`}
+                </tspan>
+              </>
+            )}
             <title>{project.name}</title>
           </text>
         </g>
@@ -1363,6 +1435,9 @@ export function RadarLens({
 }: RadarLensProps) {
   // Auto and earlier-palette colours resolve against every project.
   const projectColors = useProjectColors(allProjects);
+  // A phone draws compact project badges, and a bubble drags only after a
+  // long-press (see `PHONE_RIM` and `useCanvasDrag`).
+  const phone = usePhone();
   // Keep the project tint even when the bubble has no badge.
   const identities = useMemo(
     () =>
@@ -1395,7 +1470,7 @@ export function RadarLens({
     () => toasts.show({ text: "Move cancelled.", brief: true }),
     [toasts],
   );
-  const drag = useCanvasDrag<Gesture>(clearPreview, cancelled);
+  const drag = useCanvasDrag<Gesture>(clearPreview, cancelled, { phone });
   const { cancel: cancelGesture, start: startDrag } = drag;
   const pickSource = dependencyPick && items.get(dependencyPick.sourceId);
   const picking = Boolean(pickSource);
@@ -1668,7 +1743,10 @@ export function RadarLens({
           if (sector === -1) return [];
           const band = bandById.get(item.id)!;
           const measure = measureLabel ?? labelWidth;
-          const title = item.short_title ?? item.title;
+          // A phone's labels are short (see `phoneLabelTitle`).
+          const title = phone
+            ? phoneLabelTitle(item.short_title ?? item.title)
+            : (item.short_title ?? item.title);
           // The focused band's and Today's labels are full, the others'
           // compact (see `hasFullLabels`).
           const full = hasFullLabels(band, focusedBand);
@@ -1748,6 +1826,7 @@ export function RadarLens({
       now,
       timeFormatter,
       tagShapes,
+      phone,
     ],
   );
   // The size the overview is packed at. A resize within `holdsLayout` (a
@@ -1852,18 +1931,19 @@ export function RadarLens({
         ({ project }) =>
           !(savedProjects.length === 1 && project.id === INBOX_PROJECT_ID),
       );
-      const names = hasRimLabels
-        ? fitRimNames(
-            size.width,
-            size.height,
-            drawn.map(({ angle, fixed, project }) => ({
-              angle,
-              fixed,
-              name: project.name,
-            })),
-            measure,
-          )
-        : [];
+      const names =
+        hasRimLabels && !phone
+          ? fitRimNames(
+              size.width,
+              size.height,
+              drawn.map(({ angle, fixed, project }) => ({
+                angle,
+                fixed,
+                name: project.name,
+              })),
+              measure,
+            )
+          : [];
       const fitted = new Map(
         drawn.map(({ project }, index) => [project.id, names[index]]),
       );
@@ -1876,6 +1956,21 @@ export function RadarLens({
             count,
             countWidth,
           }): [string, RimLabel] => {
+            // A phone shows the chip and its count only (see `PHONE_RIM`).
+            if (phone) {
+              const box = phoneRimBox(badgeWidth, count);
+              return [
+                project.id,
+                {
+                  name: "",
+                  count,
+                  badge,
+                  badgeWidth,
+                  width: box.width,
+                  compactHeight: box.height,
+                },
+              ];
+            }
             const name =
               fitted.get(project.id) ??
               clipRimName(project.name, RIM_LABEL.nameWidth, measure);
@@ -1906,6 +2001,7 @@ export function RadarLens({
       measureLabel,
       restAngle,
       hasRimLabels,
+      phone,
     ],
   );
   /** The view that fits the globe and these rim labels on its slices. */
@@ -1915,31 +2011,48 @@ export function RadarLens({
       labels: Map<string, RimLabel>,
       { width, height }: ChartSize,
     ) => {
+      const turn = (restAngle * Math.PI) / 180;
+      const drawnAngles = savedProjects.flatMap(({ id }, sector) => {
+        const label = labels.get(id);
+        if (!label || (savedProjects.length === 1 && id === INBOX_PROJECT_ID))
+          return [];
+        return [
+          {
+            label,
+            angle:
+              sliceMiddle(sector, savedProjects.length, sliceWeights) + turn,
+          },
+        ];
+      });
+      // A phone: the globe fills the view's width, with compact badges just
+      // outside its rim (see `phoneRadarViewport`).
+      if (phone && !inGoal)
+        return phoneRadarViewport(
+          width,
+          height,
+          hasRimLabels
+            ? drawnAngles.map(({ angle, label }) => ({
+                angle,
+                width: label.width,
+                height: label.compactHeight ?? RIM_LABEL.badgeHeight,
+              }))
+            : loading
+              ? LOADING_PHONE_RIM
+              : [],
+        );
       // Loading, the globe is drawn at the size it will most likely have
       // once project tags arrive, so it does not shrink when they do.
       if (!hasRimLabels)
         return loading && !inGoal
           ? radarRimViewport(width, height, LOADING_RIM_LABELS)
           : radarViewport(width, height, inGoal);
-      const turn = (restAngle * Math.PI) / 180;
       return radarRimViewport(
         width,
         height,
-        savedProjects.flatMap(({ id }, sector) => {
-          const label = labels.get(id);
-          if (!label || (savedProjects.length === 1 && id === INBOX_PROJECT_ID))
-            return [];
-          return [
-            {
-              angle:
-                sliceMiddle(sector, savedProjects.length, sliceWeights) + turn,
-              width: label.width,
-            },
-          ];
-        }),
+        drawnAngles.map(({ angle, label }) => ({ angle, width: label.width })),
       );
     },
-    [hasRimLabels, loading, inGoal, restAngle, savedProjects],
+    [hasRimLabels, loading, inGoal, restAngle, savedProjects, phone],
   );
   // The view by load alone tells how large Today is on screen, and so how
   // much of the circle each slice needs for its Today bubbles and labels.
@@ -2101,6 +2214,7 @@ export function RadarLens({
       JSON.stringify([
         layoutKey,
         projectIds,
+        phone,
         goal
           ? setup.map(({ id }) => id)
           : [
@@ -2137,6 +2251,7 @@ export function RadarLens({
     [
       layoutKey,
       projectIds,
+      phone,
       goal,
       setup,
       layoutScale,
@@ -2155,8 +2270,9 @@ export function RadarLens({
       base: baseEdges,
       rotation: restAngle,
       focus: focusedBand,
+      keepBubbles: phone,
     }),
-    [edges, baseEdges, restAngle, focusedBand],
+    [edges, baseEdges, restAngle, focusedBand, phone],
   );
   const buildLayout = (previous?: {
     scale: number;
@@ -3979,9 +4095,13 @@ export function RadarLens({
     };
   }
 
-  /** Clicking empty sector and ring space starts a new item there. */
+  /**
+   * Double-clicking empty sector and ring space starts a new item there. A
+   * single click only deselects: people click empty canvas all the time to
+   * deselect, blur or dismiss.
+   */
   function startAt(event: MouseEvent<SVGSVGElement>) {
-    if (!startItem || !live || event.detail > 1 || drag.dragging()) return;
+    if (!startItem || !live || drag.dragging()) return;
     if ((event.target as Element).closest(EMPTY_RADAR_TARGET)) return;
     const point = scenePoint(event);
     const prefix = startPrefix(point, boundsFor(shownFocus.current));
@@ -4420,7 +4540,7 @@ export function RadarLens({
   const canDoubleActivate = (bubble: Bubble) =>
     Boolean(editTitle || (zoomedCell && bubble.opensGoal));
 
-  /** Double-clicking empty space fits the cell there, or zooms out again. */
+  /** Double-tapping empty space fits the cell there, or zooms out again. */
   function zoomAt(event: MouseEvent<SVGSVGElement>) {
     if (goal || picking || drag.dragging()) return false;
     if ((event.target as Element).closest(EMPTY_RADAR_TARGET)) return false;
@@ -4843,8 +4963,10 @@ export function RadarLens({
               const mouse =
                 !("pointerType" in event.nativeEvent) ||
                 event.nativeEvent.pointerType !== "touch";
+              // On empty space a mouse double-click starts an item there; a
+              // finger's double-tap fits the cell instead (see onClick).
               if (!bubble) {
-                if (mouse) zoomAt(event);
+                if (mouse && !picking) startAt(event);
                 return;
               }
               if (picking || !canDoubleActivate(bubble)) return;
@@ -4868,8 +4990,14 @@ export function RadarLens({
                   document.activeElement.blur();
                 return;
               }
-              // With an item selected, the first click only deselects it.
-              if (selectedId === null) startAt(event);
+              // A single click on empty space only deselects and blurs; a
+              // double-click starts an item there.
+              if (
+                event.detail <= 1 &&
+                document.activeElement instanceof HTMLElement &&
+                document.activeElement !== document.body
+              )
+                document.activeElement.blur();
               select(null);
             }}
           >

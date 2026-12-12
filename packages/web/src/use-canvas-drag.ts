@@ -2,8 +2,28 @@ import { useCallback, useEffect, useRef, type PointerEvent } from "react";
 
 /** How long a touch press is held before it becomes a drag. */
 export const CANVAS_HOLD_MS = 420;
-const holdTime = CANVAS_HOLD_MS;
 const moveThreshold = 5;
+
+/**
+ * On a phone a press is a tap unless it is held: every pointer must be held
+ * this long, still, before a move drags it (a long-press, then a move).
+ */
+export const PHONE_HOLD_MS = 350;
+/**
+ * On a phone, how far a pointer may wander before it counts as a move. A
+ * release within it and `PHONE_TAP_MS` is a tap, which opens the item.
+ */
+export const PHONE_TAP_SLOP = 8;
+export const PHONE_TAP_MS = 300;
+
+export type CanvasDragOptions = {
+  /**
+   * The phone's gesture: every pointer, not only touch, must be held
+   * `PHONE_HOLD_MS` before it drags, a move within `PHONE_TAP_SLOP` is still
+   * a tap, and a held press released without moving still clicks.
+   */
+  phone?: boolean;
+};
 
 /**
  * A press-and-drag gesture on a canvas. While a drag is in progress, Escape
@@ -13,7 +33,10 @@ const moveThreshold = 5;
 export function useCanvasDrag<Data>(
   clearPreview: () => void,
   onEscape?: () => void,
+  { phone = false }: CanvasDragOptions = {},
 ) {
+  const holdTime = phone ? PHONE_HOLD_MS : CANVAS_HOLD_MS;
+  const threshold = phone ? PHONE_TAP_SLOP : moveThreshold;
   const pointer = useRef<{
     id: number;
     x: number;
@@ -28,6 +51,14 @@ export function useCanvasDrag<Data>(
   const captured = useRef<Element | null>(null);
   const suppressClick = useRef(false);
   const escapeListener = useRef<((event: KeyboardEvent) => void) | null>(null);
+  const phoneRef = useRef(phone);
+  const holdRef = useRef(holdTime);
+  const thresholdRef = useRef(threshold);
+  useEffect(() => {
+    phoneRef.current = phone;
+    holdRef.current = holdTime;
+    thresholdRef.current = threshold;
+  });
   const onEscapeRef = useRef(onEscape);
   useEffect(() => {
     onEscapeRef.current = onEscape;
@@ -43,7 +74,8 @@ export function useCanvasDrag<Data>(
     clearTimeout(hold.current);
     hold.current = undefined;
     stopListening();
-    if (pointer.current?.moved || pointer.current?.armed)
+    // On a phone a held press released without moving is still a tap.
+    if (pointer.current?.moved || (pointer.current?.armed && !phoneRef.current))
       suppressClick.current = true;
     pointer.current = null;
     captured.current = null;
@@ -108,14 +140,15 @@ export function useCanvasDrag<Data>(
       };
       escapeListener.current = listener;
       window.addEventListener("keydown", listener, true);
-      // Touch pointers already have implicit capture. Preserve native tap targets.
-      if (event.pointerType === "touch") {
+      // Touch pointers already have implicit capture. Preserve native tap
+      // targets. On a phone every pointer is held before it drags.
+      if (event.pointerType === "touch" || phoneRef.current) {
         hold.current = setTimeout(() => {
           hold.current = undefined;
           if (pointer.current !== current) return;
           current.armed = true;
           transferCapture(current);
-        }, holdTime);
+        }, holdRef.current);
       } else {
         event.currentTarget.setPointerCapture?.(event.pointerId);
       }
@@ -129,7 +162,7 @@ export function useCanvasDrag<Data>(
     if (current.moved) return current.data;
     if (
       Math.hypot(event.clientX - current.x, event.clientY - current.y) <
-      moveThreshold
+      thresholdRef.current
     )
       return;
     if (hold.current !== undefined) {

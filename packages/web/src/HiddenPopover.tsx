@@ -1,5 +1,6 @@
 import type { CanvasItem, Project } from "@heedwork/core";
 import { useEffect, useId, useRef, useState } from "react";
+import { useDismiss } from "./popover";
 
 /**
  * The count line's "N hidden": a button that opens a popover listing every
@@ -38,25 +39,13 @@ export function HiddenPopover({
     root.current
       ?.querySelector<HTMLElement>(".hidden-popover button:not(:disabled)")
       ?.focus();
-    function onPointerDown(event: PointerEvent) {
-      if (event.target instanceof Node && !root.current?.contains(event.target))
-        setOpen(false);
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      setOpen(false);
-      button.current?.focus();
-    }
-    document.addEventListener("pointerdown", onPointerDown);
-    // Before the workspace's own Escape handling, which leaves item views.
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
   }, [open]);
+  useDismiss({
+    open,
+    root,
+    trigger: button,
+    close: () => setOpen(false),
+  });
 
   // Showing the last entry leaves nothing to list.
   const emptyProjects = hidden.empty ?? [];

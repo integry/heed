@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   INBOX_PROJECT_ID,
   isLive,
@@ -10,6 +10,7 @@ import {
 } from "@heedwork/core";
 import { useResource } from "./api";
 import { shortAgo, waitsOnUser } from "./agent-state";
+import { useDismiss } from "./popover";
 
 /** What one agent is doing, derived from the items it reports on. */
 export interface AgentSummary {
@@ -372,25 +373,12 @@ export function AgentStatus({
   );
   const tone = agentPillTone(summaries);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.isComposing) return;
-      event.stopPropagation();
-      setOpen(false);
-      button.current?.focus({ preventScroll: true });
-    }
-    function onPointerDown(event: PointerEvent) {
-      if (event.target instanceof Node && !wrap.current?.contains(event.target))
-        setOpen(false);
-    }
-    document.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("pointerdown", onPointerDown, true);
-    };
-  }, [open]);
+  useDismiss({
+    open,
+    root: wrap,
+    trigger: button,
+    close: () => setOpen(false),
+  });
 
   if (connectedCount === 0 && !pill.live)
     return (

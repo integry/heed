@@ -133,6 +133,11 @@
 
 /* On a phone the key hides behind the ⓘ button. */
 @media (max-width: 760px) {
+  /* The item's title shows in the bottom sheet, not in a corner pill. */
+  .radar-tooltip {
+    display: none;
+  }
+
   .radar-key-toggle {
     display: grid;
     place-items: center;

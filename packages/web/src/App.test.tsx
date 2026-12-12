@@ -275,9 +275,10 @@ it("mounts host settings and header slots and drops workspace state on switch", 
   });
   // The session check's shell has a header too; the slots come with the
   // workspace's.
-  expect((await screen.findByText("launch")).closest("details")?.open).toBe(
-    false,
-  );
+  expect(
+    (await screen.findByText("launch")).closest<HTMLElement>("[role=menu]")
+      ?.hidden,
+  ).toBe(true);
   const header = screen.getByRole("banner");
   openMenu();
   expect(within(header).getByText("Workspace user")).toBeTruthy();
@@ -453,14 +454,20 @@ function rowTitle(row: HTMLElement) {
 }
 
 function openMenu() {
-  const summary = screen.getByLabelText("Heed workspace menu");
-  const menu = summary.closest("details")!;
-  if (!menu.open) fireEvent.click(summary);
+  const trigger = screen.getByRole("button", { name: "Heed workspace menu" });
+  if (trigger.getAttribute("aria-expanded") !== "true")
+    fireEvent.click(trigger);
+  return screen.getByRole("menu", { name: "Workspace" });
 }
 
+/** A row in the workspace menu, or a host control in one of its slots. */
 function menuAction(name: string) {
-  openMenu();
-  return screen.getByRole("button", { name });
+  const menu = within(openMenu());
+  return (
+    menu.queryByRole("menuitem", { name }) ??
+    menu.queryByRole("menuitemcheckbox", { name }) ??
+    menu.getByRole("button", { name })
+  );
 }
 
 async function findMenuAction(name: string) {
@@ -1823,10 +1830,11 @@ it("starts item creation after a pending model command offers clarification", as
     Response.json({ summary: question, needsClarification: true, changes: [] }),
   );
   send("Could you arrange the billing review?");
-  const add = menuAction("Add item") as HTMLButtonElement;
+  const add = menuAction("Add item…") as HTMLButtonElement;
   expect(add.disabled).toBe(true);
   await screen.findByText(question);
 
+  expect(add.disabled).toBe(false);
   fireEvent.click(add);
   expect(screen.queryByText(question)).toBeNull();
   expect(commandInput().value).toBe("add ");
@@ -2664,6 +2672,24 @@ function keepEmptySlices(...ids: string[]) {
   localStorage.setItem("heed.shownEmptyProjects", JSON.stringify(ids));
 }
 
+let tapClock = 0;
+/**
+ * Two finger taps on empty radar space, which fit the cell there (a mouse
+ * double-click starts an item instead).
+ */
+function doubleTapEmpty(
+  svg: Element,
+  at: { clientX: number; clientY: number },
+) {
+  tapClock += 10_000;
+  for (const time of [tapClock, tapClock + 200]) {
+    const tap = createEvent.click(svg, { ...at, detail: 1 });
+    Object.defineProperty(tap, "pointerType", { value: "touch" });
+    Object.defineProperty(tap, "timeStamp", { value: time });
+    fireEvent(svg, tap);
+  }
+}
+
 function mockRadarSize(width: number, height: number) {
   let resize: (width: number, height: number) => void;
   vi.stubGlobal(
@@ -2777,21 +2803,32 @@ it.each([
     expect(viewHeight * scale).toBeCloseTo(chartHeight);
     const outer = svg.querySelector('.radar-band[data-band="backlog"]')!;
     const diameter = Number(outer.getAttribute("r")) * 2 * scale;
-    // The globe and its labels share the view, the globe at least half of it.
-    expect(diameter).toBeLessThan(Math.min(chartWidth, chartHeight));
-    expect(diameter).toBeGreaterThanOrEqual(
-      0.55 * Math.min(chartWidth, chartHeight) - 1e-6,
-    );
+    const phone = width < 768;
+    if (phone) {
+      // A phone's globe fills the width, less a 12 px gutter at most, with
+      // compact badges just outside its rim.
+      expect(diameter).toBeLessThanOrEqual(chartWidth - 24 + 1e-6);
+      expect(diameter).toBeGreaterThanOrEqual(0.8 * chartWidth - 1e-6);
+      expect(svg.querySelector(".radar-project-leader")).toBeNull();
+    } else {
+      // The globe and its labels share the view, the globe at least half of it.
+      expect(diameter).toBeLessThan(Math.min(chartWidth, chartHeight));
+      expect(diameter).toBeGreaterThanOrEqual(
+        0.55 * Math.min(chartWidth, chartHeight) - 1e-6,
+      );
+    }
     function expectLabels() {
       const projectLabels = svg.querySelectorAll(".radar-project-label");
       expect(projectLabels).toHaveLength(2);
-      expect(
-        projectLabels[1].querySelector(".radar-project-name")?.textContent,
-      ).toMatch(/…$/);
+      if (phone) expect(svg.querySelector(".radar-project-name")).toBeNull();
+      else
+        expect(
+          projectLabels[1].querySelector(".radar-project-name")?.textContent,
+        ).toMatch(/…$/);
       for (const label of projectLabels) {
         expect(label.closest(".radar-project-labels")?.parentElement).toBe(svg);
         expect(Number(label.getAttribute("font-size")) * scale).toBeCloseTo(
-          14.5,
+          phone ? 10.5 : 14.5,
         );
       }
       const label = svg.querySelector(`[data-label-for="${goal.id}"]`);
@@ -2800,7 +2837,9 @@ it.each([
       const lines = [...label!.querySelectorAll(".radar-item-title tspan")].map(
         (line) => line.textContent,
       );
-      if (width === 1440)
+      // A phone cuts its labels at about 12 characters.
+      if (phone) expect(lines.join(" ")).toMatch(/^Review( paym)?…$/);
+      else if (width === 1440)
         expect(lines.join(" ")).toBe("Review payment reconciliation");
       else
         expect(lines.join(" ")).toMatch(
@@ -2971,7 +3010,8 @@ it("shows the built web version as the workspace menu's last line", async () => 
   // Not in the page corner: at the bottom of the "heed" wordmark menu.
   expect(container.querySelector(".attention-footer .heed-version")).toBeNull();
   const menu = version.closest(".wordmark-actions")!;
-  expect(menu.closest("details.wordmark-menu")).toBeTruthy();
+  expect(menu.getAttribute("role")).toBe("menu");
+  expect(menu.closest(".wordmark-menu")).toBeTruthy();
   expect(menu.lastElementChild).toBe(version);
 });
 
@@ -2985,7 +3025,7 @@ function radarBubbleGeometry(bubble: Element) {
   return { x, y, radius };
 }
 
-it("renders packed bubbles and hides a ring label when its reservation fills their cell", async () => {
+it("renders packed bubbles apart, clear of the ring labels, on a phone and a desktop", async () => {
   mockViewport(false);
   const resize = mockRadarSize(360, 300);
   const titles = ["Review payment retries", "Test failover alerts"];
@@ -3016,15 +3056,14 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
     [...container.querySelectorAll<SVGGElement>(".radar-band-label")]
       .filter((label) => label.style.display !== "none")
       .map((label) => label.textContent);
-  // On a small phone the empty bands are strips without labels, and This
-  // week's label gives way to its crowded cell.
-  expect(labels()).toEqual([]);
+  // On a small phone the empty bands are strips without labels. Its bubbles
+  // keep their size, and the crowded cell drops its item labels before This
+  // week's tag gives way, so no Time bands control stands in for it.
+  expect(labels()).toEqual(["THIS WEEK"]);
+  const bands = radar.queryByRole("group", { name: "Time bands" });
   expect(
-    within(radar.getByRole("group", { name: "Time bands" })).getByRole(
-      "button",
-      { name: "This week" },
-    ).hidden,
-  ).toBe(false);
+    bands && within(bands).queryByRole("button", { name: "This week" }),
+  ).toBeNull();
   const [a, b] = titles.map((name) => {
     const geometry = radarBubbleGeometry(radar.getByRole("button", { name }));
     expect(geometry.radius).toBeGreaterThan(0);
@@ -3309,7 +3348,7 @@ it("keeps radar positions on status updates and toggles completed ghosts", async
   expect(marker()).toBe(before);
   const ghost = radar.getByRole("button", { name: finished.title });
   expect(ghost.getAttribute("data-ghost")).toBe("true");
-  fireEvent.click(menuAction("Hide completed ghosts"));
+  fireEvent.click(menuAction("Show finished items"));
   expect(radar.queryByRole("button", { name: finished.title })).toBeNull();
 
   fireEvent.click(radar.getByRole("button", { name: goal.title }));
@@ -3332,7 +3371,7 @@ it("hides completed items from the radar by default and remembers showing them",
   });
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
   expect(radar.queryByRole("button", { name: finished.title })).toBeNull();
-  fireEvent.click(menuAction("Show completed ghosts"));
+  fireEvent.click(menuAction("Show finished items"));
   expect(radar.getByRole("button", { name: finished.title })).toBeTruthy();
   expect(localStorage.getItem("heed.showGhosts")).toBe("true");
 });
@@ -3430,7 +3469,7 @@ it.each(["goal", "overview", "new ancestor schedule", "no ancestor schedule"])(
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
     );
-    if (overview) fireEvent.click(menuAction("Hide completed ghosts"));
+    if (overview) fireEvent.click(menuAction("Show finished items"));
     else fireEvent.click(radar.getByRole("button", { name: parent.title }));
 
     const release = startRadarRingDrop(
@@ -4454,7 +4493,7 @@ it.each(["Radar", "List"])(
     const radar = within(
       screen.getByRole("region", { name: "Attention field" }),
     );
-    fireEvent.click(menuAction("Hide completed ghosts"));
+    fireEvent.click(menuAction("Show finished items"));
     if (source === "List") {
       switchLens("List");
       const list = within(screen.getByRole("region", { name: "List" }));
@@ -4811,10 +4850,10 @@ describe("deep zoom", () => {
     }
   });
 
-  it("fits a cell on double-click, captions it, and zooms out on the next", async () => {
+  it("fits a cell on a double-tap, captions it, and zooms out on the next", async () => {
     const { svg, scale, caption, chart } = await open();
     expect(caption()).toBeNull();
-    fireEvent.doubleClick(svg, empty);
+    doubleTapEmpty(svg, empty);
     const fitted = scale();
     expect(fitted).toBeGreaterThanOrEqual(2);
     expect(caption()!.textContent).toContain("Zupaflow · Today");
@@ -4828,11 +4867,11 @@ describe("deep zoom", () => {
         .textContent.replace(/\n/g, " "),
     ).toContain("Billing agent");
 
-    fireEvent.doubleClick(svg, empty);
+    doubleTapEmpty(svg, empty);
     expect(scale()).toBe(1);
     expect(caption()).toBeNull();
 
-    fireEvent.doubleClick(svg, empty);
+    doubleTapEmpty(svg, empty);
     fireEvent.click(
       within(caption()!).getByRole("button", { name: "Zoom out fully" }),
     );
@@ -4952,7 +4991,7 @@ describe("deep zoom", () => {
 
   it("shows children only past their threshold and selects them in place", async () => {
     const { svg, radar, scale } = await open();
-    fireEvent.doubleClick(svg, empty);
+    doubleTapEmpty(svg, empty);
     const fitted = scale();
     const children = () => radar.queryByRole("button", { name: child.title });
     expect(children()).toBeNull();
@@ -5016,7 +5055,7 @@ describe("deep zoom", () => {
 
   it("returns to 1× from a parent opened right after fitting its cell", async () => {
     const { svg, radar, scale, caption } = await open();
-    fireEvent.doubleClick(svg, empty);
+    doubleTapEmpty(svg, empty);
     expect(scale()).toBeGreaterThanOrEqual(2);
     fireEvent.doubleClick(radar.getByRole("button", { name: longTitle }));
     leaveGoal();
@@ -5026,7 +5065,7 @@ describe("deep zoom", () => {
 
   it("fits a cell for a command that closes an item view", async () => {
     const { svg, radar, scale, caption } = await open();
-    fireEvent.doubleClick(svg, empty);
+    doubleTapEmpty(svg, empty);
     fireEvent.doubleClick(radar.getByRole("button", { name: longTitle }));
     await sendCommand("zoom into zupaflow this week");
     expect(
@@ -5125,7 +5164,7 @@ describe("deep zoom", () => {
     "keeps a %s pan of a fitted cell through a resize",
     async (input) => {
       const { svg, resize } = await open();
-      fireEvent.doubleClick(svg, empty);
+      doubleTapEmpty(svg, empty);
       const fitted = zoomTransform(svg);
       drag(svg, input, true);
       const panned = zoomTransform(svg);
@@ -5140,7 +5179,7 @@ describe("deep zoom", () => {
     "fits a cell again on a resize after a %s press without movement",
     async (input) => {
       const { svg, resize } = await open();
-      fireEvent.doubleClick(svg, empty);
+      doubleTapEmpty(svg, empty);
       const fitted = zoomTransform(svg);
       drag(svg, input, false);
       expect(zoomTransform(svg).toString()).toBe(fitted.toString());
@@ -5159,7 +5198,7 @@ describe("deep zoom", () => {
     vi.spyOn(performance, "now").mockReturnValue(100);
     const frame = vi.spyOn(window, "requestAnimationFrame");
     frame.mockReturnValue(1);
-    fireEvent.doubleClick(svg, empty);
+    doubleTapEmpty(svg, empty);
     act(() => frame.mock.calls.forEach(([run]) => run(150)));
     expect(zoomTransform(svg).k).toBeGreaterThan(1);
     drag(svg, "mouse", true);
@@ -5664,7 +5703,7 @@ it.each([false, true])(
       screen.getByRole("region", { name: "Attention field" }),
     );
     if (!showGhosts) {
-      fireEvent.click(menuAction("Hide completed ghosts"));
+      fireEvent.click(menuAction("Show finished items"));
     }
     fireEvent.click(radar.getByRole("button", { name: goal.title }));
     fireEvent.click(radar.getByRole("button", { name: "Dependencies" }));
@@ -6674,7 +6713,7 @@ it("selects Treemap tiles, zooms into parents and returns through their breadcru
 
   const ghost = lens.getByRole("button", { name: finished.title });
   expect(ghost.parentElement?.getAttribute("data-ghost")).toBe("true");
-  fireEvent.click(menuAction("Hide completed ghosts"));
+  fireEvent.click(menuAction("Show finished items"));
   expect(lens.queryByRole("button", { name: finished.title })).toBeNull();
   fireEvent.click(breadcrumb.getByRole("button", { name: "All projects" }));
   expect(lens.getByRole("button", { name: project.name })).toBeTruthy();
@@ -6794,7 +6833,7 @@ it("places top-level Board cards by project and Radar band with Stream ordering 
   ).toBe("true");
   selectItem(tomorrow.title);
   expect(screen.getByRole("heading", { name: tomorrow.title })).toBeTruthy();
-  fireEvent.click(menuAction("Hide completed ghosts"));
+  fireEvent.click(menuAction("Show finished items"));
   expect(board.queryByRole("button", { name: ghost.title })).toBeNull();
 });
 
@@ -7577,7 +7616,7 @@ it("starts item creation without answering the open handoff in reply mode", asyn
   fireEvent.click(within(question).getByRole("button", { name: "Reply…" }));
   expect(commandInput().placeholder).toBe("Reply to Release agent…");
 
-  fireEvent.click(menuAction("Add item"));
+  fireEvent.click(menuAction("Add item…"));
   expect(screen.queryByRole("button", { name: "Exit reply" })).toBeNull();
   expect(commandInput().value).toBe("add ");
   expect(document.activeElement).toBe(commandInput());
@@ -7860,6 +7899,16 @@ const notes = {
 };
 
 /** Opens the radar with three projects; returns helpers for empty clicks. */
+/** A mouse double-click as a browser reports it: two clicks, then dblclick. */
+function doubleClickAt(
+  target: Element,
+  at: { clientX: number; clientY: number },
+) {
+  fireEvent.click(target, { ...at, detail: 1 });
+  fireEvent.click(target, { ...at, detail: 2 });
+  fireEvent.doubleClick(target, { ...at, detail: 2 });
+}
+
 async function openStartRadar(
   commands: Response[] = [],
   items: Extract<SocketMessage, { type: "SNAPSHOT" }>["items"] = [
@@ -7921,20 +7970,36 @@ async function openStartRadar(
         )
       : EMPTY_SLICE_WEIGHT;
   });
-  /** Clicks empty space in a cell. */
-  const clickCell = (sector: number, band: Cell["band"], angle = 0.5) => {
+  const cellAt = (sector: number, band: Cell["band"], angle = 0.5) => {
     const { x, y } = cellPoint(
       { band, sector, sectors: projects.length, weights },
       { angle, radius: 0.5 },
     );
-    fireEvent.click(svg, { clientX: x, clientY: y });
+    return { clientX: x, clientY: y };
   };
-  return { svg, draft, radar, clickCell, bodies, container, weights };
+  /** Clicks empty space in a cell once. */
+  const clickCell = (sector: number, band: Cell["band"], angle = 0.5) =>
+    fireEvent.click(svg, { ...cellAt(sector, band, angle), detail: 1 });
+  /** Double-clicks empty space in a cell, which starts an item there. */
+  const doubleClickCell = (sector: number, band: Cell["band"], angle = 0.5) =>
+    doubleClickAt(svg, cellAt(sector, band, angle));
+  return {
+    svg,
+    draft,
+    radar,
+    clickCell,
+    doubleClickCell,
+    cellAt,
+    bodies,
+    container,
+    weights,
+  };
 }
 
 it("starts a new item in the text line from an empty radar cell", async () => {
-  const { draft, radar, clickCell, svg, container } = await openStartRadar();
-  clickCell(1, "backlog");
+  const { draft, radar, doubleClickCell, svg, container } =
+    await openStartRadar();
+  doubleClickCell(1, "backlog");
   expect(draft.value).toBe("dig.vin backlog: ");
   expect(document.activeElement).toBe(draft);
   expect(draft.selectionStart).toBe("dig.vin backlog: ".length);
@@ -7944,11 +8009,11 @@ it("starts a new item in the text line from an empty radar cell", async () => {
   expect(container.querySelector(".radar-start-bubble")).not.toBeNull();
 
   // Another empty spot replaces the untouched prefix.
-  clickCell(2, "today", 0.3);
+  doubleClickCell(2, "today", 0.3);
   expect(draft.value).toBe("Zupaflow today: ");
-  clickCell(0, "this-week");
+  doubleClickCell(0, "this-week");
   expect(draft.value).toBe("Inbox this week: ");
-  clickCell(0, "later");
+  doubleClickCell(0, "later");
   expect(draft.value).toBe("Inbox later: ");
 
   // Outside the outermost ring counts as nothing.
@@ -7957,15 +8022,15 @@ it("starts a new item in the text line from an empty radar cell", async () => {
   expect(container.querySelector(".radar-start-bubble")).toBeNull();
 
   // Clicking a bubble removes an untouched prefix.
-  clickCell(1, "backlog");
+  doubleClickCell(1, "backlog");
   expect(draft.value).toBe("dig.vin backlog: ");
   fireEvent.click(radar.getByRole("button", { name: notes.title }));
   expect(draft.value).toBe("");
 });
 
 it("opens chat on radar prefill only when there is session history", async () => {
-  const { draft, clickCell } = await openStartRadar();
-  clickCell(1, "backlog");
+  const { draft, doubleClickCell } = await openStartRadar();
+  doubleClickCell(1, "backlog");
   fireEvent.change(draft, {
     target: { value: "dig.vin backlog: Draft notes" },
   });
@@ -7984,7 +8049,7 @@ it("opens chat on radar prefill only when there is session history", async () =>
 
   // The radar can prefill even when the input already has focus.
   expect(document.activeElement).toBe(draft);
-  clickCell(1, "backlog");
+  doubleClickCell(1, "backlog");
   expect(draft.value).toBe("dig.vin backlog: ");
   expect(
     document.querySelector('.chat-thread[data-open="true"]'),
@@ -7993,12 +8058,12 @@ it("opens chat on radar prefill only when there is session history", async () =>
 
 it("adds to a clicked backlog when the project name contains a band delimiter", async () => {
   const support = { ...digvin, name: "Ops today: Support" };
-  const { draft, clickCell, bodies } = await openStartRadar([], undefined, [
-    project,
-    support,
-    zupaflow,
-  ]);
-  clickCell(1, "backlog");
+  const { draft, doubleClickCell, bodies } = await openStartRadar(
+    [],
+    undefined,
+    [project, support, zupaflow],
+  );
+  doubleClickCell(1, "backlog");
   expect(draft.value).toBe("Ops today: Support backlog: ");
   fireEvent.change(draft, { target: { value: draft.value + "Review" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -8019,16 +8084,16 @@ it("adds to a clicked backlog when the project name contains a band delimiter", 
 });
 
 it("highlights a new prefill and a moved prefill without restarting while typing", async () => {
-  const { draft, clickCell } = await openStartRadar();
+  const { draft, doubleClickCell } = await openStartRadar();
   const highlight = () =>
     draft.form!.querySelector(".command-prefill-highlight");
   const hint = () => draft.form!.querySelector(".command-prefill-hint");
   expect(highlight()).toBeNull();
-  clickCell(1, "backlog");
+  doubleClickCell(1, "backlog");
   const first = highlight();
   expect(first).not.toBeNull();
   expect(hint()?.textContent).toBe("dig.vin backlog: type a title…");
-  clickCell(1, "backlog", 0.2);
+  doubleClickCell(1, "backlog", 0.2);
   const moved = highlight();
   expect(moved).not.toBeNull();
   expect(moved).not.toBe(first);
@@ -8038,8 +8103,8 @@ it("highlights a new prefill and a moved prefill without restarting while typing
   expect(hint()).toBeNull();
 });
 
-it("only deselects on the first empty click while an item is selected", async () => {
-  const { draft, radar, clickCell } = await openStartRadar(
+it("only deselects and blurs on a single empty click; a double-click starts an item", async () => {
+  const { draft, radar, clickCell, doubleClickCell } = await openStartRadar(
     [],
     [{ ...goal, progress: { done: 0, total: 0 } }],
   );
@@ -8049,28 +8114,62 @@ it("only deselects on the first empty click while an item is selected", async ()
   clickCell(2, "backlog");
   expect(draft.value).toBe("");
   expect(bubble.getAttribute("aria-pressed")).toBe("false");
+  // Nothing is selected now, and a single click still leaves the line alone.
+  act(() => draft.focus());
   clickCell(2, "backlog");
+  expect(draft.value).toBe("");
+  expect(document.activeElement).not.toBe(draft);
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(document.querySelector(".radar-start-bubble")).toBeNull();
+
+  doubleClickCell(2, "backlog");
   expect(draft.value).toBe("Zupaflow backlog: ");
+  expect(document.activeElement).toBe(draft);
+});
+
+it("closes the workspace menu on a pointerdown on the radar without acting on the radar", async () => {
+  const { draft, svg, cellAt } = await openStartRadar();
+  const reached = vi.fn();
+  svg.addEventListener("pointerdown", reached);
+  svg.addEventListener("click", reached);
+  openMenu();
+  const at = cellAt(1, "backlog");
+  fireEvent.pointerDown(svg, { ...at, pointerId: 1, button: 0 });
+  fireEvent.click(svg, { ...at, detail: 1 });
+  expect(screen.queryByRole("menu", { name: "Workspace" })).toBeNull();
+  expect(reached).not.toHaveBeenCalled();
+  expect(draft.value).toBe("");
+  expect(document.querySelector(".radar-start-bubble")).toBeNull();
+  // Escape from the menu goes back to the trigger.
+  openMenu();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(screen.queryByRole("menu", { name: "Workspace" })).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Heed workspace menu" }),
+  );
 });
 
 it("clears an untouched prefix on Escape and other clicks, and switching lens", async () => {
-  const { draft, clickCell } = await openStartRadar();
-  clickCell(1, "later");
+  const { draft, doubleClickCell } = await openStartRadar();
+  doubleClickCell(1, "later");
   fireEvent.keyDown(draft, { key: "Escape" });
   expect(draft.value).toBe("");
 
-  clickCell(1, "later");
+  doubleClickCell(1, "later");
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(draft.value).toBe("");
 
-  clickCell(1, "later");
+  doubleClickCell(1, "later");
   fireEvent.click(draft);
   expect(draft.value).toBe("dig.vin later: ");
-  fireEvent.click(screen.getByRole("button", { name: "Hidden items" }));
+  fireEvent.click(menuAction("Hidden items"));
   expect(draft.value).toBe("");
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
-  clickCell(1, "later");
+  doubleClickCell(1, "later");
   expect(draft.value).toBe("dig.vin later: ");
   act(() => {
     draft.blur();
@@ -8080,14 +8179,14 @@ it("clears an untouched prefix on Escape and other clicks, and switching lens", 
 });
 
 it("never replaces or clears a prefix the person has typed on", async () => {
-  const { draft, radar, clickCell, bodies } = await openStartRadar();
-  clickCell(1, "backlog");
+  const { draft, radar, doubleClickCell, bodies } = await openStartRadar();
+  doubleClickCell(1, "backlog");
   fireEvent.change(draft, { target: { value: "dig.vin backlog: Fix menu" } });
-  clickCell(2, "today");
+  doubleClickCell(2, "today");
   expect(draft.value).toBe("dig.vin backlog: Fix menu");
   fireEvent.click(radar.getByRole("button", { name: notes.title }));
   fireEvent.keyDown(document.body, { key: "Escape" });
-  fireEvent.click(screen.getByRole("button", { name: "Hidden items" }));
+  fireEvent.click(menuAction("Hidden items"));
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(draft.value).toBe("dig.vin backlog: Fix menu");
 
@@ -8108,21 +8207,21 @@ it("never replaces or clears a prefix the person has typed on", async () => {
   await waitFor(() => expect(draft.value).toBe(""));
   expect(bodies).toEqual([]);
   // Escape above closed the item card, so the cell prefills at once.
-  clickCell(2, "today");
+  doubleClickCell(2, "today");
   expect(draft.value).toBe("Zupaflow today: ");
 });
 
 it("keeps a prefix the person typed on after they delete back to it", async () => {
-  const { draft, radar, clickCell, container } = await openStartRadar();
+  const { draft, radar, doubleClickCell, container } = await openStartRadar();
   const placeholder = () => container.querySelector(".radar-start-bubble");
-  clickCell(1, "backlog");
+  doubleClickCell(1, "backlog");
   fireEvent.change(draft, { target: { value: "dig.vin backlog: F" } });
   fireEvent.change(draft, { target: { value: "dig.vin backlog: " } });
   fireEvent.keyDown(document.body, { key: "Escape" });
   fireEvent.click(radar.getByRole("button", { name: notes.title }));
   fireEvent.click(radar.getByRole("button", { name: notes.title }));
-  clickCell(2, "today");
-  fireEvent.click(screen.getByRole("button", { name: "Hidden items" }));
+  doubleClickCell(2, "today");
+  fireEvent.click(menuAction("Hidden items"));
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(draft.value).toBe("dig.vin backlog: ");
   expect(placeholder()).not.toBeNull();
@@ -8130,7 +8229,7 @@ it("keeps a prefix the person typed on after they delete back to it", async () =
   // Emptying the line ends it; the next prefix is untouched again.
   fireEvent.change(draft, { target: { value: "" } });
   expect(placeholder()).toBeNull();
-  clickCell(2, "today");
+  doubleClickCell(2, "today");
   expect(draft.value).toBe("Zupaflow today: ");
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(draft.value).toBe("");
@@ -8158,7 +8257,7 @@ it("prefills a band on the turned globe and sends a goal as context inside it", 
     { angle: 0.5, radius: 0.5 },
     2,
   );
-  fireEvent.click(svg, { clientX: point.x, clientY: point.y });
+  doubleClickAt(svg, { clientX: point.x, clientY: point.y });
   expect(draft.value).toBe("Inbox this week: ");
   fireEvent.keyDown(document.body, { key: "Escape" });
 
@@ -8169,7 +8268,7 @@ it("prefills a band on the turned globe and sends a goal as context inside it", 
   ).toBeTruthy();
   fireEvent.click(svg, { clientX: CENTER.x + 200, clientY: CENTER.y });
   expect(draft.value).toBe("");
-  fireEvent.click(svg, { clientX: CENTER.x + 200, clientY: CENTER.y });
+  doubleClickAt(svg, { clientX: CENTER.x + 200, clientY: CENTER.y });
   expect(draft.value).toBe(`${goal.title} › today: `);
   fireEvent.change(draft, {
     target: { value: `${goal.title} › today: Add retries` },
@@ -8183,7 +8282,7 @@ it("prefills a band on the turned globe and sends a goal as context inside it", 
 });
 
 it("does not prefill while the line is busy or the workspace is offline", async () => {
-  const { draft, clickCell } = await openStartRadar([
+  const { draft, doubleClickCell } = await openStartRadar([
     Response.json({
       summary: "Which project?",
       needsClarification: true,
@@ -8193,17 +8292,17 @@ it("does not prefill while the line is busy or the workspace is offline", async 
   fireEvent.change(draft, { target: { value: "menu" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await screen.findByText("Which project?");
-  clickCell(1, "backlog");
+  doubleClickCell(1, "backlog");
   expect(draft.value).toBe("");
   fireEvent.click(screen.getByRole("button", { name: "New command" }));
 
   act(() => TestSocket.current.close(1006));
-  clickCell(1, "backlog");
+  doubleClickCell(1, "backlog");
   expect(draft.value).toBe("");
 });
 
 it("draws a placeholder bubble where the new item will go until it is sent or dropped", async () => {
-  const { draft, radar, clickCell, container, weights } =
+  const { draft, radar, doubleClickCell, container, weights } =
     await openStartRadar();
   const placeholder = () =>
     container.querySelector<SVGGElement>(".radar-start-bubble");
@@ -8240,7 +8339,7 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
   const before = layout();
 
   // A dashed, decorative bubble in the project's colour at the clicked spot.
-  clickCell(1, "backlog");
+  doubleClickCell(1, "backlog");
   expect(placeholder()?.getAttribute("aria-hidden")).toBe("true");
   const arm = centre().r * 0.4;
   expect(placeholder()?.querySelector("path")?.getAttribute("d")).toBe(
@@ -8254,13 +8353,13 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
 
   // Another click in the same cell moves it; a click at the cell's edge is
   // snapped inside, so the bubble stays within the ring.
-  clickCell(1, "backlog", 0.2);
+  doubleClickCell(1, "backlog", 0.2);
   expectAt(0.2);
   const edge = cellPoint(
     { band: "backlog", sector: 1, sectors: 3, weights },
     { angle: 0.5, radius: 0.99 },
   );
-  fireEvent.click(container.querySelector(".radar-svg")!, {
+  doubleClickAt(container.querySelector(".radar-svg")!, {
     clientX: edge.x,
     clientY: edge.y,
   });
@@ -8270,11 +8369,11 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
     RADAR_RADIUS - snapped.r,
   );
   // Inbox has no project colour.
-  clickCell(0, "later");
+  doubleClickCell(0, "later");
   expect(placeholder()?.hasAttribute("data-project")).toBe(false);
 
   // Typing a title keeps it; editing the prefix away removes it.
-  clickCell(1, "backlog");
+  doubleClickCell(1, "backlog");
   fireEvent.change(draft, { target: { value: "dig.vin backlog: Fix menu" } });
   expectAt(0.5);
   fireEvent.click(radar.getByRole("button", { name: notes.title }));
@@ -8288,27 +8387,27 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
   fireEvent.change(draft, { target: { value: "" } });
 
   // Emptying the line removes it.
-  clickCell(1, "backlog");
+  doubleClickCell(1, "backlog");
   fireEvent.change(draft, { target: { value: "dig.vin backlog: F" } });
   fireEvent.change(draft, { target: { value: "" } });
   expect(placeholder()).toBeNull();
 
   // Escape, a click elsewhere and a bubble click remove an untouched one.
-  clickCell(1, "backlog");
+  doubleClickCell(1, "backlog");
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(placeholder()).toBeNull();
-  clickCell(1, "backlog");
-  fireEvent.click(screen.getByRole("button", { name: "Hidden items" }));
+  doubleClickCell(1, "backlog");
+  fireEvent.click(menuAction("Hidden items"));
   expect(placeholder()).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  clickCell(1, "backlog");
+  doubleClickCell(1, "backlog");
   fireEvent.click(radar.getByRole("button", { name: notes.title }));
   expect(placeholder()).toBeNull();
   fireEvent.click(radar.getByRole("button", { name: notes.title }));
 
   // Submitting removes it.
-  clickCell(2, "this-week");
-  clickCell(2, "this-week");
+  doubleClickCell(2, "this-week");
+  doubleClickCell(2, "this-week");
   expect(placeholder()).not.toBeNull();
   expect(draft.value).toBe("Zupaflow this week: ");
   fireEvent.change(draft, { target: { value: draft.value + "Plan" } });
@@ -8333,11 +8432,11 @@ it("draws a placeholder bubble where the new item will go until it is sent or dr
 });
 
 it("removes the placeholder bubble as soon as the draft is sent", async () => {
-  const { draft, clickCell, container } = await openStartRadar();
+  const { draft, doubleClickCell, container } = await openStartRadar();
   const placeholder = () => container.querySelector(".radar-start-bubble");
   const socket = TestSocket.current;
 
-  clickCell(1, "backlog");
+  doubleClickCell(1, "backlog");
   fireEvent.change(draft, { target: { value: "dig.vin backlog: Fix menu" } });
   expect(placeholder()).not.toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -8384,8 +8483,8 @@ it("removes the placeholder bubble as soon as the draft is sent", async () => {
 });
 
 it("removes the placeholder bubble when the lens changes", async () => {
-  const { draft, clickCell, container } = await openStartRadar();
-  clickCell(1, "later");
+  const { draft, doubleClickCell, container } = await openStartRadar();
+  doubleClickCell(1, "later");
   expect(container.querySelector(".radar-start-bubble")).not.toBeNull();
   act(() => {
     draft.blur();
@@ -10129,23 +10228,35 @@ it("leaves empty projects off the radar without counting them as hidden", async 
     ),
   );
 
-  // Nothing is hidden: the header has no "N hidden". The Hidden items panel
-  // lists them as empty, each with Show.
+  // Nothing is hidden: the header has no "N hidden", and the Hidden items
+  // panel says so instead of listing the empty projects as hidden.
   expect(screen.queryByRole("button", { name: /hidden/ })).toBeNull();
   expect(document.querySelector(".day-counts")?.textContent).not.toMatch(
     /hidden/,
   );
   await sendCommand("hidden items");
-  const panel = within(
-    within(screen.getByRole("dialog", { name: "Hidden items" })).getByRole(
-      "region",
-      { name: "Empty projects" },
-    ),
+  const panel = within(screen.getByRole("dialog", { name: "Hidden items" }));
+  expect(panel.getByText("Nothing is hidden.")).toBeTruthy();
+  expect(panel.queryByText(/\(empty\)/)).toBeNull();
+  fireEvent.click(panel.getByRole("button", { name: "Close" }));
+
+  // Once something is hidden, its popover offers the empty ones' slices back.
+  act(() =>
+    TestSocket.current.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: {
+        ...goal,
+        id: "z2",
+        title: "Ship it",
+        project_id: zupaflow.id,
+        hidden: 1,
+      },
+    } as SocketMessage),
   );
-  expect(
-    panel.getAllByRole("listitem").map((row) => row.firstChild!.textContent),
-  ).toEqual(["Acme (empty)", "Inbox (empty)"]);
-  fireEvent.click(panel.getByRole("button", { name: "Show Inbox (empty)" }));
+  fireEvent.click(screen.getByRole("button", { name: "1 hidden" }));
+  const popover = within(screen.getByRole("dialog", { name: "Hidden" }));
+  fireEvent.click(popover.getByRole("button", { name: "Show Inbox (empty)" }));
   // Shown on this device: Inbox takes a thin slice and its "· 0" label again.
   expect(rimNames()).toEqual(["Inbox", "Zupaflow", "Design"]);
   expect(radarWeights()).toHaveLength(3);

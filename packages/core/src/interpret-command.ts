@@ -45,6 +45,8 @@ const workspaceCommands = [
   "hidden items",
   "hide completed ghosts",
   "show completed ghosts",
+  "hide finished items",
+  "show finished items",
   "list projects",
   "list tokens",
   "connected apps",
