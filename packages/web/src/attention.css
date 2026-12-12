@@ -3319,3 +3319,8 @@ button.chat-chip:hover {
     visibility: hidden;
   }
 }
+
+.selected-links [data-state="open"] .selected-link-dot {
+  border: 2px solid var(--project, var(--muted));
+  background: transparent;
+}

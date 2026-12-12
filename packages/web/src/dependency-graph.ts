@@ -34,7 +34,29 @@ export function scopeDependencies(
     nodes.set(blocked_by_id, blocker);
     return true;
   });
-  return { nodes, edges, descendants };
+  return {
+    nodes,
+    edges,
+    descendants,
+    otherNeeds: omittedPrerequisites(nodes, visible, dependencies),
+  };
+}
+
+/** Keep the graph's scope, but don't promise a false unblock when a
+ * downstream item also needs open work outside the graph. */
+function omittedPrerequisites(
+  members: ReadonlySet<string> | ReadonlyMap<string, CanvasItem>,
+  visible: ReadonlyMap<string, CanvasItem>,
+  edges: readonly Dependency[],
+) {
+  const otherNeeds = new Map<string, number>();
+  for (const { item_id, blocked_by_id } of edges) {
+    if (!members.has(item_id) || members.has(blocked_by_id)) continue;
+    const blocker = visible.get(blocked_by_id);
+    if (blocker && blocker.status !== "done" && blocker.status !== "cancelled")
+      otherNeeds.set(item_id, (otherNeeds.get(item_id) ?? 0) + 1);
+  }
+  return otherNeeds;
 }
 
 /** The items reachable from `id` by following edges one way. */
@@ -88,6 +110,7 @@ export function scopeChain(
   downstream.add(id);
   const members = new Set(visible.has(id) ? [...upstream, ...downstream] : []);
   return {
+    otherNeeds: omittedPrerequisites(members, visible, edges),
     nodes: new Map(
       [...members].map((member) => [member, visible.get(member)!]),
     ),
@@ -100,11 +123,14 @@ export function scopeChain(
   };
 }
 
-export const CARD_WIDTH = 186;
-export const CARD_HEIGHT = 104;
+export const CARD_WIDTH = 210;
+export const CARD_HEIGHT = 136;
 const COLUMN_GAP = 63;
 const ROW_GAP = 18;
 const PADDING = 22;
+const STACK_GAP = 48;
+const GUTTER = 40;
+export const TWO_COLUMN_WIDTH = 2 * (CARD_WIDTH + PADDING) + COLUMN_GAP;
 
 type Point = { x: number; y: number };
 type Slot = Point & {
@@ -127,6 +153,7 @@ function connect(from: Slot, to: Slot) {
 export function layoutDependencies(
   nodes: ReadonlyMap<string, CanvasItem>,
   edges: readonly Dependency[],
+  narrow = false,
 ) {
   const ranked = [...nodes.values()].sort(
     (a, b) =>
@@ -205,6 +232,22 @@ export function layoutDependencies(
   sweep(columns, "before");
   sweep([...columns].reverse(), "after");
 
+  if (narrow) {
+    // One card per row in topological order. Longer links travel in the
+    // side gutter rather than crossing intervening cards.
+    const rows = columns.flat().filter((node) => node.height);
+    rows.forEach((node, i) => {
+      node.x = GUTTER;
+      node.y = PADDING + CARD_HEIGHT / 2 + i * (CARD_HEIGHT + STACK_GAP);
+    });
+    return {
+      positions,
+      routes,
+      width: CARD_WIDTH + 2 * GUTTER,
+      height: 2 * PADDING + rows.length * (CARD_HEIGHT + STACK_GAP) - STACK_GAP,
+    };
+  }
+
   const heights = columns.map((column) =>
     column.reduce((height, node) => height + node.height + ROW_GAP, -ROW_GAP),
   );
@@ -263,4 +306,17 @@ export function dependencyPath(points: readonly Point[]) {
     const middle = (previous.x + point.x) / 2;
     return `${path} C ${middle} ${previous.y} ${middle} ${point.y} ${point.x} ${point.y}`;
   }, "");
+}
+
+export function verticalPath(start: Point, end: Point, index: number) {
+  const x = start.x + CARD_WIDTH / 2;
+  const from = start.y + CARD_HEIGHT / 2;
+  const to = end.y - CARD_HEIGHT / 2;
+  if (to - from <= STACK_GAP) return `M ${x} ${from} V ${to}`;
+  // Spread longer routes over both gutters to keep branching paths legible.
+  const right = index % 2 !== 0;
+  const side = right ? start.x + CARD_WIDTH : start.x;
+  const gutter =
+    side + (right ? 1 : -1) * (16 + 14 * (Math.floor(index / 2) % 2));
+  return `M ${side} ${start.y} H ${gutter} V ${end.y} H ${side}`;
 }
