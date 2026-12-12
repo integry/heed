@@ -3882,9 +3882,13 @@ export function RadarLens({
     };
   }
 
-  /** Clicking empty sector and ring space starts a new item there. */
+  /**
+   * Double-clicking empty sector and ring space starts a new item there. A
+   * single click only deselects: people click empty canvas all the time to
+   * deselect, blur or dismiss.
+   */
   function startAt(event: MouseEvent<SVGSVGElement>) {
-    if (!startItem || !live || event.detail > 1 || drag.dragging()) return;
+    if (!startItem || !live || drag.dragging()) return;
     if ((event.target as Element).closest(EMPTY_RADAR_TARGET)) return;
     const point = scenePoint(event);
     const prefix = startPrefix(point, boundsFor(shownFocus.current));
@@ -4310,7 +4314,7 @@ export function RadarLens({
   const canDoubleActivate = (bubble: Bubble) =>
     Boolean(editTitle || (zoomedCell && bubble.opensGoal));
 
-  /** Double-clicking empty space fits the cell there, or zooms out again. */
+  /** Double-tapping empty space fits the cell there, or zooms out again. */
   function zoomAt(event: MouseEvent<SVGSVGElement>) {
     if (goal || picking || drag.dragging()) return false;
     if ((event.target as Element).closest(EMPTY_RADAR_TARGET)) return false;
@@ -4733,8 +4737,10 @@ export function RadarLens({
               const mouse =
                 !("pointerType" in event.nativeEvent) ||
                 event.nativeEvent.pointerType !== "touch";
+              // On empty space a mouse double-click starts an item there; a
+              // finger's double-tap fits the cell instead (see onClick).
               if (!bubble) {
-                if (mouse) zoomAt(event);
+                if (mouse && !picking) startAt(event);
                 return;
               }
               if (picking || !canDoubleActivate(bubble)) return;
@@ -4758,8 +4764,14 @@ export function RadarLens({
                   document.activeElement.blur();
                 return;
               }
-              // With an item selected, the first click only deselects it.
-              if (selectedId === null) startAt(event);
+              // A single click on empty space only deselects and blurs; a
+              // double-click starts an item there.
+              if (
+                event.detail <= 1 &&
+                document.activeElement instanceof HTMLElement &&
+                document.activeElement !== document.body
+              )
+                document.activeElement.blur();
               select(null);
             }}
           >

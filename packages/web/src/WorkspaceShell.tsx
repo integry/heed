@@ -140,8 +140,15 @@ export function SessionShell({ lens, status }: { lens: Lens; status: string }) {
       data-cold-start="loading"
     >
       <header className="attention-header">
+        {/* The workspace menu's trigger, inert until the workspace loads, so
+            the wordmark does not move when it comes. */}
         <div className="wordmark-menu">
-          <span className="wordmark">heed</span>
+          <span className="wordmark-trigger" data-inert>
+            <span className="wordmark">heed</span>
+            <span className="wordmark-caret" aria-hidden="true">
+              ▾
+            </span>
+          </span>
         </div>
         {!phone && daySentence}
         <div className="attention-meta">

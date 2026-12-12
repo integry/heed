@@ -29,26 +29,150 @@
   z-index: 3;
 }
 
-.wordmark-menu summary {
+/* The wordmark is the menu's trigger: a quiet button with a caret, as the
+   agent pill has. */
+.wordmark-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  margin-inline-start: -8px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
   cursor: pointer;
-  list-style: none;
 }
 
-.wordmark-menu summary::-webkit-details-marker {
+.wordmark-trigger[data-inert] {
+  cursor: default;
+}
+
+button.wordmark-trigger:hover,
+.wordmark-menu[data-open] .wordmark-trigger {
+  background: var(--hover-tint);
+}
+
+.wordmark-trigger:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.wordmark-caret {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* The same surface as the agent menu, floating over the headline. */
+.wordmark-actions {
+  position: absolute;
+  inset: calc(100% + 8px) auto auto -8px;
+  box-sizing: border-box;
+  width: 240px;
+  max-width: calc(100vw - 32px);
+  display: grid;
+  padding: 6px;
+  border: 1px solid var(--menu-border);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--menu-shadow);
+  font: 400 13.5px / 1.35 var(--body);
+}
+
+.wordmark-actions[hidden] {
   display: none;
 }
 
-.wordmark-actions {
-  position: absolute;
-  inset: calc(100% + 6px) auto auto 0;
-  min-width: 13rem;
+.workspace-menu-group {
   display: grid;
-  justify-items: start;
-  gap: 2px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
+}
+
+.workspace-menu-divider {
+  height: 1px;
+  margin: 6px -6px;
+  background: var(--border);
+}
+
+.workspace-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.workspace-menu-item:hover:not(:disabled),
+.workspace-menu-item:focus-visible {
+  background: var(--ring-soft);
+  outline: none;
+}
+
+.workspace-menu-item:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.workspace-menu-item:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+
+/* "Hidden items · 1": the count is quieter than the label. */
+.workspace-menu-count {
+  color: var(--muted);
+  white-space: pre;
+}
+
+.workspace-menu-check {
+  flex: none;
+  width: 1em;
+  color: var(--text);
+  text-align: center;
+}
+
+/* The host's own controls get the same rows. */
+.workspace-menu-slot > :where(button, a) {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+}
+
+.workspace-menu-slot > :where(button, a):hover,
+.workspace-menu-slot > :where(button, a):focus-visible {
+  background: var(--ring-soft);
+  outline: none;
+}
+
+.workspace-menu-slot > :not(button, a) {
+  padding: 6px 12px;
+}
+
+.wordmark-actions > .heed-version {
+  margin: 6px -6px -6px;
+  padding: 9px 18px 10px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font: 400 11px / 1.2 var(--mono);
+  letter-spacing: 0.01em;
 }
 
 .text-control {
@@ -1323,12 +1447,6 @@
 /* The built version: a muted last line of the workspace menu. */
 .heed-version {
   display: block;
-  justify-self: stretch;
-  margin-block-start: 6px;
-  padding-block-start: 8px;
-  border-top: 1px solid var(--border);
-  color: var(--muted);
-  font: 400 11px / 1.2 var(--mono);
 }
 
 .attention-footer .connection-status {
@@ -2912,5 +3030,26 @@ button.chat-chip:hover {
   .command-prompts,
   .view-toast {
     margin-inline-start: -8px;
+  }
+}
+
+/* The workspace menu on a phone. */
+@media (max-width: 760px) {
+  /* The same menu, as wide as the page inside its gutter, with rows a
+     finger can hit. */
+  .wordmark-actions {
+    inset-inline-start: 0;
+    width: calc(
+      100vw - max(16px, env(safe-area-inset-left)) -
+        max(16px, env(safe-area-inset-right))
+    );
+    max-width: none;
+    max-height: calc(100dvh - 96px);
+    overflow-y: auto;
+  }
+
+  .workspace-menu-item,
+  .workspace-menu-slot > :where(button, a) {
+    min-height: 44px;
   }
 }
