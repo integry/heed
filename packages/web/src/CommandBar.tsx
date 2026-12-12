@@ -1364,9 +1364,25 @@ export function CommandBar({
     (closed.exchanges !== exchanges || chatToasts.length > 0 || historyOpen)
   )
     setClosed(undefined);
-  // The card shows something to read: a reply or a failure.
-  const cardShown =
+  // A clarification owns the next input, and a failure blocks the queue.
+  // Never leave these actions hidden as the person starts typing, even when
+  // Escape left focus in the line and no new focus event will fire.
+  function restoreAction() {
+    if (compactHistory && (clarification || head?.status === "failed"))
+      setClosed(undefined);
+  }
+  function focusLine() {
+    if (compactHistory) restoreAction();
+    else openHistory();
+  }
+
+  // While a new command runs, the line already shows Working and the queue
+  // count. Don't bring a previous reply back just to fill the card.
+  const showConversation =
     !closed &&
+    !(compactHistory && command.working && !clarification && !historyOpen);
+  const cardShown =
+    showConversation &&
     exchanges.some(({ status }) => status === "done" || status === "failed");
 
   function close() {
@@ -1553,7 +1569,7 @@ export function CommandBar({
           onClick={reopen}
         >
           <ToastRegion list={stacked} dismiss={dismissToast} />
-          {!closed && (
+          {showConversation && (
             <Conversation
               {...{ command, live, changeTarget, collapsed, close }}
               reopen={openHistory}
@@ -1715,10 +1731,10 @@ export function CommandBar({
               maxLength={COMMAND_TEXT_LIMIT}
               autoComplete="off"
               onFocus={() => {
-                if (!compactHistory) openHistory();
+                focusLine();
                 setFocused(true);
               }}
-              onClick={compactHistory ? undefined : openHistory}
+              onClick={focusLine}
               onBlur={(event) => {
                 setLastActivity(Date.now());
                 setFocused(false);
@@ -1727,6 +1743,7 @@ export function CommandBar({
               }}
               onChange={(event) => {
                 reopen();
+                restoreAction();
                 if (compactHistory) setHistoryOpen(false);
                 command.setDraft(event.target.value);
               }}

@@ -793,9 +793,10 @@ const heavySnapshot = {
 };
 
 it("keeps a dismissed heavy-day reply hidden until a new reply, with history on demand", async () => {
+  const second = deferredCommandResult();
   const { draft, send } = await openCommandBar(
     commandResult("Release notes ready."),
-    commandResult("Review scheduled."),
+    second.promise,
   );
   act(() => TestSocket.current.receive(heavySnapshot));
   send("Prepare release notes");
@@ -805,11 +806,50 @@ it("keeps a dismissed heavy-day reply hidden until a new reply, with history on 
   fireEvent.click(draft);
   expect(screen.queryByText("Release notes ready.")).toBeNull();
   send("Schedule the review");
+  await screen.findByRole("status", { name: "Working" });
+  expect(screen.queryByText("Release notes ready.")).toBeNull();
+  second.resolve(commandResult("Review scheduled."));
   await screen.findByText("Review scheduled.");
   expect(screen.queryByText("Release notes ready.")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /1 earlier/ }));
   expect(screen.getByText("Release notes ready.")).toBeTruthy();
 });
+
+it.each(["clarification", "failure"])(
+  "restores a dismissed heavy-day %s before the next submission",
+  async (mode) => {
+    const { draft, send } = await openCommandBar(
+      mode === "clarification"
+        ? commandResult("Which project?", {
+            needsClarification: true,
+            options: ["Inbox"],
+          })
+        : Response.json(
+            { error: { message: "Unavailable." } },
+            { status: 503 },
+          ),
+    );
+    act(() => TestSocket.current.receive(heavySnapshot));
+    send("Move the release notes");
+    const name = mode === "clarification" ? "New command" : "Retry";
+    await screen.findByRole("button", { name });
+    const close = document.querySelector<HTMLButtonElement>(
+      ".chat-head .close-control",
+    )!;
+    act(() => close.focus());
+    fireEvent.click(close);
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    act(() => draft.focus());
+    expect(screen.getByRole("button", { name })).toBeTruthy();
+    fireEvent.keyDown(draft, { key: "Escape" });
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    fireEvent.click(draft);
+    expect(screen.getByRole("button", { name })).toBeTruthy();
+    fireEvent.keyDown(draft, { key: "Escape" });
+    fireEvent.change(draft, { target: { value: "A new draft" } });
+    expect(screen.getByRole("button", { name })).toBeTruthy();
+  },
+);
 
 it("hides only dense phone overview labels, not the accessible bubbles", async () => {
   mockViewport(false, true);
