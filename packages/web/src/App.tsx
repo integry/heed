@@ -2136,13 +2136,16 @@ function Workspace({
     </div>
   );
 
+  // List keeps the lens mounted with display:none. Re-measure it in
+  // Radar's layout effect when it becomes visible, before the next paint.
+  const visiblePhoneTab = phone ? (firstRun ? "list" : phoneTab) : undefined;
   const workspace = (
     <div
       className="attention-app"
       ref={shell}
       data-view={radarView.large ? "large" : undefined}
       // A new workspace's phone shows the List view, where its card sits.
-      data-phone-tab={phone ? (firstRun ? "list" : phoneTab) : undefined}
+      data-phone-tab={visiblePhoneTab}
       data-first-run={firstRun || undefined}
       data-scrolled={(phone && listScrolled) || undefined}
       data-cold-start={coldStartPhase ?? undefined}
@@ -2249,7 +2252,13 @@ function Workspace({
             onPointerLeave={() => reviewing && setLinkedId(null)}
           >
             <LensComponent
-              radarFrame={radarView.large ? "large" : "normal"}
+              radarFrame={
+                visiblePhoneTab === "list"
+                  ? "hidden"
+                  : radarView.large
+                    ? "large"
+                    : "normal"
+              }
               viewControls={
                 radarView.available ? (
                   <LargeViewControls view={radarView} />

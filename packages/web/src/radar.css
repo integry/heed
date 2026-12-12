@@ -1382,8 +1382,10 @@ path.radar-bubble-token {
   stroke: var(--muted);
 }
 
-.radar-bubble:hover .radar-disc[data-project] {
-  stroke-width: 3;
+@media (hover: hover) {
+  .radar-bubble:hover .radar-disc[data-project] {
+    stroke-width: 3;
+  }
 }
 
 .radar-bubble[data-ghost="true"] .radar-disc[data-project] {

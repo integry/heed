@@ -12948,6 +12948,33 @@ describe("phone layout", () => {
     expect(app().dataset.phoneTab).toBe("radar");
   });
 
+  it("measures each newly visible Radar before ResizeObserver delivers a size", async () => {
+    mockViewport(false, true);
+    // display:none under List gives the mounted chart no usable initial size.
+    vi.stubGlobal("ResizeObserver", undefined);
+    const { container } = await openWorkspace(undefined, live043Snapshot);
+    const chart = container.querySelector<HTMLElement>(".radar-chart")!;
+    let width = 356;
+    Object.defineProperties(chart, {
+      clientWidth: {
+        get: () => (app().dataset.phoneTab === "radar" ? width : 0),
+      },
+      clientHeight: {
+        get: () => (app().dataset.phoneTab === "radar" ? 500 : 0),
+      },
+    });
+    const view = () => chart.querySelector("svg")!.getAttribute("viewBox");
+    const initial = view();
+    fireEvent.click(tabs().getByRole("tab", { name: "Radar" }));
+    const first = view();
+    expect(first).not.toBe(initial);
+    expect(chart.querySelector("[data-compact]")).toBeTruthy();
+    fireEvent.click(tabs().getByRole("tab", { name: "List" }));
+    width = 284;
+    fireEvent.click(tabs().getByRole("tab", { name: "Radar" }));
+    expect(view()).not.toBe(first);
+  });
+
   it("collapses the header to one line and compacts the text line once the list scrolls", async () => {
     mockViewport(false);
     await openWorkspace(undefined, phoneDay);
@@ -13826,6 +13853,13 @@ describe("the live 0.4.43 workspace", () => {
       container.querySelector(".attention-stream[data-card]"),
     ).toBeTruthy();
     expect(label()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    fireEvent.click(screen.getByRole("tab", { name: "List" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+    const bubble = container.querySelector('[data-radar-bubble="analytics"]')!;
+    expect(bubble.getAttribute("aria-pressed")).toBe("false");
+    expect(bubble.querySelector(".radar-selection")).toBeNull();
+    expect(label()).toBeTruthy();
   });
 
   it("suppresses the hover box only for a complete inline title", async () => {

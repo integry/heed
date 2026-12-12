@@ -29,10 +29,6 @@
   cursor: pointer;
 }
 
-.agent-pill:hover {
-  background: var(--hover-tint);
-}
-
 /* The ring is for keyboard focus only, never left behind by a click. */
 .agent-pill:focus:not(:focus-visible) {
   outline: none;
@@ -51,12 +47,18 @@
   background: var(--attention-soft);
 }
 
-.agent-pill[data-tone="working"]:hover {
-  background: color-mix(in srgb, var(--live) 24%, transparent);
-}
+@media (hover: hover) {
+  .agent-pill:hover {
+    background: var(--hover-tint);
+  }
 
-.agent-pill[data-tone="needs"]:hover {
-  background: color-mix(in srgb, var(--attention) 22%, var(--attention-soft));
+  .agent-pill[data-tone="working"]:hover {
+    background: color-mix(in srgb, var(--live) 24%, transparent);
+  }
+
+  .agent-pill[data-tone="needs"]:hover {
+    background: color-mix(in srgb, var(--attention) 22%, var(--attention-soft));
+  }
 }
 
 .agent-pill-dot,

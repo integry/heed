@@ -435,3 +435,18 @@ it("puts the desktop text line under the radar column, hint links flush left", (
     ),
   ).toMatch(/justify-content: flex-start/);
 });
+
+it("limits agent and project-disc hover emphasis to hover-capable pointers", () => {
+  for (const [source, selector] of [
+    [css("agents.css"), ".agent-pill:hover"],
+    [radarCss, ".radar-bubble:hover .radar-disc[data-project]"],
+  ] as const) {
+    const start = source.indexOf("@media (hover: hover)");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(source.indexOf(selector)).toBeGreaterThan(start);
+    expect(source.slice(start).split("\n}")[0]).toContain(selector);
+  }
+  expect(rule(radarCss, ".radar-bubble:focus-visible .radar-disc")).toMatch(
+    /stroke: var\(--text\)/,
+  );
+});
