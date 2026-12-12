@@ -1000,7 +1000,7 @@ it("keeps three consecutive commands compact until earlier replies are requested
   expect(screen.getByText("Call added.")).toBeTruthy();
 });
 
-it("opens session history on focus and returns to compact on empty blur", async () => {
+it("keeps follow-ups compact until explicit history navigation and folds on empty blur", async () => {
   const { draft, send } = await openCommandBar(
     commandResult("Release notes ready."),
     commandResult("Review scheduled."),
@@ -1028,6 +1028,15 @@ it("opens session history on focus and returns to compact on empty blur", async 
 
   vi.spyOn(thread, "scrollHeight", "get").mockReturnValue(640);
   act(() => draft.focus());
+  fireEvent.click(draft);
+  fireEvent.change(draft, { target: { value: "Checking" } });
+  fireEvent.keyDown(draft, { key: "ArrowUp" });
+  expect(thread.dataset.open).toBe("false");
+  expect(screen.queryByText("Release notes ready.")).toBeNull();
+  fireEvent.change(draft, { target: { value: "" } });
+  fireEvent.keyDown(draft, { key: "ArrowUp", isComposing: true });
+  expect(thread.dataset.open).toBe("false");
+  fireEvent.keyDown(draft, { key: "ArrowUp" });
   expect(thread.dataset.open).toBe("true");
   expect(thread.scrollTop).toBe(640);
   expect(
@@ -1064,6 +1073,10 @@ it("shows a long reply in full as plain text and scrolls a new command into view
   expect(screen.getByRole("status", { name: "Working" })).toBeTruthy();
   expect(thread.dataset.open).toBe("false");
   expect(thread.scrollTop).toBe(800);
+  expect(thread.hasAttribute("data-pending")).toBe(true);
+  next.resolve(commandResult("No issues."));
+  await screen.findByText("No issues.");
+  expect(thread.hasAttribute("data-pending")).toBe(false);
 });
 
 it("emphasises the items a visible reply names on the radar until it is dismissed", async () => {
@@ -1097,9 +1110,9 @@ it("emphasises the items a visible reply names on the radar until it is dismisse
     expect(emphasis(goal.title).hasAttribute("data-dimmed")).toBe(true),
   );
   expect(emphasis(solo.title).hasAttribute("data-dimmed")).toBe(false);
-  // Live 0.4.50: with focus still in the line the thread is open, and its
-  // card had no close control. Its × dismisses it there too.
+  // The explicitly opened thread has its own close control too.
   expect(document.activeElement).toBe(draft);
+  fireEvent.keyDown(draft, { key: "ArrowUp" });
   const card = screen.getByRole("region", { name: "Command conversation" });
   expect(card.dataset.open).toBe("true");
   const close = within(card).getByRole("button", { name: "Dismiss" });
@@ -1133,7 +1146,7 @@ describe("the plan tomorrow reply card", () => {
       const { draft, send } = await openCommandBar(plan());
       send("plan tomorrow");
       await screen.findByText("Proposed for tomorrow: Ship.");
-      expect(card()!.dataset.open).toBe("true");
+      expect(card()!.dataset.open).toBe("false");
       const target =
         where === "the card"
           ? screen.getByRole("button", { name: "Schedule these for tomorrow" })
@@ -1309,7 +1322,7 @@ it.each(["compact", "expanded"])(
         .map(({ textContent }) => textContent),
     ).toEqual(suggestedReplies.map(({ label }) => label));
     act(() => draft.focus());
-    if (view === "compact") act(() => draft.blur());
+    if (view === "expanded") fireEvent.keyDown(draft, { key: "ArrowUp" });
     expect(thread.dataset.open).toBe(String(view === "expanded"));
     fireEvent.change(draft, { target: { value: "Keep this draft" } });
 
@@ -1378,7 +1391,7 @@ it.each([
 ])(
   "shows only the new reply's chips after a tap when it has %s",
   async (_, suggestions, expected) => {
-    const { send, draft } = await openCommandBar(
+    const { send } = await openCommandBar(
       commandResult("Added Create logo.", { suggestions: suggestedReplies }),
       commandResult("Moved it to Heed.", { suggestions }),
     );
@@ -1393,7 +1406,7 @@ it.each([
       );
     expect(labels()).toEqual(expected);
     // The same in the thread, where the earlier reply is visible too.
-    act(() => draft.focus());
+    fireEvent.click(screen.getByRole("button", { name: /1 earlier/ }));
     expect(screen.getByText("Added Create logo.")).toBeTruthy();
     expect(labels()).toEqual(expected);
   },
@@ -1531,7 +1544,7 @@ it("shows a closed card again for a sent message and for its reply", async () =>
   expect(chatCard()).not.toBeNull();
 });
 
-it("opens the full history from the line after the card is closed", async () => {
+it("restores only the latest exchange on focus after dismissal", async () => {
   const { draft, send } = await openCompactCard(
     commandResult("Review scheduled."),
   );
@@ -1541,6 +1554,9 @@ it("opens the full history from the line after the card is closed", async () => 
   closeChat();
   expect(chatCard()).toBeNull();
   act(() => draft.focus());
+  expect(chatCard()!.dataset.open).toBe("false");
+  expect(screen.queryByText("Added Create logo.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /1 earlier/ }));
   expect(chatCard()!.dataset.open).toBe("true");
   expect(screen.getByText("Added Create logo.")).toBeTruthy();
   expect(screen.getByText("Review scheduled.")).toBeTruthy();
@@ -8625,7 +8641,7 @@ it("starts a new item in the text line from an empty radar cell", async () => {
   expect(draft.value).toBe("");
 });
 
-it("opens chat on radar prefill only when there is session history", async () => {
+it("keeps the card compact on radar prefill even with session history", async () => {
   const { draft, doubleClickCell } = await openStartRadar();
   doubleClickCell(1, "backlog");
   fireEvent.change(draft, {
@@ -8648,9 +8664,7 @@ it("opens chat on radar prefill only when there is session history", async () =>
   expect(document.activeElement).toBe(draft);
   doubleClickCell(1, "backlog");
   expect(draft.value).toBe("dig.vin backlog: ");
-  expect(
-    document.querySelector('.chat-thread[data-open="true"]'),
-  ).not.toBeNull();
+  expect(thread.dataset.open).toBe("false");
 });
 
 it("adds to a clicked backlog when the project name contains a band delimiter", async () => {

@@ -2378,7 +2378,7 @@ function Workspace({
               }
               tagShapes={state.settings?.tag_shapes}
               startItem={(prefix, parentId) =>
-                live && command.prefill(prefix, parentId, !heavyDay)
+                live && command.prefill(prefix, parentId)
               }
               startingItem={command.drafting}
               toasts={toasts.actions}

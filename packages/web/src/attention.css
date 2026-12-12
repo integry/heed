@@ -1791,6 +1791,11 @@ button.wordmark-trigger:hover,
   overscroll-behavior: contain;
 }
 
+.chat-thread[data-pending] {
+  height: var(--reply-height, auto);
+  align-content: safe end;
+}
+
 .chat-exchange {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
