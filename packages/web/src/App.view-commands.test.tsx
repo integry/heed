@@ -471,6 +471,37 @@ it.each(["command", "radar"])(
   },
 );
 
+it.each(["command", "item"])(
+  "dismisses a model reply before leaving Larger after focusing the %s",
+  async (focus) => {
+    wideWindow();
+    localStorage.setItem("heed.radarView", "large");
+    await open();
+    await type("what should I do first?");
+    const conversation = screen.getByRole("region", {
+      name: "Command conversation",
+    });
+    if (focus === "item") {
+      const row = document.querySelector<HTMLElement>(
+        ".attention-stream .attention-row",
+      )!;
+      row.focus();
+      fireEvent.click(row);
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(
+        screen.queryByRole("region", { name: "Selected item" }),
+      ).toBeNull();
+      expect(conversation.isConnected).toBe(true);
+    }
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(conversation.isConnected).toBe(false);
+    if (focus === "command") expect(document.activeElement).toBe(line());
+    expect(localStorage.getItem("heed.radarView")).toBe("large");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(localStorage.getItem("heed.radarView")).toBe("normal");
+  },
+);
+
 it("changes size locally and preserves an open item, draft and radar on F and Escape", async () => {
   wideWindow();
   await open();
@@ -516,7 +547,9 @@ it("never enters fullscreen implicitly or animates with reduced motion", async (
     configurable: true,
   });
   try {
-    await open();
+    await open([
+      { ...goal, scheduled_on: "2024-03-27", progress: { done: 0, total: 0 } },
+    ]);
     const radar = document.querySelector<HTMLElement>(".radar-frame")!;
     radar.animate = animate;
     vi.spyOn(radar, "getBoundingClientRect").mockReturnValue(
@@ -524,12 +557,24 @@ it("never enters fullscreen implicitly or animates with reduced motion", async (
     );
     fireEvent.click(screen.getByRole("button", { name: "Larger view" }));
     expect(animate).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Review 1 rolled over" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Heed workspace menu" }),
+    );
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Done reviewing" })).toBeTruthy();
     const menu = screen.getByRole("button", { name: "View options" });
     fireEvent.click(menu);
     fireEvent.keyDown(menu, { key: "Escape" });
     expect(screen.queryByRole("button", { name: "Full screen" })).toBeNull();
     expect(localStorage.getItem("heed.radarView")).toBe("large");
     expect(request).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Done reviewing" })).toBeTruthy();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: "Done reviewing" })).toBeNull();
+    expect(localStorage.getItem("heed.radarView")).toBe("large");
     fireEvent.click(menu);
     fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
     expect(request).toHaveBeenCalledOnce();

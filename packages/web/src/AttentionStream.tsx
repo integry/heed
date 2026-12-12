@@ -848,25 +848,6 @@ export function AttentionStream({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  useEffect(() => {
-    if (!reviewing || card) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (
-        event.key !== "Escape" ||
-        event.defaultPrevented ||
-        (event.target instanceof Element &&
-          event.target.closest(
-            "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog, [role='dialog']",
-          ))
-      )
-        return;
-      event.preventDefault();
-      setReviewing(false);
-    }
-    // Before the workspace's own Escape handling, which leaves item views.
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [reviewing, card, setReviewing]);
 
   /** The review row under the pointer or holding focus lights its bubble. */
   function highlightFrom(target: EventTarget | null) {

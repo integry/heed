@@ -269,6 +269,7 @@ function Workspace({
   const screenProps = { user, workspaceId, role, api };
   const slotProps = { ...screenProps, onWorkspaceChange };
   const shell = useRef<HTMLDivElement>(null);
+  const dismissConversation = useRef<(() => boolean) | null>(null);
   useEffect(() => {
     const viewport = window.visualViewport;
     const node = shell.current;
@@ -847,21 +848,28 @@ function Workspace({
     radarView.change(!radarView.large);
     return true;
   });
-  const goUp = useEffectEvent(() => {
-    if (radarView.large) {
-      // Editors and dialogs handle their own Escape first. A reply can
-      // also be open after focus has moved back onto the radar.
-      if (replyId) exitReply();
-      else if (inspected) closeItemCard();
-      else if (teaching) setTeaching(null);
-      else radarView.change(false);
-      return true;
-    }
-    // A card opened during review closes back to the review first.
-    if (reviewing && inspected) {
-      setSelectedItem(null);
-      setReplyId(undefined);
-    } else if (inGraph) closeGraph();
+  const goUp = useEffectEvent((target: EventTarget | null) => {
+    if (
+      target instanceof Element &&
+      target.closest(
+        "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog, [role='dialog']",
+      ) &&
+      !(
+        radarView.large &&
+        target === command.line.current &&
+        !command.draft.trim()
+      )
+    )
+      return false;
+    // Review belongs to this same stack, not a separate capture listener:
+    // a menu, dialog or editor must have the first chance to consume Escape.
+    if (radarView.large && replyId) exitReply();
+    else if ((reviewing || radarView.large) && inspected) closeItemCard();
+    else if ((reviewing || radarView.large) && teaching) setTeaching(null);
+    else if (radarView.large && dismissConversation.current?.()) return true;
+    else if (reviewing) setReviewing(false);
+    else if (radarView.large) radarView.change(false);
+    else if (inGraph) closeGraph();
     else if (radarViews.length)
       leaveItemView(radarViews.at(-2)?.item.id ?? null);
     // An open item card closes like a dialog does.
@@ -884,14 +892,10 @@ function Workspace({
         event.altKey ||
         event.metaKey ||
         event.shiftKey ||
-        event.isComposing ||
-        (event.target instanceof Element &&
-          event.target.closest(
-            "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog, [role='dialog']",
-          ))
+        event.isComposing
       )
         return;
-      if (goUp()) event.preventDefault();
+      if (goUp(event.target)) event.preventDefault();
     }
     window.addEventListener("keydown", before, true);
     window.addEventListener("keydown", onKeyDown);
@@ -2526,6 +2530,7 @@ function Workspace({
           />
         )}
         <CommandBar
+          dismissConversation={dismissConversation}
           compact={phone && (listScrolled || reviewing)}
           command={command}
           showMentions={showReplyMentions}
