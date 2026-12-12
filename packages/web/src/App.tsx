@@ -31,7 +31,6 @@ import {
   type CommandCapabilities,
   type CommandChange,
   type CommandZoom,
-  type CommandResult,
   type ConnectedApp,
   type CreatedToken,
   type Dependency,
@@ -504,6 +503,22 @@ function Workspace({
       ),
     [],
   );
+  const replyIds = useMemo(() => new Set(replyMentions), [replyMentions]);
+  const [reviewOffscreen, setReviewOffscreen] = useState(false);
+  const reviewButton = useCallback((button: HTMLButtonElement | null) => {
+    if (!button || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry)
+          setReviewOffscreen(
+            !entry.isIntersecting || entry.intersectionRatio < 0.99,
+          );
+      },
+      { threshold: [0, 0.99] },
+    );
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, []);
   const replyDimmed = useMemo(
     () => mentionDimming(replyMentions, view.items),
     [replyMentions, view.items],
@@ -1390,7 +1405,7 @@ function Workspace({
   async function saveCommand(
     mutation: MutationInput,
     result: string,
-  ): Promise<Pick<CommandResult, "summary" | "changes">> {
+  ): Promise<LocalCommandResult> {
     const ack = await connection.save(mutation, { callerReportsError: true });
     if (mutation.type === "CREATE_TOKEN") {
       if (!ack.createdToken)
@@ -1434,7 +1449,7 @@ function Workspace({
     const summary = ack.unblocked?.length
       ? `${result} Ready now: ${ack.unblocked.map(({ title }) => title).join(", ")}.`
       : result;
-    return { summary, changes };
+    return { summary, changes, localAdd: mutation.type === "ADD_ITEM" };
   }
 
   function confirmMutation(mutation: MutationInput, result: string) {
@@ -2383,6 +2398,7 @@ function Workspace({
               startingItem={command.drafting}
               toasts={toasts.actions}
               dimmedIds={reviewDimmed ?? (selectedId ? undefined : replyDimmed)}
+              replyIds={reviewing || selectedId ? undefined : replyIds}
               highlightedId={highlightedId}
               upNextIds={upNextIds}
               emptyHint={firstRun ? FIRST_RUN_RADAR_HINT : undefined}
@@ -2408,6 +2424,7 @@ function Workspace({
           <AttentionStream
             groups={derived.groups}
             rolledOver={derived.rolledOver}
+            reviewButton={reviewButton}
             notes={derived.notes}
             timezone={timezone}
             items={view.items}
@@ -2608,7 +2625,10 @@ function Workspace({
                   // Review shows while the list does, with no card over it.
                   rolledOver:
                     reviewing ||
-                    ((!phone || phoneTab === "list") && !inspected && !teaching)
+                    ((!phone || phoneTab === "list") &&
+                      !inspected &&
+                      !teaching &&
+                      !reviewOffscreen)
                       ? 0
                       : derived.rolledOver.size,
                   replyTo: firstQuestion()?.agent_name ?? undefined,

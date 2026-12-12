@@ -146,3 +146,56 @@ export function planReplies(
   );
   return [primary, ...rest].slice(0, COMMAND_SUGGESTION_LIMIT);
 }
+
+/** The candidate IDs are display hints, not operations. Only open items count.
+ * Older providers may name the items or supply just the projects as choices.
+ */
+export function clarificationTargets(
+  items: readonly ItemName[],
+  request: string,
+  question: string,
+  options: string[] = [],
+  ids: string[] = [],
+) {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const targets = new Set(ids.filter((id) => byId.has(id)));
+  if (targets.size) return [...targets];
+
+  const text = [question, ...options].join("\n").toLowerCase();
+  const named = shortenReferences(text, items);
+  for (const id of named.ids) {
+    const match = byId.get(id)!;
+    targets.add(id);
+    // A bare "Which Review?" identifies both reviews, not just the first.
+    if (text.includes("(" + match.project.toLowerCase() + ")")) continue;
+    for (const item of items) {
+      if (item.title.toLowerCase() === match.title.toLowerCase())
+        targets.add(item.id);
+    }
+  }
+  if (targets.size || options.length < 2) return [...targets];
+
+  // "snooze client repo" + Goforex / Trading Game / Both: infer only
+  // a repeated name matching the request in multiple offered projects.
+  const choices = new Set(options.map((option) => option.toLowerCase()));
+  const groups = new Map<string, ItemName[]>();
+  for (const item of items) {
+    if (!choices.has(item.project.toLowerCase())) continue;
+    const name = (item.short_title?.trim() || item.title).toLowerCase();
+    const prefix = name.match(/[\p{L}\p{N}]+/gu)?.slice(0, 2);
+    if (
+      !prefix ||
+      prefix.length < 2 ||
+      !request.toLowerCase().includes(prefix.join(" "))
+    )
+      continue;
+    const group = groups.get(name) ?? [];
+    group.push(item);
+    groups.set(name, group);
+  }
+  for (const group of groups.values()) {
+    if (new Set(group.map((item) => item.project)).size > 1)
+      for (const item of group) targets.add(item.id);
+  }
+  return [...targets];
+}

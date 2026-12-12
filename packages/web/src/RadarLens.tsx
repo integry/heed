@@ -1444,6 +1444,7 @@ export function RadarLens({
   toasts,
   dimmedIds,
   highlightedId = null,
+  replyIds,
   upNextIds,
   emptyHint,
   loading = false,
@@ -3055,14 +3056,16 @@ export function RadarLens({
       (bubble) => bubble.slot && bubble.slot.cell.band !== "today",
     );
   const densePhone = denseOverview && phone;
+  const highlighted = (id: string) =>
+    id === highlightedId || Boolean(replyIds?.has(id));
   const labelOrder = densePhone
-    ? []
+    ? displayed.filter(({ item }) => highlighted(item.id))
     : [
         ...displayed.filter(
-          ({ item }) => item.id !== topLabelId && item.id !== highlightedId,
+          ({ item }) => item.id !== topLabelId && !highlighted(item.id),
         ),
         ...displayed.filter(
-          ({ item }) => item.id === highlightedId && item.id !== topLabelId,
+          ({ item }) => highlighted(item.id) && item.id !== topLabelId,
         ),
         ...displayed.filter(({ item }) => item.id === topLabelId),
       ];
@@ -3144,6 +3147,16 @@ export function RadarLens({
           (point.y > CENTER.y ? ("above" as const) : ("below" as const)),
       };
     }
+    if (!texts && highlighted(item.id))
+      return {
+        text: highlightedLabelText(
+          listTitle(item),
+          full ? "today" : "outer",
+          undefined,
+          measureLabel ?? labelWidth,
+        ),
+        side: restingSide(bubble),
+      };
     if (!texts) return null;
     const text = packed && texts[packed.variant];
     // The packer sized this label for the bubble at its packed size. Only a
@@ -3171,7 +3184,7 @@ export function RadarLens({
     // on top, cut to one narrow line; an outer title with no readable variant
     // (see `itemLabelVariants`) gets the shortest readable cut instead.
     if (
-      item.id === highlightedId ||
+      highlighted(item.id) ||
       ((denseOverview || (guardOuter && !full)) && item.id === tooltip?.id)
     )
       return {
@@ -3204,7 +3217,7 @@ export function RadarLens({
       if (
         id === selectedId ||
         id === tooltip?.id ||
-        id === highlightedId ||
+        highlighted(id) ||
         id === preview?.id
       )
         return 4;
@@ -5383,7 +5396,7 @@ export function RadarLens({
                     showProjectBadge={showProjectBadges}
                     shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                     selected={selectedId === bubble.item.id}
-                    highlighted={highlightedId === bubble.item.id}
+                    highlighted={highlighted(bubble.item.id)}
                     dimmed={dimmedIds?.has(bubble.item.id)}
                     live={live && !pickSource}
                     disabled={isPickDisabled(bubble.item)}
@@ -5421,7 +5434,7 @@ export function RadarLens({
                     project={identities.get(bubble.item.project_id)}
                     shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                     selected={selectedId === bubble.item.id}
-                    highlighted={highlightedId === bubble.item.id}
+                    highlighted={highlighted(bubble.item.id)}
                     dimmed={dimmedIds?.has(bubble.item.id)}
                     // Children are moved and resized in the item view.
                     live={false}
@@ -5524,7 +5537,7 @@ export function RadarLens({
                         text={label.text}
                         side={label.side}
                         selected={bubble.item.id === selectedId}
-                        highlighted={bubble.item.id === highlightedId}
+                        highlighted={highlighted(bubble.item.id)}
                         dimmed={dimmedIds?.has(bubble.item.id)}
                         far={
                           bubble.item.id !== selectedId &&
@@ -5551,7 +5564,7 @@ export function RadarLens({
                       shape={itemShape(readTags(bubble.item.tags), tagShapes)}
                       measure={measureLabel}
                       selected={bubble.item.id === selectedId}
-                      highlighted={bubble.item.id === highlightedId}
+                      highlighted={highlighted(bubble.item.id)}
                       dimmed={dimmedIds?.has(bubble.item.id)}
                       far={
                         bubble.item.id !== selectedId &&
@@ -5580,7 +5593,7 @@ export function RadarLens({
                     measure={measureLabel}
                     placed={placed}
                     selected={bubble.item.id === selectedId}
-                    highlighted={bubble.item.id === highlightedId}
+                    highlighted={highlighted(bubble.item.id)}
                     dimmed={dimmedIds?.has(bubble.item.id)}
                     disabled={
                       bubble.item.id !== selectedId &&

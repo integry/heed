@@ -98,6 +98,8 @@ export interface LensProps {
   dimmedIds?: ReadonlySet<string>;
   /** An item the radar rings as if selected, such as the one under review. */
   highlightedId?: string | null;
+  /** Named by the visible command reply, not a selection. */
+  replyIds?: ReadonlySet<string>;
   /** Top of Up next, in the same order as the day stream. */
   upNextIds?: ReadonlySet<string>;
   /**

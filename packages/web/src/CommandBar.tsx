@@ -57,7 +57,7 @@ const CHAT_IDLE_MS = 2 * 60 * 1000;
 const SESSION_LIMIT = 30;
 const STOPPED =
   "Stopped. Anything the command had already changed stays; check the workspace.";
-const clarificationTooLong = `This request and its answers exceed ${COMMAND_TEXT_LIMIT} characters. Shorten your answer or use New command to restate the complete request.`;
+const clarificationTooLong = `This request and its answers exceed ${COMMAND_TEXT_LIMIT} characters. Shorten your answer or use Cancel to restate the complete request.`;
 
 type CommandContext = { selected?: string };
 
@@ -114,6 +114,8 @@ type Exchange = {
   | {
       status: "done";
       result: CommandResult;
+      undoneAt?: number;
+      localAdd?: boolean;
       labels: (ChangeLabel | undefined)[];
     }
 );
@@ -161,6 +163,7 @@ function continuation(request: Clarification, answer: string) {
  */
 export type LocalCommandResult = Pick<CommandResult, "summary" | "changes"> & {
   undo?: WorkspaceMutation;
+  localAdd?: boolean;
 };
 
 function isAddPrefix(text: string) {
@@ -656,6 +659,7 @@ export function useCommandBar(
         ...exchange,
         status: "done",
         result,
+        localAdd: typeof local === "object" && local.localAdd,
         labels,
       });
       updateChat({
@@ -744,6 +748,7 @@ export function useCommandBar(
             ? {
                 ...entry,
                 labels: [],
+                undoneAt: Date.now(),
                 result: {
                   summary: "Command undone.",
                   needsClarification: false,
@@ -929,6 +934,17 @@ function ChatExchange({
   echoed?: boolean;
 }) {
   const { id, status } = exchange;
+  // Item links on read-only answers must never become mutations in the
+  // conversation context or take over Undo. A clarification has its own choices.
+  const targets: CommandChange[] =
+    status !== "done"
+      ? []
+      : exchange.result.changes.length || exchange.result.needsClarification
+        ? exchange.result.changes
+        : [...new Set(exchange.result.mentions)].map((id) => ({
+            type: "item",
+            id,
+          }));
   return (
     <article
       className="chat-exchange"
@@ -971,7 +987,7 @@ function ChatExchange({
               </div>
             )}
             <div className="chat-actions">
-              {exchange.result.changes.map((change, index) => {
+              {targets.map((change, index) => {
                 const {
                   name,
                   color: targetColor,
@@ -1024,11 +1040,11 @@ function ChatExchange({
               {id === command.clarificationId && (
                 <button
                   type="button"
-                  className="text-control"
+                  className="text-control chat-cancel"
                   disabled={!command.canAnswer}
                   onClick={command.newCommand}
                 >
-                  New command
+                  Cancel
                 </button>
               )}
               {id === command.undoTarget?.id && (
@@ -1130,25 +1146,6 @@ function Conversation({
   const scroll = useRef<HTMLDivElement>(null);
   const historyId = useId();
 
-  // A pending message is usually shorter than the reply it replaces. Reserve
-  // the compact thread's actual height until the answer arrives; never pin an
-  // expanded thread, queue, clarification or error to the previous reply.
-  useLayoutEffect(() => {
-    const panel = scroll.current;
-    if (!panel) return;
-    if (historyOpen || head || !latest) return;
-    function rememberHeight() {
-      if (!panel) return;
-      const height = panel.getBoundingClientRect().height;
-      if (height) panel.style.setProperty("--reply-height", `${height}px`);
-    }
-    rememberHeight();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(rememberHeight);
-    observer.observe(panel);
-    return () => observer.disconnect();
-  }, [historyOpen, head, latest, collapsed]);
-
   useLayoutEffect(() => {
     const panel = scroll.current;
     if (!panel) return;
@@ -1163,7 +1160,13 @@ function Conversation({
     function scrollToEnd() {
       if (panel) panel.scrollTop = panel.scrollHeight;
     }
-    scrollToEnd();
+    if (
+      !historyOpen &&
+      panel.children.length === 1 &&
+      !panel.hasAttribute("data-pending")
+    )
+      panel.scrollTop = 0;
+    else scrollToEnd();
     if (historyOpen && typeof ResizeObserver !== "undefined") {
       // The visible viewport can shrink after focus opens the phone keyboard.
       const observer = new ResizeObserver(scrollToEnd);
@@ -1200,11 +1203,7 @@ function Conversation({
     : [...(latest ? [latest] : []), ...pending];
   // A lone exchange's own message moves up beside the ×, small and on the
   // right, so the reply takes one line less of the radar's height.
-  const echo =
-    visible.length === 1 &&
-    (visible[0].status === "done" || visible[0].status === "failed")
-      ? visible[0]
-      : undefined;
+  const echo = visible.length === 1 ? visible[0] : undefined;
   return (
     <section
       className="command-conversation"
@@ -1411,6 +1410,7 @@ export function CommandBar({
   // count. Don't bring a previous reply back just to fill the card.
   const showConversation =
     !closed &&
+    (historyOpen || exchanges.at(-1)?.id !== command.closedClarificationId) &&
     !(compactHistory && command.working && !clarification && !historyOpen);
   const cardShown =
     showConversation &&
@@ -1441,12 +1441,27 @@ export function CommandBar({
   });
   // A quick prompt whose reply is on screen is not offered again under it.
   const answeredPrompt =
-    latest && !closed && (historyOpen || !collapsed)
+    latest && showConversation && (historyOpen || !collapsed)
       ? latest.text.trim().toLowerCase()
       : undefined;
+  // A clarification can have unrelated messages queued behind it.
+  const activeReply = clarification
+    ? exchanges.find(({ id }) => id === command.clarificationId)
+    : latest;
   const mentions =
-    !closed && !collapsed && latest?.status === "done"
-      ? (latest.result.mentions ?? [])
+    showConversation &&
+    !collapsed &&
+    activeReply?.status === "done" &&
+    !activeReply.localAdd &&
+    activeReply.id !== command.closedClarificationId
+      ? [
+          ...new Set([
+            ...(activeReply.result.mentions ?? []),
+            ...activeReply.result.changes.flatMap((change) =>
+              change.type === "item" && change.id ? [change.id] : [],
+            ),
+          ]),
+        ]
       : [];
   const mentionKey = mentions.join(" ");
   const reportMentions = useEffectEvent((ids: readonly string[]) =>
@@ -1459,10 +1474,13 @@ export function CommandBar({
   useEffect(() => {
     if (!latest || head || clarification || focused || collapsed) return;
     const { id, sentAt } = latest;
-    const inactiveFor = () => Date.now() - Math.max(sentAt, lastActivity);
+    const undoneAt = latest.status === "done" ? latest.undoneAt : undefined;
+    const idleMs = undoneAt !== undefined && !historyOpen ? 8000 : CHAT_IDLE_MS;
+    const inactiveFor = () =>
+      Date.now() - Math.max(undoneAt ?? sentAt, lastActivity);
     // One deadline while unfocused. The timestamp also handles delayed tabs.
     function checkIdle() {
-      if (inactiveFor() >= CHAT_IDLE_MS) {
+      if (inactiveFor() >= idleMs) {
         setCollapsedId(id);
         setHistoryOpen(false);
       }
@@ -1470,7 +1488,7 @@ export function CommandBar({
     checkIdle();
     const timer = window.setTimeout(
       checkIdle,
-      Math.max(0, CHAT_IDLE_MS - inactiveFor()),
+      Math.max(0, idleMs - inactiveFor()),
     );
     document.addEventListener("visibilitychange", checkIdle);
     return () => {
@@ -1484,6 +1502,7 @@ export function CommandBar({
     focused,
     collapsed,
     lastActivity,
+    historyOpen,
     setHistoryOpen,
   ]);
 
