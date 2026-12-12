@@ -14,6 +14,7 @@ import {
 } from "./radar-labels";
 import {
   isTap,
+  scrolledInSheet,
   sheetSwipeCloses,
   SWALLOW_CLICK_MS,
   usePhoneSheet,
@@ -235,6 +236,29 @@ describe("phone bottom sheet gestures", () => {
     expect(sheetSwipeCloses(PHONE_TAP_SLOP, 0, 10)).toBe(false);
     expect(sheetSwipeCloses(-120, 0, 200)).toBe(false);
     expect(sheetSwipeCloses(90, 140, 200)).toBe(false);
+  });
+
+  it("leaves a swipe down to the card's body while it is scrolled down", () => {
+    document.body.innerHTML = `
+      <aside class="sheet"><section><div class="body"><p class="line">Line</p></div></section></aside>
+      <div class="outside"><p class="line">Elsewhere</p></div>`;
+    const sheet = document.querySelector(".sheet")!;
+    const body = document.querySelector<HTMLElement>(".body")!;
+    const line = sheet.querySelector(".line");
+    expect(scrolledInSheet(line, sheet)).toBe(false);
+    // The sheet stays put and its card's body scrolls, footer pinned below.
+    body.scrollTop = 40;
+    expect(scrolledInSheet(line, sheet)).toBe(true);
+    body.scrollTop = 0;
+    (sheet as HTMLElement).scrollTop = 20;
+    expect(scrolledInSheet(line, sheet)).toBe(true);
+    // Scrolling outside the sheet is not the sheet's.
+    (sheet as HTMLElement).scrollTop = 0;
+    document.querySelector<HTMLElement>(".outside")!.scrollTop = 30;
+    expect(
+      scrolledInSheet(document.querySelector(".outside .line"), sheet),
+    ).toBe(false);
+    document.body.innerHTML = "";
   });
 
   it("counts a press as a tap only within the slop", () => {

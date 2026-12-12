@@ -32,6 +32,20 @@ export function sheetSwipeCloses(dy: number, dx: number, ms: number) {
   return dy >= SHEET_SWIPE_CLOSE || dy / Math.max(1, ms) >= SHEET_FLICK_SPEED;
 }
 
+/**
+ * Whether the sheet, or something scrolling inside it under `target` (the
+ * card's body), is scrolled down: a swipe down there scrolls it back up
+ * rather than closing the sheet.
+ */
+export function scrolledInSheet(target: EventTarget | null, sheet: Element) {
+  if (!(target instanceof Element) || !sheet.contains(target)) return false;
+  for (let node: Element | null = target; node; node = node.parentElement) {
+    if (node.scrollTop > 0) return true;
+    if (node === sheet) break;
+  }
+  return false;
+}
+
 /** Whether a press released here, after this long, was a tap. */
 export function isTap(dx: number, dy: number, ms: number) {
   return Math.hypot(dx, dy) <= PHONE_TAP_SLOP && ms <= PHONE_TAP_MS * 2;
@@ -172,11 +186,11 @@ export function usePhoneSheet(open: boolean, close: () => void) {
     function touchStart(event: TouchEvent) {
       const sheet = sheetOf(event.target);
       if (!sheet || event.touches.length !== 1) return;
-      // From the handle, or anywhere while the sheet is scrolled to its top.
+      // From the handle, or anywhere while the card is scrolled to its top.
       const handle =
         event.target instanceof Element &&
         Boolean(event.target.closest(PHONE_SHEET_HANDLE));
-      if (!handle && sheet.scrollTop > 0) return;
+      if (!handle && scrolledInSheet(event.target, sheet)) return;
       const [touch] = event.touches;
       swipe = {
         sheet,
@@ -193,7 +207,7 @@ export function usePhoneSheet(open: boolean, close: () => void) {
       if (!touch) return;
       const dy = touch.clientY - swipe.y;
       // Scrolling the card up is the card's own: the swipe ends there.
-      if (dy < 0 || swipe.sheet.scrollTop > 0) {
+      if (dy < 0 || scrolledInSheet(event.target, swipe.sheet)) {
         follow(0);
         swipe = null;
         return;
