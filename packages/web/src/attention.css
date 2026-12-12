@@ -207,8 +207,8 @@ button.wordmark-trigger:hover,
 
 /*
  * One calm grid on a desktop: the header, the workspace row and the command
- * area share one centred container, about 1360 px wide (1440 px on very wide
- * screens). The workspace row is the radar card and the right column's rail
+ * area share one centred container, about 1360 px wide before
+ * it grows fluidly. The workspace row is the radar card and the right column's rail
  * card, side by side with one top and one bottom edge; the text line centres
  * under the radar column, not the page.
  */
@@ -216,12 +216,6 @@ button.wordmark-trigger:hover,
   --layout-max: 1360px;
   --rail-width: clamp(300px, 31vw, 380px);
   --stage-gap: 16px;
-}
-
-@media (min-width: 1800px) {
-  .attention-app {
-    --layout-max: 1440px;
-  }
 }
 
 .attention-header,
@@ -3165,5 +3159,107 @@ button.chat-chip:hover {
   .workspace-menu-item,
   .workspace-menu-slot > :where(button, a) {
     min-height: 44px;
+  }
+}
+
+/* The header, stage and dock share a single fluid grid. Grow from the
+   existing 1360px cap without a jump at 1600px. */
+@media (min-width: 1600px) {
+  .attention-app {
+    --layout-max: min(2560px, 150vw - 1040px);
+    --rail-width: clamp(380px, 20vw + 60px, 480px);
+  }
+
+  .attention-app .command-bar {
+    width: min(100%, clamp(640px, 40vw, 880px));
+  }
+
+  .attention-header .day-sentence h1 {
+    font-size: clamp(36px, 1.6vw + 10px, 44px);
+  }
+
+  .attention-stream .attention-row,
+  .focus-stack .attention-compact-list button {
+    font-size: clamp(14px, 9.2px + 0.3vw, 16.8px);
+  }
+
+  .command-field input,
+  .command-prefill-hint {
+    font-size: clamp(16px, 10.7px + 0.333vw, 19.2px);
+  }
+
+  .attention-app[data-view="large"] {
+    padding-block: max(8px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-bottom));
+  }
+
+  [data-view="large"] .attention-header {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  [data-view="large"]
+    .attention-header
+    > :is(.wordmark-menu, .day-sentence, .attention-meta) {
+    grid-area: auto;
+  }
+
+  [data-view="large"] .day-sentence h1 {
+    font-size: 19px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  [data-view="large"] :is(.day-counts, .command-prompts, .attention-hint) {
+    display: none;
+  }
+
+  /* Keep the original day stream mounted and at its usual width behind
+     the compact stack. This keeps scroll, expanded rows and editors intact. */
+  .attention-stage[data-stack] {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .attention-stage[data-stack] .attention-stream {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: var(--rail-width);
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .attention-stage[data-stack] .focus-stack {
+    position: absolute;
+    inset: 12px 12px auto auto;
+    width: clamp(196px, 12vw, 272px);
+    max-height: calc(100% - 84px);
+    overflow: auto;
+    display: grid;
+    gap: 8px;
+    justify-items: end;
+  }
+
+  .focus-stack .attention-needs-strip {
+    width: 100%;
+    min-width: 0;
+    background: var(--card);
+  }
+
+  .attention-app:has(.attention-stage[data-stack]) .attention-footer {
+    padding-inline-end: 0;
+  }
+}
+
+/* On a tall monitor the chart has no empty side gutter. Keep the compact
+   questions beside the drawing, never on top of a project label. */
+@media (min-width: 1600px) and (max-aspect-ratio: 17/10) {
+  .attention-stage[data-stack] {
+    grid-template-columns: minmax(0, 1fr) calc(clamp(196px, 12vw, 272px) + 12px);
+  }
+  .attention-app:has(.attention-stage[data-stack]) .attention-footer {
+    padding-inline-end: calc(
+      clamp(196px, 12vw, 272px) + 12px + var(--stage-gap)
+    );
   }
 }

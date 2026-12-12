@@ -50,7 +50,11 @@ import {
   type LocalCommandResult,
 } from "./CommandBar";
 import { useToasts } from "./toasts";
-import { AttentionStream, type TriageAction } from "./AttentionStream";
+import {
+  AttentionStream,
+  NeedsStrip,
+  type TriageAction,
+} from "./AttentionStream";
 import {
   FIRST_RUN_HEADLINE,
   FIRST_RUN_PLACEHOLDER,
@@ -118,6 +122,7 @@ import {
   nextColdStartPhase,
   type ColdStartPhase,
 } from "./radar-cold-start";
+import { LargeViewControls, useLargeView } from "./LargeView";
 import { matchItem, parseViewCommand } from "./view-commands";
 import { RADAR_LABELS } from "./radar-geometry";
 import { commandUndo } from "./command-undo";
@@ -634,6 +639,15 @@ function Workspace({
       ? linkedItem.item
       : undefined;
   const inspected = selected ?? fallback;
+  const radarView = useLargeView(lens.id === "radar", shell);
+  const stack =
+    radarView.large &&
+    !radarView.pinned &&
+    !inspected &&
+    !teaching &&
+    !firstRun &&
+    !reviewing &&
+    !replyId;
   // A waiting answer belongs to the question it was picked for: when that
   // question is replaced, answered elsewhere or closed, the answer is dropped.
   useEffect(() => {
@@ -831,12 +845,22 @@ function Workspace({
   const ownsEscape = useEffectEvent(
     () =>
       Boolean(panel) ||
-      command.historyOpen ||
+      (command.historyOpen && command.exchanges.length > 0) ||
       command.prefilled ||
       Boolean(activePick) ||
       document.querySelector("dialog[open]") !== null,
   );
+  const toggleView = useEffectEvent(() => {
+    if (!radarView.available || ownsEscape() || loading || firstRun)
+      return false;
+    radarView.change(!radarView.large);
+    return true;
+  });
   const goUp = useEffectEvent(() => {
+    if (radarView.large) {
+      radarView.change(false);
+      return true;
+    }
     // A card opened during review closes back to the review first.
     if (reviewing && inspected) {
       setSelectedItem(null);
@@ -898,6 +922,8 @@ function Workspace({
           ))
       )
         return;
+      if (event.key.toLowerCase() === "f" && toggleView())
+        event.preventDefault();
       if (!/^[1-4]$/.test(event.key)) return;
       const next = registry[Number(event.key) - 1];
       if (next) {
@@ -1563,6 +1589,11 @@ function Workspace({
     const note = (text: string, undo?: () => void) =>
       toasts.actions.show({ text, undo, quiet: true, key: "view-command" });
     switch (wanted.type) {
+      case "size":
+        if (wanted.large && !radarView.available)
+          note("Larger view needs a wide radar window.");
+        else radarView.change(wanted.large);
+        return true;
       case "zoom":
         if (!zoomBand(wanted.band)) return false;
         // Undo goes back to the whole radar.
@@ -2003,6 +2034,7 @@ function Workspace({
     <div
       className="attention-app"
       ref={shell}
+      data-view={radarView.large ? "large" : undefined}
       // A new workspace's phone shows the List view, where its card sits.
       data-phone-tab={phone ? (firstRun ? "list" : phoneTab) : undefined}
       data-first-run={firstRun || undefined}
@@ -2072,6 +2104,7 @@ function Workspace({
       )}
       <main
         className="attention-stage"
+        data-stack={stack || undefined}
         onScroll={
           phone
             ? (event) => {
@@ -2111,6 +2144,14 @@ function Workspace({
             onPointerLeave={() => reviewing && setLinkedId(null)}
           >
             <LensComponent
+              radarFrame={
+                stack ? "stack" : radarView.large ? "large" : "normal"
+              }
+              viewControls={
+                radarView.available ? (
+                  <LargeViewControls view={radarView} />
+                ) : undefined
+              }
               tree={tree}
               projects={projects}
               items={view.items}
@@ -2203,6 +2244,17 @@ function Workspace({
             </p>
           )}
         </section>
+        {stack && !loading && derived.groups.needs.length > 0 && (
+          <aside className="focus-stack" aria-label="Day stream">
+            <NeedsStrip
+              rows={derived.groups.needs}
+              openId={null}
+              select={selectStreamItem}
+              projects={view.projects}
+              showAll={() => radarView.change(true, true)}
+            />
+          </aside>
+        )}
         {loading ? (
           <StreamPlaceholder
             status={phone && phoneTab === "list" ? loadingStatus : undefined}

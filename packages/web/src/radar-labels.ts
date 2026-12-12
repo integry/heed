@@ -908,9 +908,11 @@ export function itemLabelVariants(
   kind: Exclude<ItemLabelKind, "selected">,
   sub: string | undefined,
   measure: Measure = labelWidth,
+  budget = 1,
 ): ItemLabelVariants {
-  const full = itemLabelText(title, kind, sub, measure);
-  const short = itemLabelText(title, kind, sub, measure, 1);
+  const width = ITEM_LABEL[kind].width * budget;
+  const full = itemLabelText(title, kind, sub, measure, undefined, width);
+  const short = itemLabelText(title, kind, sub, measure, 1, width);
   const tight = itemLabelText(title, kind, sub, measure, 1, ITEM_LABEL.tight);
   if (kind === "today") {
     // A long whole line (past two thirds of the width, about 14

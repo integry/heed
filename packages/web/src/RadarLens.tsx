@@ -1395,6 +1395,8 @@ export function splitHint(text: string): string[] {
 }
 
 export function RadarLens({
+  radarFrame,
+  viewControls,
   tree,
   projects: allProjects,
   items,
@@ -1571,12 +1573,14 @@ export function RadarLens({
       clearTimeout(goalTimer.current);
     };
   }, []);
-  const [{ width, height, measured: sized }, setSize] = useState({
-    width: WIDTH,
-    height: HEIGHT,
-    // Until the chart is measured, the default size is only a guess.
-    measured: false,
-  });
+  const [{ width, height, measured: sized, scale: displayScale }, setSize] =
+    useState({
+      scale: 1,
+      width: WIDTH,
+      height: HEIGHT,
+      // Until the chart is measured, the default size is only a guess.
+      measured: false,
+    });
   useLayoutEffect(() => {
     const element = chart.current;
     if (!element) return;
@@ -1593,16 +1597,29 @@ export function RadarLens({
         (parseFloat(style.paddingTop) || 0) -
         (parseFloat(style.paddingBottom) || 0),
     };
-    if (measured.width > 0 && measured.height > 0)
-      setSize({ ...measured, measured: true });
+    // Express the chart in logical pixels: SVG scales text, bubbles, badges
+    // and their reserved clearances together, including hit targets.
+    function measure({ width, height }: ChartSize) {
+      if (width <= 0 || height <= 0) return;
+      const scale = Math.min(
+        1.2,
+        1 + Math.max(0, window.innerWidth - 1600) / 4800,
+      );
+      setSize({
+        width: width / scale,
+        height: height / scale,
+        scale,
+        measured: true,
+      });
+    }
+    measure(measured);
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      if (width > 0 && height > 0) setSize({ width, height, measured: true });
+      measure(entry.contentRect);
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [radarFrame]);
   // The zoom transform at the start of a gesture, for the drag layer.
   const [dragTransform, setDragTransform] = useState<string>();
   // The empty spot clicked to start a new item, and the prefix it gave.
@@ -1733,6 +1750,10 @@ export function RadarLens({
       }),
     [timeFormatter, readyIds],
   );
+  // Fix the title budget on first measurement, not during a resize: a new
+  // set of variants would invalidate a live packing and move its bubbles.
+  const [budget, setBudget] = useState<number>();
+  if (sized && budget === undefined) setBudget(displayScale);
   // Each item with its labels measured, in its cell; the slices' weights
   // come after, since they make room for these labels (see `sliceNeeds`).
   const labelled = useMemo(
@@ -1764,13 +1785,14 @@ export function RadarLens({
                 full ? "today" : "outer",
                 full ? subLine(item, token !== null) : undefined,
                 measure,
+                budget,
               );
           // Compact outer labels have no sub-line, so a token outside an
           // outer bubble leaves them as they are.
           const fallbackSub = full && token ? subLine(item, false) : undefined;
           const fallback =
             full && texts && token && fallbackSub !== subLine(item, true)
-              ? itemLabelVariants(title, "today", fallbackSub, measure)
+              ? itemLabelVariants(title, "today", fallbackSub, measure, budget)
               : texts;
           const sizes = (variants: typeof texts) =>
             variants &&
@@ -1827,6 +1849,7 @@ export function RadarLens({
       timeFormatter,
       tagShapes,
       phone,
+      budget,
     ],
   );
   // The size the overview is packed at. A resize within `holdsLayout` (a
@@ -2040,6 +2063,34 @@ export function RadarLens({
               ? LOADING_PHONE_RIM
               : [],
         );
+      // On wide desktops keep a symmetric 35px gutter above and below
+      // (22px leader, 9px badge half-height and 4px breathing room). With
+      // room for even the widest tags at both sides, the cold shell and
+      // every project count can use the very same frame.
+      if (
+        !inGoal &&
+        width > 1050 &&
+        height > 100 &&
+        width - height >= 480 &&
+        drawnAngles.every(
+          ({ label }) =>
+            label.width +
+              RIM_LABEL.leaderEnd +
+              RIM_LABEL.leaderFlat +
+              RIM_LABEL.gap +
+              4 <=
+            (width - height + 70) / 2,
+        )
+      ) {
+        const scale = Math.max(1, height - 70) / (2 * RADAR_RADIUS);
+        return {
+          scale,
+          x: CENTER.x - width / (2 * scale),
+          y: CENTER.y - height / (2 * scale),
+          width: width / scale,
+          height: height / scale,
+        };
+      }
       // Loading, the globe is drawn at the size it will most likely have
       // once project tags arrive, so it does not shrink when they do.
       if (!hasRimLabels)
@@ -5793,6 +5844,7 @@ export function RadarLens({
               +
             </button>
           </div>
+          {viewControls}
         </div>
       </div>
     </div>

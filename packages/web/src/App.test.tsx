@@ -6970,6 +6970,8 @@ function mockViewport(desktop: boolean, reducedMotion = false) {
   vi.stubGlobal("matchMedia", (query: string) => {
     if (query === "(prefers-reduced-motion: reduce)")
       return Object.assign(new EventTarget(), { matches: reducedMotion });
+    if (query === "(min-width: 1600px)")
+      return Object.assign(new EventTarget(), { matches: false });
     expect(query).toBe("(min-width: 761px)");
     return media;
   });
@@ -13829,4 +13831,30 @@ describe("radar cold start", () => {
     expect(workspace.header.length).toBe(session.header.length);
     expect(document.querySelector(".attention-meta .shell-pill")).toBeTruthy();
   });
+});
+
+it("fills wide desktop cards and scales the same packing when the viewport grows", async () => {
+  vi.stubGlobal("innerWidth", 1920);
+  const resize = mockRadarSize(1378, 786);
+  await openWorkspace(undefined, live041Snapshot);
+  const globe = (height: number) => {
+    const svg = document.querySelector(".radar-chart > .radar-svg")!;
+    return (
+      (2 * RADAR_RADIUS * height) /
+      Number(svg.getAttribute("viewBox")!.split(" ")[3])
+    );
+  };
+  const places = () =>
+    [...document.querySelectorAll<HTMLElement>("[data-radar-bubble]")].map(
+      bubblePoint,
+    );
+  const start = places();
+  expect(start.length).toBeGreaterThan(10);
+  expect(globe(786) / 835).toBeGreaterThanOrEqual(0.85);
+  vi.stubGlobal("innerWidth", 2560);
+  resize(2014, 1143);
+  expect(globe(1143) / 1192).toBeGreaterThanOrEqual(0.85);
+  expect(places()).toEqual(start);
+  resize(2510, 1269);
+  expect(places()).toEqual(start);
 });

@@ -562,3 +562,11 @@ describe("rim labels zoomed into Today", () => {
     ).toBe(0);
   });
 });
+
+it("allows a wider title before truncating a large desktop's outer labels", () => {
+  const title = "Release notes today";
+  const variant = (scale: number) =>
+    itemLabelVariants(title, "outer", undefined, measure, scale).full?.lines;
+  expect(variant(1)).not.toEqual([title]);
+  expect(variant(1.2)).toEqual([title]);
+});
