@@ -851,6 +851,94 @@ it.each(["clarification", "failure"])(
   },
 );
 
+it("keeps a dense selection's full title and reveals omitted titles on hover", async () => {
+  mockRadarSize(1050, 800);
+  const title = "Choose a payment provider for Goforex";
+  const items = heavySnapshot.items.map((item, i) =>
+    i === 11 ? { ...item, title, short_title: "Choose…" } : item,
+  );
+  await openWorkspace(undefined, {
+    ...heavySnapshot,
+    items: [...items, { ...goal, id: "later", scheduled_on: "2024-04-04" }],
+  });
+  const label = (id: string) =>
+    document.querySelector(`[data-label-for="${id}"]`);
+  const bubble = (id: string) =>
+    document.querySelector(`[data-radar-bubble="${id}"]`)!;
+  const hidden = items.find((item) => !label(item.id));
+  expect(hidden).toBeDefined();
+  fireEvent.pointerEnter(bubble(hidden!.id), { pointerType: "mouse" });
+  expect(label(hidden!.id)).toBeTruthy();
+  fireEvent.pointerLeave(bubble(hidden!.id), { pointerType: "mouse" });
+  fireEvent.click(bubble("task-11"));
+  const lines = label("task-11")!.querySelectorAll(".radar-item-title tspan");
+  expect(lines.length).toBeLessThanOrEqual(2);
+  expect([...lines].map((line) => line.textContent).join(" ")).toBe(title);
+});
+
+it("fades the phone Needs you band only when more questions remain below", async () => {
+  mockViewport(false, true);
+  await openWorkspace(undefined, heavySnapshot);
+  const section = screen.getByRole("region", { name: "Needs you" });
+  expect(section.hasAttribute("data-more-below")).toBe(false);
+  Object.defineProperties(section, {
+    clientHeight: { value: 250 },
+    scrollHeight: { value: 550 },
+  });
+  fireEvent.scroll(section);
+  expect(section.hasAttribute("data-more-below")).toBe(true);
+  section.scrollTop = 299.5;
+  fireEvent.scroll(section);
+  expect(section.hasAttribute("data-more-below")).toBe(false);
+  section.scrollTop = 100;
+  fireEvent.scroll(section);
+  expect(section.hasAttribute("data-more-below")).toBe(true);
+});
+
+it("rings only an acknowledged add briefly and confirms the stored title", async () => {
+  await openWorkspace();
+  const socket = TestSocket.current;
+  const title = "Call the accountant about Q4 VAT";
+  const ring = () =>
+    document.querySelector(
+      '.radar-node[data-highlighted] [data-radar-bubble="vat"]',
+    );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await sendCommand("add " + title + " tomorrow");
+    expect(socket.latestRequest()).toMatchObject({
+      type: "ADD_ITEM",
+      input: { title, scheduled_on: "2024-04-04" },
+    });
+    act(() =>
+      socket.receive({
+        type: "ITEM_UPSERT",
+        seq: 2,
+        item: { ...goal, id: "vat", title, scheduled_on: "2024-04-04" },
+      }),
+    );
+    expect(ring()).toBeNull();
+    await act(async () =>
+      socket.receive({
+        type: "ACK",
+        seq: 3,
+        item_id: "vat",
+        requestId: socket.latestRequest().requestId,
+      }),
+    );
+    expect(
+      screen.getByText(
+        "Added “Call the accountant about Q4 VAT” to Inbox for tomorrow (Thu).",
+      ),
+    ).toBeTruthy();
+    expect(ring()).toBeTruthy();
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(ring()).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("hides only dense phone overview labels, not the accessible bubbles", async () => {
   mockViewport(false, true);
   await openWorkspace(undefined, heavySnapshot);

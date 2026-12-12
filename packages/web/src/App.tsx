@@ -472,7 +472,19 @@ function Workspace({
   // While reviewing, a hovered or focused review row and its bubble light up
   // together.
   const [reviewLinkId, setLinkedId] = useState<string | null>(null);
-  const highlightedId = reviewing ? reviewLinkId : null;
+  // Only an acknowledged local add gets a ring. A snapshot, reconnect or
+  // another person's additions should never steal the user's attention.
+  const [recentAdd, setRecentAdd] = useState<string>();
+  useEffect(() => {
+    if (!recentAdd) return;
+    const timeout = setTimeout(() => setRecentAdd(undefined), 4500);
+    return () => clearTimeout(timeout);
+  }, [recentAdd]);
+  const highlightedId = reviewing ? reviewLinkId : (recentAdd ?? null);
+  const upNextIds = useMemo(
+    () => new Set(derived.groups.today.slice(0, 3).map(({ item }) => item.id)),
+    [derived.groups.today],
+  );
   const reviewDimmed = useMemo(
     () =>
       reviewing
@@ -1409,6 +1421,7 @@ function Workspace({
         : "project_id" in mutation.input
           ? mutation.input.project_id
           : ack.project_id;
+    if (mutation.type === "ADD_ITEM" && itemId) setRecentAdd(itemId);
     if (itemId) changes.push({ type: "item", id: itemId });
     if (projectId)
       changes.push({
@@ -2368,6 +2381,7 @@ function Workspace({
               toasts={toasts.actions}
               dimmedIds={reviewDimmed ?? (selectedId ? undefined : replyDimmed)}
               highlightedId={highlightedId}
+              upNextIds={upNextIds}
               emptyHint={firstRun ? FIRST_RUN_RADAR_HINT : undefined}
               loading={loading}
               loadingStatus={

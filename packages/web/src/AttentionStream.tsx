@@ -299,6 +299,30 @@ export function reviewRows(
   });
 }
 
+// Track both the capped viewport and its contents (e.g. wrapped answers).
+// Toggling the paint-only fade doesn't change either measurement.
+function watchNeedsOverflow(section: HTMLElement | null) {
+  if (!section) return;
+  const update = () =>
+    section.toggleAttribute(
+      "data-more-below",
+      section.scrollHeight - section.clientHeight - section.scrollTop > 1,
+    );
+  update();
+  section.addEventListener("scroll", update);
+  const observer =
+    typeof ResizeObserver === "undefined"
+      ? undefined
+      : new ResizeObserver(update);
+  observer?.observe(section);
+  for (const child of section.children) observer?.observe(child);
+  return () => {
+    observer?.disconnect();
+    section.removeEventListener("scroll", update);
+    section.removeAttribute("data-more-below");
+  };
+}
+
 function Rows({
   rows,
   id: listId,
@@ -1037,6 +1061,9 @@ export function AttentionStream({
               key={group}
               className="attention-card"
               data-group={group}
+              ref={
+                group === "needs" && !reviewing ? watchNeedsOverflow : undefined
+              }
               aria-label={labels[group]}
             >
               {/* While reviewing, the "Reviewing rolled over · N left" bar
