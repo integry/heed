@@ -444,6 +444,7 @@ button.agent-popover-row:focus-visible {
   font: 400 12px / 1.5 var(--mono);
   /* One command stays on one line and scrolls inside its box. */
   overflow-x: auto;
+  scrollbar-color: var(--faint) var(--page);
   white-space: pre;
   overflow-wrap: normal;
 }

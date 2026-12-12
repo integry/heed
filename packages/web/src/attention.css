@@ -672,6 +672,22 @@ button.wordmark-trigger:hover,
   border-color: var(--text);
 }
 
+@media (prefers-color-scheme: dark) {
+  :is([data-group="needs"], .attention-needs-strip, .item-card-question)
+    .attention-answers
+    button:not(.attention-secondary) {
+    background: rgb(255 255 255 / 6%);
+    border-color: color-mix(in srgb, var(--attention) 55%, transparent);
+  }
+
+  :is([data-group="needs"], .attention-needs-strip, .item-card-question)
+    .attention-answers
+    button:hover:not(:disabled, .attention-secondary) {
+    background: rgb(255 255 255 / 12%);
+    border-color: var(--attention);
+  }
+}
+
 /* A quieter text action beside an outlined one, such as Mark done beside
    Check. Rows carry no solid buttons: solid dark is the card's ✓ Done. */
 .attention-answers button.attention-secondary {
@@ -1383,9 +1399,11 @@ button.wordmark-trigger:hover,
   overflow-wrap: anywhere;
 }
 
-.selected-title:hover {
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
+@media (hover: hover) {
+  .selected-title:hover {
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+  }
 }
 
 .selected-title-input {
@@ -2344,10 +2362,18 @@ button.chat-chip:hover {
     white-space: nowrap;
   }
 
-  .attention-app[data-scrolled] .agent-pill-lead,
-  .attention-app[data-scrolled] .agent-pill-more,
-  .attention-app[data-scrolled] .agent-pill-sep {
-    display: none;
+  .attention-app[data-scrolled] .attention-header {
+    gap: 6px;
+  }
+
+  .attention-app[data-scrolled] .agent-pill {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+
+  .attention-app[data-scrolled] .phone-summary {
+    white-space: normal;
+    text-wrap: balance;
   }
 
   /* The List | Radar switch. */
@@ -3089,6 +3115,12 @@ button.chat-chip:hover {
  * layout above).
  */
 @media (min-width: 761px) {
+  /* Larger view animates the whole card beyond its final bounds. The
+     radar frame clips its drawing; the outer lens must not scroll it. */
+  .attention-field[data-lens="radar"] > .attention-lens {
+    overflow: visible;
+  }
+
   /* The header row: the wordmark, then the headline block on the left,
      flush with the radar card; the date and agent pill on the right, flush
      with the rail's right edge and centred on the headline block. */

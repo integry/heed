@@ -320,6 +320,7 @@ function useConnections(
 }
 
 export function AgentStatus({
+  compact = false,
   items,
   projects,
   now,
@@ -329,6 +330,7 @@ export function AgentStatus({
   select,
   manage,
 }: {
+  compact?: boolean;
   items: ReadonlyMap<string, Item>;
   projects?: ReadonlyMap<string, { name: string }>;
   now: number;
@@ -407,39 +409,47 @@ export function AgentStatus({
           data-stalled={(!pill.live && Boolean(pill.stalled)) || undefined}
           aria-hidden="true"
         />
-        <span className="agent-pill-text">
-          {pill.lead && !pill.waiting && (
-            <>
-              <b className="agent-pill-lead">{pill.lead}</b>{" "}
-              <span className="agent-pill-what">{pill.what}</span>
-              {pill.more && (
-                <span className="agent-pill-more"> {pill.more}</span>
-              )}
-              <span className="agent-pill-sep" aria-hidden="true">
-                {" · "}
+        {compact ? (
+          <span className="agent-pill-text">
+            {pill.waiting?.replace(/ for you$/, "") ??
+              pill.stalled ??
+              pill.count}
+          </span>
+        ) : (
+          <span className="agent-pill-text">
+            {pill.lead && !pill.waiting && (
+              <>
+                <b className="agent-pill-lead">{pill.lead}</b>{" "}
+                <span className="agent-pill-what">{pill.what}</span>
+                {pill.more && (
+                  <span className="agent-pill-more"> {pill.more}</span>
+                )}
+                <span className="agent-pill-sep" aria-hidden="true">
+                  {" · "}
+                </span>
+              </>
+            )}
+            {pill.count}
+            {pill.waiting && (
+              <>
+                {", "}
+                <span className="agent-pill-waiting">{pill.waiting}</span>
+              </>
+            )}
+            {pill.waiting && pill.lead && (
+              <span className="agent-pill-what">
+                {" "}
+                · {pill.lead} {pill.what} {pill.more}
               </span>
-            </>
-          )}
-          {pill.count}
-          {pill.waiting && (
-            <>
-              {", "}
-              <span className="agent-pill-waiting">{pill.waiting}</span>
-            </>
-          )}
-          {pill.waiting && pill.lead && (
-            <span className="agent-pill-what">
-              {" "}
-              · {pill.lead} {pill.what} {pill.more}
-            </span>
-          )}
-          {pill.stalled && (
-            <>
-              {", "}
-              <span className="agent-pill-stalled">{pill.stalled}</span>
-            </>
-          )}
-        </span>
+            )}
+            {pill.stalled && (
+              <>
+                {", "}
+                <span className="agent-pill-stalled">{pill.stalled}</span>
+              </>
+            )}
+          </span>
+        )}
         <span className="agent-pill-caret" aria-hidden="true">
           ▾
         </span>

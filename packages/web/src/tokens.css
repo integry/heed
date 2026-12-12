@@ -47,8 +47,8 @@
   --radar-gloss: rgb(255 255 255 / 3.5%);
   --text: #f1ece1;
   /* Secondary text stays at WCAG AA on the page, surface and soft ring. */
-  --muted: #a0aac0;
-  --faint: #8794ad;
+  --muted: #b1bdd4;
+  --faint: #98a6bf;
   --attention: #ffb347;
   --attention-soft: #382818;
   --live: #5fd6c4;
@@ -77,7 +77,7 @@
   --project-ink: #0d1422;
   /* Draws a one-colour logo mark in --project-ink, as a code is: near-black here. */
   --project-logo-filter: brightness(0);
-  --done: #79869f;
+  --done: #929fb8;
   --border: #2a3550;
   --display: "Bricolage Grotesque", "Trebuchet MS", sans-serif;
   --body: "Hanken Grotesk", "Segoe UI", sans-serif;

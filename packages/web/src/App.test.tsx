@@ -10573,6 +10573,7 @@ it("frames the radar with its key and zoom group, and counts hidden projects in 
     "!needs you",
     "agent working",
     "blocked",
+    "waiting",
   ]);
   const zoom = footer.getByRole("group", { name: "Radar zoom" });
   expect(
@@ -13843,6 +13844,18 @@ describe("the live 0.4.43 workspace", () => {
     expect(
       container.querySelector(".agent-pill-dot[data-waiting]"),
     ).toBeTruthy();
+    const stage = container.querySelector<HTMLElement>(".attention-stage")!;
+    const pill = container.querySelector(".agent-pill")!;
+    const fullName = pill.getAttribute("aria-label");
+    stage.scrollTop = 90;
+    fireEvent.scroll(stage);
+    expect(pill.querySelector(".agent-pill-text")?.textContent).toMatch(
+      /^\d+ waiting$/,
+    );
+    expect(pill.getAttribute("aria-label")).toBe(fullName);
+    stage.scrollTop = 0;
+    fireEvent.scroll(stage);
+    expect(pill.textContent).toContain("waiting for you");
     fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
     const label = () => container.querySelector('[data-label-for="analytics"]');
     expect(label()).toBeTruthy();
@@ -13853,6 +13866,9 @@ describe("the live 0.4.43 workspace", () => {
       container.querySelector(".attention-stream[data-card]"),
     ).toBeTruthy();
     expect(label()).toBeNull();
+    expect(container.querySelector(".selected-title")).not.toBe(
+      document.activeElement,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
     fireEvent.click(screen.getByRole("tab", { name: "List" }));
     fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
