@@ -1751,6 +1751,8 @@ button.wordmark-trigger:hover,
 }
 
 .chat-head > .chat-earlier {
+  flex: none;
+  white-space: nowrap;
   margin: 0 auto 0 0;
 }
 
@@ -1791,9 +1793,10 @@ button.wordmark-trigger:hover,
   overscroll-behavior: contain;
 }
 
-.chat-thread[data-pending] {
-  height: var(--reply-height, auto);
-  align-content: safe end;
+.chat-actions .chat-cancel {
+  margin-inline-start: auto;
+  padding-inline: 8px;
+  color: var(--muted);
 }
 
 .chat-exchange {
@@ -1854,6 +1857,22 @@ button.wordmark-trigger:hover,
   overflow: auto;
   overscroll-behavior: contain;
   -webkit-line-clamp: none;
+}
+
+@media (max-width: 760px) {
+  /* Bound the whole compact card, including its 36px touch close control.
+     History retains its larger reading area. Only one scrollport per reply. */
+  .command-conversation[data-open="false"] .chat-thread {
+    max-height: clamp(
+      56px,
+      calc(var(--attention-height, 100dvh) * 0.2 - 56px),
+      180px
+    );
+  }
+  .command-conversation[data-open="false"] .chat-message.chat-reply-text {
+    max-height: none;
+    overflow: visible;
+  }
 }
 
 .chat-message-toggle {

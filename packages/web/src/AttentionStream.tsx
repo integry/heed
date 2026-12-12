@@ -760,6 +760,7 @@ export function AttentionStream({
   closeCard,
   reviewing,
   setReviewing,
+  reviewButton,
   highlightedId,
   highlight,
   finish,
@@ -795,6 +796,7 @@ export function AttentionStream({
    * from the radar during review returns to the review when it closes.
    */
   setReviewing: (reviewing: boolean) => void;
+  reviewButton?: React.RefCallback<HTMLButtonElement>;
 }) {
   const calendar = useMemo(
     () => workspaceCalendar(now, timezone),
@@ -1092,6 +1094,7 @@ export function AttentionStream({
                   </span>
                   <button
                     type="button"
+                    ref={reviewButton}
                     aria-label={`Review ${rolledOver.size} rolled over`}
                     onClick={() => setReviewing(true)}
                   >

@@ -765,7 +765,8 @@ it("clears the line, shows working in the line, and drains queued commands in or
   vi.spyOn(thread, "scrollHeight", "get").mockReturnValue(640);
   second.resolve(commandResult("Checked the changelog."));
   await screen.findByText("Checked the changelog.");
-  expect(thread.scrollTop).toBe(640);
+  // A single capped reply starts at the beginning, not its last action.
+  expect(thread.scrollTop).toBe(0);
   expect(draft.value).toBe("Work in progress");
   expect(screen.queryByText("Prepared the release.")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /1 earlier/ }));
@@ -833,7 +834,7 @@ it.each(["clarification", "failure"])(
     );
     act(() => TestSocket.current.receive(heavySnapshot));
     send("Move the release notes");
-    const name = mode === "clarification" ? "New command" : "Retry";
+    const name = mode === "clarification" ? "Cancel" : "Retry";
     await screen.findByRole("button", { name });
     const close = document.querySelector<HTMLButtonElement>(
       ".chat-head .close-control",
@@ -1074,6 +1075,10 @@ it("shows a long reply in full as plain text and scrolls a new command into view
   expect(thread.dataset.open).toBe("false");
   expect(thread.scrollTop).toBe(800);
   expect(thread.hasAttribute("data-pending")).toBe(true);
+  expect(thread.querySelector(".chat-user")).toBeNull();
+  expect(document.querySelector(".chat-echo")?.textContent).toBe(
+    "Summarize the rollout risks",
+  );
   next.resolve(commandResult("No issues."));
   await screen.findByText("No issues.");
   expect(thread.hasAttribute("data-pending")).toBe(false);
@@ -1110,6 +1115,10 @@ it("emphasises the items a visible reply names on the radar until it is dismisse
     expect(emphasis(goal.title).hasAttribute("data-dimmed")).toBe(true),
   );
   expect(emphasis(solo.title).hasAttribute("data-dimmed")).toBe(false);
+  expect(emphasis(solo.title).hasAttribute("data-highlighted")).toBe(true);
+  expect(document.querySelector(".chat-chip")?.textContent).toContain(
+    solo.title,
+  );
   // The explicitly opened thread has its own close control too.
   expect(document.activeElement).toBe(draft);
   fireEvent.keyDown(draft, { key: "ArrowUp" });
@@ -1124,6 +1133,46 @@ it("emphasises the items a visible reply names on the radar until it is dismisse
     screen.queryByRole("region", { name: "Command conversation" }),
   ).toBeNull();
   expect(emphasis(goal.title).hasAttribute("data-dimmed")).toBe(false);
+});
+
+it("rings both clarification candidates until Cancel, retaining history without an empty strip", async () => {
+  const { draft, send } = await openCommandBar(
+    commandResult("Earlier."),
+    commandResult("Which one?", {
+      needsClarification: true,
+      options: ["Billing", "Trading", "Both"],
+      mentions: ["fx", "game"],
+    }),
+  );
+  for (const [index, id] of ["fx", "game"].entries())
+    act(() =>
+      TestSocket.current.receive({
+        type: "ITEM_UPSERT",
+        seq: index + 2,
+        item: {
+          ...goal,
+          id,
+          title: "Client repo & builds",
+          scheduled_on: index ? "2024-04-04" : null,
+        },
+      } as SocketMessage),
+    );
+  send("prepare release notes");
+  await screen.findByText("Earlier.");
+  send("snooze client repo until Wednesday");
+  await screen.findByText("Which one?");
+  await waitFor(() =>
+    expect(
+      document.querySelectorAll(".radar-node[data-highlighted]"),
+    ).toHaveLength(2),
+  );
+  expect(document.querySelectorAll(".chat-actions .chat-chip")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(document.querySelector(".command-conversation")).toBeNull();
+  expect(document.querySelector(".radar-node[data-highlighted]")).toBeNull();
+  fireEvent.keyDown(draft, { key: "ArrowUp" });
+  expect(screen.getByText("Earlier.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
 });
 
 describe("the plan tomorrow reply card", () => {
@@ -1261,6 +1310,13 @@ it("links changed items and projects to the radar and undoes the latest changes"
   const chat = await screen.findByRole("region", {
     name: "Command conversation",
   });
+  await waitFor(() =>
+    expect(
+      document.querySelector(
+        '.radar-node[data-highlighted] [data-radar-bubble="goal"]',
+      ),
+    ).toBeTruthy(),
+  );
   const itemChip = await within(chat).findByRole("button", {
     name: goal.title,
   });
@@ -1619,7 +1675,7 @@ it("shows answer chips for a clarification and submits the selected answer", asy
   ]);
 });
 
-it.each(["answer", "New command"])(
+it.each(["answer", "Cancel"])(
   "keeps independent commands queued until the user chooses %s",
   async (action) => {
     const first = deferredCommandResult();
@@ -1673,7 +1729,7 @@ it.each(["answer", "New command"])(
       expect(screen.getAllByText("queued")).toHaveLength(2);
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     } else {
-      fireEvent.click(screen.getByRole("button", { name: "New command" }));
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     }
 
     await waitFor(() =>
@@ -1948,7 +2004,7 @@ it("keeps each clarification reply once, including when retrying a failed submis
   send(original);
   await screen.findByText(firstQuestion);
   expect(draft.placeholder).toBe("Answer the question…");
-  expect(screen.getByRole("button", { name: "New command" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   send("Billing");
   await screen.findByText(secondQuestion);
   send("Invoices");
@@ -2050,14 +2106,15 @@ it("keeps the model question when a handoff answer is acknowledged", async () =>
   ]);
 });
 
-it("runs a standalone built-in after New command cancels a clarification", async () => {
+it("runs a standalone built-in after Cancel cancels a clarification", async () => {
   const question = "Which date should I use?";
   const { send, submit } = await openCommandBar(
     Response.json({ summary: question, needsClarification: true, changes: [] }),
   );
   send("Could you arrange the billing review?");
   await screen.findByText(question);
-  fireEvent.click(screen.getByRole("button", { name: "New command" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(document.querySelector(".command-conversation")).toBeNull();
   send("zoom into today");
   await screen.findByText("Today in focus.");
   expect(submit).toHaveBeenCalledTimes(1);
@@ -2162,7 +2219,7 @@ it("keeps an oversized spoken clarification local and lets the user restate the 
       name: "Dismiss",
     }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "New command" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("alert")).toBeNull();
   send(restated);
   await screen.findByText("Moved the review to Today.");
@@ -8905,7 +8962,7 @@ it("does not prefill while the line is busy or the workspace is offline", async 
   await screen.findByText("Which project?");
   doubleClickCell(1, "backlog");
   expect(draft.value).toBe("");
-  fireEvent.click(screen.getByRole("button", { name: "New command" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
   act(() => TestSocket.current.close(1006));
   doubleClickCell(1, "backlog");

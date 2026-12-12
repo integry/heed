@@ -19,6 +19,7 @@ import { apiError } from "./api-response.js";
 import type { CommandExchange, CommandProvider } from "./command-provider.js";
 import { CommandProgress } from "./command-progress.js";
 import {
+  clarificationTargets,
   isPlanTomorrow,
   planReplies,
   shortenReferences,
@@ -70,6 +71,7 @@ const commandBody = z.strictObject({
 type CommandFocus = Omit<z.output<typeof commandBody>, "text">;
 const clarificationInput = z.strictObject({
   question: z.string().trim().min(1),
+  candidate_item_ids: z.array(z.string()).max(12).optional(),
   options: z.array(z.string().trim().min(1).max(80)).max(5).optional(),
 });
 const clarificationParameters = z.toJSONSchema(clarificationInput, {
@@ -79,7 +81,7 @@ delete clarificationParameters.$schema;
 const clarificationTool = {
   name: "request_clarification",
   description:
-    "Ask the user one short question to resolve ambiguity. Include short answer options when there are a few clear choices. Call this tool on its own, before making any changes.",
+    "Ask the user one short question to resolve ambiguity. Include short answer options when there are a few clear choices. For ambiguous item names supply their candidate_item_ids from the workspace. Call this tool on its own, before making any changes.",
   parameters: clarificationParameters,
 };
 const instructions = [
@@ -100,7 +102,7 @@ const instructions = [
   "Before making any writes, resolve all referenced targets. Search with get_canvas by title and use project and parent to disambiguate. For names, check for competing matches even if the initial canvas shows one. Use include_done when looking for history. Never invent IDs.",
   "When an edit or deletion has a target that cannot be uniquely resolved, or a result could conceal other matching items, call request_clarification with one short question and make no changes. Do not guess at edits. Never ask a question just to confirm an addition.",
   "Use scheduled_on for rescheduling. Resolve relative dates in the workspace timezone. Delete an item or project only when the user says to delete or remove it; otherwise cancel. When the text names a product, client or area of work that matches no existing project and no open item, create a project for it and put the item there; text that names no such thing goes to Inbox.",
-  "After executing the request, summarize successful changes in one short line and mention anything that failed. Say what was added or changed and where; do not describe what you checked or why you did not do something. Never claim a change unless a tool succeeded. If nothing was changed, say why in one line. Write plain text without Markdown.",
+  "After executing the request, summarize successful changes in one short line and mention anything that failed. Say what was added or changed and where; do not describe what you checked or why you did not do something. Never claim a change unless a tool succeeded. If nothing was changed, say why in one line. Use priority words (high priority), never internal scores like high (8). Write plain text without Markdown.",
   "Use suggest_replies to offer up to three follow-up replies only when you made a judgement call the user may want reversed or changed (for example you chose a parent, project or date they did not state, did not create a project, or picked one of several matching items), or when a clear next step exists. For example, when an item named after no existing project went under the selected item, offer creating that project and moving the item there. Never suggest anything the user just asked for, in this or any other wording, anything that is already done, including by this command or an earlier one, or a project or placement that already exists. When the user accepted an earlier suggestion and it succeeded, there is usually nothing left to suggest: do not call suggest_replies. Before calling it, check every option against the new message, the changes made and the workspace, and drop those that would change nothing. Prefer concrete alternatives over generic ones, and do not suggest undo because the UI already offers it. Write each text as a complete request that names its items and projects. Call it after all other tools have succeeded, as the last tool call, in the same reply as the summary text.",
 ].join("\n");
 
@@ -197,11 +199,18 @@ export async function runCommand(
             "The command made changes before asking for clarification. Review those changes before continuing.";
           break;
         }
-        const { question, options } = clarificationInput.parse(
-          clarification.input,
+        const { question, options, candidate_item_ids } =
+          clarificationInput.parse(clarification.input);
+        const mentions = clarificationTargets(
+          namesBefore,
+          message,
+          question,
+          options,
+          candidate_item_ids,
         );
         return {
           summary: formatSummary(question),
+          ...(mentions.length && { mentions }),
           needsClarification: true,
           changes: [],
           ...(options?.length && { options: [...new Set(options)] }),
@@ -350,7 +359,21 @@ export async function runCommand(
     const names = effects.length
       ? await workspace.commandItemNames()
       : namesBefore;
-    const reply = shortenReferences(summary, names);
+    // Normalize the model's priority phrasing, not arbitrary numbers in titles.
+    const plain = summary
+      .replace(
+        /\band set its priority to (low|medium|normal|high|urgent)\s*\((?:10|[1-9])\)/gi,
+        "and gave it $1 priority",
+      )
+      .replace(
+        /\b(priority to|priority is|priority:)\s+(low|medium|normal|high|urgent)\s*\((?:10|[1-9])\)/gi,
+        "$1 $2",
+      )
+      .replace(
+        /\b(low|medium|normal|high|urgent)\s*\((?:10|[1-9])\)\s+priority\b/gi,
+        "$1 priority",
+      );
+    const reply = shortenReferences(plain, names);
     summary = formatSummary(reply.text);
     mentions = reply.ids;
     suggestions = suggestions.map((option) => {

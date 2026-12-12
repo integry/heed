@@ -458,8 +458,14 @@ it.each([
   async (format, question) => {
     const billing = await workspace.createProject({ name: "Billing" });
     const invoices = await workspace.createProject({ name: "Invoices" });
-    await workspace.addItem(human, { title: "Review", project: billing.id });
-    await workspace.addItem(human, { title: "Review", project: invoices.id });
+    const a = await workspace.addItem(human, {
+      title: "Review",
+      project: billing.id,
+    });
+    const b = await workspace.addItem(human, {
+      title: "Review",
+      project: invoices.id,
+    });
     run
       .mockResolvedValueOnce({
         tool_calls: [{ name: "get_canvas", arguments: { query: "Review" } }],
@@ -497,6 +503,7 @@ it.each([
     const response = await command("Move the review into Today");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
+      mentions: expect.arrayContaining([a.item_id, b.item_id]),
       summary: question.slice(0, 500),
       needsClarification: true,
       changes: [],
@@ -1804,4 +1811,46 @@ it("proposes a not-wanted rule with the command model, or the title without one"
   expect(
     (await post("/api/unwanted-rules/propose", JSON.stringify({}))).status,
   ).toBe(400);
+});
+
+it.each([true, false])(
+  "returns both candidates for project-only clarification choices (explicit IDs: %s)",
+  async (explicit) => {
+    const { fx, game } = await addPlanItems();
+    const next = vi.fn().mockResolvedValueOnce(
+      turn(
+        "",
+        call("request_clarification", {
+          question: "Which one should move to Wednesday?",
+          options: ["Goforex", "Trading Game", "Both"],
+          ...(explicit && {
+            candidate_item_ids: [
+              fx.item_id,
+              "missing",
+              game.item_id,
+              fx.item_id,
+            ],
+          }),
+        }),
+      ),
+    );
+    const result = await runCommand(
+      workspace,
+      { next },
+      "snooze client repo until Wednesday",
+    );
+    expect(result.needsClarification).toBe(true);
+    expect(result.changes).toEqual([]);
+    expect(result.mentions?.sort()).toEqual([fx.item_id, game.item_id].sort());
+  },
+);
+
+it("keeps numbers in names but not internal priority scores", async () => {
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn("Moved Campaign (8) and set its priority to high (8)."),
+    );
+  const result = await runCommand(workspace, { next }, "Change the campaign");
+  expect(result.summary).toBe("Moved Campaign (8) and gave it high priority.");
 });
