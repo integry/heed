@@ -450,20 +450,26 @@ it.each(["large", "pinned"])(
   },
 );
 
-it("exits reply mode before Larger view even after focus leaves the command", async () => {
-  wideWindow();
-  localStorage.setItem("heed.radarView", "large");
-  await open([
-    { ...goal, handoff: 1, handoff_note: "Ready?", agent_name: "Codex" },
-  ]);
-  fireEvent.click(screen.getByRole("button", { name: /^Reply/ }));
-  expect(document.querySelector(".command-reply-context")).toBeTruthy();
-  fireEvent.keyDown(window, { key: "Escape" });
-  expect(document.querySelector(".command-reply-context")).toBeNull();
-  expect(localStorage.getItem("heed.radarView")).toBe("large");
-  fireEvent.keyDown(window, { key: "Escape" });
-  expect(localStorage.getItem("heed.radarView")).toBe("normal");
-});
+it.each(["command", "radar"])(
+  "exits reply mode before Larger view with focus on the %s",
+  async (focus) => {
+    wideWindow();
+    localStorage.setItem("heed.radarView", "large");
+    await open([
+      { ...goal, handoff: 1, handoff_note: "Ready?", agent_name: "Codex" },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: /^Reply/ }));
+    expect(document.querySelector(".command-reply-context")).toBeTruthy();
+    if (focus === "radar") line().blur();
+    else expect(document.activeElement).toBe(line());
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(document.activeElement).not.toBe(line());
+    expect(document.querySelector(".command-reply-context")).toBeNull();
+    expect(localStorage.getItem("heed.radarView")).toBe("large");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(localStorage.getItem("heed.radarView")).toBe("normal");
+  },
+);
 
 it("changes size locally and preserves an open item, draft and radar on F and Escape", async () => {
   wideWindow();

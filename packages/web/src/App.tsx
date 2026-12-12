@@ -1514,6 +1514,9 @@ function Workspace({
   }
 
   function exitReply() {
+    // Don't leave an empty editor swallowing the next Escape, which
+    // should dismiss the item or return to Normal view.
+    if (radarView.large) command.line.current?.blur();
     setReplyId(undefined);
     command.setDraft("");
     command.setSummary("");
