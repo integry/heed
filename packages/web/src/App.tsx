@@ -375,6 +375,10 @@ function Workspace({
   }, []);
   const clock = useMinuteClock();
   const toasts = useToasts();
+  // A workspace reset invalidates all confirmations from the old workspace.
+  useEffect(() => {
+    if (state.resetVersion) toasts.actions.clear();
+  }, [state.resetVersion, toasts.actions]);
   const notify = (text: string) => void (text && toasts.actions.show({ text }));
   const command = useCommandBar(
     connection.save,
@@ -1077,6 +1081,92 @@ function Workspace({
       layout_pos: { ...positions, [key]: position },
     });
   }
+
+  const reschedule: LensProps["reschedule"] = (id, date, ring) => {
+    if (!ring) return updateItem(id, { scheduled_on: date });
+    const start = connection.getSnapshot();
+    const item = workspaceView(start).items.get(id);
+    if (!item) return;
+    const { position, project, band } = ring;
+    type Positions = Record<string, Record<string, number>>;
+    const previous = JSON.parse(item.layout_pos) as Positions;
+    const currentDrop = () => {
+      const snapshot = connection.getSnapshot();
+      const current = workspaceView(snapshot).items.get(id);
+      if (
+        snapshot.connection !== "live" ||
+        snapshot.resetVersion !== start.resetVersion ||
+        !current ||
+        current.scheduled_on !== date ||
+        current.kept_on ||
+        current.parent_id !== item.parent_id ||
+        current.project_id !== (project ?? item.project_id) ||
+        current.status !== item.status
+      )
+        return;
+      const positions = JSON.parse(current.layout_pos) as Positions;
+      if (
+        position &&
+        (positions.radar?.angle !== position.angle ||
+          positions.radar?.radius !== position.radius)
+      )
+        return;
+      return positions;
+    };
+    void connection
+      .save(
+        {
+          type: "UPDATE_ITEM",
+          input: {
+            item_id: id,
+            scheduled_on: date,
+            project,
+            ...(position && { layout_pos: { ...previous, radar: position } }),
+          },
+        },
+        { callerReportsError: true },
+      )
+      .then(
+        () => {
+          // ACK follows the authoritative item update. A newer drag can already
+          // be pending: check the projected state both now and when Undo is used.
+          if (!currentDrop()) return;
+          toasts.actions.show({
+            text: `Moved “${item.short_title ?? item.title}” to ${RADAR_LABELS[band]}.`,
+            // Use the prompts' line so the confirmation cannot resize the radar.
+            quiet: true,
+            key: "view-command",
+            undo: () => {
+              const restored = currentDrop();
+              if (!restored) {
+                toasts.actions.show({
+                  text: "The item changed or the workspace disconnected. Check its position before moving it again.",
+                });
+                return;
+              }
+              if (previous.radar) restored.radar = previous.radar;
+              else delete restored.radar;
+              updateItem(id, {
+                scheduled_on: item.scheduled_on,
+                ...(item.kept_on && { kept_on: item.kept_on }),
+                ...(project !== undefined && { project: item.project_id }),
+                ...(position && { layout_pos: restored }),
+              });
+            },
+          });
+        },
+        (error: unknown) => {
+          if (connection.getSnapshot().resetVersion !== start.resetVersion)
+            return;
+          toasts.actions.show({
+            text:
+              error instanceof Error
+                ? error.message
+                : "The ring change could not be saved.",
+          });
+        },
+      );
+  };
 
   function eventRevision(id: string) {
     return `${state.snapshotRevision}:${state.eventRevisions.get(id) ?? 0}`;
@@ -2202,7 +2292,7 @@ function Workspace({
               radarZoomApplied={radarZoomApplied}
               save={connection.save}
               move={connection.mutate}
-              reschedule={(id, date) => updateItem(id, { scheduled_on: date })}
+              reschedule={reschedule}
               moveProject={(id, project) => updateItem(id, { project })}
               setPriority={(id, priority) => updateItem(id, { priority })}
               setPosition={(id, position) => placeItem(id, lens.id, position)}

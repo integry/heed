@@ -238,7 +238,7 @@ export function WorkspaceMenu({
         </div>
         <div role="separator" className="workspace-menu-divider" />
         <div role="group" aria-label="Setup" className="workspace-menu-group">
-          <Row onSelect={choose(openAgents)}>Agents…</Row>
+          <Row onSelect={choose(openAgents)}>Agents</Row>
           <Row onSelect={choose(openGuidance)} disabled={guidanceDisabled}>
             Guidance
           </Row>

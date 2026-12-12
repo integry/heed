@@ -222,15 +222,20 @@ it("keeps the trigger flat while every agent is idle, tinted only for work or a 
   expect(tone([codex, stale])).toBe("needs");
 });
 
-it("never tints the pill amber while it reads idle", () => {
+it("gives waiting agents an amber count even alongside active work", () => {
   // Live 0.4.51 (dark): "2 agents · idle" sat on an amber fill because an
   // agent's item held a handoff, which reads as the attention colour.
   const asking = item({ ...dotQueued, id: "asking", handoff: 1 });
   const summaries = agentSummaries([asking, dotBlocked], now);
-  expect(agentPillText(summaries, 2).count).toBe("2 agents · idle");
-  expect(agentPillTone(summaries)).toBeUndefined();
-  // Working stays teal; the handoff keeps its own row in Needs you.
-  expect(agentPillTone(agentSummaries([codex, asking], now))).toBe("working");
+  expect(agentPillLabel(agentPillText(summaries, 2))).toBe(
+    "2 agents, 1 waiting for you",
+  );
+  expect(agentPillTone(summaries)).toBe("needs");
+  const mixed = agentSummaries([codex, asking, stale], now);
+  expect(agentPillTone(mixed)).toBe("needs");
+  expect(agentPillLabel(agentPillText(mixed))).toBe(
+    "Codex working on Goforex chart, 3 agents, 1 waiting for you, 1 stalled",
+  );
   // Connected agents with no items yet: neutral too.
   expect(agentPillTone(agentSummaries([], now, ["codex", "Docs"]))).toBe(
     undefined,
@@ -475,7 +480,8 @@ it("says an agent waits for the user, not that it works, on its open question", 
   // The pill never calls it working either.
   expect(agentPillText([summary], 1)).toEqual({
     live: false,
-    count: "1 agent · idle",
+    count: "1 agent",
+    waiting: "1 waiting for you",
   });
   expect(agentState(asking, now)).toEqual({
     text: "ChatGPT · waiting for you",
@@ -509,7 +515,9 @@ it("counts the same connected agents in the pill, the menu and the dialog", () =
   const rows = agentRows([], [chatgptApp], items, now);
   expect(rows.map(({ label }) => label)).toEqual(["ChatGPT"]);
   // The server counts the same connections: one.
-  expect(agentPillText(menu, connections.length).count).toBe("1 agent · idle");
+  expect(agentPillLabel(agentPillText(menu, connections.length))).toBe(
+    "1 agent, 1 waiting for you",
+  );
   // Without the connections, every agent named on an item still shows.
   expect(
     connectedAgents(items, now, undefined).map(({ name }) => name),

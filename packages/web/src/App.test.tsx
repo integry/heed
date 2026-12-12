@@ -3930,8 +3930,100 @@ it("keeps today's radar drop when the bubble is released off the finish targets"
     type: "UPDATE_ITEM",
     input: { item_id: goal.id, scheduled_on: null },
   });
-  expect(toastRegion().queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(screen.queryByText(/Moved .* to Backlog/)).toBeNull();
+  const request = socket.latestRequest();
+  if (request.type !== "UPDATE_ITEM")
+    throw new Error("Expected an item update");
+  socket.receive({
+    type: "ITEM_UPSERT",
+    seq: 2,
+    item: {
+      ...goal,
+      scheduled_on: null,
+      layout_pos: JSON.stringify(request.input.layout_pos),
+    },
+  });
+  socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+  const confirmation = within(
+    await screen.findByRole("region", { name: "View" }),
+  );
+  expect(confirmation.getByText(/Moved .* to Backlog/)).toBeTruthy();
+  fireEvent.click(confirmation.getByRole("button", { name: "Undo" }));
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: {
+      item_id: goal.id,
+      scheduled_on: goal.scheduled_on,
+      layout_pos: {},
+    },
+  });
 });
+
+it.each(["rejected", "rescheduled", "repositioned", "reset", "disconnected"])(
+  "does not undo a %s ring move",
+  async (scenario) => {
+    await openWorkspace();
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    const socket = TestSocket.current;
+    const drag = startRadarFinishDrag(
+      radar.getByRole("button", { name: goal.title }),
+    );
+    const point = cellPoint(
+      { band: "backlog", sector: 0, sectors: 1 },
+      { angle: 0.5, radius: 0.5 },
+    );
+    drag.move(point);
+    if (scenario === "disconnected") socket.readyState = 3;
+    drag.release(point, []);
+    if (scenario === "disconnected") {
+      expect(await screen.findByText(/Changes can be saved when/)).toBeTruthy();
+      expect(screen.queryByText(/Moved .* to Backlog/)).toBeNull();
+      expect(socket.send).not.toHaveBeenCalled();
+      return;
+    }
+    const request = socket.latestRequest();
+    if (request.type !== "UPDATE_ITEM")
+      throw new Error("Expected an item update");
+    if (scenario === "rejected") {
+      socket.receive({
+        type: "ERROR",
+        seq: 2,
+        requestId: request.requestId,
+        error: { code: "invalid_input", message: "Move rejected" },
+      });
+      expect(await screen.findByText("Move rejected")).toBeTruthy();
+      expect(screen.queryByText(/Moved .* to Backlog/)).toBeNull();
+    } else {
+      const moved = {
+        ...goal,
+        scheduled_on: null,
+        layout_pos: JSON.stringify(request.input.layout_pos),
+      };
+      socket.receive({ type: "ITEM_UPSERT", seq: 2, item: moved });
+      socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+      const undo = await screen.findByRole("button", { name: "Undo" });
+      if (scenario === "reset") {
+        act(() => socket.close(WORKSPACE_RESET_CLOSE_CODE));
+        expect(screen.queryByText(/Moved .* to Backlog/)).toBeNull();
+        expect(socket.send).toHaveBeenCalledTimes(1);
+        return;
+      }
+      socket.receive({
+        type: "ITEM_UPSERT",
+        seq: 4,
+        item:
+          scenario === "rescheduled"
+            ? { ...moved, scheduled_on: "2024-04-04" }
+            : { ...moved, layout_pos: '{"radar":{"angle":0.1,"radius":0.1}}' },
+      });
+      fireEvent.click(undo);
+      expect(screen.getByText(/The item changed/)).toBeTruthy();
+    }
+    expect(socket.send).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("always reads a drop over the rings as a ring move, never a finish", async () => {
   await openWorkspace();
@@ -13279,10 +13371,11 @@ describe("the live 0.4.41 workspace", () => {
     }
     expect(getComputedStyle(compact).flexShrink).toBe("0");
     expect(getComputedStyle(more).display).not.toBe("none");
-    const column = getComputedStyle(
-      screen.getByRole("complementary", { name: "Day stream" }),
-    );
-    expect(column.overflow).toBe("auto");
+    const rail = screen.getByRole("complementary", { name: "Day stream" });
+    // The column starts scrolling only after the short cold reveal.
+    await waitFor(() => expect(getComputedStyle(rail).overflow).toBe("auto"), {
+      timeout: 2000,
+    });
     expect(
       getComputedStyle(
         screen.getByRole("region", selectedRegion).closest(".item-card")!,
@@ -13478,6 +13571,85 @@ describe("the live workspace's backlog dots at 1400×850", () => {
 });
 
 describe("the live 0.4.43 workspace", () => {
+  it("holds the other sectors when a Today item moves into Backlog", async () => {
+    mockViewport(true, true);
+    const resize = mockRadarSize(900, 760);
+    const { container } = await openWorkspace(undefined, live043Snapshot);
+    // Browser layout settles at a fractional size after the first snapshot.
+    resize(900, 759.3);
+    const moved = live043Snapshot.items.find(
+      (item) => item.id === "analytics",
+    )!;
+    const position = (id: string) =>
+      container
+        .querySelector<SVGGElement>(`[data-radar-bubble="${id}"]`)
+        ?.parentElement?.getAttribute("transform");
+    const others = live043Snapshot.items
+      .filter(
+        (item) => item.project_id !== moved.project_id && position(item.id),
+      )
+      .map((item) => item.id);
+    expect(others.length).toBeGreaterThan(6);
+    const before = others.map(position);
+    const start = position(moved.id);
+    TestSocket.current.receive({
+      ...live043Snapshot,
+      seq: 2,
+      items: live043Snapshot.items.map((item) =>
+        item.id === moved.id
+          ? {
+              ...item,
+              scheduled_on: null,
+              layout_pos: '{"radar":{"angle":0.55,"radius":0.6}}',
+            }
+          : item,
+      ),
+    });
+    expect(position(moved.id)).toBeTruthy();
+    expect(position(moved.id)).not.toBe(start);
+    expect(others.map(position)).toEqual(before);
+  });
+
+  it("shows a waiting pill and omits the selected phone label while the sheet is open", async () => {
+    mockViewport(false, true);
+    mockRadarSize(350, 480);
+    const { container } = await openWorkspace(undefined, {
+      ...live043Snapshot,
+      settings: { ...live043Snapshot.settings, agents_connected: 0 },
+    });
+    expect(container.querySelector(".agent-pill")?.textContent).toContain(
+      "waiting for you",
+    );
+    expect(
+      container.querySelector(".agent-pill-dot[data-waiting]"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+    const label = () => container.querySelector('[data-label-for="analytics"]');
+    expect(label()).toBeTruthy();
+    fireEvent.click(
+      container.querySelector('[data-radar-bubble="analytics"]')!,
+    );
+    expect(
+      container.querySelector(".attention-stream[data-card]"),
+    ).toBeTruthy();
+    expect(label()).toBeNull();
+  });
+
+  it("suppresses the hover box only for a complete inline title", async () => {
+    mockViewport(true, true);
+    mockRadarSize(900, 760);
+    const { container } = await openWorkspace(undefined, {
+      ...snapshot,
+      items: [{ ...goal, title: "Ship" }],
+    });
+    const dot = container.querySelector('[data-radar-bubble="goal"]')!;
+    expect(
+      container.querySelector('[data-label-for="goal"]')?.textContent,
+    ).toContain("Ship");
+    fireEvent.pointerEnter(dot, { pointerType: "mouse" });
+    expect(container.querySelector(".radar-tooltip")).toBeNull();
+  });
+
   const todayIds = [
     "russian",
     "solv-admin",

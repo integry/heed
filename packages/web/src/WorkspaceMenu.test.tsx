@@ -52,13 +52,7 @@ it("opens from a real button trigger as a grouped menu with the version", () => 
   const open = menu()!;
   expect(
     screen.getAllByRole("menuitem").map((item) => item.textContent),
-  ).toEqual([
-    "Add item…",
-    "History",
-    "Hidden items · 1",
-    "Agents…",
-    "Guidance",
-  ]);
+  ).toEqual(["Add item…", "History", "Hidden items · 1", "Agents", "Guidance"]);
   expect(
     screen
       .getAllByRole("group")
@@ -131,7 +125,7 @@ it("closes on Escape and returns focus to the trigger", () => {
 it("closes when an item is chosen, and runs it", () => {
   const { trigger, menu, actions } = renderMenu();
   fireEvent.click(trigger);
-  fireEvent.click(screen.getByRole("menuitem", { name: "Agents…" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Agents" }));
   expect(menu()).toBeNull();
   expect(actions.openAgents).toHaveBeenCalledOnce();
 });
@@ -171,7 +165,7 @@ it("moves between items with the arrow keys, Home and End", () => {
   fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
   expect(focused()).toBe("Show finished items");
   fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
-  expect(focused()).toBe("Agents…");
+  expect(focused()).toBe("Agents");
   // Disabled Guidance is skipped.
   fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
   expect(focused()).toBe("Settings");

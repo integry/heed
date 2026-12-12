@@ -1791,6 +1791,7 @@ path.radar-bubble-token {
    controls fade in last. Transforms, opacity and the rings' radii only; the
    drop highlight, drag ring tags and their pill are never part of it, and a
    drag ends it at once. */
+.radar-chart[data-cold-start="loading"] .radar-ring-labels,
 .radar-frame[data-cold-start="loading"] > .radar-footer > * {
   visibility: hidden;
 }

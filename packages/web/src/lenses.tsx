@@ -59,7 +59,15 @@ export interface LensProps {
   select: (id: string | null) => void;
   editTitle?: (id: string) => void;
   move: (mutation: StreamMove) => boolean;
-  reschedule: (id: string, date: string | null) => void;
+  reschedule: (
+    id: string,
+    date: string | null,
+    ring?: {
+      band: RadarBand;
+      position?: RadarPlacement["position"];
+      project?: string;
+    },
+  ) => void;
   moveProject: (id: string, projectId: string) => void;
   setPriority: (id: string, priority: number) => void;
   setPosition: (id: string, position: Record<string, number>) => void;

@@ -40,7 +40,15 @@ const app = `<!doctype html>
   <body>
     <div id="root">
       <div class="attention-app" data-phone-tab="radar">
-        <header class="attention-header"><span class="wordmark">heed</span></header>
+        <header class="attention-header"><span class="wordmark">heed</span>
+         <div hidden>
+           <div class="workspace-menu-group workspace-menu-slot"></div>
+           <div class="workspace-menu-divider"></div>
+           <div class="workspace-menu-group">Settings</div>
+           <div class="workspace-menu-divider"></div>
+           <div class="workspace-menu-group workspace-menu-slot"></div>
+         </div>
+        </header>
         <div class="phone-tabs" role="tablist">
           <button role="tab" aria-selected="false">List</button>
           <button role="tab" aria-selected="true">Radar</button>
@@ -70,6 +78,12 @@ const app = `<!doctype html>
         </main>
         <footer class="attention-footer">
           <div class="command-bar">
+            <div class="command-overlay">
+              <div class="command-feedback">
+                <p class="command-reply-context"><span>Replying to ChatGPT · </span><span class="attention-project-badge">TG</span><span class="command-reply-title">Client repo &amp; builds and automated deployments</span></p>
+                <button class="text-control">Exit reply</button>
+              </div>
+            </div>
             <form class="command-controls"><input aria-label="Command" /></form>
           </div>
         </footer>
@@ -88,6 +102,9 @@ interface Layout {
   width: number;
   height: number;
   tabs: Box;
+  emptySlotsHidden: boolean;
+  exit: Box;
+  truncated: boolean;
   commandBar: Box;
   sheet: Box;
   body: { scrollHeight: number; clientHeight: number };
@@ -133,6 +150,9 @@ function measure(width: number, height: number) {
           width: view.innerWidth,
           height: view.innerHeight,
           tabs: one(".phone-tabs"),
+          emptySlotsHidden: [...doc.querySelectorAll(".workspace-menu-slot, .workspace-menu-divider")].every(el=>view.getComputedStyle(el).display==="none"),
+          exit: one(".command-feedback button"),
+          truncated: [...doc.querySelectorAll(".command-reply-title")].some(el=>el.scrollWidth>el.clientWidth && view.getComputedStyle(el).textOverflow==="ellipsis"),
           commandBar: one(".attention-footer"),
           sheet: one(".attention-stream[data-card]"),
           body: { scrollHeight: body.scrollHeight, clientHeight: body.clientHeight },
@@ -174,6 +194,10 @@ it.skipIf(!browser).each([
   async (width, height) => {
     const layout = await measure(width, height);
     expect(layout).toMatchObject({ width, height });
+    expect(layout.emptySlotsHidden).toBe(true);
+    expect(layout.truncated).toBe(true);
+    expect(layout.exit.right).toBeLessThanOrEqual(width);
+    expect(layout.exit.left).toBeGreaterThan(0);
     // The sheet fits between the List | Radar switch and the command bar...
     expect(layout.sheet.top).toBeGreaterThanOrEqual(layout.tabs.bottom);
     expect(layout.sheet.bottom).toBeLessThanOrEqual(layout.commandBar.top);
