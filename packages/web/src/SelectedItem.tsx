@@ -26,7 +26,6 @@ import { needsReason, type DependencyLink } from "./workspace-view";
 import type { DependencyPick } from "./DependencyPicker";
 import {
   AgentState,
-  asker,
   asks,
   itemOwner,
   shortAgo,
@@ -284,8 +283,6 @@ export interface CardQuestion {
   pending?: string;
   /** Whether the text line is replying to this question. */
   replying?: boolean;
-  /** Takes back the waiting answer. */
-  withdraw?: () => void;
   answer: (text: string) => void;
   reply: () => void;
   disabled: boolean;
@@ -857,23 +854,7 @@ export function SelectedItem({
           >
             <b>{reason ?? asks(item)}</b>
             {item.handoff_note && <p>{item.handoff_note}</p>}
-            {question.pending !== undefined ? (
-              <p className="item-card-sending">
-                Sending “{question.pending}” to {asker(item)}…
-                {question.withdraw && (
-                  <>
-                    {" "}
-                    <button
-                      type="button"
-                      className="text-control"
-                      onClick={question.withdraw}
-                    >
-                      Undo
-                    </button>
-                  </>
-                )}
-              </p>
-            ) : (
+            {question.pending === undefined && (
               <div className="attention-answers">
                 {question.options.map((option, index) => (
                   <button

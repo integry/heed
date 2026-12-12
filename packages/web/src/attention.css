@@ -537,6 +537,7 @@ button.wordmark-trigger:hover,
 
 /* Touch reorders by command ("move X to the top"), so no grips or hint. */
 @media (pointer: coarse) {
+  .attention-app .command-prompts,
   .attention-grip,
   .attention-card-head .attention-hint {
     display: none;
@@ -1035,10 +1036,6 @@ button.wordmark-trigger:hover,
 
 .item-card-blocked-link {
   font-weight: 600;
-}
-
-.item-card-sending {
-  color: var(--muted);
 }
 
 .item-card .selected-note {

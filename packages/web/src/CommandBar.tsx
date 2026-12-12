@@ -59,7 +59,7 @@ const STOPPED =
   "Stopped. Anything the command had already changed stays; check the workspace.";
 const clarificationTooLong = `This request and its answers exceed ${COMMAND_TEXT_LIMIT} characters. Shorten your answer or use New command to restate the complete request.`;
 
-type CommandContext = { selected?: string; replyTo?: string };
+type CommandContext = { selected?: string };
 
 type ChatCanvas = {
   items: ReadonlyMap<string, Item>;
@@ -175,11 +175,10 @@ export function useCommandBar(
   getCanvas: () => ChatCanvas,
   notify: (text: string) => void,
   /**
-   * Runs a typed or spoken view command ("zoom into today", "open <item>",
-   * "close") in the browser. True when it was one: the line clears and no
-   * exchange, model call or reply follows.
+   * Handles view commands and handoff replies before creating an exchange.
+   * True clears the line without starting a chat or calling the model.
    */
-  runView?: (text: string) => boolean,
+  runLocal?: (text: string) => boolean | "keep-draft",
 ) {
   const { postJson, requestJson } = useApi();
   const line = useRef<HTMLInputElement>(null);
@@ -406,7 +405,10 @@ export function useCommandBar(
   ) {
     const text = value.trim();
     if (!text) return false;
-    if (!answerTo && !suggested && source !== "option" && runView?.(text)) {
+    const local =
+      !answerTo && !suggested && source !== "option" && runLocal?.(text);
+    if (local === "keep-draft") return false;
+    if (local) {
       if (source === "typed") {
         setDraft("");
         setPrefilled(undefined);
@@ -1277,6 +1279,9 @@ export function CommandBar({
   // covers the radar toolbar; the others stack above the chat card.
   const viewToasts = toasts.filter(({ quiet }) => quiet).slice(0, 1);
   const stacked = toasts.filter(({ quiet }) => !quiet);
+  // Dismissing an unrelated command must never take away a pending
+  // handoff's only Undo while its five-second send timer is still running.
+  const chatToasts = stacked.filter(({ handoff }) => !handoff);
   const dock = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const hintId = useId();
@@ -1338,7 +1343,7 @@ export function CommandBar({
   const [closed, setClosed] = useState<{ exchanges: typeof exchanges }>();
   if (
     closed &&
-    (closed.exchanges !== exchanges || stacked.length > 0 || historyOpen)
+    (closed.exchanges !== exchanges || chatToasts.length > 0 || historyOpen)
   )
     setClosed(undefined);
   // The card shows something to read: a reply or a failure.
@@ -1347,7 +1352,7 @@ export function CommandBar({
     exchanges.some(({ status }) => status === "done" || status === "failed");
 
   function close() {
-    for (const { id } of stacked) dismissToast(id);
+    for (const { id } of chatToasts) dismissToast(id);
     setHistoryOpen(false);
     setClosed({ exchanges });
   }

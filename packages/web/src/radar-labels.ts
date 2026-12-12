@@ -355,6 +355,44 @@ export function phoneLabelTitle(title: string) {
     .trimEnd()}…`;
 }
 
+/**
+ * Keep a phone's full time/status sub-line, but let the title shrink to
+ * a word or initials before giving up its label in a narrow Today slice.
+ * Derive initials from the original title, not its twelve-character cut.
+ */
+export function phoneTodayLabels(
+  title: string,
+  sub: string | undefined,
+  measure: Measure,
+  budget = 1,
+): ItemLabelVariants {
+  const cut = phoneLabelTitle(title);
+  const variants = itemLabelVariants(cut, "today", sub, measure, budget);
+  const words = title.trim().split(/\s+/);
+  const parts = (word: string) =>
+    graphemes
+      ? Array.from(graphemes.segment(word), ({ segment }) => segment)
+      : Array.from(word);
+  const initials =
+    words.length > 1
+      ? words
+          .slice(0, 2)
+          .map((word) => parts(word)[0])
+          .join("")
+          .toUpperCase()
+      : parts(words[0]).slice(0, 2).join("") + "…";
+  const first = words.length > 1 ? phoneLabelTitle(words[0] + "…") : cut;
+  const single = (line: string) =>
+    itemLabelText(line, "today", sub, measure, 1, ITEM_LABEL.today.width);
+  const word = single(first);
+  const compact = single(initials);
+  if (variants.short && word.width < variants.short.width)
+    variants.short = word;
+  if (variants.tight && compact.width < variants.tight.width)
+    variants.tight = compact;
+  return variants;
+}
+
 /** A compact badge's box: the chip over its count, in CSS pixels. */
 export function phoneRimBox(badgeWidth: number, count: number) {
   const countWidth = String(count).length * PHONE_RIM.countFont * 0.62;

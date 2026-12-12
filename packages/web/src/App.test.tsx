@@ -4055,6 +4055,54 @@ it("always reads a drop over the rings as a ring move, never a finish", async ()
   });
 });
 
+const walkthrough = {
+  ...live043Snapshot,
+  items: live043Snapshot.items
+    .filter((item) => item.id !== "handoff-goforex")
+    .map((item) =>
+      item.id === "russian"
+        ? { ...item, scheduled_on: "2024-04-04" }
+        : item.id === "live-backlog-0"
+          ? { ...item, title: "add mcp server" }
+          : item,
+    ),
+};
+
+it("keeps the drag targets clear and restores nearby titles on cancel", async () => {
+  mockViewport(true, true);
+  mockRadarSize(1320, 780);
+  const { container } = await openWorkspace(undefined, walkthrough);
+  const labels = () =>
+    [...container.querySelectorAll("[data-label-for]")].map((e) =>
+      e.getAttribute("data-label-for"),
+    );
+  const before = labels();
+  const bubble = container.querySelector<HTMLElement>(
+    '[data-radar-bubble="twitter"]',
+  )!;
+  const drag = startRadarFinishDrag(bubble);
+  drag.move({ x: 500, y: 500 });
+  expect(container.querySelectorAll(".radar-drag-ring-label")).toHaveLength(4);
+  expect(
+    before.some(
+      (id) => id?.startsWith("live-backlog") && !labels().includes(id),
+    ),
+  ).toBe(true);
+  expect(labels()).toContain("analytics");
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(labels().sort()).toEqual(before.sort());
+});
+
+it("retains short Today labels in a seven-item phone radar", async () => {
+  mockViewport(false, true);
+  mockRadarSize(356, 480);
+  const { container } = await openWorkspace(undefined, walkthrough);
+  fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+  expect(
+    container.querySelectorAll('[data-label-for][data-band="today"]').length,
+  ).toBeGreaterThanOrEqual(4);
+});
+
 it("names and highlights the ring a radar move would land in, without writing", async () => {
   await openWorkspace();
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
@@ -7606,10 +7654,12 @@ it.each([
       await sendCommand(text);
       expect(replying()).toBeNull();
       expect(document.querySelector(".command-reply-context")).toBeNull();
-      // Shown on the question at once, with Undo, while it waits to send.
       expect(
-        question.getByText(`Sending “${text}” to Release agent…`),
+        toastRegion().getByText(`Sending “${text}” to Release agent`),
       ).toBeTruthy();
+      expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(1);
+      expect(question.queryByText(/Sending/)).toBeNull();
+      expect(screen.queryByText(text)).toBeNull();
       expect(TestSocket.current.send).not.toHaveBeenCalled();
       await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
     } finally {
@@ -7637,7 +7687,106 @@ it.each([
   expect(screen.queryByRole("group", row)).toBeNull();
 });
 
-it("takes a typed reply back from the Needs you card before it is sent", async () => {
+it("keeps the only handoff Undo when dismissing a previous command", async () => {
+  const item = {
+    ...goal,
+    handoff: 1,
+    agent_name: "ChatGPT",
+    handoff_note: "Which repo?",
+  } as const;
+  await openWorkspace(undefined, { ...snapshot, items: [item] });
+  await sendCommand("what is blocked?");
+  expect(chatCard()).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Reply…" }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await sendCommand("The other repo");
+    closeChat();
+    expect(chatCard()).toBeNull();
+    fireEvent.click(toastRegion().getByRole("button", { name: "Undo" }));
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(TestSocket.current.send).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not offer or silently consume another reply to a pending handoff", async () => {
+  const item = {
+    ...goal,
+    handoff: 1,
+    agent_name: "ChatGPT",
+    handoff_note: "Which repo?",
+    handoff_options: '["First repo"]',
+  } as const;
+  await openWorkspace(undefined, { ...snapshot, items: [item] });
+  const prompt = () =>
+    screen.queryByRole("button", { name: "reply to ChatGPT" });
+  expect(prompt()).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Reply…" }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "First repo" }));
+    expect(prompt()).toBeNull();
+    await sendCommand("The other repo");
+    expect(commandInput().value).toBe("The other repo");
+    expect(chatCard()).toBeNull();
+    fireEvent.click(toastRegion().getByRole("button", { name: "Undo" }));
+    await sendCommand("The other repo");
+    expect(prompt()).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    expect(prompt()).toBeNull();
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "ANSWER_HANDOFF",
+      input: { text: "The other repo" },
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("clears acknowledged answers without folding them into the next chat", async () => {
+  const item = {
+    ...goal,
+    handoff: 1,
+    agent_name: "Release agent",
+    handoff_note: "Which rollout?",
+  } as const;
+  await openWorkspace(undefined, { ...snapshot, items: [item] });
+  fireEvent.click(screen.getByRole("button", { name: "Reply…" }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await sendCommand("Use a canary");
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    const socket = TestSocket.current;
+    expect(socket.latestRequest()).toMatchObject({
+      type: "ANSWER_HANDOFF",
+      input: { text: "Use a canary" },
+    });
+    socket.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: { ...item, handoff: 0, handoff_answer: "Use a canary" },
+    });
+    await act(async () =>
+      socket.receive({
+        type: "ACK",
+        seq: 3,
+        requestId: socket.latestRequest().requestId,
+      }),
+    );
+    expect(toastRegion().getByText(/^Answered/)).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(toastRegion().queryByText(/^Answered/)).toBeNull();
+    await sendCommand("what is blocked?");
+    fireEvent.focus(commandInput());
+    expect(screen.queryByText(/Use a canary/)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("takes a typed Needs you reply back from its single toast before it is sent", async () => {
   const item = {
     ...goal,
     status: "blocked",
@@ -7651,11 +7800,7 @@ it("takes a typed reply back from the Needs you card before it is sent", async (
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     await sendCommand("The client one");
-    fireEvent.click(
-      within(
-        needs.getByRole("group", { name: "Sending to ChatGPT" }),
-      ).getByRole("button", { name: "Undo" }),
-    );
+    fireEvent.click(toastRegion().getByRole("button", { name: "Undo" }));
     expect(needs.queryByText(/Sending “The client one”/)).toBeNull();
     expect(toastRegion().queryByText(/Sending “The client one”/)).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
@@ -11155,9 +11300,7 @@ describe("right column", () => {
     expect(
       document.querySelector(".toast-countdown")?.getAttribute("style"),
     ).toContain("5000ms");
-    expect(
-      region("Needs you").getByText("Sending “Yes, I'll join” to claude-code…"),
-    ).toBeTruthy();
+    expect(region("Needs you").queryByText(/Sending/)).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS - 1));
     expect(sent("ANSWER_HANDOFF")).toEqual([]);
     fireEvent.click(toast.getByRole("button", { name: "Undo" }));

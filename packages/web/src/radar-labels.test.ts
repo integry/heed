@@ -18,6 +18,7 @@ import {
   MIN_LABEL_CHARS,
   MIN_MINI_LABEL_CHARS,
   miniLabelText,
+  phoneTodayLabels,
   radarRimViewport,
   RIM_LABEL,
   rimBadgeWidth,
@@ -30,6 +31,22 @@ import { RADAR_RADIUS } from "./radar-geometry";
 import { goal } from "./workspace-fixtures";
 
 const measure = (text: string, size: number) => text.length * size * 0.6;
+
+it("tries a word then initials for cramped phone labels without losing the sub-line", () => {
+  const { full, short, tight } = phoneTodayLabels(
+    "Twitter publish release notes",
+    "14:00",
+    measure,
+  );
+  expect(full?.lines).toEqual(["Twitter pub…"]);
+  expect(short?.lines).toEqual(["Twitter…"]);
+  expect(tight?.lines).toEqual(["TP"]);
+  expect(tight?.sub).toBe("14:00");
+  expect(tight!.width).toBeLessThan(short!.width);
+  expect(phoneTodayLabels("Ship", undefined, measure).full?.lines).toEqual([
+    "Ship",
+  ]);
+});
 
 it("shrinks and wraps labels within the circle's outline", () => {
   expect(fitRadarLabel("Deploy", "circle", 22, measure)).toMatchObject({

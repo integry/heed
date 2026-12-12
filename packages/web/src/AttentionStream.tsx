@@ -58,8 +58,6 @@ export interface HandoffAnswers {
   reply: (item: CanvasItem) => void;
   /** The item whose question the text line is replying to. */
   replying?: string;
-  /** Takes back an answer still waiting out its undo delay. */
-  withdraw?: (id: string) => void;
   disabled: boolean;
   replyDisabled: boolean;
 }
@@ -216,22 +214,14 @@ function QuestionLine({
   item,
   now,
   reviewing,
-  pending,
 }: {
   item: CanvasItem;
   now: number;
   reviewing: boolean;
-  pending?: string;
 }) {
   if (reviewing)
     return (
       <>Question from {asker(item)} waiting · answer it after the review</>
-    );
-  if (pending !== undefined)
-    return (
-      <>
-        Sending “{pending}” to {asker(item)}…
-      </>
     );
   // No question text: say why the item needs the user.
   const reason = needsReason(item, now);
@@ -485,7 +475,6 @@ function Rows({
                           item={item}
                           now={now}
                           reviewing={inReview}
-                          pending={pending}
                         />
                       ) : (
                         parts.map((part, index) => (
@@ -538,40 +527,25 @@ function Rows({
               </div>
             )}
             {question &&
-              answers?.withdraw &&
-              pending !== undefined &&
-              !inReview && (
+              answers &&
+              item.handoff === 1 &&
+              !inReview &&
+              pending === undefined && (
                 <div
                   className="attention-answers"
                   role="group"
-                  aria-label={`Sending to ${asker(item)}`}
+                  aria-label={`Answer ${item.title}`}
                 >
-                  <button
-                    type="button"
-                    className="text-control attention-secondary"
-                    onClick={() => answers.withdraw!(item.id)}
-                  >
-                    Undo
-                  </button>
-                </div>
-              )}
-            {question && answers && item.handoff === 1 && !inReview && (
-              <div
-                className="attention-answers"
-                role="group"
-                aria-label={`Answer ${item.title}`}
-              >
-                {options.map((option, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    disabled={answers.disabled}
-                    onClick={() => answers.answer(item, option)}
-                  >
-                    {option}
-                  </button>
-                ))}
-                {pending === undefined && (
+                  {options.map((option, index) => (
+                    <button
+                      key={index}
+                      type="button"
+                      disabled={answers.disabled}
+                      onClick={() => answers.answer(item, option)}
+                    >
+                      {option}
+                    </button>
+                  ))}
                   <button
                     type="button"
                     disabled={answers.disabled || answers.replyDisabled}
@@ -579,14 +553,13 @@ function Rows({
                   >
                     Reply…
                   </button>
-                )}
-                {reasoned && finish && (
-                  <button type="button" onClick={() => finish(item)}>
-                    Mark done
-                  </button>
-                )}
-              </div>
-            )}
+                  {reasoned && finish && (
+                    <button type="button" onClick={() => finish(item)}>
+                      Mark done
+                    </button>
+                  )}
+                </div>
+              )}
             {inReview && triage && <TriageBar item={item} triage={triage} />}
             {children.length > 0 && expanded && (
               <Rows id={`${id}-children`} rows={children} {...props} />
