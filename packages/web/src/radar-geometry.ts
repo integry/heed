@@ -2650,6 +2650,12 @@ export type RadarLayoutOptions = {
    * them. By default `edges`.
    */
   base?: readonly number[];
+  /**
+   * A phone's packing: bubbles keep their size, and a cell shows only the
+   * labels that fit beside them, the most important first (see
+   * `byLabelImportance`), rather than shrinking its bubbles to name them all.
+   */
+  keepBubbles?: boolean;
 };
 
 /**
@@ -2676,6 +2682,7 @@ export function layoutRadar(
     rotation = 0,
     focus = "today",
     base = edges,
+    keepBubbles = false,
   }: RadarLayoutOptions = {},
 ) {
   const unit = 1 / fitScale;
@@ -2763,7 +2770,36 @@ export function layoutRadar(
     // Every label and full-size bubble with the ring labels in place, else
     // without the ring labels in the way, and only then crowded.
     const kept = visibleBands.filter(keeps);
+    // A phone keeps its bubbles' size: the least important labels go first,
+    // down to none, before any bubble shrinks to make room for one.
+    let named: Packed | undefined;
+    if (keepBubbles) {
+      // A label too short to read never shows, so it never blocks the rest.
+      const order = group
+        .filter((item) => item.label && !unreadable(item))
+        .sort(byLabelImportance);
+      const options = { focus, shrink: shrinkOf(band), largest };
+      for (let count = order.length; !named && count >= 0; count--) {
+        const shown = new Set(order.slice(0, count).map(({ id }) => id));
+        const trial = group.map((item) =>
+          shown.has(item.id) ? item : { ...item, label: undefined },
+        );
+        const fit = (bands: readonly RadarBand[]) =>
+          packCell(
+            trial,
+            unit,
+            pills(bands),
+            edges,
+            turn,
+            "labels",
+            neighbours,
+            options,
+          );
+        named = fit(visibleBands) ?? fit(kept);
+      }
+    }
     let packed =
+      named ??
       pack(visibleBands, "labels") ??
       (visibleBands.length
         ? undefined

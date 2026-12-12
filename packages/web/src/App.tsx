@@ -58,6 +58,7 @@ import {
   isFirstRun,
 } from "./FirstRun";
 import { SelectedItem } from "./SelectedItem";
+import { usePhoneSheet } from "./phone-sheet";
 import { HiddenPopover } from "./HiddenPopover";
 import {
   agentState,
@@ -1101,6 +1102,15 @@ function Workspace({
     setListScrolled(false);
   };
   const inspectedCard = inspected && cardDetails(inspected);
+  // On a phone's Radar view the open card is a bottom sheet over the radar:
+  // a tap outside it or a swipe down closes it (see `usePhoneSheet`).
+  usePhoneSheet(
+    phone &&
+      phoneTab === "radar" &&
+      !firstRun &&
+      Boolean(inspected || teaching),
+    () => (inspected ? closeItemCard() : setTeaching(null)),
+  );
 
   /** What the item card shows beyond the item itself. */
   function cardDetails(item: Item) {

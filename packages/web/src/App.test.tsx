@@ -2777,21 +2777,32 @@ it.each([
     expect(viewHeight * scale).toBeCloseTo(chartHeight);
     const outer = svg.querySelector('.radar-band[data-band="backlog"]')!;
     const diameter = Number(outer.getAttribute("r")) * 2 * scale;
-    // The globe and its labels share the view, the globe at least half of it.
-    expect(diameter).toBeLessThan(Math.min(chartWidth, chartHeight));
-    expect(diameter).toBeGreaterThanOrEqual(
-      0.55 * Math.min(chartWidth, chartHeight) - 1e-6,
-    );
+    const phone = width < 768;
+    if (phone) {
+      // A phone's globe fills the width, less a 12 px gutter at most, with
+      // compact badges just outside its rim.
+      expect(diameter).toBeLessThanOrEqual(chartWidth - 24 + 1e-6);
+      expect(diameter).toBeGreaterThanOrEqual(0.8 * chartWidth - 1e-6);
+      expect(svg.querySelector(".radar-project-leader")).toBeNull();
+    } else {
+      // The globe and its labels share the view, the globe at least half of it.
+      expect(diameter).toBeLessThan(Math.min(chartWidth, chartHeight));
+      expect(diameter).toBeGreaterThanOrEqual(
+        0.55 * Math.min(chartWidth, chartHeight) - 1e-6,
+      );
+    }
     function expectLabels() {
       const projectLabels = svg.querySelectorAll(".radar-project-label");
       expect(projectLabels).toHaveLength(2);
-      expect(
-        projectLabels[1].querySelector(".radar-project-name")?.textContent,
-      ).toMatch(/…$/);
+      if (phone) expect(svg.querySelector(".radar-project-name")).toBeNull();
+      else
+        expect(
+          projectLabels[1].querySelector(".radar-project-name")?.textContent,
+        ).toMatch(/…$/);
       for (const label of projectLabels) {
         expect(label.closest(".radar-project-labels")?.parentElement).toBe(svg);
         expect(Number(label.getAttribute("font-size")) * scale).toBeCloseTo(
-          14.5,
+          phone ? 10.5 : 14.5,
         );
       }
       const label = svg.querySelector(`[data-label-for="${goal.id}"]`);
@@ -2800,7 +2811,9 @@ it.each([
       const lines = [...label!.querySelectorAll(".radar-item-title tspan")].map(
         (line) => line.textContent,
       );
-      if (width === 1440)
+      // A phone cuts its labels at about 12 characters.
+      if (phone) expect(lines.join(" ")).toMatch(/^Review( paym)?…$/);
+      else if (width === 1440)
         expect(lines.join(" ")).toBe("Review payment reconciliation");
       else
         expect(lines.join(" ")).toMatch(
@@ -2985,7 +2998,7 @@ function radarBubbleGeometry(bubble: Element) {
   return { x, y, radius };
 }
 
-it("renders packed bubbles and hides a ring label when its reservation fills their cell", async () => {
+it("renders packed bubbles apart, clear of the ring labels, on a phone and a desktop", async () => {
   mockViewport(false);
   const resize = mockRadarSize(360, 300);
   const titles = ["Review payment retries", "Test failover alerts"];
@@ -3016,15 +3029,14 @@ it("renders packed bubbles and hides a ring label when its reservation fills the
     [...container.querySelectorAll<SVGGElement>(".radar-band-label")]
       .filter((label) => label.style.display !== "none")
       .map((label) => label.textContent);
-  // On a small phone the empty bands are strips without labels, and This
-  // week's label gives way to its crowded cell.
-  expect(labels()).toEqual([]);
+  // On a small phone the empty bands are strips without labels. Its bubbles
+  // keep their size, and the crowded cell drops its item labels before This
+  // week's tag gives way, so no Time bands control stands in for it.
+  expect(labels()).toEqual(["THIS WEEK"]);
+  const bands = radar.queryByRole("group", { name: "Time bands" });
   expect(
-    within(radar.getByRole("group", { name: "Time bands" })).getByRole(
-      "button",
-      { name: "This week" },
-    ).hidden,
-  ).toBe(false);
+    bands && within(bands).queryByRole("button", { name: "This week" }),
+  ).toBeNull();
   const [a, b] = titles.map((name) => {
     const geometry = radarBubbleGeometry(radar.getByRole("button", { name }));
     expect(geometry.radius).toBeGreaterThan(0);

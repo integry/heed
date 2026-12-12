@@ -1030,6 +1030,9 @@ export function AttentionStream({
     >
       {card ? (
         <>
+          {/* On a phone's Radar view the card is a bottom sheet, and this
+              its grab handle (see `usePhoneSheet`); hidden elsewhere. */}
+          <div className="phone-sheet-handle" aria-hidden="true" />
           {card}
           <NeedsStrip
             rows={groups.needs}
