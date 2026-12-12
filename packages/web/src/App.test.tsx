@@ -4098,9 +4098,13 @@ it("retains short Today labels in a seven-item phone radar", async () => {
   mockRadarSize(356, 480);
   const { container } = await openWorkspace(undefined, walkthrough);
   fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
-  expect(
-    container.querySelectorAll('[data-label-for][data-band="today"]').length,
-  ).toBeGreaterThanOrEqual(4);
+  const labels = container.querySelectorAll(
+    '[data-label-for][data-band="today"]',
+  );
+  expect(labels.length).toBeGreaterThanOrEqual(4);
+  for (const label of labels) {
+    expect(label.textContent).not.toMatch(/^(TI$|.{0,3}…)/);
+  }
 });
 
 it("names and highlights the ring a radar move would land in, without writing", async () => {
@@ -7659,13 +7663,18 @@ it.each([
       ).toBeTruthy();
       expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(1);
       expect(question.queryByText(/Sending/)).toBeNull();
-      expect(screen.queryByText(text)).toBeNull();
+      expect(question.getByText("Queued")).toBeTruthy();
+      expect(question.getByText(`“${text}”`)).toBeTruthy();
+      expect(question.queryByRole("button", { name: "Reply…" })).toBeNull();
       expect(TestSocket.current.send).not.toHaveBeenCalled();
       await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
     } finally {
       vi.useRealTimers();
     }
   }
+  expect(question.queryByText("Queued")).toBeNull();
+  expect(question.getByText("Awaiting confirmation")).toBeTruthy();
+  expect(question.getByText(`“${text}”`)).toBeTruthy();
   const socket = TestSocket.current;
   expect(socket.latestRequest()).toMatchObject({
     type: "ANSWER_HANDOFF",
@@ -7745,9 +7754,45 @@ it("does not offer or silently consume another reply to a pending handoff", asyn
   }
 });
 
+it("disambiguates the same short handoff title across projects on ACK", async () => {
+  await openWorkspace(undefined, live041Snapshot);
+  const item = live041Items.find(({ id }) => id === "handoff-goforex")!;
+  const row = within(
+    screen.getByRole("group", { name: `Answer ${item.title}` }),
+  );
+  fireEvent.click(row.getByRole("button", { name: "Reply…" }));
+  expect(document.querySelector(".command-reply-title")?.textContent).toBe(
+    "Client repo & builds",
+  );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await sendCommand("Grant access");
+    await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
+    const socket = TestSocket.current;
+    socket.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: { ...item, handoff: 0, handoff_answer: "Grant access" },
+    });
+    await act(async () =>
+      socket.receive({
+        type: "ACK",
+        seq: 3,
+        requestId: socket.latestRequest().requestId,
+      }),
+    );
+    expect(
+      toastRegion().getByText("Answered “Client repo & builds” (Goforex)."),
+    ).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("clears acknowledged answers without folding them into the next chat", async () => {
   const item = {
     ...goal,
+    short_title: "  Client repo & builds  ",
     handoff: 1,
     agent_name: "Release agent",
     handoff_note: "Which rollout?",
@@ -7775,7 +7820,9 @@ it("clears acknowledged answers without folding them into the next chat", async 
         requestId: socket.latestRequest().requestId,
       }),
     );
-    expect(toastRegion().getByText(/^Answered/)).toBeTruthy();
+    expect(
+      toastRegion().getByText("Answered “Client repo & builds”."),
+    ).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(3000));
     expect(toastRegion().queryByText(/^Answered/)).toBeNull();
     await sendCommand("what is blocked?");
@@ -7800,8 +7847,11 @@ it("takes a typed Needs you reply back from its single toast before it is sent",
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     await sendCommand("The client one");
+    expect(needs.getByText("Queued")).toBeTruthy();
+    expect(needs.getByText("“The client one”")).toBeTruthy();
     fireEvent.click(toastRegion().getByRole("button", { name: "Undo" }));
-    expect(needs.queryByText(/Sending “The client one”/)).toBeNull();
+    expect(needs.queryByText("Queued")).toBeNull();
+    expect(needs.queryByText(/The client one/)).toBeNull();
     expect(toastRegion().queryByText(/Sending “The client one”/)).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(ANSWER_DELAY_MS));
   } finally {

@@ -1,3 +1,4 @@
+import type { PendingAnswer } from "./HandoffActions";
 import {
   useCallback,
   useEffect,
@@ -138,6 +139,7 @@ import { useViewHistory, type OpenView } from "./view-history";
 import { workspaceView, type MutationInput } from "./workspace-state";
 import { useTrimmedLogos } from "./project-logo";
 import {
+  listTitle,
   countParts,
   dependencyLinks,
   mentionDimming,
@@ -346,7 +348,7 @@ function Workspace({
   const [replyId, setReplyId] = useState<string>();
   // Answers waiting out their undo delay or awaiting acknowledgement, by item.
   const [pendingAnswers, setPendingAnswers] = useState<
-    ReadonlyMap<string, string>
+    ReadonlyMap<string, PendingAnswer>
   >(() => new Map());
   const answerTimers = useRef(
     new Map<
@@ -1437,10 +1439,22 @@ function Workspace({
   }
 
   async function answerQuestion(id: string, text: string) {
-    const item = connection.getSnapshot().items.get(id) ?? inspected;
+    const snapshot = connection.getSnapshot();
+    const item =
+      snapshot.items.get(id) ?? (inspected?.id === id ? inspected : undefined);
+    const title = item ? listTitle(item) : "question";
+    const project =
+      item &&
+      item.project_id !== INBOX_PROJECT_ID &&
+      [...snapshot.items.values()].some(
+        (other) =>
+          other.project_id !== item.project_id && listTitle(other) === title,
+      )
+        ? snapshot.projects.get(item.project_id)?.name
+        : undefined;
     const result = await saveCommand(
       { type: "ANSWER_HANDOFF", input: { item_id: id, text } },
-      `Answered “${item?.title ?? "question"}”.`,
+      `Answered “${title}”${project ? ` (${project})` : ""}.`,
     );
     toasts.actions.show({
       text: result.summary,
@@ -1486,6 +1500,9 @@ function Workspace({
       // From dispatch until ACK, the answer can no longer be undone but
       // the same question must not offer a second reply yet.
       answerTimers.current.delete(item.id);
+      setPendingAnswers((current) =>
+        new Map(current).set(item.id, { text, dispatched: true }),
+      );
       answerQuestion(item.id, text)
         .catch((error: unknown) =>
           notify(
@@ -1506,7 +1523,9 @@ function Workspace({
       onCanvas,
       cancel,
     });
-    setPendingAnswers((current) => new Map(current).set(item.id, text));
+    setPendingAnswers((current) =>
+      new Map(current).set(item.id, { text, dispatched: false }),
+    );
     toasts.actions.show({
       text: `Sending “${text}” to ${asker(item)}`,
       key: `answer:${item.id}`,
@@ -2553,7 +2572,7 @@ function Workspace({
             replyTarget && {
               agent: replyTarget.agent_name ?? undefined,
               // As its Needs you row names it.
-              title: replyTarget.short_title?.trim() || replyTarget.title,
+              title: listTitle(replyTarget),
               project: badgeProject(replyTarget.project_id, view.projects),
             }
           }

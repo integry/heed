@@ -36,6 +36,14 @@ import type { WorkspaceData } from "./workspace-state";
 import { asker, itemOwner, shortAgo } from "./agent-state";
 import { projectColorsOf } from "./ProjectBadge";
 
+/**
+ * The title a list row shows: the short title when the item has one, as the
+ * radar's label does. The full title names the row and shows on hover.
+ */
+export function listTitle(item: Pick<CanvasItem, "title" | "short_title">) {
+  return item.short_title?.trim() || item.title;
+}
+
 export const ringLabels: Record<Ring, string> = {
   handoff: "Needs input",
   stale: "Stale",

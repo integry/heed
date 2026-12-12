@@ -32,7 +32,7 @@ import { goal } from "./workspace-fixtures";
 
 const measure = (text: string, size: number) => text.length * size * 0.6;
 
-it("tries a word then initials for cramped phone labels without losing the sub-line", () => {
+it("tries a word then a readable prefix for cramped phone labels without losing the sub-line", () => {
   const { full, short, tight } = phoneTodayLabels(
     "Twitter publish release notes",
     "14:00",
@@ -40,7 +40,25 @@ it("tries a word then initials for cramped phone labels without losing the sub-l
   );
   expect(full?.lines).toEqual(["Twitter pub…"]);
   expect(short?.lines).toEqual(["Twitter…"]);
-  expect(tight?.lines).toEqual(["TP"]);
+  expect(tight?.lines).toEqual(["Twit…"]);
+  expect(
+    phoneTodayLabels("Test iOS app", undefined, measure).tight?.lines,
+  ).toEqual(["Test…"]);
+  expect(phoneTodayLabels("Ship", undefined, measure).tight?.lines).toEqual([
+    "Ship",
+  ]);
+  for (const title of [
+    "Add iOS app",
+    "Go home now",
+    "👩‍💻Test the new build",
+    "Release notes",
+  ]) {
+    for (const label of Object.values(
+      phoneTodayLabels(title, undefined, measure, 0.1),
+    )) {
+      expect(label.lines[0]).toMatch(/^(Add i|Go ho|👩‍💻Tes|Rele)…$/);
+    }
+  }
   expect(tight?.sub).toBe("14:00");
   expect(tight!.width).toBeLessThan(short!.width);
   expect(phoneTodayLabels("Ship", undefined, measure).full?.lines).toEqual([
