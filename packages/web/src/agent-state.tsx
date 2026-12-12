@@ -49,8 +49,9 @@ export function agentState(
   now: number,
 ): AgentStateText | null {
   const owner = itemOwner(item);
-  if (waitsOnUser(item))
-    return { text: `${owner ?? "Agent"} · waiting for you`, live: false };
+  // Items the user created name no owner, even while they wait on the user.
+  if (owner && waitsOnUser(item))
+    return { text: `${owner} · waiting for you`, live: false };
   if (isLive(item, now))
     return { text: `${owner ?? "Agent"} · working now`, live: true };
   if (!owner) return null;
@@ -69,9 +70,9 @@ export function assignedState(
   now: number,
 ): AgentStateText | null {
   const owner = itemOwner(item);
-  if (waitsOnUser(item))
+  if (owner && waitsOnUser(item))
     return {
-      text: `assigned to ${owner ?? "an agent"} · waiting for you`,
+      text: `assigned to ${owner} · waiting for you`,
       live: false,
     };
   if (isLive(item, now))

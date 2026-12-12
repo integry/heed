@@ -14,7 +14,7 @@ import {
   connectedAgents,
   wentQuiet,
 } from "./agent-status";
-import { agentState } from "./agent-state";
+import { agentState, assignedState } from "./agent-state";
 import { goal, now } from "./workspace-fixtures";
 
 const item = (patch: Partial<Item>): Item => ({ ...goal, ...patch });
@@ -485,6 +485,18 @@ it("says an agent waits for the user, not that it works, on its open question", 
   expect(
     agentSummaries([asking, { ...codex, agent_name: "ChatGPT" }], now)[0].state,
   ).toBe("working");
+});
+
+it("names no owner on the user's own item that waits on them", () => {
+  // `ask` on the user's own item flags a handoff; no agent touches it.
+  const own = item({ agent_name: null, handoff: 1, status: "queued" });
+  expect(agentState(own, now)).toBeNull();
+  expect(assignedState(own, now)).toBeNull();
+  // An agent's waiting sub-item still names its agent.
+  expect(assignedState(asking, now)).toEqual({
+    text: "assigned to ChatGPT · waiting for you",
+    live: false,
+  });
 });
 
 it("counts the same connected agents in the pill, the menu and the dialog", () => {
