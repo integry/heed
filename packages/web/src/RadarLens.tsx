@@ -3252,6 +3252,14 @@ export function RadarLens({
   function needsTooltip(id: string) {
     const bubble = bubbleById.get(id);
     if (!bubble || (phone && id === selectedId)) return true;
+    // A forced title on a bare outer dot may fall outside the field.
+    // Keep its full keyboard/hover tooltip even for a short title.
+    if (
+      guardOuter &&
+      bubble.slot?.cell.band !== "today" &&
+      !layout.radar?.placements.get(id)?.label
+    )
+      return true;
     const lines =
       overviewLabels && bubble.slot
         ? overviewLabel(bubble)?.text.lines
