@@ -406,8 +406,37 @@ function ConnectedList({
   );
   const loaded = tokens.data && apps.data;
   const rows = loaded
-    ? agentRows(tokens.data!, apps.data!, items.values(), now)
+    ? agentRows(
+        tokens.data!.filter((token) => token.last_used_at != null),
+        apps.data!,
+        items.values(),
+        now,
+      )
     : [];
+  // Keep unused credentials revocable without matching them to a live agent
+  // with the same name or counting them as connections.
+  const unused = loaded
+    ? agentRows(
+        tokens.data!.filter((token) => token.last_used_at == null),
+        [],
+        [],
+        now,
+      )
+    : [];
+  const list = (rows: AgentRow[]) => (
+    <ul className="agent-list">
+      {rows.map((row) => (
+        <AgentListRow
+          key={`${row.kind}:${row.id}`}
+          row={row}
+          projects={projects}
+          now={now}
+          live={live}
+          disconnect={disconnect}
+        />
+      ))}
+    </ul>
+  );
   const failure = tokens.error ?? apps.error;
   async function disconnect(row: AgentRow) {
     await save(
@@ -429,20 +458,15 @@ function ConnectedList({
       ) : !loaded ? (
         <p className="muted">Loading agents…</p>
       ) : rows.length ? (
-        <ul className="agent-list">
-          {rows.map((row) => (
-            <AgentListRow
-              key={`${row.kind}:${row.id}`}
-              row={row}
-              projects={projects}
-              now={now}
-              live={live}
-              disconnect={disconnect}
-            />
-          ))}
-        </ul>
+        list(rows)
       ) : (
         <p className="muted">No agents connected yet.</p>
+      )}
+      {unused.length > 0 && (
+        <>
+          <h3>Unused tokens · {unused.length}</h3>
+          {list(unused)}
+        </>
       )}
     </section>
   );

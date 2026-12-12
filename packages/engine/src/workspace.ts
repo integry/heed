@@ -1145,13 +1145,13 @@ export class Workspace<
     };
   }
 
-  /** Counts API tokens and consented apps with unexpired access, not the assistant. */
+  /** Counts used API tokens and consented apps with unexpired access, not the assistant. */
   countConnectedAgents(): number {
     return this.#sql
       .exec<{ count: number }>(
         `SELECT COUNT(*) AS count FROM tokens t
            LEFT JOIN oauth_grants g ON g.id = t.id
-          WHERE g.id IS NULL OR (
+          WHERE (g.id IS NULL AND t.last_used_at IS NOT NULL) OR (
             g.assistant_user IS NULL AND g.access_expires_at IS NOT NULL
             AND COALESCE(g.refresh_expires_at, g.access_expires_at) > ?
           )`,
@@ -1343,6 +1343,10 @@ export class Workspace<
         new Date(now).toISOString(),
         token.id,
       );
+      // First authenticated API use changes the header even for a read-only
+      // request. OAuth apps already count from consent; never count assistants.
+      if (token.resource === null && token.last_used_at === null)
+        this.#broadcastSettings();
     }
     const actor: Extract<Actor, { kind: "agent" }> = {
       kind: "agent",

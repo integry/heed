@@ -12,6 +12,10 @@ const mcpClients = {
   claude: { label: "Claude Code", path: ".mcp.json" },
   cursor: { label: "Cursor", path: "~/.cursor/mcp.json" },
   codex: { label: "Codex", path: "~/.codex/config.toml" },
+  http: {
+    label: "CI / HTTP",
+    path: "Use this MCP endpoint and request header. Store the token as a masked CI secret, not in source control.",
+  },
 } as const;
 
 type McpClient = keyof typeof mcpClients;
@@ -19,6 +23,7 @@ type McpClient = keyof typeof mcpClients;
 function mcpConfig(client: McpClient, token: string) {
   const url = new URL("/mcp", window.location.origin).href;
   const authorization = `Bearer ${token}`;
+  if (client === "http") return `${url}\nAuthorization: ${authorization}`;
   if (client === "codex") {
     return [
       "[mcp_servers.heed]",
@@ -53,6 +58,10 @@ export function TokenSecret({ created }: { created: CreatedToken }) {
   }
   return (
     <div className="form-stack">
+      <p className="token-identity">
+        Name: <bdi>{created.label}</bdi> · Access:{" "}
+        {created.scope === "report" ? "Report only" : "Steer"}
+      </p>
       <p>Copy this token now. It’s shown only once.</p>
       <input
         className="token-secret"
@@ -74,7 +83,7 @@ export function TokenSecret({ created }: { created: CreatedToken }) {
       {Object.entries(mcpClients).map(([id, { label, path }]) => {
         const config = mcpConfig(id as McpClient, created.token);
         return (
-          <details key={id}>
+          <details className="token-setup" key={id}>
             <summary>{label} setup</summary>
             <p className="muted">{path}</p>
             <pre className="token-config" tabIndex={0}>

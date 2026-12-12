@@ -456,6 +456,7 @@ function Workspace({
     return { ...selectWorkspace(view, now), now };
   }, [view, clock]);
   const { projects, tree, filtered, liveCount, timezone, now } = derived;
+  const heavyDay = derived.counts.today >= 15 || derived.counts.needs > 3;
   // Every project's colour, resolved once over the whole workspace (hidden,
   // empty and Inbox included), for every surface: radar, lists, card, lenses
   // and History read this one map.
@@ -2361,7 +2362,7 @@ function Workspace({
               }
               tagShapes={state.settings?.tag_shapes}
               startItem={(prefix, parentId) =>
-                live && command.prefill(prefix, parentId)
+                live && command.prefill(prefix, parentId, !heavyDay)
               }
               startingItem={command.drafting}
               toasts={toasts.actions}
@@ -2575,6 +2576,7 @@ function Workspace({
           />
         )}
         <CommandBar
+          compactHistory={heavyDay}
           dismissConversation={dismissConversation}
           compact={phone && (listScrolled || reviewing)}
           command={command}

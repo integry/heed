@@ -158,6 +158,13 @@ describe("interpretCommand", () => {
       },
     ],
     [
+      "create a token for my CI bot that can only report",
+      {
+        type: "CREATE_TOKEN",
+        input: { label: "CI bot", scope: "report" },
+      },
+    ],
+    [
       "make a steer token for Deploy bot",
       {
         type: "CREATE_TOKEN",

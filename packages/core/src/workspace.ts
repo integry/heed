@@ -64,7 +64,7 @@ export const GuidanceSchema = z.object({
 export const SettingsSchema = GuidanceSchema.extend({
   schema_version: z.int().positive(),
   timezone: TimezoneSchema,
-  /** API tokens and connected apps that can currently reach the workspace. */
+  /** API tokens used at least once, plus currently connected apps. */
   agents_connected: z.int().nonnegative().optional(),
   /** Bubble shapes by lower-case item tag. */
   tag_shapes: TagShapesSchema.optional(),

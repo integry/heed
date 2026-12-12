@@ -696,8 +696,14 @@ export function interpretCommand(
         text,
       ))
   ) {
-    const [, scopeName, projectName, label] = match;
+    const [, scopeName, projectName, rawLabel] = match;
     const scope = ScopeSchema.parse(scopeName?.toLowerCase() ?? "report");
+    // The natural-language qualifier in "for my CI bot that can only
+    // report" describes access, not part of the name. Never infer Steer.
+    const label =
+      scope === "report"
+        ? rawLabel?.replace(/\s+that can only report[.?!]?$/i, "").trim()
+        : rawLabel;
     const create = (defaultProject?: {
       id: string;
       title: string;

@@ -250,6 +250,7 @@ export function useCommandBar(
   const [prefilled, setPrefilled] = useState<{
     text: string;
     revision: number;
+    showHistory: boolean;
     parentId?: string;
     edited?: boolean;
   }>();
@@ -263,10 +264,15 @@ export function useCommandBar(
     Boolean(prefilled) && !prefilled?.edited && draft === prefilled?.text;
   const canPrefill = !busy && !voice && !request && (!draft || untouched);
 
-  function prefill(text: string, parentId?: string) {
+  function prefill(text: string, parentId?: string, showHistory = true) {
     if (!canPrefill) return false;
     setDraft(text);
-    setPrefilled({ text, parentId, revision: ++prefillCount.current });
+    setPrefilled({
+      text,
+      parentId,
+      showHistory,
+      revision: ++prefillCount.current,
+    });
     // Focus within the click, so phones open the keyboard.
     line.current?.focus({ preventScroll: true });
     return true;
@@ -283,7 +289,9 @@ export function useCommandBar(
     if (!prefilled || prefilled.edited || input?.value !== prefilled.text)
       return;
     // Apply the prefill's history state after the radar click has finished.
-    setHistoryOpen(currentChat.current.exchanges.length > 0);
+    setHistoryOpen(
+      prefilled.showHistory && currentChat.current.exchanges.length > 0,
+    );
     input.setSelectionRange(prefilled.text.length, prefilled.text.length);
     if (window.matchMedia?.("(max-width: 760px)").matches)
       input.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -1247,6 +1255,7 @@ export function CommandBar({
   dismissConversation,
   changeTarget,
   compact = false,
+  compactHistory = false,
   promptList,
   showMentions,
   placeholder = "Tell Heed what to change…",
@@ -1271,6 +1280,8 @@ export function CommandBar({
    * list scrolls or during review. Focusing the line brings the pills back.
    */
   compact?: boolean;
+  /** On heavy days the thread opens only through an explicit history control. */
+  compactHistory?: boolean;
   /** The quick prompts; by default those `commandPrompts` gives the model. */
   promptList?: readonly string[];
   /**
@@ -1353,9 +1364,25 @@ export function CommandBar({
     (closed.exchanges !== exchanges || chatToasts.length > 0 || historyOpen)
   )
     setClosed(undefined);
-  // The card shows something to read: a reply or a failure.
-  const cardShown =
+  // A clarification owns the next input, and a failure blocks the queue.
+  // Never leave these actions hidden as the person starts typing, even when
+  // Escape left focus in the line and no new focus event will fire.
+  function restoreAction() {
+    if (compactHistory && (clarification || head?.status === "failed"))
+      setClosed(undefined);
+  }
+  function focusLine() {
+    if (compactHistory) restoreAction();
+    else openHistory();
+  }
+
+  // While a new command runs, the line already shows Working and the queue
+  // count. Don't bring a previous reply back just to fill the card.
+  const showConversation =
     !closed &&
+    !(compactHistory && command.working && !clarification && !historyOpen);
+  const cardShown =
+    showConversation &&
     exchanges.some(({ status }) => status === "done" || status === "failed");
 
   function close() {
@@ -1542,7 +1569,7 @@ export function CommandBar({
           onClick={reopen}
         >
           <ToastRegion list={stacked} dismiss={dismissToast} />
-          {!closed && (
+          {showConversation && (
             <Conversation
               {...{ command, live, changeTarget, collapsed, close }}
               reopen={openHistory}
@@ -1704,10 +1731,10 @@ export function CommandBar({
               maxLength={COMMAND_TEXT_LIMIT}
               autoComplete="off"
               onFocus={() => {
-                openHistory();
+                focusLine();
                 setFocused(true);
               }}
-              onClick={openHistory}
+              onClick={focusLine}
               onBlur={(event) => {
                 setLastActivity(Date.now());
                 setFocused(false);
@@ -1716,6 +1743,8 @@ export function CommandBar({
               }}
               onChange={(event) => {
                 reopen();
+                restoreAction();
+                if (compactHistory) setHistoryOpen(false);
                 command.setDraft(event.target.value);
               }}
               onKeyDown={(event) => {
