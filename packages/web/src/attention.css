@@ -1318,6 +1318,7 @@ button.wordmark-trigger:hover,
 /* Under the card: the other questions, one tap from their cards. */
 .attention-needs-strip {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -3201,7 +3202,7 @@ button.chat-chip:hover {
   }
 
   .attention-stream .attention-row,
-  .focus-stack .attention-compact-list button {
+  .attention-stream .attention-compact-list button {
     font-size: clamp(14px, 9.2px + 0.3vw, 16.8px);
   }
 
@@ -3211,6 +3212,8 @@ button.chat-chip:hover {
   }
 
   .attention-app[data-view="large"] {
+    /* Selection replaces the contents, never the geometry, of this column. */
+    --rail-width: clamp(350px, 18vw + 16px, 400px);
     padding-block: max(8px, env(safe-area-inset-top))
       max(8px, env(safe-area-inset-bottom));
   }
@@ -3225,6 +3228,18 @@ button.chat-chip:hover {
     grid-area: auto;
   }
 
+  [data-view="large"] .day-sentence {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  [data-view="large"] .day-counts {
+    margin: 0;
+    flex: none;
+    white-space: nowrap;
+  }
+
   [data-view="large"] .day-sentence h1 {
     font-size: 19px;
     white-space: nowrap;
@@ -3232,33 +3247,8 @@ button.chat-chip:hover {
     text-overflow: ellipsis;
   }
 
-  [data-view="large"] :is(.day-counts, .command-prompts, .attention-hint) {
+  [data-view="large"] :is(.command-prompts, .attention-hint) {
     display: none;
-  }
-
-  /* Keep the original day stream mounted and at its usual width behind
-     the compact stack. This keeps scroll, expanded rows and editors intact. */
-  .attention-stage[data-stack] {
-    position: relative;
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .attention-stage[data-stack] .attention-stream {
-    position: absolute;
-    inset: 0 0 0 auto;
-    width: var(--rail-width);
-    visibility: hidden;
-    pointer-events: none;
-  }
-
-  /* A first snapshot can reveal an empty workspace. Put its live setup
-     card over the empty gutter instead of suddenly adding a grid column. */
-  [data-first-run] .attention-stage[data-stack] .attention-stream {
-    visibility: visible;
-    pointer-events: auto;
-    inset: 12px 12px auto auto;
-    max-height: calc(100% - 84px);
-    width: clamp(196px, 18vw, 380px);
   }
 
   .attention-app[data-first-run] .radar-footer {
@@ -3267,39 +3257,5 @@ button.chat-chip:hover {
 
   .attention-app[data-first-run] .radar-footer > :not(.radar-view-controls) {
     visibility: hidden;
-  }
-
-  .attention-stage[data-stack] .focus-stack {
-    position: absolute;
-    inset: 12px 12px auto auto;
-    width: clamp(196px, 12vw, 272px);
-    max-height: calc(100% - 84px);
-    overflow: auto;
-    display: grid;
-    gap: 8px;
-    justify-items: end;
-  }
-
-  .focus-stack .attention-needs-strip {
-    width: 100%;
-    min-width: 0;
-    background: var(--card);
-  }
-
-  .attention-app:has(.attention-stage[data-stack]) .attention-footer {
-    padding-inline-end: 0;
-  }
-}
-
-/* On a tall monitor the chart has no empty side gutter. Keep the compact
-   questions beside the drawing, never on top of a project label. */
-@media (min-width: 1600px) and (max-aspect-ratio: 17/10) {
-  .attention-stage[data-stack] {
-    grid-template-columns: minmax(0, 1fr) calc(clamp(196px, 12vw, 272px) + 12px);
-  }
-  .attention-app:has(.attention-stage[data-stack]) .attention-footer {
-    padding-inline-end: calc(
-      clamp(196px, 12vw, 272px) + 12px + var(--stage-gap)
-    );
   }
 }

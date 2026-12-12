@@ -1918,8 +1918,10 @@ path.radar-bubble-token {
 }
 
 .radar-view-controls button {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
   min-height: 30px;
   min-width: 30px;
   padding: 4px 8px;
