@@ -1363,7 +1363,9 @@ export function CommandBar({
   const latest = exchanges.at(-1);
   const collapsed = latest !== undefined && latest.id === collapsedId;
   useImperativeHandle(dismissConversation, () => () => {
-    if (!cardShown || (collapsed && !historyOpen && !head)) return false;
+    // Idle mode can show an outcome chip or a still-actionable failure.
+    // Only the rendered conversation is a dismissible layer.
+    if (!overlay.current?.querySelector(".command-conversation")) return false;
     close();
     return true;
   });
