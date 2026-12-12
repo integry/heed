@@ -3930,7 +3930,17 @@ it("keeps today's radar drop when the bubble is released off the finish targets"
     type: "UPDATE_ITEM",
     input: { item_id: goal.id, scheduled_on: null },
   });
-  expect(toastRegion().queryByRole("button", { name: "Undo" })).toBeNull();
+  const confirmation = within(screen.getByRole("region", { name: "View" }));
+  expect(confirmation.getByText(/Moved .* to Backlog/)).toBeTruthy();
+  fireEvent.click(confirmation.getByRole("button", { name: "Undo" }));
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: {
+      item_id: goal.id,
+      scheduled_on: goal.scheduled_on,
+      layout_pos: {},
+    },
+  });
 });
 
 it("always reads a drop over the rings as a ring move, never a finish", async () => {
@@ -13279,10 +13289,11 @@ describe("the live 0.4.41 workspace", () => {
     }
     expect(getComputedStyle(compact).flexShrink).toBe("0");
     expect(getComputedStyle(more).display).not.toBe("none");
-    const column = getComputedStyle(
-      screen.getByRole("complementary", { name: "Day stream" }),
-    );
-    expect(column.overflow).toBe("auto");
+    const rail = screen.getByRole("complementary", { name: "Day stream" });
+    // The column starts scrolling only after the short cold reveal.
+    await waitFor(() => expect(getComputedStyle(rail).overflow).toBe("auto"), {
+      timeout: 2000,
+    });
     expect(
       getComputedStyle(
         screen.getByRole("region", selectedRegion).closest(".item-card")!,
@@ -13478,6 +13489,82 @@ describe("the live workspace's backlog dots at 1400×850", () => {
 });
 
 describe("the live 0.4.43 workspace", () => {
+  it("holds the other sectors when a Today item moves into Backlog", async () => {
+    mockViewport(true, true);
+    const resize = mockRadarSize(900, 760);
+    const { container } = await openWorkspace(undefined, live043Snapshot);
+    // Browser layout settles at a fractional size after the first snapshot.
+    resize(900, 759.3);
+    const moved = live043Snapshot.items.find(
+      (item) => item.id === "analytics",
+    )!;
+    const position = (id: string) =>
+      container
+        .querySelector<SVGGElement>(`[data-radar-bubble="${id}"]`)
+        ?.parentElement?.getAttribute("transform");
+    const others = live043Snapshot.items
+      .filter(
+        (item) => item.project_id !== moved.project_id && position(item.id),
+      )
+      .map((item) => item.id);
+    expect(others.length).toBeGreaterThan(6);
+    const before = others.map(position);
+    const start = position(moved.id);
+    TestSocket.current.receive({
+      ...live043Snapshot,
+      seq: 2,
+      items: live043Snapshot.items.map((item) =>
+        item.id === moved.id
+          ? {
+              ...item,
+              scheduled_on: null,
+              layout_pos: '{"radar":{"angle":0.55,"radius":0.6}}',
+            }
+          : item,
+      ),
+    });
+    expect(position(moved.id)).toBeTruthy();
+    expect(position(moved.id)).not.toBe(start);
+    expect(others.map(position)).toEqual(before);
+  });
+
+  it("shows a waiting pill and omits the selected phone label while the sheet is open", async () => {
+    mockViewport(false, true);
+    mockRadarSize(350, 480);
+    const { container } = await openWorkspace(undefined, live043Snapshot);
+    expect(container.querySelector(".agent-pill")?.textContent).toContain(
+      "waiting for you",
+    );
+    expect(
+      container.querySelector(".agent-pill-dot[data-waiting]"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+    const label = () => container.querySelector('[data-label-for="analytics"]');
+    expect(label()).toBeTruthy();
+    fireEvent.click(
+      container.querySelector('[data-radar-bubble="analytics"]')!,
+    );
+    expect(
+      container.querySelector(".attention-stream[data-card]"),
+    ).toBeTruthy();
+    expect(label()).toBeNull();
+  });
+
+  it("suppresses the hover box only for a complete inline title", async () => {
+    mockViewport(true, true);
+    mockRadarSize(900, 760);
+    const { container } = await openWorkspace(undefined, {
+      ...snapshot,
+      items: [{ ...goal, title: "Ship" }],
+    });
+    const dot = container.querySelector('[data-radar-bubble="goal"]')!;
+    expect(
+      container.querySelector('[data-label-for="goal"]')?.textContent,
+    ).toContain("Ship");
+    fireEvent.pointerEnter(dot, { pointerType: "mouse" });
+    expect(container.querySelector(".radar-tooltip")).toBeNull();
+  });
+
   const todayIds = [
     "russian",
     "solv-admin",

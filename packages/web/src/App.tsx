@@ -1076,6 +1076,20 @@ function Workspace({
       ...patch,
       layout_pos: { ...positions, [key]: position },
     });
+    if (patch.scheduled_on === undefined) return;
+    return () => {
+      const current = workspaceView(connection.getSnapshot()).items.get(id);
+      if (!current) return;
+      const restored = JSON.parse(current.layout_pos) as typeof positions;
+      if (positions[key]) restored[key] = positions[key];
+      else delete restored[key];
+      updateItem(id, {
+        scheduled_on: item.scheduled_on,
+        ...(item.kept_on && { kept_on: item.kept_on }),
+        ...(patch.project !== undefined && { project: item.project_id }),
+        layout_pos: restored,
+      });
+    };
   }
 
   function eventRevision(id: string) {
@@ -2202,7 +2216,9 @@ function Workspace({
               radarZoomApplied={radarZoomApplied}
               save={connection.save}
               move={connection.mutate}
-              reschedule={(id, date) => updateItem(id, { scheduled_on: date })}
+              reschedule={(id, date, kept_on) =>
+                updateItem(id, { scheduled_on: date, kept_on })
+              }
               moveProject={(id, project) => updateItem(id, { project })}
               setPriority={(id, priority) => updateItem(id, { priority })}
               setPosition={(id, position) => placeItem(id, lens.id, position)}

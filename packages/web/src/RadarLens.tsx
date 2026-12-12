@@ -1857,13 +1857,17 @@ export function RadarLens({
   // reply opening under the radar, say) only scales the drawing, so no bubble
   // changes place; the overview is packed at the chart's own size again when
   // what it shows changes or the chart changes size by more than that.
-  const [fit, setFit] = useState({ width, height, sized, labelled });
+  const membership = useMemo(
+    () => JSON.stringify(labelled.map(({ id }) => id)),
+    [labelled],
+  );
+  const [fit, setFit] = useState({ width, height, sized, membership });
   if (
-    fit.labelled !== labelled ||
+    fit.membership !== membership ||
     fit.sized !== sized ||
     !holdsLayout(fit, { width, height })
   )
-    setFit({ width, height, sized, labelled });
+    setFit({ width, height, sized, membership });
   const fitSize = useMemo(
     () => ({ width: fit.width, height: fit.height }),
     [fit.width, fit.height],
@@ -2140,14 +2144,38 @@ export function RadarLens({
       ),
     [sliceNeeds],
   );
-  const weights = useMemo(
+  const freshWeights = useMemo(
     () => reserve(projects, loadWeights),
     [reserve, projects, loadWeights],
   );
-  const savedWeights = useMemo(
+  const freshSavedWeights = useMemo(
     () => reserve(savedProjects, savedLoadWeights),
     [reserve, savedProjects, savedLoadWeights],
   );
+  // Moving an existing item must not rotate every slice or change the
+  // radius of every other ring. Size the shared grid on entry, membership
+  // changes and navigation; reuse it for edits inside the same overview.
+  const gridKey = JSON.stringify([
+    layoutKey,
+    projectIds,
+    savedIds,
+    membership,
+    fitSize,
+    restAngle,
+    focusedBand,
+    phone,
+    Boolean(measureLabel),
+  ]);
+  const freshGrid = {
+    key: gridKey,
+    weights: freshWeights,
+    savedWeights: freshSavedWeights,
+    bands: usedBands,
+  };
+  const [frameGrid, setFrameGrid] = useState(freshGrid);
+  if (frameGrid.key !== gridKey) setFrameGrid(freshGrid);
+  const { weights, savedWeights, bands } =
+    frameGrid.key === gridKey ? frameGrid : freshGrid;
   // The rim labels and view as drawn, at the chart's own size.
   const sameSize = fitSize.width === width && fitSize.height === height;
   const rimLabels = useMemo(
@@ -2224,7 +2252,7 @@ export function RadarLens({
   const todayFloor = todayDiscFloor(radarPx);
   // Loading, the rings take the shape a typical workspace has (Today full,
   // a few items further out), so they move only a little on the reveal.
-  const shapeBands = loading && !goal ? COLD_START_LOADING_BANDS : usedBands;
+  const shapeBands = loading && !goal ? COLD_START_LOADING_BANDS : bands;
   const boundsFor = useCallback(
     (value: number) =>
       radarBoundaries(value, shapeBands, bandFloor, todayFloor),
@@ -2235,57 +2263,52 @@ export function RadarLens({
 
   const showProjectBadges =
     goal && new Set(setup.map(({ item }) => item.project_id)).size > 1;
+  // One stable key per sector: no dependency on another project's ordering,
+  // membership within a ring, or persisted drag coordinates.
+  const sectorKeys = useMemo(() => {
+    const keys = projectIds.map(() => [] as unknown[]);
+    for (const {
+      id,
+      cell,
+      priority,
+      position,
+      label,
+      token,
+      badge,
+      attention,
+    } of setup) {
+      keys[cell.sector]?.push([
+        id,
+        cell.band,
+        priority,
+        position,
+        label,
+        token,
+        badge,
+        attention,
+      ]);
+    }
+    return keys.map((entries) => JSON.stringify(entries));
+  }, [projectIds, setup]);
   const signature = useMemo(
     () =>
-      JSON.stringify([
-        layoutKey,
-        projectIds,
-        phone,
+      JSON.stringify(
         goal
-          ? setup.map(({ id }) => id)
-          : [
-              layoutScale,
-              restAngle,
-              weights,
-              baseEdges,
-              edges,
-              focusedBand,
-              setup.map(
-                ({
-                  id,
-                  cell,
-                  priority,
-                  position,
-                  label,
-                  token,
-                  badge,
-                  attention,
-                }) => [
-                  id,
-                  cell.band,
-                  cell.sector,
-                  priority,
-                  position,
-                  label,
-                  token ?? null,
-                  badge,
-                  attention,
-                ],
-              ),
-            ],
-      ]),
+          ? [layoutKey, projectIds, phone, setup.map((entry) => entry.id)]
+          : [gridKey, layoutScale, weights, baseEdges, edges, sectorKeys],
+      ),
     [
+      goal,
       layoutKey,
       projectIds,
       phone,
-      goal,
       setup,
+      gridKey,
       layoutScale,
-      restAngle,
       weights,
       baseEdges,
       edges,
-      focusedBand,
+      sectorKeys,
     ],
   );
   // Packed for the settled focus, so the focused band gets the full labels
@@ -2301,6 +2324,9 @@ export function RadarLens({
     [edges, baseEdges, restAngle, focusedBand, phone],
   );
   const buildLayout = (previous?: {
+    gridKey: string;
+    sectorKeys: string[];
+    radar?: ReturnType<typeof layoutRadar>;
     scale: number;
     focus: RadarBand;
     rotation: number;
@@ -2316,8 +2342,32 @@ export function RadarLens({
       previous.rotation === restAngle
         ? seedFromPacking(setup, previous.cells)
         : setup;
-    const radar = goal ? undefined : layoutRadar(seeded, layoutScale, packing);
+    const last = previous?.radar;
+    const ids = new Set<string>();
+    if (
+      !goal &&
+      last &&
+      previous.gridKey === gridKey &&
+      previous.scale === layoutScale
+    ) {
+      for (const { id, cell } of setup) {
+        if (
+          previous.sectorKeys[cell.sector] === sectorKeys[cell.sector] &&
+          !last.more.has(cell.sector) &&
+          last.placements.has(id)
+        )
+          ids.add(id);
+      }
+    }
+    const radar = goal
+      ? undefined
+      : layoutRadar(seeded, layoutScale, {
+          ...packing,
+          held: last && ids.size ? { ...last, ids } : undefined,
+        });
     return {
+      gridKey,
+      sectorKeys,
       signature,
       scale: layoutScale,
       focus: focusedBand,
@@ -3102,6 +3152,19 @@ export function RadarLens({
       rotatePoint(bubble.point, restAngle),
       bubble.slot?.cell.band ?? focusedBand,
       focusedBand,
+    );
+  }
+  // The hover box is useful only when the drawn title loses information.
+  function needsTooltip(id: string) {
+    const bubble = bubbleById.get(id);
+    if (!bubble || (phone && id === selectedId)) return true;
+    const lines =
+      overviewLabels && bubble.slot
+        ? overviewLabel(bubble)?.text.lines
+        : placedLabels.get(id)?.lines;
+    const normalized = (text: string) => text.replace(/\s+/g, " ").trim();
+    return (
+      !lines || normalized(lines.join(" ")) !== normalized(bubble.item.title)
     );
   }
   const hoveredSlice = useRef<number | null>(null);
@@ -4435,6 +4498,17 @@ export function RadarLens({
     return true;
   }
 
+  function confirmRing(item: CanvasItem, band: RadarBand, undo: () => void) {
+    toasts.show({
+      text: `Moved “${item.short_title ?? item.title}” to ${RADAR_LABELS[band]}.`,
+      // Use the prompts' existing line: growing the footer would resize
+      // the entire drawing for the duration of this confirmation.
+      quiet: true,
+      key: "view-command",
+      undo,
+    });
+  }
+
   function release(event: PointerEvent<SVGSVGElement>) {
     const result = dragPreview(event, drag.finish(event));
     setCrumbTarget(null);
@@ -4468,8 +4542,12 @@ export function RadarLens({
       const currentBand = bandById.get(item.id);
       if (target && target !== currentBand) {
         const date = scheduleForRing(target, dropTime, timezone);
-        if (canApplySchedule(item, target, date, dropTime))
+        if (canApplySchedule(item, target, date, dropTime)) {
           reschedule(item.id, date);
+          confirmRing(item, target, () =>
+            reschedule(item.id, item.scheduled_on, item.kept_on),
+          );
+        }
       } else if (distance(next.point, CENTER) <= GOAL_RADIUS) {
         moveRadar(
           item.id,
@@ -4500,8 +4578,11 @@ export function RadarLens({
       );
       if (!drop) return;
       const { band: target, ...placement } = drop;
-      if (canApplySchedule(item, target, placement.scheduled_on, dropTime))
-        moveRadar(item.id, placement);
+      if (canApplySchedule(item, target, placement.scheduled_on, dropTime)) {
+        const undo = moveRadar(item.id, placement);
+        if (undo && placement.scheduled_on !== undefined)
+          confirmRing(item, target, undo);
+      }
     }
   }
 
@@ -5308,6 +5389,7 @@ export function RadarLens({
                     );
                   })}
                 {labelOrder.map((bubble) => {
+                  if (phone && bubble.item.id === selectedId) return null;
                   if (finishing && bubble.item.id === preview?.id) return null;
                   if (overviewLabels && bubble.slot) {
                     const label = overviewLabel(bubble);
@@ -5644,7 +5726,7 @@ export function RadarLens({
               {loadingStatus}
             </p>
           )}
-          {tooltip && !preview && !picking && (
+          {tooltip && !preview && !picking && needsTooltip(tooltip.id) && (
             <p className="radar-tooltip">{tooltip.text}</p>
           )}
           {!goal && (

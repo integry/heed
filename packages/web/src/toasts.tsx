@@ -82,6 +82,7 @@ function ToastRow({
         <button
           type="button"
           className="subtle toast-undo"
+          aria-label="Undo"
           onClick={() => {
             undo();
             close();

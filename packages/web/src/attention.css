@@ -139,6 +139,13 @@ button.wordmark-trigger:hover,
   text-align: center;
 }
 
+/* Hosted slots may render nothing or populate later. Keep them mounted. */
+.workspace-menu-slot:empty,
+.workspace-menu-slot:empty + .workspace-menu-divider,
+.workspace-menu-divider:has(+ .workspace-menu-slot:empty) {
+  display: none;
+}
+
 /* The host's own controls get the same rows. */
 .workspace-menu-slot > :where(button, a) {
   display: flex;
@@ -2188,6 +2195,9 @@ button.chat-chip:hover {
 }
 
 .command-feedback {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -2214,6 +2224,14 @@ button.chat-chip:hover {
   min-width: 0;
   margin: 0;
   white-space: nowrap;
+}
+
+.command-reply-context > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+  max-width: 70%;
 }
 
 .command-reply-context + .text-control {
@@ -2974,6 +2992,10 @@ button.chat-chip:hover {
  * fade in last, with the radar's key. Transforms and opacity only.
  */
 @media (prefers-reduced-motion: no-preference) {
+  .attention-app[data-cold-start]:not([data-phone-tab]) .attention-stream {
+    overflow: hidden;
+  }
+
   .attention-app[data-cold-start="settle"] .day-sentence :is(h1, .day-counts) {
     animation: shell-rise-small 200ms ease-out both;
   }

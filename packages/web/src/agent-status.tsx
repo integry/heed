@@ -216,14 +216,7 @@ export function connectedAgents(
 const plural = (count: number) =>
   `${count} ${count === 1 ? "agent" : "agents"}`;
 
-/**
- * The pill's text: "Codex working on Menu +1 · 3 agents" while any agent
- * works, otherwise "3 agents · idle". While any agent is stalled (see
- * `agentSummaries`), "idle" gives way to "1 stalled", in the menu's amber,
- * and a working pill ends with it: the pill never reads idle while the menu
- * shows an agent as Stalled. The count is the connected agents when the
- * workspace knows it.
- */
+/** Count work and calls for attention from the same states as the menu. */
 export function agentPillText(
   summaries: readonly AgentSummary[],
   connectedCount?: number,
@@ -234,18 +227,23 @@ export function agentPillText(
   more?: string;
   count: string;
   stalled?: string;
+  waiting?: string;
 } {
   const working = summaries.filter(({ state }) => state === "working");
+  const asking = summaries.filter(({ state }) => state === "waiting").length;
   const quiet = summaries.filter(({ state }) => state === "stalled").length;
   const count = Math.max(
     connectedCount ?? summaries.length,
-    working.length + quiet,
+    working.length + quiet + asking,
   );
-  const stalled = quiet ? `${quiet} stalled` : undefined;
+  const attention = {
+    ...(asking && { waiting: `${asking} waiting for you` }),
+    ...(quiet && { stalled: `${quiet} stalled` }),
+  };
   const [first] = working;
   if (!first)
-    return stalled
-      ? { live: false, count: plural(count), stalled }
+    return asking || quiet
+      ? { live: false, count: plural(count), ...attention }
       : { live: false, count: `${plural(count)} · idle` };
   return {
     live: true,
@@ -253,7 +251,7 @@ export function agentPillText(
     what: `working on ${first.item!.short_title || first.item!.title}`,
     more: working.length > 1 ? `+${working.length - 1}` : undefined,
     count: plural(count),
-    ...(stalled && { stalled }),
+    ...attention,
   };
 }
 
@@ -266,20 +264,16 @@ export function agentPillLabel(pill: ReturnType<typeof agentPillText>) {
   const lead = pill.lead
     ? [pill.lead, pill.what, pill.more].filter(Boolean).join(" ")
     : undefined;
-  return [lead, pill.count, pill.stalled].filter(Boolean).join(", ");
+  return [lead, pill.count, pill.waiting, pill.stalled]
+    .filter(Boolean)
+    .join(", ");
 }
 
-/**
- * How loud the header's agents trigger is: amber ("needs") only while the pill
- * itself says an agent stalled, teal ("working") while an agent works,
- * otherwise undefined: a flat, neutral trigger. While the pill reads
- * "N agents · idle" it is never amber, even when an agent's handoff waits:
- * that question has its own amber row in Needs you and badge on the radar.
- */
 export function agentPillTone(
   summaries: readonly AgentSummary[],
 ): "working" | "needs" | undefined {
-  if (summaries.some(({ state }) => state === "stalled")) return "needs";
+  if (summaries.some(({ state }) => state === "stalled" || state === "waiting"))
+    return "needs";
   return summaries.some(({ state }) => state === "working")
     ? "working"
     : undefined;
@@ -408,7 +402,8 @@ export function AgentStatus({
       >
         <span
           className="agent-pill-dot"
-          data-live={pill.live || undefined}
+          data-live={(pill.live && !pill.waiting) || undefined}
+          data-waiting={pill.waiting ? true : undefined}
           data-stalled={(!pill.live && Boolean(pill.stalled)) || undefined}
           aria-hidden="true"
         />
@@ -426,6 +421,12 @@ export function AgentStatus({
             </>
           )}
           {pill.count}
+          {pill.waiting && (
+            <>
+              {", "}
+              <span className="agent-pill-waiting">{pill.waiting}</span>
+            </>
+          )}
           {pill.stalled && (
             <>
               {", "}

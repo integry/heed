@@ -2656,6 +2656,16 @@ export type RadarLayoutOptions = {
    * `byLabelImportance`), rather than shrinking its bubbles to name them all.
    */
   keepBubbles?: boolean;
+  /** Same frame only: unchanged sectors are obstacles, never repacked. */
+  held?: {
+    ids: ReadonlySet<string>;
+    placements: ReadonlyMap<
+      string,
+      { position: Position; scale: number; label?: PackedLabel | null }
+    >;
+    footprints: ReadonlyMap<string, Footprint>;
+    visibleBands: readonly RadarBand[];
+  };
 };
 
 /**
@@ -2683,11 +2693,14 @@ export function layoutRadar(
     focus = "today",
     base = edges,
     keepBubbles = false,
+    held,
   }: RadarLayoutOptions = {},
 ) {
   const unit = 1 / fitScale;
   const turn = (rotation * Math.PI) / 180;
-  let visibleBands: RadarBand[] = ringLabelBands(edges, fitScale);
+  let visibleBands: RadarBand[] = held
+    ? [...held.visibleBands]
+    : ringLabelBands(edges, fitScale);
   const pills = (bands: readonly RadarBand[]) =>
     bands.map((band) =>
       ringLabelRect(ringLabel(band, edges, fitScale), fitScale),
@@ -2717,6 +2730,7 @@ export function layoutRadar(
   for (const item of [...items]
     .sort((a, b) => a.id.localeCompare(b.id))
     .map((item) => ({ ...item, tier: tiers.get(item.id) }))) {
+    if (held?.ids.has(item.id)) continue;
     const key = `${item.cell.band}:${item.cell.sector}`;
     const group = groups.get(key);
     if (group) group.push(item);
@@ -2733,6 +2747,14 @@ export function layoutRadar(
   // cell keeps clear of what the cells before it placed.
   const neighbours: Footprint[] = [];
   const footprints = new Map<string, Footprint>();
+  if (held)
+    for (const id of held.ids) {
+      const placement = held.placements.get(id)!;
+      const footprint = held.footprints.get(id)!;
+      placements.set(id, { ...placement });
+      footprints.set(id, footprint);
+      neighbours.push(footprint);
+    }
   const ordered = [...groups.values()].sort(
     (a, b) =>
       Number(b[0].cell.band === focus) - Number(a[0].cell.band === focus) ||
@@ -3044,7 +3066,7 @@ export function layoutRadar(
   for (const { cell } of items)
     cellSizes.set(cellKey(cell), (cellSizes.get(cellKey(cell)) ?? 0) + 1);
   const upgradeOrder = [...items]
-    .filter((item) => item.label)
+    .filter((item) => item.label && !held?.ids.has(item.id))
     .sort(
       (a, b) =>
         Number(b.cell.band === focus) - Number(a.cell.band === focus) ||
