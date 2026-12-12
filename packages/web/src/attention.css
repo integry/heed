@@ -2633,6 +2633,12 @@ button.chat-chip:hover {
     display: none;
   }
 
+  /* Swapping the mic for Send or Stop must not move the radar, including
+     when the command bar is compact. Keep mic-free bars at their own size. */
+  .command-controls:has(> .command-mic) > .command-send {
+    min-height: 40px;
+  }
+
   .command-controls:not([data-action="mic"]):has(> .command-mic) {
     padding-inline-start: 16px;
   }
