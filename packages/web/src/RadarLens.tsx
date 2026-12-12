@@ -63,7 +63,7 @@ import {
   type PlacedLabel,
   type StateBadge,
 } from "./RadarBubble";
-import { rectGap } from "./radar-packing";
+import { rectGap, type Rect } from "./radar-packing";
 import { opaqueBounds, sizedSvg } from "./project-logo";
 import { listTitle, itemRing, ringLabels as ringNames } from "./workspace-view";
 import {
@@ -1441,6 +1441,7 @@ export function RadarLens({
   toasts,
   dimmedIds,
   highlightedId = null,
+  upNextIds,
   emptyHint,
   loading = false,
   loadingStatus,
@@ -1843,7 +1844,14 @@ export function RadarLens({
                 }),
               badge: state !== null,
               // Whose labels a crowded slice keeps first.
-              attention: state === "needs" ? 2 : state === "working" ? 1 : 0,
+              attention:
+                state === "needs"
+                  ? 3
+                  : !phone && upNextIds?.has(item.id)
+                    ? 2
+                    : state === "working"
+                      ? 1
+                      : 0,
             },
           ];
         })
@@ -1864,6 +1872,7 @@ export function RadarLens({
       tagShapes,
       phone,
       budget,
+      upNextIds,
     ],
   );
   // The size the overview is packed at. A resize within `holdsLayout` (a
@@ -3025,14 +3034,10 @@ export function RadarLens({
         : undefined,
     [coldStartPhase, goal, drawOrder],
   );
-  // Only thin the phone overview. Keep every bubble's accessible name and
-  // badge, and bring titles back on ring focus, zoom or goal drill-down.
-  const densePhone =
-    phone &&
-    !goal &&
-    focus === 0 &&
-    zoom.k <= 1 &&
-    (bandCounts.get("today") ?? 0) >= 15;
+  // Thin only the overview, not ring focus, zoom or goal drill-down.
+  const denseOverview =
+    !goal && focus === 0 && zoom.k <= 1 && (bandCounts.get("today") ?? 0) >= 15;
+  const densePhone = denseOverview && phone;
   const labelOrder = densePhone
     ? []
     : [
@@ -3093,41 +3098,34 @@ export function RadarLens({
     const own = labelTexts.get(item.id);
     const texts = inside ? own?.texts : own?.fallback;
     if (item.id === selectedId) {
+      // Never substitute a packed abbreviation for a selection. The card
+      // already dims neighbours, so place the full title on top if needed.
       const selected = itemLabelText(
-        listTitle(item),
+        item.title,
         "selected",
         full ? subLine(item, inside) : undefined,
         measureLabel ?? labelWidth,
+        2,
+        240,
       );
-      if (!layout.radar) return { text: selected, side: "below" as const };
-      // The selected label grows where it has room, and never covers another
-      // item: otherwise it keeps the largest packed variant that fits. A
-      // full label stays under its bubble whenever any variant fits there,
-      // and goes above it only where none does.
-      const candidates = [
-        selected,
-        ...(texts
-          ? [texts.full, texts.narrow, texts.short, texts.tight, texts.mini]
-          : []
-        ).filter((text) => text !== undefined),
-      ];
-      for (const allowed of full
-        ? [["below" as const], undefined]
-        : [undefined])
-        for (const text of candidates) {
-          const side = labelSideInLayout(
-            layout.radar,
-            item.id,
-            slot.cell,
-            text,
-            viewport.scale,
-            packing,
-            allowed,
-          );
-          if (side) return { text, side };
-        }
-      // Always labelled: drawn over its neighbours where it has no room.
-      return { text: selected, side: restingSide(bubble) };
+      const side =
+        layout.radar &&
+        labelSideInLayout(
+          layout.radar,
+          item.id,
+          slot.cell,
+          selected,
+          viewport.scale,
+          packing,
+        );
+      const point = rotatePoint(bubble.point, restAngle);
+      // Where neither side fits, grow towards the centre of the field.
+      return {
+        text: selected,
+        side:
+          side ||
+          (point.y > CENTER.y ? ("above" as const) : ("below" as const)),
+      };
     }
     if (!texts) return null;
     const text = packed && texts[packed.variant];
@@ -3155,7 +3153,7 @@ export function RadarLens({
     // A highlighted item whose label the slice had to hide shows it anyway,
     // on top, cut to one narrow line; an outer title with no readable variant
     // (see `itemLabelVariants`) gets the shortest readable cut instead.
-    if (item.id === highlightedId)
+    if (item.id === highlightedId || (denseOverview && item.id === tooltip?.id))
       return {
         text:
           texts.tight ??
@@ -3176,6 +3174,55 @@ export function RadarLens({
       bubble.slot?.cell.band ?? focusedBand,
       focusedBand,
     );
+  }
+  // At high density leave breathing room for the halo on each title.
+  // Reserve space in reading priority, without moving bubbles on hover.
+  const omitted = new Set<string>();
+  if (denseOverview && !phone) {
+    const priority = (bubble: Bubble) => {
+      const id = bubble.item.id;
+      if (
+        id === selectedId ||
+        id === tooltip?.id ||
+        id === highlightedId ||
+        id === preview?.id
+      )
+        return 4;
+      if (
+        stateBadge(bubble.item, bubble.ring, bubble.rollupBadge, now) ===
+        "needs"
+      )
+        return 3;
+      return upNextIds?.has(id) ? 2 : 1;
+    };
+    const occupied: Rect[] = [];
+    const rim = bandBounds("today", edges).outer;
+    for (const bubble of [...displayed].sort(
+      (a, b) => priority(b) - priority(a) || b.item.priority - a.item.priority,
+    )) {
+      const label = overviewLabel(bubble);
+      if (!label) continue;
+      const box = labelBox(
+        rotatePoint(bubble.point, restAngle),
+        bubble.radius,
+        label.text,
+        label.side,
+        1 / labelScale,
+      );
+      const reach = Math.hypot(
+        Math.max(Math.abs(box.left - CENTER.x), Math.abs(box.right - CENTER.x)),
+        Math.max(Math.abs(box.top - CENTER.y), Math.abs(box.bottom - CENTER.y)),
+      );
+      const rank = priority(bubble);
+      const gap = (rank === 1 ? 10 : 4) / labelScale;
+      if (
+        rank < 4 &&
+        (occupied.some((other) => rectGap(box, other) < gap) ||
+          (bubble.slot?.cell.band === "today" && reach + gap / 2 > rim))
+      )
+        omitted.add(bubble.item.id);
+      else occupied.push(box);
+    }
   }
   // The hover box is useful only when the drawn title loses information.
   function needsTooltip(id: string) {
@@ -5409,6 +5456,7 @@ export function RadarLens({
                   })}
                 {labelOrder.map((bubble) => {
                   if (phone && bubble.item.id === selectedId) return null;
+                  if (omitted.has(bubble.item.id)) return null;
                   if (finishing && bubble.item.id === preview?.id) return null;
                   if (overviewLabels && bubble.slot) {
                     const label = overviewLabel(bubble);

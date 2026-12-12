@@ -2343,6 +2343,20 @@ button.chat-chip:hover {
     max-height: calc(var(--attention-height, 100dvh) * 0.3);
   }
 
+  .attention-stream > [data-group="needs"][data-more-below]::after {
+    content: "";
+    display: block;
+    position: sticky;
+    bottom: -12px;
+    height: 28px;
+    margin: -28px -14px 0;
+    pointer-events: none;
+    background: linear-gradient(
+      transparent,
+      color-mix(in srgb, var(--attention-soft) 55%, var(--card))
+    );
+  }
+
   .attention-app {
     grid-template-rows: auto auto minmax(0, 1fr) auto;
     gap: 6px;

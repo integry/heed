@@ -98,6 +98,8 @@ export interface LensProps {
   dimmedIds?: ReadonlySet<string>;
   /** An item the radar rings as if selected, such as the one under review. */
   highlightedId?: string | null;
+  /** Top of Up next, in the same order as the day stream. */
+  upNextIds?: ReadonlySet<string>;
   /**
    * A quiet line the radar shows inside Today while a new workspace has no
    * items and no agent (see "First run" in the architecture spec).
