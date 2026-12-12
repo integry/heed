@@ -250,7 +250,6 @@ export function useCommandBar(
   const [prefilled, setPrefilled] = useState<{
     text: string;
     revision: number;
-    showHistory: boolean;
     parentId?: string;
     edited?: boolean;
   }>();
@@ -264,13 +263,12 @@ export function useCommandBar(
     Boolean(prefilled) && !prefilled?.edited && draft === prefilled?.text;
   const canPrefill = !busy && !voice && !request && (!draft || untouched);
 
-  function prefill(text: string, parentId?: string, showHistory = true) {
+  function prefill(text: string, parentId?: string) {
     if (!canPrefill) return false;
     setDraft(text);
     setPrefilled({
       text,
       parentId,
-      showHistory,
       revision: ++prefillCount.current,
     });
     // Focus within the click, so phones open the keyboard.
@@ -288,10 +286,7 @@ export function useCommandBar(
     const input = line.current;
     if (!prefilled || prefilled.edited || input?.value !== prefilled.text)
       return;
-    // Apply the prefill's history state after the radar click has finished.
-    setHistoryOpen(
-      prefilled.showHistory && currentChat.current.exchanges.length > 0,
-    );
+    setHistoryOpen(false);
     input.setSelectionRange(prefilled.text.length, prefilled.text.length);
     if (window.matchMedia?.("(max-width: 760px)").matches)
       input.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -1135,6 +1130,25 @@ function Conversation({
   const scroll = useRef<HTMLDivElement>(null);
   const historyId = useId();
 
+  // A pending message is usually shorter than the reply it replaces. Reserve
+  // the compact thread's actual height until the answer arrives; never pin an
+  // expanded thread, queue, clarification or error to the previous reply.
+  useLayoutEffect(() => {
+    const panel = scroll.current;
+    if (!panel) return;
+    if (historyOpen || head || !latest) return;
+    function rememberHeight() {
+      if (!panel) return;
+      const height = panel.getBoundingClientRect().height;
+      if (height) panel.style.setProperty("--reply-height", `${height}px`);
+    }
+    rememberHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(rememberHeight);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [historyOpen, head, latest, collapsed]);
+
   useLayoutEffect(() => {
     const panel = scroll.current;
     if (!panel) return;
@@ -1238,6 +1252,9 @@ function Conversation({
         className="chat-thread"
         ref={scroll}
         data-open={historyOpen}
+        data-pending={
+          (!historyOpen && foldPrevious && pending.length === 1) || undefined
+        }
         tabIndex={historyOpen ? 0 : -1}
       >
         {visible.map((exchange) => (
@@ -1378,12 +1395,16 @@ export function CommandBar({
   // Never leave these actions hidden as the person starts typing, even when
   // Escape left focus in the line and no new focus event will fire.
   function restoreAction() {
-    if (compactHistory && (clarification || head?.status === "failed"))
-      setClosed(undefined);
+    if (clarification || head?.status === "failed") setClosed(undefined);
   }
   function focusLine() {
     if (compactHistory) restoreAction();
-    else openHistory();
+    else {
+      // Restore just the current exchange. Expanding everything here would
+      // resize the radar on every click, including a click in a focused line.
+      reopen();
+      setClosed(undefined);
+    }
   }
 
   // While a new command runs, the line already shows Working and the queue
@@ -1758,6 +1779,20 @@ export function CommandBar({
                 command.setDraft(event.target.value);
               }}
               onKeyDown={(event) => {
+                if (
+                  event.key === "ArrowUp" &&
+                  !event.nativeEvent.isComposing &&
+                  !event.altKey &&
+                  !event.ctrlKey &&
+                  !event.metaKey &&
+                  !event.shiftKey &&
+                  !command.draft &&
+                  !replyName &&
+                  exchanges.length > 0
+                ) {
+                  event.preventDefault();
+                  openHistory();
+                }
                 if (event.key === "Escape" && !event.nativeEvent.isComposing) {
                   if (replyName) {
                     event.preventDefault();

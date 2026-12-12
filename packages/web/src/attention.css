@@ -1791,6 +1791,11 @@ button.wordmark-trigger:hover,
   overscroll-behavior: contain;
 }
 
+.chat-thread[data-pending] {
+  height: var(--reply-height, auto);
+  align-content: safe end;
+}
+
 .chat-exchange {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2626,6 +2631,12 @@ button.chat-chip:hover {
   .command-controls[data-action="mic"] > .command-send,
   .command-controls:not([data-action="mic"]) > .command-mic {
     display: none;
+  }
+
+  /* Swapping the mic for Send or Stop must not move the radar, including
+     when the command bar is compact. Keep mic-free bars at their own size. */
+  .command-controls:has(> .command-mic) > .command-send {
+    min-height: 40px;
   }
 
   .command-controls:not([data-action="mic"]):has(> .command-mic) {
