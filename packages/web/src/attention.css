@@ -2219,7 +2219,8 @@ button.chat-chip:hover {
 }
 
 .phone-tabs,
-.phone-summary {
+.phone-summary,
+.phone-sheet-handle {
   display: none;
 }
 
@@ -2324,7 +2325,85 @@ button.chat-chip:hover {
   }
 
   .attention-app[data-phone-tab="radar"] .attention-stage {
-    grid-template-rows: 100% max-content;
+    position: relative;
+    grid-template-rows: 100%;
+    overflow: hidden;
+  }
+
+  /*
+   * The open item card is a bottom sheet over the radar, which stays in view
+   * above it: a tap outside, a swipe down or its × closes it. It is at most
+   * the stage's height, the space between the List | Radar switch and the
+   * command bar, and may cover the radar card's legend and zoom row.
+   */
+  .attention-app[data-phone-tab="radar"] .attention-stream[data-card] {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    max-height: min(100%, max(55%, 320px));
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--border);
+    border-bottom: 0;
+    border-radius: 16px 16px 0 0;
+    background: var(--card);
+    box-shadow: 0 -10px 28px rgb(0 0 0 / 16%);
+    transition: transform 160ms ease;
+  }
+
+  .attention-app[data-phone-tab="radar"]
+    .attention-stream[data-card]
+    > .phone-sheet-handle {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: block;
+    flex: none;
+    height: 18px;
+    background: var(--card);
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .attention-app[data-phone-tab="radar"]
+    .attention-stream[data-card]
+    > .phone-sheet-handle::before {
+    content: "";
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: 7px auto 0;
+    border-radius: 2px;
+    background: var(--border);
+  }
+
+  /* The sheet holds the card alone; the lists stay on the List view. */
+  .attention-app[data-phone-tab="radar"]
+    .attention-stream[data-card]
+    > :not(.phone-sheet-handle, .item-card, .not-wanted) {
+    display: none;
+  }
+
+  .attention-app[data-phone-tab="radar"]
+    .attention-stream[data-card]
+    > .item-card {
+    /* The card fits the sheet: its body scrolls and its actions stay pinned. */
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 100%;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .attention-app[data-phone-tab="radar"]
+    .attention-stream[data-card]
+    > .item-card
+    > .item-card-body {
+    overflow: auto;
+    overscroll-behavior: contain;
   }
 
   .attention-app[data-phone-tab="radar"] .attention-field {

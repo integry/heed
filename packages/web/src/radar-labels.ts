@@ -301,6 +301,148 @@ export function radarRimViewport(
   };
 }
 
+/**
+ * A phone's compact project badges: the colour chip with the count under
+ * it, just outside the rim at the slice's middle, in CSS pixels. They have
+ * no name and no leader line.
+ */
+export const PHONE_RIM = {
+  /** Between the rim and the badge's box. */
+  gap: 2,
+  /** The globe keeps this far from the view's sides at most. */
+  gutter: 12,
+  /** Every badge keeps this far inside the view. */
+  margin: 3,
+  /** The count under the chip. */
+  countFont: 10.5,
+  countHeight: 12,
+  /**
+   * The globe's width is at least this share of the view's width, so it
+   * keeps over 80% of the card's (the card adds its border).
+   */
+  minShare: 0.82,
+} as const;
+
+/** A phone's item labels are cut to about this many characters. */
+export const PHONE_LABEL_CHARS = 12;
+
+/** A title as a phone's radar labels it: about 12 characters, then "…". */
+export function phoneLabelTitle(title: string) {
+  const chars = [...title.trim()];
+  if (chars.length <= PHONE_LABEL_CHARS) return chars.join("");
+  return `${chars
+    .slice(0, PHONE_LABEL_CHARS - 1)
+    .join("")
+    .trimEnd()}…`;
+}
+
+/** A compact badge's box: the chip over its count, in CSS pixels. */
+export function phoneRimBox(badgeWidth: number, count: number) {
+  const countWidth = String(count).length * PHONE_RIM.countFont * 0.62;
+  return {
+    width: Math.ceil(Math.max(badgeWidth, countWidth)),
+    height: RIM_LABEL.badgeHeight + PHONE_RIM.countHeight,
+  };
+}
+
+/** A compact badge's angle on screen (radians) and its box in CSS pixels. */
+export type PhoneRimBox = { angle: number; width: number; height: number };
+
+/**
+ * Where a compact badge's centre sits from the globe's centre, in CSS pixels,
+ * for a globe of `radius` pixels: just outside the rim along its angle, so
+ * the box's nearest side keeps `PHONE_RIM.gap` from the circle.
+ */
+export function phoneRimPlace(
+  { angle, width, height }: PhoneRimBox,
+  radius: number,
+): Point {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const reach =
+    radius +
+    PHONE_RIM.gap +
+    (Math.abs(cos) * width) / 2 +
+    (Math.abs(sin) * height) / 2;
+  return { x: reach * cos, y: reach * sin };
+}
+
+/**
+ * Keeps a compact badge's centre inside a view of `width` × `height` pixels
+ * centred on the globe, so no badge is ever clipped.
+ */
+export function clampPhoneRim(
+  point: Point,
+  box: { width: number; height: number },
+  width: number,
+  height: number,
+): Point {
+  const roomX = Math.max(0, width / 2 - PHONE_RIM.margin - box.width / 2);
+  const roomY = Math.max(0, height / 2 - PHONE_RIM.margin - box.height / 2);
+  return {
+    x: Math.max(-roomX, Math.min(roomX, point.x)),
+    y: Math.max(-roomY, Math.min(roomY, point.y)),
+  };
+}
+
+/** Whether the globe and its compact badges fit the view at a radius. */
+function phoneRimFits(
+  width: number,
+  height: number,
+  labels: readonly PhoneRimBox[],
+  radius: number,
+) {
+  return labels.every((label) => {
+    const { x, y } = phoneRimPlace(label, radius);
+    return (
+      Math.abs(x) + label.width / 2 <= width / 2 - PHONE_RIM.margin + 0.5 &&
+      Math.abs(y) + label.height / 2 <= height / 2 - PHONE_RIM.margin + 0.5
+    );
+  });
+}
+
+/**
+ * The phone's radar view: the globe as large as the view allows, at most its
+ * width less a `PHONE_RIM.gutter` on each side (and the same of its height),
+ * shrunk only as far as its compact badges need to fit inside the view, and
+ * never under `PHONE_RIM.minShare` of the width (badges are then clamped
+ * inside the view). The globe sits in the middle of the view.
+ */
+export function phoneRadarViewport(
+  width: number,
+  height: number,
+  labels: readonly PhoneRimBox[] = [],
+) {
+  const gutter = PHONE_RIM.gutter;
+  const high = Math.max(
+    1,
+    Math.min(width - 2 * gutter, height - 2 * gutter) / 2,
+  );
+  const low = Math.min(high, (PHONE_RIM.minShare * width) / 2);
+  let radius = low;
+  if (phoneRimFits(width, height, labels, high)) radius = high;
+  else if (phoneRimFits(width, height, labels, low)) {
+    let fits = low;
+    let fails = high;
+    for (let step = 0; step < 30; step++) {
+      const middle = (fits + fails) / 2;
+      if (phoneRimFits(width, height, labels, middle)) fits = middle;
+      else fails = middle;
+    }
+    radius = fits;
+  }
+  const scale = radius / RADAR_RADIUS;
+  const sceneWidth = width / scale;
+  const sceneHeight = height / scale;
+  return {
+    scale,
+    x: CENTER.x - sceneWidth / 2,
+    y: CENTER.y - sceneHeight / 2,
+    width: sceneWidth,
+    height: sceneHeight,
+  };
+}
+
 /** Whether the globe and its labels fit the view at a scale. */
 function rimFits(
   width: number,
