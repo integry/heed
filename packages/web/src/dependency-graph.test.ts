@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import type { CanvasItem } from "@heedwork/core";
 import {
   blockerCounts,
+  CARD_HEIGHT,
   layoutDependencies,
   scopeChain,
   scopeDependencies,
@@ -39,6 +40,8 @@ it("includes nested descendants and direct external neighbors in both directions
   const scoped = scopeDependencies(goal.id, items, visible, [
     ...outsideEdges,
     edge(unrelated.id, upstream.id),
+    edge(unrelated.id, downstream.id),
+    edge(hidden.id, downstream.id),
     edge(upstream.id, downstream.id),
     edge(hidden.id, child.id),
     edge(child.id, "archived"),
@@ -49,6 +52,12 @@ it("includes nested descendants and direct external neighbors in both directions
     new Set([child.id, nested.id, upstream.id, downstream.id]),
   );
   expect(scoped.edges).toEqual(outsideEdges);
+  expect(scoped.otherNeeds).toEqual(
+    new Map([
+      [upstream.id, 1],
+      [downstream.id, 1],
+    ]),
+  );
 });
 
 it("uses the longest path for layers and reserves waypoints for edges that skip layers", () => {
@@ -132,4 +141,50 @@ it("scopes an item's chain upstream and downstream, across projects", () => {
     edge(c.id, d.id),
   ]);
   expect(scopeChain("missing", itemMap(a), edges).nodes.size).toBe(0);
+});
+
+it("counts only visible unfinished side prerequisites without expanding the chain", () => {
+  const [a, b, c, side, done, cancelled] = [
+    "a",
+    "b",
+    "c",
+    "side",
+    "done",
+    "cancelled",
+  ].map((id) => ({ ...goal, id }));
+  const nodes = itemMap(
+    a,
+    b,
+    c,
+    side,
+    { ...done, status: "done" },
+    { ...cancelled, status: "cancelled" },
+  );
+  const graph = scopeChain(a.id, nodes, [
+    edge(a.id, b.id),
+    edge(b.id, c.id),
+    edge(side.id, b.id),
+    edge("hidden", b.id),
+    edge(done.id, b.id),
+    edge(cancelled.id, b.id),
+  ]);
+  expect(graph.otherNeeds).toEqual(new Map([[b.id, 1]]));
+  expect(graph.nodes.has(side.id)).toBe(false);
+});
+
+it("stacks every narrow graph layer without overlapping siblings or widening the canvas", () => {
+  const nodes = itemMap(goal, child, tomorrow);
+  const graph = layoutDependencies(
+    nodes,
+    [edge(goal.id, tomorrow.id), edge(child.id, tomorrow.id)],
+    true,
+  );
+  const target = graph.positions.get(tomorrow.id)!;
+  expect(graph.width).toBeLessThan(320);
+  const ys = [...graph.positions.values()]
+    .map((point) => point.y)
+    .sort((a, b) => a - b);
+  expect(ys.at(-1)).toBe(target.y);
+  expect(ys[1] - ys[0]).toBeGreaterThan(CARD_HEIGHT);
+  expect(ys[2] - ys[1]).toBeGreaterThan(CARD_HEIGHT);
 });

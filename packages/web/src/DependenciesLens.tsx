@@ -8,20 +8,24 @@ import {
   useState,
   type PointerEvent,
 } from "react";
-import { isLive } from "@heedwork/core";
+import { band, bandName, isLive } from "@heedwork/core";
 import type { Dependency } from "@heedwork/core";
 import {
   blockerCounts,
   CARD_HEIGHT,
   CARD_WIDTH,
+  TWO_COLUMN_WIDTH,
   dependencyPath,
   layoutDependencies,
   scopeChain,
   scopeDependencies,
   visibleDependencies,
+  verticalPath,
 } from "./dependency-graph";
 import type { LensProps } from "./lenses";
 import { itemStatus } from "./workspace-view";
+import { badgeProject, ProjectBadge } from "./ProjectBadge";
+import { usePhone } from "./phone-layout";
 import "./dependencies.css";
 
 type Point = { x: number; y: number };
@@ -60,6 +64,8 @@ export function DependenciesLens(props: LensProps) {
 
 function DependencyGraph({
   goalId,
+  projects,
+  timezone,
   chainId = null,
   items,
   filtered,
@@ -74,6 +80,22 @@ function DependencyGraph({
   savingDependency,
 }: LensProps) {
   const arrow = useId();
+  const phone = usePhone();
+  const projectMap = useMemo(
+    () => new Map(projects.map((p) => [p.id, p])),
+    [projects],
+  );
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const viewport = useCallback((element: HTMLDivElement | null) => {
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (width && height) setSize({ width, height });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const narrow = phone || (size.width > 0 && size.width < TWO_COLUMN_WIDTH);
   const chart = useRef<HTMLDivElement>(null);
   const gesture = useRef<{
     id: string;
@@ -128,11 +150,11 @@ function DependencyGraph({
     const counts = blockerCounts(scope.nodes, scope.edges);
     return {
       ...scope,
-      ...layoutDependencies(scope.nodes, scope.edges),
+      ...layoutDependencies(scope.nodes, scope.edges, narrow),
       counts,
       maxCount: Math.max(0, ...counts.values()),
     };
-  }, [goalId, chainId, items, visible, dependencies]);
+  }, [goalId, chainId, items, visible, dependencies, narrow]);
 
   if (!goal || !graph) {
     const goals = [...filtered.values()]
@@ -150,7 +172,8 @@ function DependencyGraph({
                 type="button"
                 onClick={() => {
                   focusGoal(id);
-                  select(id);
+                  // The desktop card sits beside the graph; a phone sheet covers it.
+                  select(phone ? null : id);
                 }}
               >
                 {title}
@@ -163,6 +186,16 @@ function DependencyGraph({
   }
 
   const { nodes, descendants, edges } = graph;
+  const scale = narrow
+    ? Math.min(1, (size.width || graph.width) / graph.width)
+    : Math.max(
+        1,
+        Math.min(1.3, size.width / graph.width, size.height / graph.height),
+      );
+  const port = (point: Point) =>
+    narrow
+      ? { x: point.x + CARD_WIDTH / 2, y: point.y + CARD_HEIGHT / 2 }
+      : { x: point.x + CARD_WIDTH, y: point.y };
   const activeSource =
     live && source && graph.nodes.has(source) ? source : null;
   const origin = activeSource ? graph.positions.get(activeSource) : undefined;
@@ -229,8 +262,8 @@ function DependencyGraph({
     setSource(drag.id);
     setChosenEdge(undefined);
     setPreview({
-      x: event.clientX - bounds.left,
-      y: event.clientY - bounds.top,
+      x: (event.clientX - bounds.left) / scale,
+      y: (event.clientY - bounds.top) / scale,
     });
   }
 
@@ -266,6 +299,7 @@ function DependencyGraph({
         <button
           type="button"
           className="subtle"
+          title="Choose a top-level item to see dependencies among its children."
           onClick={() => {
             // Clearing the selection too, so the goal list shows, not a chain.
             select(null);
@@ -278,12 +312,16 @@ function DependencyGraph({
       {graph.nodes.size ? (
         <>
           <p className="dependency-help" aria-live="polite">
-            {activeSource && !preview
-              ? `Choose an item blocked by ${title(activeSource)}.`
-              : "Drag a node’s arrow to the item it blocks, or select the arrow and then the item."}
+            {!live
+              ? "Select an item to see its details."
+              : activeSource && !preview
+                ? `Choose an item blocked by ${title(activeSource)}.`
+                : "Drag the round arrow to the item it blocks, or select the arrow and then the item."}
           </p>
           <div
+            ref={viewport}
             className="dependency-viewport"
+            data-narrow={narrow}
             role="region"
             aria-label={
               chainId
@@ -295,7 +333,7 @@ function DependencyGraph({
             <div
               className="dependency-chart"
               ref={chart}
-              style={{ width: graph.width, height: graph.height }}
+              style={{ width: graph.width, height: graph.height, zoom: scale }}
             >
               <svg
                 className="dependency-edges"
@@ -315,17 +353,19 @@ function DependencyGraph({
                     <path d="M 0 0 L 8 4 L 0 8 Z" fill="context-stroke" />
                   </marker>
                 </defs>
-                {graph.routes.map(({ edge, waypoints }) => {
+                {graph.routes.map(({ edge, waypoints }, index) => {
                   const start = waypoints[0];
                   const end = waypoints[waypoints.length - 1];
-                  const d = dependencyPath([
-                    { x: start.x + CARD_WIDTH, y: start.y },
-                    ...waypoints.slice(1, -1).flatMap(({ x, y }) => [
-                      { x, y },
-                      { x: x + CARD_WIDTH, y },
-                    ]),
-                    end,
-                  ]);
+                  const d = narrow
+                    ? verticalPath(start, end, index)
+                    : dependencyPath([
+                        { x: start.x + CARD_WIDTH, y: start.y },
+                        ...waypoints.slice(1, -1).flatMap(({ x, y }) => [
+                          { x, y },
+                          { x: x + CARD_WIDTH, y },
+                        ]),
+                        end,
+                      ]);
                   const choose = () => {
                     setSource(undefined);
                     setChosenEdge(edge);
@@ -360,10 +400,7 @@ function DependencyGraph({
                 {preview && origin && (
                   <path
                     className="dependency-preview"
-                    d={dependencyPath([
-                      { x: origin.x + CARD_WIDTH, y: origin.y },
-                      preview,
-                    ])}
+                    d={dependencyPath([port(origin), preview])}
                     markerEnd={`url(#${arrow})`}
                     aria-hidden="true"
                   />
@@ -371,6 +408,17 @@ function DependencyGraph({
               </svg>
               {[...graph.positions].map(([id, point]) => {
                 const item = graph.nodes.get(id)!;
+                const project = badgeProject(item.project_id, projectMap);
+                const placed = band(item, items, now, timezone);
+                const horizon =
+                  item.status === "done"
+                    ? "Done"
+                    : item.status === "cancelled"
+                      ? "Won’t do"
+                      : placed && placed !== "done-today"
+                        ? bandName(placed)
+                        : "Unscheduled";
+                const other = graph.otherNeeds.get(id) ?? 0;
                 const count = graph.counts.get(id) ?? 0;
                 const keyBlocker = count > 0 && count === graph.maxCount;
                 const external =
@@ -383,6 +431,8 @@ function DependencyGraph({
                     data-dependency-node={id}
                     data-external={external}
                     data-blocker={keyBlocker}
+                    data-project={project?.color}
+                    data-origin={id === chainId}
                     data-done={item.status === "done"}
                     data-target={Boolean(
                       activeSource && canConnect(activeSource, id),
@@ -399,10 +449,27 @@ function DependencyGraph({
                       className="dependency-card"
                       type="button"
                       aria-pressed={selectedId === id}
+                      aria-description={[
+                        project?.name,
+                        horizon,
+                        id === chainId && "Origin",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                       onClick={() => activateNode(id)}
                     >
                       <span className="dependency-title" title={item.title}>
                         {item.title}
+                      </span>
+                      <span className="dependency-context" aria-hidden="true">
+                        {project && (
+                          <ProjectBadge
+                            project={project}
+                            title={project.name}
+                          />
+                        )}
+                        {horizon}
+                        {id === chainId && <strong>Origin</strong>}
                       </span>
                       <span className="dependency-meta">
                         <span className="item-status" data-status={status}>
@@ -423,6 +490,11 @@ function DependencyGraph({
                           </span>
                         )}
                       </span>
+                      {other > 0 && (
+                        <span className="dependency-labels">
+                          +{other} more prerequisite{other === 1 ? "" : "s"}
+                        </span>
+                      )}
                       {(external || keyBlocker) && (
                         <span className="dependency-labels">
                           {external && <span>External</span>}
@@ -452,7 +524,7 @@ function DependencyGraph({
                         setSource(activeSource === id ? undefined : id);
                       }}
                     >
-                      <span aria-hidden="true">→</span>
+                      <span aria-hidden="true">{narrow ? "↓" : "→"}</span>
                     </button>
                   </div>
                 );

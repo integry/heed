@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CanvasItem, Project, SocketMessage } from "@heedwork/core";
 import { App } from "./App";
-import { goal, project, settings } from "./workspace-fixtures";
+import { child, goal, project, settings, tomorrow } from "./workspace-fixtures";
 
 class TestSocket extends EventTarget {
   static OPEN = 1;
@@ -673,3 +673,53 @@ it.each([
     expect(card().queryByRole("button", { name: "＋ Unblocks" })).toBeNull();
   },
 );
+
+it("opens a phone chain from List without the sheet and retains it after inspecting a node", async () => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  await openWorkspace({
+    ...chain,
+    items: [...chain.items, goal, child, tomorrow],
+    dependencies: [...edges, { item_id: ios.id, blocked_by_id: analytics.id }],
+  });
+  fireEvent.click(stream().getByRole("button", { name: trading.title }));
+  fireEvent.click(
+    card().getByRole("button", { name: "Open dependency graph" }),
+  );
+  expect(localStorage.getItem("heed.phoneTab")).toBe("radar");
+  const graph = screen.getByRole("region", {
+    name: `Dependency chain for ${trading.title}`,
+  });
+  expect(screen.queryByRole("region", { name: "Selected item" })).toBeNull();
+  expect(graph.dataset.narrow).toBe("true");
+  expect(within(graph).getByText("+1 more prerequisite")).toBeTruthy();
+  expect(within(graph).getByText("Origin")).toBeTruthy();
+  expect(within(graph).getByTitle("Zupaflow")).toBeTruthy();
+  expect(within(graph).getAllByText("Today").length).toBeGreaterThan(0);
+  fireEvent.click(within(graph).getByTitle(ios.title));
+  fireEvent.click(card().getByRole("button", { name: "Clear selection" }));
+  expect(graph.isConnected).toBe(true);
+  fireEvent.click(
+    within(graph).getByRole("button", {
+      name: `${trading.title} blocks ${ios.title}`,
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove dependency" }));
+  expect(latestRequest()).toMatchObject({
+    type: "SET_DEPENDENCY",
+    input: { item_id: ios.id, blocked_by_id: trading.id, action: "remove" },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "Show goals" }));
+  const picker = within(screen.getByRole("region", { name: "Dependencies" }));
+  fireEvent.click(picker.getByRole("button", { name: goal.title }));
+  const goalGraph = screen.getByRole("region", {
+    name: `Dependency graph for ${goal.title}`,
+  });
+  expect(screen.queryByRole("region", { name: "Selected item" })).toBeNull();
+  fireEvent.click(within(goalGraph).getByTitle(child.title));
+  expect(card().getByRole("button", { name: "Clear selection" })).toBeTruthy();
+});

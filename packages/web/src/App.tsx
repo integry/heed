@@ -597,12 +597,6 @@ function Workspace({
   const live = state.connection === "live";
   const canEdit = live && (role === "owner" || role === "editor");
   const dependencyError = dependencyEditGoal ? dependencyEdit.error : "";
-  // The Dependencies lens shows a goal's graph, or outside a goal the
-  // selected item's chain; edits there report errors in that view.
-  const dependencyScope =
-    focusedGoal ?? (selectedId ? `chain:${selectedId}` : null);
-  const showDependencyErrorInline =
-    lens.id === "dependencies" && dependencyScope === dependencyEditGoal;
   const selection = selectedId && filtered.has(selectedId) ? selectedId : null;
   const radarLens = registry.find(({ id }) => id === "radar");
   const dependenciesLens = registry.find(({ id }) => id === "dependencies");
@@ -689,13 +683,18 @@ function Workspace({
   // item in the chain keeps it; selecting one outside starts that item's chain.
   const keepAnchor =
     chainAnchor !== null &&
-    selection !== null &&
-    (selection === chainAnchor ||
+    (selection === null ||
+      selection === chainAnchor ||
       chainOf(chainAnchor)?.nodes.has(selection) === true);
   const anchor =
     !inGraph || focusedGoal ? null : keepAnchor ? chainAnchor : selection;
   if (anchor !== chainAnchor) setChainAnchor(anchor);
   const chainId = anchor && chainOf(anchor)?.edges.length ? anchor : null;
+  // The Dependencies lens shows a goal's graph, or outside a goal the
+  // selected item's chain; edits there report errors in that view.
+  const dependencyScope = focusedGoal ?? (chainId ? `chain:${chainId}` : null);
+  const showDependencyErrorInline =
+    lens.id === "dependencies" && dependencyScope === dependencyEditGoal;
   const inspectedGoal = inspected ? dependencyGoal(inspected.id) : null;
   // An item with links of its own and nothing nested opens as its chain.
   const inspectedChain =
@@ -752,7 +751,16 @@ function Workspace({
   );
 
   function showLens(id: string) {
-    if (id === "dependencies" && !inGraph) setGraphOrigin(focusedGoal);
+    if (id === "dependencies") {
+      if (!inGraph) setGraphOrigin(focusedGoal);
+      if (phone) {
+        // Keep the chain independent of the sheet, including when a node
+        // is inspected and dismissed or the phone changes orientation.
+        if (!inGraph) setChainAnchor(selection);
+        choosePhoneTab("radar");
+        closeItemCard();
+      }
+    }
     setLensId(id);
   }
   const showLensEvent = useEffectEvent(showLens);
@@ -788,6 +796,7 @@ function Workspace({
           ));
       if (id === null) {
         // A selection would show its chain instead of the goal list.
+        setChainAnchor(null);
         focusGoal(null);
         setReplyId(undefined);
         setSelectedItem(null);
@@ -798,6 +807,10 @@ function Workspace({
           setSelectedItem({ id });
       } else if (hasChildren || target.chain === false) focusGoal(id);
       else focusGoal(dependencyGoal(id));
+      if (phone) {
+        choosePhoneTab("radar");
+        closeItemCard();
+      }
       setGraphOrigin(views.at(-2)?.id ?? null);
       setLensId(dependenciesLens.id);
       return;
@@ -866,6 +879,7 @@ function Workspace({
     else if (radarView.large && dismissConversation.current?.()) return true;
     else if (reviewing) setReviewing(false);
     else if (radarView.large) radarView.change(false);
+    else if (phone && inGraph && inspected) closeItemCard();
     else if (inGraph) closeGraph();
     else if (radarViews.length)
       leaveItemView(radarViews.at(-2)?.item.id ?? null);
@@ -1219,6 +1233,16 @@ function Workspace({
     savePhoneTab(tab);
     setListScrolled(false);
   };
+  // A desktop graph can cross the phone breakpoint with an open side
+  // card and a saved List tab. Only reset on entry, not on subsequent
+  // explicit node selections or tab changes.
+  const revealPhoneGraph = useEffectEvent(() => {
+    if (phoneTab !== "radar") choosePhoneTab("radar");
+    if (inspected) closeItemCard();
+  });
+  useLayoutEffect(() => {
+    if (phone && inGraph) revealPhoneGraph();
+  }, [phone, inGraph]);
   const inspectedCard = inspected && cardDetails(inspected);
   // On a phone's Radar view the open card is a bottom sheet over the radar:
   // a tap outside it or a swipe down closes it (see `usePhoneSheet`).
@@ -2296,6 +2320,7 @@ function Workspace({
                 if (lens.id === "list" && id) selectStreamItem(id);
                 else {
                   setReplyId(undefined);
+                  if (inGraph && !id) setChainAnchor(null);
                   setSelectedItem(id ? { id } : null);
                 }
                 const revision = selectionRevision.current;

@@ -26,7 +26,9 @@
 
 .dependency-viewport {
   overflow: auto;
-  max-height: min(58dvh, 590px);
+  display: flex;
+  flex: 1;
+  min-height: 220px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: radial-gradient(var(--border) 1px, transparent 1px) 0 0 / 16px
@@ -34,6 +36,8 @@
 }
 
 .dependency-chart {
+  flex: none;
+  margin: auto;
   position: relative;
 }
 
@@ -101,8 +105,8 @@
 }
 
 .dependency-node[data-blocker="true"] {
-  border-color: var(--attention);
-  background: var(--attention-soft);
+  border-color: var(--project, var(--focus));
+  background: var(--surface);
 }
 
 .dependency-node:is([data-target="true"], [data-connecting="true"]),
@@ -116,10 +120,10 @@
   flex-direction: column;
   justify-content: center;
   align-items: stretch;
-  gap: 4px;
+  gap: 3px;
   width: 100%;
   height: 100%;
-  padding: 8px 31px 8px 10px;
+  padding: 6px 24px 6px 10px;
   border: 0;
   border-radius: inherit;
   background: transparent;
@@ -163,24 +167,26 @@
 }
 
 .dependency-labels strong {
-  color: var(--attention);
+  color: var(--text);
 }
 
 .dependency-handle {
   position: absolute;
   z-index: 1;
   top: 50%;
-  right: -10px;
+  right: -17px;
   display: grid;
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   place-items: center;
   padding: 0;
   transform: translateY(-50%);
   border: 1px solid var(--border);
   border-radius: 50%;
   background: var(--surface);
-  color: var(--accent);
+  color: var(--text);
+  font-size: 19px;
+  font-weight: bold;
   cursor: grab;
   touch-action: none;
   user-select: none;
@@ -195,4 +201,40 @@
 .dependency-actions {
   padding: 10px 0;
   font-size: 0.86rem;
+}
+
+.dependency-lens {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.dependency-context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  order: -1;
+  color: var(--muted);
+  font-size: 0.73rem;
+}
+.dependency-context strong {
+  margin-left: auto;
+  color: var(--text);
+}
+.dependency-node[data-origin="true"] {
+  box-shadow: inset 4px 0 var(--project, var(--focus));
+}
+.dependency-node:hover .dependency-handle:not(:disabled),
+.dependency-handle:focus-visible {
+  border-color: var(--focus);
+  background: var(--accent-soft);
+}
+.dependency-viewport[data-narrow="true"] .dependency-handle {
+  top: 100%;
+  right: 50%;
+  transform: translate(50%, -50%);
+}
+.dependency-viewport[data-narrow="true"] .dependency-card {
+  padding: 5px 10px 15px;
 }
