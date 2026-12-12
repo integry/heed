@@ -3089,13 +3089,21 @@ export function layoutRadar(
       const guards = cellGuards(cell, unit, shownPills, edges, turn, focus);
       const { inner, outer, span } = guards.screen;
       const spots: Position[] = [];
+      // On a small radar a single outer title may have only a pixel or
+      // two of clearance along the curve. Search that arc more closely
+      // without increasing the cost of crowded layouts.
+      const fine =
+        items.length <= 6 && cell.band !== "today" && cellSizes.get(key) === 1;
       const rows = 16;
       for (let row = 0; row < rows; row++) {
         const radius = (row + 0.5) / rows;
         const distance = inner + radius * (outer - inner);
         const columns = Math.max(
           1,
-          Math.min(90, Math.ceil((distance * span) / (6 * unit))),
+          Math.min(
+            fine ? 480 : 90,
+            Math.ceil((distance * span) / ((fine ? 1 : 6) * unit)),
+          ),
         );
         for (let column = 0; column < columns; column++)
           spots.push({ angle: (column + 0.5) / columns, radius });
