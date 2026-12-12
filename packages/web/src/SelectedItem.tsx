@@ -282,6 +282,10 @@ export interface CardQuestion {
   options: readonly string[];
   /** An answer waiting out its undo delay. */
   pending?: string;
+  /** Whether the text line is replying to this question. */
+  replying?: boolean;
+  /** Takes back the waiting answer. */
+  withdraw?: () => void;
   answer: (text: string) => void;
   reply: () => void;
   disabled: boolean;
@@ -849,12 +853,25 @@ export function SelectedItem({
             className="item-card-question"
             role="group"
             aria-label={`Question about ${item.title}`}
+            data-replying={question.replying || undefined}
           >
             <b>{reason ?? asks(item)}</b>
             {item.handoff_note && <p>{item.handoff_note}</p>}
             {question.pending !== undefined ? (
               <p className="item-card-sending">
                 Sending “{question.pending}” to {asker(item)}…
+                {question.withdraw && (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="text-control"
+                      onClick={question.withdraw}
+                    >
+                      Undo
+                    </button>
+                  </>
+                )}
               </p>
             ) : (
               <div className="attention-answers">

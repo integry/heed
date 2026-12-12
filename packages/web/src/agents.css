@@ -75,7 +75,8 @@
 }
 
 .agent-pill-dot[data-stalled],
-.agent-popover-dot[data-state="stalled"] {
+.agent-popover-dot[data-state="stalled"],
+.agent-popover-dot[data-state="waiting"] {
   background: var(--attention);
 }
 
@@ -290,7 +291,8 @@ button.agent-popover-row:focus-visible {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 25%, transparent);
 }
 
-.agent-status[data-state="stalled"] {
+.agent-status[data-state="stalled"],
+.agent-status[data-state="waiting"] {
   background: var(--attention);
 }
 

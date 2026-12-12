@@ -38,6 +38,38 @@ describe("interpretCommand", () => {
     });
   });
 
+  it.each([
+    ["move SDK upgrade to tomorrow", "Moved “SDK upgrade” to tomorrow (Mon)."],
+    ["move SDK upgrade to today", "Moved “SDK upgrade” to today (Sun)."],
+    ["move SDK upgrade to friday", "Moved “SDK upgrade” to Friday (Nov 27)."],
+    ["move SDK upgrade to next week", "Moved “SDK upgrade” to tomorrow (Mon)."],
+    ["move SDK upgrade to 2026-12-04", "Moved “SDK upgrade” to Fri, Dec 4."],
+    ["done SDK upgrade", "Marked “SDK upgrade” done."],
+    ["cancel SDK upgrade", "Marked “SDK upgrade” won’t do."],
+    ["hide SDK upgrade", "Hid “SDK upgrade”."],
+    ["unhide SDK upgrade", "Showed “SDK upgrade”."],
+    ["unschedule SDK upgrade", "Unscheduled “SDK upgrade”."],
+    ["make SDK upgrade high", "Set “SDK upgrade” to high priority."],
+    ["make SDK upgrade 7", "Set “SDK upgrade” to priority 7."],
+  ])("names the change in plain words for %s", (command, text) => {
+    expect(interpretCommand(command, context)).toMatchObject({
+      type: "mutate",
+      text,
+    });
+  });
+
+  it("names next week's first day when it is not tomorrow", () => {
+    expect(
+      interpretCommand("move SDK upgrade to next week", {
+        ...context,
+        // Wednesday 2026-11-25 in Los Angeles.
+        today: Date.parse("2026-11-25T20:00:00Z"),
+      }),
+    ).toMatchObject({
+      text: "Moved “SDK upgrade” to next week (Mon, Nov 30).",
+    });
+  });
+
   it("keeps unblock on <prerequisite> as a dependency removal", () => {
     expect(
       interpretCommand("unblock on Build API", { ...context, selected: sdk }),

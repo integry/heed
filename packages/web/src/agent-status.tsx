@@ -9,16 +9,23 @@ import {
   type TokenMetadata,
 } from "@heedwork/core";
 import { useResource } from "./api";
-import { shortAgo } from "./agent-state";
+import { shortAgo, waitsOnUser } from "./agent-state";
 
 /** What one agent is doing, derived from the items it reports on. */
 export interface AgentSummary {
   name: string;
-  state: "working" | "stalled" | "blocked" | "idle";
   /**
-   * The item it is working on, went quiet on, waits on, or touched last.
+   * "waiting": its question waits on the user (the bubble's "!"), and it is
+   * working on nothing else.
+   */
+  state: "working" | "waiting" | "stalled" | "blocked" | "idle";
+  /**
+   * The item it is working on, asked about, went quiet on, waits on, or
+   * touched last.
    */
   item?: Item;
+  /** Whether a token or signed-in app carries its name (see `connectedAgents`). */
+  connected: boolean;
   /**
    * When it was last active: the working item's heartbeat while it works,
    * the heartbeat on the item it went quiet on while stalled, otherwise its
@@ -92,7 +99,7 @@ export function agentSummaries(
 ): AgentSummary[] {
   const byName = new Map<
     string,
-    { name: string; items: Item[]; usedAt: number }
+    { name: string; items: Item[]; usedAt: number; connected: boolean }
   >();
   for (const connection of connected) {
     const { label: name, last_used_at } =
@@ -100,7 +107,12 @@ export function agentSummaries(
         ? { label: connection, last_used_at: null }
         : connection;
     const key = name.toLowerCase();
-    const entry = byName.get(key) ?? { name, items: [], usedAt: -Infinity };
+    const entry = byName.get(key) ?? {
+      name,
+      items: [],
+      usedAt: -Infinity,
+      connected: true,
+    };
     entry.usedAt = Math.max(entry.usedAt, instant(last_used_at));
     byName.set(key, entry);
   }
@@ -111,50 +123,92 @@ export function agentSummaries(
       name: item.agent_name,
       items: [],
       usedAt: -Infinity,
+      connected: false,
     };
     entry.items.push(item);
     byName.set(key, entry);
   }
-  const summaries = [...byName.values()].map(({ name, items, usedAt }) => {
-    const working = items
-      .filter((item) => isLive(item, now))
-      .sort((a, b) => heartbeat(b) - heartbeat(a))[0];
-    // A working agent ranks by the work it is doing, not by a newer
-    // heartbeat on an item it has finished.
-    if (working)
-      return {
-        name,
-        state: "working" as const,
-        item: working,
-        seenAt: heartbeat(working),
-      };
-    // A connection's last use is a sighting too: an agent that signed in
-    // 18 h ago and has reported nothing since was seen 18 h ago.
-    const seenAt = Math.max(usedAt, ...items.map(heartbeat));
-    const open = items.filter(isOpen).sort((a, b) => touched(b) - touched(a));
-    // Gone quiet on active work: amber, like its row in Needs you.
-    const quiet = open.find((item) => wentQuiet(item, now));
-    // "Last seen" is when it last reported on that work, as its Needs you
-    // row says, not a newer heartbeat on some other item.
-    if (quiet)
-      return {
-        name,
-        state: "stalled" as const,
-        item: quiet,
-        seenAt: heartbeat(quiet),
-      };
-    // A blocked item is what an idle agent waits on, so it comes first.
-    const blocked = open.find(({ status }) => status === "blocked");
-    return blocked
-      ? { name, state: "blocked" as const, item: blocked, seenAt }
-      : { name, state: "idle" as const, item: open[0], seenAt };
-  });
-  const rank = { working: 0, stalled: 1, blocked: 2, idle: 3 };
+  const summaries = [...byName.values()].map(
+    ({ name, items, usedAt, connected }): AgentSummary => {
+      // An item whose question waits on the user is not being worked on, even
+      // with a fresh heartbeat: its bubble shows "!", not the working marker.
+      const working = items
+        .filter((item) => isLive(item, now) && !waitsOnUser(item))
+        .sort((a, b) => heartbeat(b) - heartbeat(a))[0];
+      // A working agent ranks by the work it is doing, not by a newer
+      // heartbeat on an item it has finished.
+      if (working)
+        return {
+          name,
+          state: "working" as const,
+          item: working,
+          seenAt: heartbeat(working),
+          connected,
+        };
+      // A connection's last use is a sighting too: an agent that signed in
+      // 18 h ago and has reported nothing since was seen 18 h ago.
+      const seenAt = Math.max(usedAt, ...items.map(heartbeat));
+      const open = items.filter(isOpen).sort((a, b) => touched(b) - touched(a));
+      const asking = open.find(waitsOnUser);
+      if (asking)
+        return {
+          name,
+          state: "waiting" as const,
+          item: asking,
+          seenAt,
+          connected,
+        };
+      // Gone quiet on active work: amber, like its row in Needs you.
+      const quiet = open.find((item) => wentQuiet(item, now));
+      // "Last seen" is when it last reported on that work, as its Needs you
+      // row says, not a newer heartbeat on some other item.
+      if (quiet)
+        return {
+          name,
+          state: "stalled" as const,
+          item: quiet,
+          seenAt: heartbeat(quiet),
+          connected,
+        };
+      // A blocked item is what an idle agent waits on, so it comes first.
+      const blocked = open.find(({ status }) => status === "blocked");
+      return blocked
+        ? { name, state: "blocked" as const, item: blocked, seenAt, connected }
+        : { name, state: "idle" as const, item: open[0], seenAt, connected };
+    },
+  );
+  const rank = { working: 0, waiting: 1, stalled: 2, blocked: 3, idle: 4 };
   return summaries.sort(
     (a, b) =>
       rank[a.state] - rank[b.state] ||
       b.seenAt - a.seenAt ||
       a.name.localeCompare(b.name),
+  );
+}
+
+/**
+ * The workspace's connected agents: the one list the header's agent menu and
+ * the Agents dialog show, and the header pill counts (the server's
+ * `agents_connected` counts the same connections). Every token and signed-in
+ * app, plus any agent named on an item that is working, waiting for the user
+ * or went quiet right now, which reports through one of them. An agent named
+ * only on older items, idle, with no connection of its own, is left out
+ * everywhere. Without the connections (a host that hides them), every agent
+ * named on an item counts.
+ */
+export function connectedAgents(
+  items: Iterable<Item>,
+  now: number,
+  connections: readonly (string | AgentConnection)[] | undefined,
+): AgentSummary[] {
+  const summaries = agentSummaries(items, now, connections ?? []);
+  if (!connections) return summaries;
+  return summaries.filter(
+    ({ connected, state }) =>
+      connected ||
+      state === "working" ||
+      state === "waiting" ||
+      state === "stalled",
   );
 }
 
@@ -242,6 +296,8 @@ export function agentActivity(
   const { state, item, seenAt } = summary;
   if (state === "working")
     return `${agentItemLabel(item!, projects)} · working now`;
+  if (state === "waiting")
+    return `${agentItemLabel(item!, projects)} · waiting for you`;
   if (state === "blocked")
     return `Idle · waiting on ${agentItemLabel(item!, projects)} (blocked)`;
   const label = state === "stalled" ? "Stalled" : "Idle";
@@ -254,7 +310,7 @@ export function agentActivity(
 function useConnections(
   enabled: boolean,
   revision: unknown,
-): AgentConnection[] {
+): AgentConnection[] | undefined {
   const tokens = useResource<TokenMetadata[]>(
     enabled ? "/api/tokens" : null,
     revision,
@@ -263,7 +319,9 @@ function useConnections(
     enabled ? "/api/connected-apps" : null,
     revision,
   );
-  return [...(apps.data ?? []), ...(tokens.data ?? [])];
+  // Unknown until both have loaded (or when the host hides them).
+  if (!apps.data || !tokens.data) return undefined;
+  return [...apps.data, ...tokens.data];
 }
 
 export function AgentStatus({
@@ -293,7 +351,7 @@ export function AgentStatus({
   const button = useRef<HTMLButtonElement>(null);
   const popoverId = useId();
   const connected = useConnections(open && showConnections, connectedCount);
-  const summaries = agentSummaries(items.values(), now, connected);
+  const summaries = connectedAgents(items.values(), now, connected);
   const pill = agentPillText(summaries, connectedCount);
   const tone = agentPillTone(summaries);
 

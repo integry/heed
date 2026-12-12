@@ -56,6 +56,10 @@ export interface HandoffAnswers {
   answer: (item: CanvasItem, text: string) => void;
   /** Focuses the text line in reply mode for the item's question. */
   reply: (item: CanvasItem) => void;
+  /** The item whose question the text line is replying to. */
+  replying?: string;
+  /** Takes back an answer still waiting out its undo delay. */
+  withdraw?: (id: string) => void;
   disabled: boolean;
   replyDisabled: boolean;
 }
@@ -377,6 +381,9 @@ function Rows({
             data-reordering={drag?.id === item.id || undefined}
             data-rolled-over={rolled || undefined}
             data-review={inReview || undefined}
+            data-replying={
+              (question && answers?.replying === item.id) || undefined
+            }
             data-highlighted={
               (reviewing && highlightedId === item.id) || undefined
             }
@@ -530,6 +537,24 @@ function Rows({
                 )}
               </div>
             )}
+            {question &&
+              answers?.withdraw &&
+              pending !== undefined &&
+              !inReview && (
+                <div
+                  className="attention-answers"
+                  role="group"
+                  aria-label={`Sending to ${asker(item)}`}
+                >
+                  <button
+                    type="button"
+                    className="text-control attention-secondary"
+                    onClick={() => answers.withdraw!(item.id)}
+                  >
+                    Undo
+                  </button>
+                </div>
+              )}
             {question && answers && item.handoff === 1 && !inReview && (
               <div
                 className="attention-answers"

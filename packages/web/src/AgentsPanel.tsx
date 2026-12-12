@@ -3,17 +3,21 @@ import type { ConnectedApp, Item, TokenMetadata } from "@heedwork/core";
 import { useResource } from "./api";
 import {
   agentActivity,
-  agentSummaries,
+  connectedAgents,
   type AgentSummary,
 } from "./agent-status";
 import { Panel, useAction } from "./workspace-controls";
 import type { SaveMutation } from "./workspace-controls";
 
 export interface AgentRow {
-  kind: "token" | "app";
+  /**
+   * "agent": an agent working or waiting now under a name no token or app
+   * carries; it reports through one of them, so it has nothing to disconnect.
+   */
+  kind: "token" | "app" | "agent";
   id: string;
   label: string;
-  scope: TokenMetadata["scope"];
+  scope?: TokenMetadata["scope"];
   last_used_at: string | null;
   client_name?: string;
   /**
@@ -34,8 +38,10 @@ const tabs = [
 type TabId = (typeof tabs)[number]["id"];
 
 /**
- * Merges tokens and connected apps in the agent menu's order: working, then
- * stalled, blocked and idle, each most recently seen first, never seen last.
+ * The header menu's agents (`connectedAgents`), as the Agents dialog lists
+ * them: tokens and connected apps, and any agent working or waiting now
+ * under another name, in the menu's order: working, then waiting, stalled,
+ * blocked and idle, each most recently seen first, never seen last.
  */
 export function agentRows(
   tokens: readonly TokenMetadata[],
@@ -53,12 +59,22 @@ export function agentRows(
       last_used_at,
     })),
   ];
-  const summaries = agentSummaries(items, now, connections);
+  const summaries = connectedAgents(items, now, connections);
   const order = new Map(
     summaries.map((summary, index) => [summary.name.toLowerCase(), index]),
   );
   const rank = (label: string) => order.get(label.toLowerCase())!;
-  return connections
+  return [
+    ...connections,
+    ...summaries
+      .filter(({ connected }) => !connected)
+      .map(({ name }) => ({
+        kind: "agent" as const,
+        id: name,
+        label: name,
+        last_used_at: null,
+      })),
+  ]
     .sort((a, b) => rank(a.label) - rank(b.label))
     .map((connection) => ({
       ...connection,
@@ -79,6 +95,7 @@ export function agentMeta(
   row: Pick<AgentRow, "kind" | "label" | "client_name">,
 ) {
   if (row.kind === "token") return "Token";
+  if (row.kind === "agent") return "Reports through another connection";
   const client = row.client_name?.trim();
   return client && client.toLowerCase() !== row.label.trim().toLowerCase()
     ? `Signed in · ${client}`
@@ -304,7 +321,7 @@ function AgentListRow({
       <div className="agent-row-title">
         <span className="agent-status" data-state={state} aria-hidden="true" />
         <strong>{row.label}</strong>
-        {row.scope === "steer" ? (
+        {row.kind === "agent" ? null : row.scope === "steer" ? (
           <span
             className="agent-scope"
             data-scope="steer"
@@ -320,7 +337,7 @@ function AgentListRow({
             Report
           </span>
         )}
-        {confirming ? (
+        {row.kind === "agent" ? null : confirming ? (
           <span className="agent-row-actions" role="group">
             <span>Disconnect {row.label}?</span>
             <button
