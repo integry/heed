@@ -63,7 +63,7 @@ import {
 } from "./RadarBubble";
 import { rectGap } from "./radar-packing";
 import { opaqueBounds, sizedSvg } from "./project-logo";
-import { itemRing, ringLabels as ringNames } from "./workspace-view";
+import { listTitle, itemRing, ringLabels as ringNames } from "./workspace-view";
 import {
   bubbleRadius,
   bandBounds,
@@ -1772,8 +1772,8 @@ export function RadarLens({
           const measure = measureLabel ?? labelWidth;
           // A phone's labels are short (see `phoneLabelTitle`).
           const title = phone
-            ? phoneLabelTitle(item.short_title ?? item.title)
-            : (item.short_title ?? item.title);
+            ? phoneLabelTitle(listTitle(item))
+            : listTitle(item);
           // The focused band's and Today's labels are full, the others'
           // compact (see `hasFullLabels`).
           const full = hasFullLabels(band, focusedBand);
@@ -1786,12 +1786,7 @@ export function RadarLens({
           const token = goal ? null : bubbleToken(item, timeFormatter);
           const variants = (sub?: string) =>
             phone && band === "today"
-              ? phoneTodayLabels(
-                  item.short_title ?? item.title,
-                  sub,
-                  measure,
-                  budget,
-                )
+              ? phoneTodayLabels(listTitle(item), sub, measure, budget)
               : itemLabelVariants(
                   title,
                   full ? "today" : "outer",
@@ -3085,7 +3080,7 @@ export function RadarLens({
     const texts = inside ? own?.texts : own?.fallback;
     if (item.id === selectedId) {
       const selected = itemLabelText(
-        item.short_title ?? item.title,
+        listTitle(item),
         "selected",
         full ? subLine(item, inside) : undefined,
         measureLabel ?? labelWidth,
@@ -3151,7 +3146,7 @@ export function RadarLens({
         text:
           texts.tight ??
           highlightedLabelText(
-            item.short_title ?? item.title,
+            listTitle(item),
             full ? "today" : "outer",
             full ? subLine(item, inside) : undefined,
             measureLabel ?? labelWidth,
@@ -5376,7 +5371,7 @@ export function RadarLens({
                     const titles = more.ids
                       .map((id) => items.get(id))
                       .filter((item) => item !== undefined)
-                      .map((item) => item.short_title ?? item.title);
+                      .map(listTitle);
                     return (
                       <g
                         key={`more-${more.sector}`}

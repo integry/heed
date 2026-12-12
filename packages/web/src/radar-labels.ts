@@ -345,21 +345,27 @@ export const PHONE_RIM = {
 /** A phone's item labels are cut to about this many characters. */
 export const PHONE_LABEL_CHARS = 12;
 
-/** A title as a phone's radar labels it: about 12 characters, then "…". */
-export function phoneLabelTitle(title: string) {
-  const chars = [...title.trim()];
-  if (chars.length <= PHONE_LABEL_CHARS) return chars.join("");
-  return `${chars
-    .slice(0, PHONE_LABEL_CHARS - 1)
-    .join("")
-    .trimEnd()}…`;
+function phoneCharacters(title: string) {
+  const clean = title.trim().replace(/\s+/g, " ");
+  return graphemes
+    ? Array.from(graphemes.segment(clean), ({ segment }) => segment)
+    : Array.from(clean);
 }
 
-/**
- * Keep a phone's full time/status sub-line, but let the title shrink to
- * a word or initials before giving up its label in a narrow Today slice.
- * Derive initials from the original title, not its twelve-character cut.
- */
+/** A title as a phone's radar labels it: about 12 characters, then "…". */
+export function phoneLabelTitle(title: string) {
+  const chars = phoneCharacters(title);
+  if (chars.length <= PHONE_LABEL_CHARS) return chars.join("");
+  return (
+    chars
+      .slice(0, PHONE_LABEL_CHARS - 1)
+      .join("")
+      .trimEnd() + "…"
+  );
+}
+
+/** Offer the packer a word, then a recognizable prefix, never initials.
+ * Keep the time/status line even on the smallest candidate. */
 export function phoneTodayLabels(
   title: string,
   sub: string | undefined,
@@ -368,28 +374,34 @@ export function phoneTodayLabels(
 ): ItemLabelVariants {
   const cut = phoneLabelTitle(title);
   const variants = itemLabelVariants(cut, "today", sub, measure, budget);
-  const words = title.trim().split(/\s+/);
-  const parts = (word: string) =>
-    graphemes
-      ? Array.from(graphemes.segment(word), ({ segment }) => segment)
-      : Array.from(word);
-  const initials =
-    words.length > 1
-      ? words
-          .slice(0, 2)
-          .map((word) => parts(word)[0])
-          .join("")
-          .toUpperCase()
-      : parts(words[0]).slice(0, 2).join("") + "…";
-  const first = words.length > 1 ? phoneLabelTitle(words[0] + "…") : cut;
+  const chars = phoneCharacters(cut);
+  let end = 0;
+  let letters = 0;
+  while (end < chars.length && letters < 4) {
+    if (chars[end++] !== " ") letters++;
+  }
+  const prefix = end < chars.length ? chars.slice(0, end).join("") + "…" : cut;
+  // Measure this cut as-is: re-wrapping at a narrow budget could leave
+  // only "…" or the first two letters of a multi-word title.
   const single = (line: string) =>
-    itemLabelText(line, "today", sub, measure, 1, ITEM_LABEL.today.width);
-  const word = single(first);
-  const compact = single(initials);
-  if (variants.short && word.width < variants.short.width)
-    variants.short = word;
-  if (variants.tight && compact.width < variants.tight.width)
-    variants.tight = compact;
+    itemLabelText(line, "today", sub, measure, 1, Infinity);
+  const minimum = single(prefix);
+  const word = cut.split(" ")[0];
+  const short =
+    word !== cut && readLength(word) >= 4 ? single(word + "…") : minimum;
+  for (const [key, variant] of Object.entries(variants)) {
+    const label = variant.lines.join(" ");
+    if (
+      label.endsWith("…") &&
+      label !== cut &&
+      readLength(label.slice(0, -1).replace(/\s/g, "")) < 4
+    )
+      variants[key as keyof ItemLabelVariants] = minimum;
+  }
+  if (variants.short && short.width < variants.short.width)
+    variants.short = short;
+  if (variants.tight && minimum.width < variants.tight.width)
+    variants.tight = minimum;
   return variants;
 }
 

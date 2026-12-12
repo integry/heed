@@ -600,11 +600,42 @@ button.wordmark-trigger:hover,
 }
 
 .attention-triage,
+.handoff-buttons,
 .attention-answers {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin: 0 0 8px;
+}
+
+.handoff-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.handoff-buttons,
+.handoff-preview {
+  grid-area: 1 / 1;
+  margin: 0;
+}
+
+.handoff-buttons[inert] {
+  visibility: hidden;
+}
+
+.handoff-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.handoff-preview span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
 }
 
 .attention-line + .attention-answers,

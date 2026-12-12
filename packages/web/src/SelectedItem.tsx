@@ -1,3 +1,4 @@
+import { HandoffActions, type PendingAnswer } from "./HandoffActions";
 import {
   classifyJudgeProbability,
   JudgedDetailSchema,
@@ -22,7 +23,7 @@ import {
 } from "react";
 import { CloseButton } from "./workspace-controls";
 import type { Resource } from "./api";
-import { needsReason, type DependencyLink } from "./workspace-view";
+import { listTitle, needsReason, type DependencyLink } from "./workspace-view";
 import type { DependencyPick } from "./DependencyPicker";
 import {
   AgentState,
@@ -279,8 +280,8 @@ function LinkRows({
 /** The open question on the card: the handoff's own options and Reply…. */
 export interface CardQuestion {
   options: readonly string[];
-  /** An answer waiting out its undo delay. */
-  pending?: string;
+  /** An answer awaiting dispatch or acknowledgement. */
+  pending?: PendingAnswer;
   /** Whether the text line is replying to this question. */
   replying?: boolean;
   answer: (text: string) => void;
@@ -759,7 +760,7 @@ export function SelectedItem({
   const link = item.ref_url && safeLink(item.ref_url);
   const linkText = link ? linkLabel(link) : "";
   // The heading reads the short title, as the radar and the lists do.
-  const short = item.short_title?.trim() || item.title;
+  const short = listTitle(item);
   const finished = item.status === "done" || item.status === "cancelled";
   const done = subItems.filter(
     ({ item: child }) => child.status === "done",
@@ -854,27 +855,7 @@ export function SelectedItem({
           >
             <b>{reason ?? asks(item)}</b>
             {item.handoff_note && <p>{item.handoff_note}</p>}
-            {question.pending === undefined && (
-              <div className="attention-answers">
-                {question.options.map((option, index) => (
-                  <button
-                    key={index}
-                    type="button"
-                    disabled={question.disabled}
-                    onClick={() => question.answer(option)}
-                  >
-                    {option}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  disabled={question.disabled || question.replyDisabled}
-                  onClick={question.reply}
-                >
-                  Reply…
-                </button>
-              </div>
-            )}
+            <HandoffActions {...question} />
           </div>
         )}
         {!question && reason && (

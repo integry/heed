@@ -1,3 +1,4 @@
+import { HandoffActions, type PendingAnswer } from "./HandoffActions";
 import {
   effectiveSchedule,
   isBlocked,
@@ -31,6 +32,7 @@ import {
 import { hasFixedOrder, reorderMove, type StreamMove } from "./stream-move";
 import { useItemDrag, type DropSlot } from "./use-item-drag";
 import {
+  listTitle,
   flattenRows,
   needsReason,
   rowCount,
@@ -51,8 +53,8 @@ export type TriageAction = "keep" | "week" | "drop";
 
 /** Answering a handoff: options wait a few seconds so they can be undone. */
 export interface HandoffAnswers {
-  /** Item IDs with an answer waiting to be sent, and its text. */
-  pending: ReadonlyMap<string, string>;
+  /** Answers awaiting dispatch or acknowledgement, keyed by item. */
+  pending: ReadonlyMap<string, PendingAnswer>;
   answer: (item: CanvasItem, text: string) => void;
   /** Focuses the text line in reply mode for the item's question. */
   reply: (item: CanvasItem) => void;
@@ -349,15 +351,11 @@ function Rows({
         const pending = answers?.pending.get(item.id);
         const question = group === "needs";
         const options =
-          question && item.handoff && !inReview && pending === undefined
-            ? handoffOptions(item)
-            : [];
+          question && item.handoff && !inReview ? handoffOptions(item) : [];
         const parts = question ? [] : rowParts(item, props).filter(Boolean);
         // A Needs you row with no question text still offers a next step.
         const reasoned =
-          question && !inReview && pending === undefined
-            ? needsReason(item, now) !== null
-            : false;
+          question && !inReview ? needsReason(item, now) !== null : false;
 
         const id = `${prefix}-${item.id}`;
         const subId = `${id}-sub`;
@@ -526,40 +524,18 @@ function Rows({
                 )}
               </div>
             )}
-            {question &&
-              answers &&
-              item.handoff === 1 &&
-              !inReview &&
-              pending === undefined && (
-                <div
-                  className="attention-answers"
-                  role="group"
-                  aria-label={`Answer ${item.title}`}
-                >
-                  {options.map((option, index) => (
-                    <button
-                      key={index}
-                      type="button"
-                      disabled={answers.disabled}
-                      onClick={() => answers.answer(item, option)}
-                    >
-                      {option}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    disabled={answers.disabled || answers.replyDisabled}
-                    onClick={() => answers.reply(item)}
-                  >
-                    Reply…
-                  </button>
-                  {reasoned && finish && (
-                    <button type="button" onClick={() => finish(item)}>
-                      Mark done
-                    </button>
-                  )}
-                </div>
-              )}
+            {question && answers && item.handoff === 1 && !inReview && (
+              <HandoffActions
+                label={`Answer ${item.title}`}
+                pending={pending}
+                options={options}
+                disabled={answers.disabled}
+                replyDisabled={answers.replyDisabled}
+                answer={(text) => answers.answer(item, text)}
+                reply={() => answers.reply(item)}
+                finish={reasoned && finish ? () => finish(item) : undefined}
+              />
+            )}
             {inReview && triage && <TriageBar item={item} triage={triage} />}
             {children.length > 0 && expanded && (
               <Rows id={`${id}-children`} rows={children} {...props} />
@@ -569,14 +545,6 @@ function Rows({
       })}
     </ul>
   );
-}
-
-/**
- * The title a list row shows: the short title when the item has one, as the
- * radar's label does. The full title names the row and shows on hover.
- */
-export function listTitle(item: Pick<CanvasItem, "title" | "short_title">) {
-  return item.short_title?.trim() || item.title;
 }
 
 /** The compact Needs you list under an open card shows at most this many rows. */
