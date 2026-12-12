@@ -13849,6 +13849,27 @@ describe("the live 0.4.43 workspace", () => {
     expect(others.map(position)).toEqual(before);
   });
 
+  it("dismisses a phone card menu without closing the sheet underneath", async () => {
+    mockViewport(false, true);
+    mockRadarSize(350, 480);
+    const { container } = await openWorkspace(undefined, live043Snapshot);
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+    fireEvent.click(container.querySelector('[data-radar-bubble="twitter"]')!);
+    const more = screen.getByRole("button", { name: /^More actions for/ });
+    fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    const svg = container.querySelector(".radar-svg")!;
+    const press = rotationPointer("touch", 0);
+    fireEvent.pointerDown(svg, press);
+    fireEvent.pointerUp(svg, press);
+    fireEvent.click(svg);
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      container.querySelector(".attention-stream[data-card]"),
+    ).toBeTruthy();
+    expect(container.querySelector(".radar-start-bubble")).toBeNull();
+  });
+
   it("shows a waiting pill and omits the selected phone label while the sheet is open", async () => {
     mockViewport(false, true);
     mockRadarSize(350, 480);

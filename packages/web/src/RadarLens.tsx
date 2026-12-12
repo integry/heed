@@ -655,7 +655,7 @@ function RadarPopover({
         : new ResizeObserver(place);
     observer?.observe(element);
     observer?.observe(anchor);
-    document.addEventListener("pointerdown", dismiss, true);
+    window.addEventListener("pointerdown", dismiss, true);
     document.addEventListener("keydown", escape, true);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
@@ -663,7 +663,7 @@ function RadarPopover({
     window.visualViewport?.addEventListener("scroll", place);
     return () => {
       observer?.disconnect();
-      document.removeEventListener("pointerdown", dismiss, true);
+      window.removeEventListener("pointerdown", dismiss, true);
       document.removeEventListener("keydown", escape, true);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);

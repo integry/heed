@@ -463,9 +463,8 @@ function useMenu(open: boolean, close: () => void) {
         close();
       }
     }
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () =>
-      document.removeEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
   }, [open, close]);
   return menu;
 }
