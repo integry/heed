@@ -37,6 +37,32 @@ export function isTap(dx: number, dy: number, ms: number) {
   return Math.hypot(dx, dy) <= PHONE_TAP_SLOP && ms <= PHONE_TAP_MS * 2;
 }
 
+/** How long a closing tap's click may lag its pointerup and still be swallowed. */
+export const SWALLOW_CLICK_MS = 500;
+
+/**
+ * Swallows the next click, the one a tap that just closed the sheet is about
+ * to fire. Closing re-renders with the sheet shut and removes the sheet's own
+ * listeners before that click arrives, so this one-shot listener lives on its
+ * own: it ends with that click, the next press, or after `SWALLOW_CLICK_MS`.
+ */
+function swallowNextClick() {
+  const options = { capture: true } as const;
+  const stop = () => {
+    clearTimeout(timer);
+    document.removeEventListener("click", click, options);
+    document.removeEventListener("pointerdown", stop, options);
+  };
+  function click(event: MouseEvent) {
+    stop();
+    event.stopPropagation();
+    event.preventDefault();
+  }
+  const timer = setTimeout(stop, SWALLOW_CLICK_MS);
+  document.addEventListener("click", click, options);
+  document.addEventListener("pointerdown", stop, options);
+}
+
 /**
  * Closes the phone's bottom sheet (the open item card over the radar) on a
  * tap outside it, or a swipe down from its top or its handle. Its own ×
@@ -61,7 +87,6 @@ export function usePhoneSheet(open: boolean, close: () => void) {
     } | null = null;
     let outside: { x: number; y: number; time: number; id: number } | null =
       null;
-    let swallowClick = false;
 
     const follow = (dy: number) => {
       if (!swipe) return;
@@ -83,7 +108,6 @@ export function usePhoneSheet(open: boolean, close: () => void) {
     };
 
     function pointerDown(event: PointerEvent) {
-      swallowClick = false;
       if (!event.isPrimary) return;
       const sheet = sheetOf(event.target);
       if (sheet) {
@@ -134,9 +158,8 @@ export function usePhoneSheet(open: boolean, close: () => void) {
       )
         return;
       // A tap on the radar's empty space would also start an item there.
-      swallowClick =
-        event.target instanceof Element &&
-        Boolean(event.target.closest(".radar-svg"));
+      if (event.target instanceof Element && event.target.closest(".radar-svg"))
+        swallowNextClick();
       onClose();
     }
     function pointerCancel(event: PointerEvent) {
@@ -146,13 +169,6 @@ export function usePhoneSheet(open: boolean, close: () => void) {
         swipe = null;
       }
     }
-    function click(event: MouseEvent) {
-      if (!swallowClick) return;
-      swallowClick = false;
-      event.stopPropagation();
-      event.preventDefault();
-    }
-
     function touchStart(event: TouchEvent) {
       const sheet = sheetOf(event.target);
       if (!sheet || event.touches.length !== 1) return;
@@ -198,7 +214,6 @@ export function usePhoneSheet(open: boolean, close: () => void) {
     document.addEventListener("pointermove", pointerMove, options);
     document.addEventListener("pointerup", pointerUp, options);
     document.addEventListener("pointercancel", pointerCancel, options);
-    document.addEventListener("click", click, options);
     document.addEventListener("touchstart", touchStart, {
       capture: true,
       passive: true,
@@ -214,7 +229,6 @@ export function usePhoneSheet(open: boolean, close: () => void) {
       document.removeEventListener("pointermove", pointerMove, options);
       document.removeEventListener("pointerup", pointerUp, options);
       document.removeEventListener("pointercancel", pointerCancel, options);
-      document.removeEventListener("click", click, options);
       document.removeEventListener("touchstart", touchStart, options);
       document.removeEventListener("touchmove", touchMove, options);
       document.removeEventListener("touchend", touchEnd, options);

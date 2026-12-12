@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import type { PointerEvent } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RADAR_RADIUS, sliceMiddle } from "./radar-geometry";
@@ -12,7 +12,12 @@ import {
   phoneRimPlace,
   rimBadgeWidth,
 } from "./radar-labels";
-import { isTap, sheetSwipeCloses, usePhoneSheet } from "./phone-sheet";
+import {
+  isTap,
+  sheetSwipeCloses,
+  SWALLOW_CLICK_MS,
+  usePhoneSheet,
+} from "./phone-sheet";
 import {
   CANVAS_HOLD_MS,
   PHONE_HOLD_MS,
@@ -240,6 +245,9 @@ describe("phone bottom sheet gestures", () => {
 });
 
 describe("usePhoneSheet", () => {
+  // An earlier test's open sheet would otherwise keep listening.
+  afterEach(cleanup);
+
   function pointer(type: string, target: Element, x = 0, y = 0) {
     const event = new MouseEvent(type, {
       bubbles: true,
@@ -285,15 +293,63 @@ describe("usePhoneSheet", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("swallows the click of the closing tap on the radar", () => {
-    const { tap } = setup();
+  /** As in the app: closing re-renders with the sheet shut. */
+  function setupClosing() {
+    const setup_ = setup();
+    setup_.close.mockImplementation(() =>
+      setup_.hook.rerender({ open: false }),
+    );
     const clicked = vi.fn();
-    document.querySelector(".empty")!.addEventListener("click", clicked);
+    const empty = document.querySelector(".empty")!;
+    empty.addEventListener("click", clicked);
+    const click = (target: Element = empty) =>
+      target.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true }),
+      );
+    return { ...setup_, clicked, click, empty };
+  }
+
+  it("swallows the click of the closing tap on the radar", () => {
+    const { clicked, click, close, tap } = setupClosing();
     tap(".empty");
-    document
-      .querySelector(".empty")!
-      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(close).toHaveBeenCalledTimes(1);
+    // The sheet's own listeners are gone by the time the click arrives.
+    click();
     expect(clicked).not.toHaveBeenCalled();
+    // Only that one click: the next tap on the radar is its own.
+    click();
+    expect(clicked).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops swallowing at the next press or after a moment", () => {
+    vi.useFakeTimers();
+    try {
+      const first = setupClosing();
+      first.tap(".empty");
+      pointer("pointerdown", first.empty);
+      first.click();
+      expect(first.clicked).toHaveBeenCalledTimes(1);
+
+      const second = setupClosing();
+      second.tap(".empty");
+      vi.advanceTimersByTime(SWALLOW_CLICK_MS);
+      second.click();
+      expect(second.clicked).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves the click of a closing tap off the radar alone", () => {
+    const { click, close, tap } = setupClosing();
+    document.body.insertAdjacentHTML("beforeend", `<p class="page">Page</p>`);
+    const page = document.querySelector(".page")!;
+    const pageClicked = vi.fn();
+    page.addEventListener("click", pageClicked);
+    tap(".page");
+    expect(close).toHaveBeenCalledTimes(1);
+    click(page);
+    expect(pageClicked).toHaveBeenCalledTimes(1);
   });
 
   it("does nothing while closed", () => {
