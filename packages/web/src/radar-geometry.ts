@@ -1300,6 +1300,41 @@ export function labelBounds(
     : { inner: edges[focused + 1], outer: edges[RADAR_BANDS.length] };
 }
 
+/** The most distant corner, not just the end of the label's centre line. */
+export function labelReach(rect: Rect) {
+  return Math.hypot(
+    Math.max(Math.abs(rect.left - CENTER.x), Math.abs(rect.right - CENTER.x)),
+    Math.max(Math.abs(rect.top - CENTER.y), Math.abs(rect.bottom - CENTER.y)),
+  );
+}
+
+function insideRadarRim(rect: Rect, unit: number) {
+  return labelReach(rect) <= RADAR_RADIUS - RIM_LABEL_MARGIN * unit + 1e-9;
+}
+
+/**
+ * Recheck the outer title as drawn. A compact line can span unfocused
+ * bands, but its halo must clear both Today and the rim, and even bare
+ * neighbouring dots reserve their space. All coordinates are scene units.
+ */
+export function outerLabelFits(
+  box: Rect,
+  todayRadius: number,
+  unit: number,
+  id: string,
+  obstacles: readonly (Circle & { id: string })[],
+) {
+  const clearance = clearanceIn(unit).labelCircle;
+  return (
+    insideRadarRim(box, unit) &&
+    pointRectDistance(CENTER, box) >= todayRadius + RIM_LABEL_MARGIN * unit &&
+    obstacles.every(
+      (circle) =>
+        circle.id === id || circleRectGap(circle, box) >= clearance - 1e-9,
+    )
+  );
+}
+
 /** A label's box around a bubble at `point` with radius `radius`. */
 export function labelBox(
   point: Point,
@@ -2998,13 +3033,7 @@ export function layoutRadar(
   // is cut, or goes, only where it would really run into something. The
   // focused band first, then each cell's most important items.
   const shownPills = pills(visibleBands);
-  /** Whether a box keeps the rim's drawn clearance (see `RIM_LABEL_INSET`). */
-  const insideRim = (rect: Rect) =>
-    Math.hypot(
-      Math.max(Math.abs(rect.left - CENTER.x), Math.abs(rect.right - CENTER.x)),
-      Math.max(Math.abs(rect.top - CENTER.y), Math.abs(rect.bottom - CENTER.y)),
-    ) <=
-    RADAR_RADIUS - RIM_LABEL_MARGIN * unit + 1e-9;
+  const insideRim = (rect: Rect) => insideRadarRim(rect, unit);
   // Cells are packed with the plain edge margin at the rim, so bubble sizes
   // never step down for the rim's inset. A label that then comes within the
   // rim's drawn clearance goes here, its dot keeping its size, and the pass

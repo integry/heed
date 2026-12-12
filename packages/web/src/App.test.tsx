@@ -876,6 +876,32 @@ it("keeps a dense selection's full title and reveals omitted titles on hover", a
   expect([...lines].map((line) => line.textContent).join(" ")).toBe(title);
 });
 
+it("reveals omitted outer titles on hover and selection even with an empty Today", async () => {
+  mockRadarSize(850, 600);
+  const items = Array.from({ length: 36 }, (_, i) => ({
+    ...goal,
+    id: "outer-" + i,
+    progress: { done: 0, total: 0 },
+    title: "Write the Heed docs for the next release " + i,
+    scheduled_on: ["2024-04-04", "2024-04-25", null][i % 3] ?? null,
+  }));
+  const { container } = await openWorkspace(undefined, { ...snapshot, items });
+  const label = (id: string) =>
+    container.querySelector(`[data-label-for="${id}"]`);
+  expect(container.querySelectorAll("[data-radar-bubble]")).toHaveLength(
+    items.length,
+  );
+  expect(items.some(({ id }) => label(id))).toBe(true);
+  const hidden = items.find(({ id }) => !label(id))!;
+  const bubble = container.querySelector(`[data-radar-bubble="${hidden.id}"]`)!;
+  fireEvent.pointerEnter(bubble, { pointerType: "mouse" });
+  expect(label(hidden.id)).toBeTruthy();
+  fireEvent.pointerLeave(bubble, { pointerType: "mouse" });
+  expect(label(hidden.id)).toBeNull();
+  fireEvent.click(bubble);
+  expect(label(hidden.id)?.getAttribute("data-selected")).toBe("true");
+});
+
 it("fades the phone Needs you band only when more questions remain below", async () => {
   mockViewport(false, true);
   await openWorkspace(undefined, heavySnapshot);

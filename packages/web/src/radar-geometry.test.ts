@@ -29,6 +29,7 @@ import {
   seedPosition,
   labelBox,
   labelBounds,
+  outerLabelFits,
   ringLabelBands,
   RING_PILL_MIN_BAND,
   TODAY_DISC_PX,
@@ -78,6 +79,38 @@ import {
   type Measure,
 } from "./radar-labels";
 import { goal, now } from "./workspace-fixtures";
+
+it("checks the outer title's nearest edge, farthest corner and neighbouring dots at render scale", () => {
+  const rim = 195;
+  const x = CENTER.x,
+    y = CENTER.y;
+  // A line spanning This week and Later is fine. Same-item dots are exempt.
+  const box = { left: x + 201, right: x + 286, top: y - 7, bottom: y + 7 };
+  const dot = { id: "own", x: x + 194, y, r: 5 };
+  expect(outerLabelFits(box, rim, 1, "own", [dot])).toBe(true);
+  expect(outerLabelFits(box, rim, 1, "other", [dot])).toBe(false);
+  // Nearest point on an edge, although all four corners clear Today.
+  expect(
+    outerLabelFits(
+      { ...box, left: x + 197, top: y - 40, bottom: y + 40 },
+      rim,
+      1,
+      "own",
+      [],
+    ),
+  ).toBe(false);
+  // A corner crosses the rim even when the middle of the line fits.
+  expect(
+    outerLabelFits(
+      { ...box, right: x + 319, top: y - 70, bottom: y + 70 },
+      rim,
+      1,
+      "own",
+      [],
+    ),
+  ).toBe(false);
+  expect(outerLabelFits(box, rim, 2, "own", [])).toBe(false);
+});
 
 it("keeps stored fractions when an existing radar position has only one coordinate", () => {
   expect(readRadarPosition('{"radar":{"radius":0.5}}', "goal")).toEqual({
