@@ -3229,6 +3229,24 @@ button.chat-chip:hover {
     pointer-events: none;
   }
 
+  /* A first snapshot can reveal an empty workspace. Put its live setup
+     card over the empty gutter instead of suddenly adding a grid column. */
+  [data-first-run] .attention-stage[data-stack] .attention-stream {
+    visibility: visible;
+    pointer-events: auto;
+    inset: 12px 12px auto auto;
+    max-height: calc(100% - 84px);
+    width: clamp(196px, 18vw, 380px);
+  }
+
+  .attention-app[data-first-run] .radar-footer {
+    display: flex;
+  }
+
+  .attention-app[data-first-run] .radar-footer > :not(.radar-view-controls) {
+    visibility: hidden;
+  }
+
   .attention-stage[data-stack] .focus-stack {
     position: absolute;
     inset: 12px 12px auto auto;

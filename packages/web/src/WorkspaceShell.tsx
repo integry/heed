@@ -113,6 +113,11 @@ const noSave: SaveMutation = () => new Promise(() => {});
 export function SessionShell({ lens, status }: { lens: Lens; status: string }) {
   const phone = usePhone();
   const view = useLargeView(lens.id === "radar");
+  // A notification opens the inspector, so reserve the full rail immediately.
+  const stack =
+    view.large &&
+    !view.pinned &&
+    !new URLSearchParams(window.location.search).get("item");
   const tab = readPhoneTab();
   const now = Date.now();
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -160,10 +165,7 @@ export function SessionShell({ lens, status }: { lens: Lens; status: string }) {
         </div>
       </header>
       {phone && <PhoneTabs tab={tab} />}
-      <main
-        className="attention-stage"
-        data-stack={(view.large && !view.pinned) || undefined}
-      >
+      <main className="attention-stage" data-stack={stack || undefined}>
         <section
           className="attention-field"
           data-lens={lens.id}
@@ -173,9 +175,7 @@ export function SessionShell({ lens, status }: { lens: Lens; status: string }) {
           <div className="attention-lens">
             {Radar && (
               <Radar
-                radarFrame={
-                  view.large ? (view.pinned ? "large" : "stack") : "normal"
-                }
+                radarFrame={stack ? "stack" : view.large ? "large" : "normal"}
                 viewControls={
                   view.available ? <LargeViewControls view={view} /> : undefined
                 }

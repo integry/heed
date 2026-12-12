@@ -435,6 +435,31 @@ it("restores the same large radar shell before the session and snapshot, with a 
   expect(screen.getByRole("region", { name: "Selected item" })).toBeTruthy();
 });
 
+it("reveals all questions at the top even if the full day stream was scrolled", async () => {
+  wideWindow();
+  await open(
+    Array.from({ length: 12 }, (_, i) => ({
+      ...goal,
+      id: "ask-" + i,
+      title: "Question " + i,
+      handoff: 1 as const,
+      handoff_note: "Ready?",
+      agent_name: "Codex",
+    })),
+  );
+  const stream = document.querySelector<HTMLElement>(".attention-stream")!;
+  stream.scrollTop = 300;
+  fireEvent.click(screen.getByRole("button", { name: "Larger view" }));
+  fireEvent.click(
+    within(document.querySelector<HTMLElement>(".focus-stack")!).getByRole(
+      "button",
+      { name: /Show .* more in Needs you/ },
+    ),
+  );
+  expect(localStorage.getItem("heed.radarView")).toBe("pinned");
+  expect(stream.scrollTop).toBe(0);
+});
+
 it("changes size locally and preserves an open item, draft and radar on F and Escape", async () => {
   wideWindow();
   await open();
@@ -511,3 +536,34 @@ it("leaves smaller windows alone without forgetting the wide view", async () => 
   expect(screen.queryByRole("button", { name: "Normal view" })).toBeNull();
   expect(localStorage.getItem("heed.radarView")).toBe("large");
 });
+
+it.each(["notification", "empty"])(
+  "keeps the remembered wide shell stable for a %s start",
+  async (scenario) => {
+    wideWindow();
+    localStorage.setItem("heed.radarView", "large");
+    const empty = scenario === "empty";
+    if (!empty) window.history.replaceState(null, "", "/?item=goal");
+    render(<App />);
+    const stack = () =>
+      !!document.querySelector(".attention-stage[data-stack]");
+    expect(stack()).toBe(empty);
+    await waitFor(() => expect(TestSocket.current).toBeDefined());
+    expect(stack()).toBe(empty);
+    TestSocket.current!.receive(
+      empty
+        ? {
+            ...snapshot,
+            items: [],
+            settings: { ...snapshot.settings, agents_connected: 0 },
+          }
+        : snapshot,
+    );
+    expect(stack()).toBe(empty);
+    expect(
+      screen.getByRole("region", {
+        name: empty ? "Get started" : "Selected item",
+      }),
+    ).toBeTruthy();
+  },
+);

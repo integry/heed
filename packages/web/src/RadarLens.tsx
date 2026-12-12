@@ -156,6 +156,7 @@ import {
   clipRimName,
   fitRimNames,
   radarRimViewport,
+  wideRadarViewport,
   radarTimeBadge,
   RIM_LABEL,
   rimBadgeWidth,
@@ -2063,34 +2064,8 @@ export function RadarLens({
               ? LOADING_PHONE_RIM
               : [],
         );
-      // On wide desktops keep a symmetric 35px gutter above and below
-      // (22px leader, 9px badge half-height and 4px breathing room). With
-      // room for even the widest tags at both sides, the cold shell and
-      // every project count can use the very same frame.
-      if (
-        !inGoal &&
-        width > 1050 &&
-        height > 100 &&
-        width - height >= 480 &&
-        drawnAngles.every(
-          ({ label }) =>
-            label.width +
-              RIM_LABEL.leaderEnd +
-              RIM_LABEL.leaderFlat +
-              RIM_LABEL.gap +
-              4 <=
-            (width - height + 70) / 2,
-        )
-      ) {
-        const scale = Math.max(1, height - 70) / (2 * RADAR_RADIUS);
-        return {
-          scale,
-          x: CENTER.x - width / (2 * scale),
-          y: CENTER.y - height / (2 * scale),
-          width: width / scale,
-          height: height / scale,
-        };
-      }
+      const wide = !inGoal && wideRadarViewport(width, height);
+      if (wide) return wide;
       // Loading, the globe is drawn at the size it will most likely have
       // once project tags arrive, so it does not shrink when they do.
       if (!hasRimLabels)

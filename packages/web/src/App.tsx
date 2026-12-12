@@ -643,9 +643,8 @@ function Workspace({
   const stack =
     radarView.large &&
     !radarView.pinned &&
-    !inspected &&
+    !selectedId &&
     !teaching &&
-    !firstRun &&
     !reviewing &&
     !replyId;
   // A waiting answer belongs to the question it was picked for: when that
@@ -851,8 +850,7 @@ function Workspace({
       document.querySelector("dialog[open]") !== null,
   );
   const toggleView = useEffectEvent(() => {
-    if (!radarView.available || ownsEscape() || loading || firstRun)
-      return false;
+    if (!radarView.available || ownsEscape() || loading) return false;
     radarView.change(!radarView.large);
     return true;
   });
@@ -2251,7 +2249,11 @@ function Workspace({
               openId={null}
               select={selectStreamItem}
               projects={view.projects}
-              showAll={() => radarView.change(true, true)}
+              showAll={() => {
+                const rail = shell.current?.querySelector(".attention-stream");
+                if (rail) rail.scrollTop = 0;
+                radarView.change(true, true);
+              }}
             />
           </aside>
         )}

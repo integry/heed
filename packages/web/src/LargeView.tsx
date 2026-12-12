@@ -40,7 +40,9 @@ export function useLargeView(
   const [view, setView] = useState(readView);
   const available = radar && wide;
   const large = available && view.large;
-  const first = useRef<{ box: DOMRect; ring?: DOMRect } | null>(null);
+  const first = useRef<{ box: DOMRect; ring?: DOMRect; dock?: DOMRect } | null>(
+    null,
+  );
   const animations = useRef<Animation[]>([]);
   const scroll = useRef<{
     node: HTMLElement;
@@ -54,6 +56,9 @@ export function useLargeView(
     first.current = frame
       ? {
           box: frame.getBoundingClientRect(),
+          dock: shell?.current
+            ?.querySelector(".command-controls")
+            ?.getBoundingClientRect(),
           ring: frame.querySelector(globe)?.getBoundingClientRect(),
         }
       : null;
@@ -76,6 +81,7 @@ export function useLargeView(
   useLayoutEffect(() => {
     const from = first.current?.box;
     const ring = first.current?.ring;
+    const dock = first.current?.dock;
     first.current = null;
     const frame = shell?.current?.querySelector<HTMLElement>(".radar-frame");
     const saved = scroll.current;
@@ -120,6 +126,24 @@ export function useLargeView(
           timing,
         ),
       ];
+      // Align the actual input row, not the prompts above it (which vanish
+      // in focus view). Keep replies attached as the bar tracks the radar.
+      const bar = shell?.current?.querySelector<HTMLElement>(".command-bar");
+      const line = bar
+        ?.querySelector(".command-controls")
+        ?.getBoundingClientRect();
+      if (dock && line && bar?.animate)
+        animations.current.push(
+          bar.animate(
+            [
+              {
+                transform: `translate(${dock.left - line.left}px,${dock.top - line.top}px)`,
+              },
+              { transform: "none" },
+            ],
+            timing,
+          ),
+        );
       // The card stretches in two axes, but its globe should stay round
       // and start at exactly the old centre, including asymmetric gutters.
       const chart = frame.querySelector<HTMLElement>(".radar-chart");
