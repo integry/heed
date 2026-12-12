@@ -21,8 +21,8 @@ export interface RadarZoomRequest {
 
 export interface LensProps {
   viewControls?: ReactNode;
-  /** Measure the new frame before paint on view changes, including pinning. */
-  radarFrame?: "large" | "stack" | "normal";
+  /** Measure the new frame before paint on view changes. */
+  radarFrame?: "large" | "normal";
   tree: readonly StreamRow<CanvasItem>[];
   projects: readonly Project[];
   items: ReadonlyMap<string, CanvasItem>;

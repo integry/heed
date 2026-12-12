@@ -4,6 +4,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -1234,6 +1235,7 @@ export function CommandBar({
   replyName,
   replyContext,
   exitReply,
+  dismissConversation,
   changeTarget,
   compact = false,
   promptList,
@@ -1252,6 +1254,8 @@ export function CommandBar({
     project?: BadgeProject;
   };
   exitReply: () => void;
+  /** Lets the outer Escape stack dismiss a visible reply after focus moves away. */
+  dismissConversation?: React.Ref<() => boolean>;
   changeTarget: (change: CommandChange) => ChangeTarget;
   /**
    * A single compact row without the prompt pills, used on a phone while the
@@ -1358,6 +1362,13 @@ export function CommandBar({
 
   const latest = exchanges.at(-1);
   const collapsed = latest !== undefined && latest.id === collapsedId;
+  useImperativeHandle(dismissConversation, () => () => {
+    // Idle mode can show an outcome chip or a still-actionable failure.
+    // Only the rendered conversation is a dismissible layer.
+    if (!overlay.current?.querySelector(".command-conversation")) return false;
+    close();
+    return true;
+  });
   // A quick prompt whose reply is on screen is not offered again under it.
   const answeredPrompt =
     latest && !closed && (historyOpen || !collapsed)
@@ -1695,8 +1706,11 @@ export function CommandBar({
               }}
               onKeyDown={(event) => {
                 if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                  if (replyName) exitReply();
-                  else if (!command.draft.trim() && cardShown) {
+                  if (replyName) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    exitReply();
+                  } else if (!command.draft.trim() && cardShown) {
                     // An empty line's Escape dismisses the card above it,
                     // and only that; focus stays in the line.
                     event.preventDefault();

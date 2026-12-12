@@ -50,11 +50,7 @@ import {
   type LocalCommandResult,
 } from "./CommandBar";
 import { useToasts } from "./toasts";
-import {
-  AttentionStream,
-  NeedsStrip,
-  type TriageAction,
-} from "./AttentionStream";
+import { AttentionStream, type TriageAction } from "./AttentionStream";
 import {
   FIRST_RUN_HEADLINE,
   FIRST_RUN_PLACEHOLDER,
@@ -273,6 +269,7 @@ function Workspace({
   const screenProps = { user, workspaceId, role, api };
   const slotProps = { ...screenProps, onWorkspaceChange };
   const shell = useRef<HTMLDivElement>(null);
+  const dismissConversation = useRef<(() => boolean) | null>(null);
   useEffect(() => {
     const viewport = window.visualViewport;
     const node = shell.current;
@@ -644,13 +641,6 @@ function Workspace({
       : undefined;
   const inspected = selected ?? fallback;
   const radarView = useLargeView(lens.id === "radar", shell);
-  const stack =
-    radarView.large &&
-    !radarView.pinned &&
-    !selectedId &&
-    !teaching &&
-    !reviewing &&
-    !replyId;
   // A waiting answer belongs to the question it was picked for: when that
   // question is replaced, answered elsewhere or closed, the answer is dropped.
   useEffect(() => {
@@ -858,16 +848,28 @@ function Workspace({
     radarView.change(!radarView.large);
     return true;
   });
-  const goUp = useEffectEvent(() => {
-    if (radarView.large) {
-      radarView.change(false);
-      return true;
-    }
-    // A card opened during review closes back to the review first.
-    if (reviewing && inspected) {
-      setSelectedItem(null);
-      setReplyId(undefined);
-    } else if (inGraph) closeGraph();
+  const goUp = useEffectEvent((target: EventTarget | null) => {
+    if (
+      target instanceof Element &&
+      target.closest(
+        "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog, [role='dialog']",
+      ) &&
+      !(
+        radarView.large &&
+        target === command.line.current &&
+        !command.draft.trim()
+      )
+    )
+      return false;
+    // Review belongs to this same stack, not a separate capture listener:
+    // a menu, dialog or editor must have the first chance to consume Escape.
+    if (radarView.large && replyId) exitReply();
+    else if ((reviewing || radarView.large) && inspected) closeItemCard();
+    else if ((reviewing || radarView.large) && teaching) setTeaching(null);
+    else if (radarView.large && dismissConversation.current?.()) return true;
+    else if (reviewing) setReviewing(false);
+    else if (radarView.large) radarView.change(false);
+    else if (inGraph) closeGraph();
     else if (radarViews.length)
       leaveItemView(radarViews.at(-2)?.item.id ?? null);
     // An open item card closes like a dialog does.
@@ -890,14 +892,10 @@ function Workspace({
         event.altKey ||
         event.metaKey ||
         event.shiftKey ||
-        event.isComposing ||
-        (event.target instanceof Element &&
-          event.target.closest(
-            "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog, [role='dialog']",
-          ))
+        event.isComposing
       )
         return;
-      if (goUp()) event.preventDefault();
+      if (goUp(event.target)) event.preventDefault();
     }
     window.addEventListener("keydown", before, true);
     window.addEventListener("keydown", onKeyDown);
@@ -1517,6 +1515,15 @@ function Workspace({
   /** Takes back an answer still waiting out its undo delay. */
   function withdrawAnswer(id: string) {
     answerTimers.current.get(id)?.withdraw();
+  }
+
+  function exitReply() {
+    // Don't leave an empty editor swallowing the next Escape, which
+    // should dismiss the item or return to Normal view.
+    if (radarView.large) command.line.current?.blur();
+    setReplyId(undefined);
+    command.setDraft("");
+    command.setSummary("");
   }
 
   /** Puts the text line in reply mode for an item's question. */
@@ -2192,7 +2199,6 @@ function Workspace({
       )}
       <main
         className="attention-stage"
-        data-stack={stack || undefined}
         onScroll={
           phone
             ? (event) => {
@@ -2232,9 +2238,7 @@ function Workspace({
             onPointerLeave={() => reviewing && setLinkedId(null)}
           >
             <LensComponent
-              radarFrame={
-                stack ? "stack" : radarView.large ? "large" : "normal"
-              }
+              radarFrame={radarView.large ? "large" : "normal"}
               viewControls={
                 radarView.available ? (
                   <LargeViewControls view={radarView} />
@@ -2332,21 +2336,6 @@ function Workspace({
             </p>
           )}
         </section>
-        {stack && !loading && derived.groups.needs.length > 0 && (
-          <aside className="focus-stack" aria-label="Day stream">
-            <NeedsStrip
-              rows={derived.groups.needs}
-              openId={null}
-              select={selectStreamItem}
-              projects={view.projects}
-              showAll={() => {
-                const rail = shell.current?.querySelector(".attention-stream");
-                if (rail) rail.scrollTop = 0;
-                radarView.change(true, true);
-              }}
-            />
-          </aside>
-        )}
         {loading ? (
           <StreamPlaceholder
             status={phone && phoneTab === "list" ? loadingStatus : undefined}
@@ -2541,6 +2530,7 @@ function Workspace({
           />
         )}
         <CommandBar
+          dismissConversation={dismissConversation}
           compact={phone && (listScrolled || reviewing)}
           command={command}
           showMentions={showReplyMentions}
@@ -2576,11 +2566,7 @@ function Workspace({
               project: badgeProject(replyTarget.project_id, view.projects),
             }
           }
-          exitReply={() => {
-            setReplyId(undefined);
-            command.setDraft("");
-            command.setSummary("");
-          }}
+          exitReply={exitReply}
         />
       </footer>
 

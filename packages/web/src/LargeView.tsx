@@ -18,12 +18,11 @@ function watch(change: () => void) {
 function readView() {
   try {
     const saved = localStorage.getItem(key);
-    return {
-      large: saved === "large" || saved === "pinned",
-      pinned: saved === "pinned",
-    };
+    // Older builds stored a separate pin preference. The day column
+    // now stays beside the radar in either form of Larger view.
+    return saved === "large" || saved === "pinned";
   } catch {
-    return { large: false, pinned: false };
+    return false;
   }
 }
 
@@ -37,9 +36,9 @@ export function useLargeView(
     () => !!window.matchMedia?.(query).matches,
     () => false,
   );
-  const [view, setView] = useState(readView);
+  const [preferred, setView] = useState(readView);
   const available = radar && wide;
-  const large = available && view.large;
+  const large = available && preferred;
   const first = useRef<{ box: DOMRect; ring?: DOMRect; dock?: DOMRect } | null>(
     null,
   );
@@ -50,8 +49,8 @@ export function useLargeView(
     topWhenTaller?: number;
   } | null>(null);
 
-  function change(next: boolean, pinned = false) {
-    if (view.large === next && view.pinned === pinned) return;
+  function change(next: boolean) {
+    if (preferred === next) return;
     const frame = shell?.current?.querySelector<HTMLElement>(".radar-frame");
     first.current = frame
       ? {
@@ -67,12 +66,9 @@ export function useLargeView(
       shell?.current?.querySelector<HTMLElement>(".attention-stream");
     if (next && !large && rail)
       scroll.current = { node: rail, top: rail.scrollTop };
-    setView({ large: next, pinned });
+    setView(next);
     try {
-      localStorage.setItem(
-        key,
-        next ? (pinned ? "pinned" : "large") : "normal",
-      );
+      localStorage.setItem(key, next ? "large" : "normal");
     } catch {
       // Storage disabled: the setting lasts for this visit.
     }
@@ -86,7 +82,7 @@ export function useLargeView(
     const frame = shell?.current?.querySelector<HTMLElement>(".radar-frame");
     const saved = scroll.current;
     if (!large && saved) {
-      // A taller rail can clamp scrollTop, even while the stack covers it.
+      // A taller day column can clamp scrollTop.
       if (
         saved.node.isConnected &&
         saved.node.scrollTop === saved.topWhenTaller
@@ -172,9 +168,9 @@ export function useLargeView(
     return () => {
       cancelled = true;
     };
-  }, [large, view.pinned, shell]);
+  }, [large, shell]);
 
-  return { available, large, pinned: view.pinned, change };
+  return { available, large, change };
 }
 
 export function LargeViewControls({
@@ -182,7 +178,7 @@ export function LargeViewControls({
 }: {
   view: ReturnType<typeof useLargeView>;
 }) {
-  const { large, pinned, change } = view;
+  const { large, change } = view;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const [failed, setFailed] = useState(false);
@@ -211,15 +207,6 @@ export function LargeViewControls({
         }
       }}
     >
-      {large && (
-        <button
-          type="button"
-          aria-pressed={pinned}
-          onClick={() => change(true, !pinned)}
-        >
-          {pinned ? "Unpin rail" : "Pin rail"}
-        </button>
-      )}
       <button
         type="button"
         aria-pressed={large}
@@ -243,6 +230,7 @@ export function LargeViewControls({
             }
           />
         </svg>
+        {title}
       </button>
       {document.fullscreenEnabled && (
         <>
@@ -256,7 +244,7 @@ export function LargeViewControls({
               setFailed(false);
             }}
           >
-            ▾
+            View options ▾
           </button>
           {open && (
             <button
