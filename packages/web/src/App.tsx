@@ -2192,6 +2192,7 @@ function Workspace({
           {loading && <AgentPillPlaceholder />}
           {!loading && !firstRun && (
             <AgentStatus
+              compact={phone && listScrolled}
               items={view.items}
               projects={view.projects}
               now={now}

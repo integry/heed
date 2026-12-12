@@ -1201,6 +1201,17 @@
   filter: opacity(0.5);
 }
 
+@media (prefers-color-scheme: dark) {
+  .radar-chart[data-selecting]
+    :is(
+      .radar-node:not([data-selected], [data-highlighted]),
+      .radar-bubble-label:not([data-selected], [data-highlighted])
+    ),
+  .radar-chart :is(.radar-node, .radar-bubble-label)[data-dimmed] {
+    filter: opacity(0.74);
+  }
+}
+
 .radar-progress-track {
   stroke: var(--muted);
   opacity: 0.25;
@@ -1636,13 +1647,19 @@ path.radar-bubble-token {
   opacity: 0.45;
 }
 
+@media (prefers-color-scheme: dark) {
+  .radar-bubble[data-waiting] .radar-disc {
+    opacity: 0.68;
+  }
+}
+
 .radar-waiting-mark {
   pointer-events: none;
 }
 
 .radar-waiting-mark circle {
   fill: var(--surface);
-  stroke: var(--ring);
+  stroke: var(--muted);
   vector-effect: non-scaling-stroke;
 }
 

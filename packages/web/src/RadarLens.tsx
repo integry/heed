@@ -55,6 +55,7 @@ import {
   checkPath,
   RadarProjectBadge,
   StateGlyph,
+  WaitingGlyph,
   rollUpBadge,
   stateBadge,
   type Bubble,
@@ -5795,6 +5796,14 @@ export function RadarLens({
                 {KEY_NAMES[state]}
               </li>
             ))}
+            <li>
+              <svg viewBox="-9 -9 18 18" aria-hidden="true">
+                <g className="radar-waiting-mark">
+                  <WaitingGlyph />
+                </g>
+              </svg>
+              waiting
+            </li>
             {
               // The key names the ✓ token only while a bubble draws it.
               displayed.some(

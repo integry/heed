@@ -140,6 +140,16 @@ const STATE_NAMES: Record<StateBadge, string> = {
   blocked: "Blocked",
 };
 
+/** An hourglass shared by the key and bubble, in screen pixels. */
+export function WaitingGlyph() {
+  return (
+    <>
+      <circle r={7.5} />
+      <path d="M -4 -5 H 4 L -4 5 H 4 Z" />
+    </>
+  );
+}
+
 /** The badge's glyph, drawn in white so it reads without its colour. */
 export function StateGlyph({ state, r }: { state: StateBadge; r: number }) {
   const k = r / STATE_BADGE_RADIUS;
@@ -852,15 +862,11 @@ export const RadarBubble = memo(function RadarBubble({
               transform={
                 compact
                   ? // A small mark at the lower left, opposite the state badge.
-                    `translate(${-radius * 0.72},${radius * 0.72}) scale(0.75)`
-                  : `translate(${(childBadge?.halfWidth ?? timeWidth / 2) + markFont},${Math.max(top, 21 / labelScale)})`
+                    `translate(${-radius * 0.72},${radius * 0.72}) scale(${px})`
+                  : `translate(${(childBadge?.halfWidth ?? timeWidth / 2) + markFont},${Math.max(top, 21 / labelScale)}) scale(${px})`
               }
             >
-              <circle r={markFont * 0.85} />
-              {/* ⧗ drawn, since few fonts carry the glyph. */}
-              <path
-                d={`M ${-markFont * 0.36} ${-markFont * 0.46} H ${markFont * 0.36} L ${-markFont * 0.36} ${markFont * 0.46} H ${markFont * 0.36} Z`}
-              />
+              <WaitingGlyph />
             </g>
           )}
         {ready && roomy && !detailed && !compact && (

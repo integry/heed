@@ -78,6 +78,14 @@ describe("light theme surfaces", () => {
     ).toBeGreaterThan(12);
   });
 
+  it("keeps Done today legible against dark rail and card surfaces", () => {
+    for (const surface of ["--surface", "--card", "--page"]) {
+      expect(
+        contrast(hex(dark, "--done"), hex(dark, surface)),
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it("keeps secondary text at WCAG AA on every surface", () => {
     for (const theme of [light, dark])
       for (const text of ["--muted", "--faint"])
