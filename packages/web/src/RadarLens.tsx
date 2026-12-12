@@ -61,6 +61,7 @@ import {
   type PlacedLabel,
   type StateBadge,
 } from "./RadarBubble";
+import { rectGap } from "./radar-packing";
 import { opaqueBounds, sizedSvg } from "./project-logo";
 import { itemRing, ringLabels as ringNames } from "./workspace-view";
 import {
@@ -78,6 +79,7 @@ import {
   HEIGHT,
   layoutGoal,
   layoutRadar,
+  labelBox,
   labelSide,
   labelSideInLayout,
   labelWidth,
@@ -103,6 +105,8 @@ import {
   readRadarPosition,
   ringLabel,
   ringLabelClearance,
+  ringLabelRect,
+  RADAR_CLEARANCE,
   RING_PILL_HEIGHT,
   scheduleForRing,
   sliceMiddle,
@@ -169,6 +173,7 @@ import {
   phoneRimPlace,
   PHONE_RIM,
   phoneLabelTitle,
+  phoneTodayLabels,
   useRadarLabelMeasure,
   wrapRadarLabel,
 } from "./radar-labels";
@@ -1779,21 +1784,30 @@ export function RadarLens({
           // makes the bubble too small to hold it, the token comes back to
           // the sub-line, so the packer sizes that label with the line too.
           const token = goal ? null : bubbleToken(item, timeFormatter);
+          const variants = (sub?: string) =>
+            phone && band === "today"
+              ? phoneTodayLabels(
+                  item.short_title ?? item.title,
+                  sub,
+                  measure,
+                  budget,
+                )
+              : itemLabelVariants(
+                  title,
+                  full ? "today" : "outer",
+                  sub,
+                  measure,
+                  budget,
+                );
           const texts = goal
             ? undefined
-            : itemLabelVariants(
-                title,
-                full ? "today" : "outer",
-                full ? subLine(item, token !== null) : undefined,
-                measure,
-                budget,
-              );
+            : variants(full ? subLine(item, token !== null) : undefined);
           // Compact outer labels have no sub-line, so a token outside an
           // outer bubble leaves them as they are.
           const fallbackSub = full && token ? subLine(item, false) : undefined;
           const fallback =
             full && texts && token && fallbackSub !== subLine(item, true)
-              ? itemLabelVariants(title, "today", fallbackSub, measure, budget)
+              ? variants(fallbackSub)
               : texts;
           const sizes = (variants: typeof texts) =>
             variants &&
@@ -4862,6 +4876,13 @@ export function RadarLens({
         })()
       : null;
 
+  // Dragging temporarily shows even the thin rings' unreserved pills, at
+  // spread positions. Keep the bubbles fixed and only hide labels that
+  // would run into those targets; restore them as soon as the drag ends.
+  const dragPills = dragRingLabels?.map(({ label, y }) =>
+    ringLabelRect({ ...label, point: { ...label.point, y } }, labelScale),
+  );
+
   function focusBand(band: RadarBand) {
     if (drag.dragging()) return;
     setCellTarget(null);
@@ -5382,6 +5403,23 @@ export function RadarLens({
                   if (finishing && bubble.item.id === preview?.id) return null;
                   if (overviewLabels && bubble.slot) {
                     const label = overviewLabel(bubble);
+                    if (label && dragPills) {
+                      const box = labelBox(
+                        rotatePoint(bubble.point, restAngle),
+                        bubble.radius,
+                        label.text,
+                        label.side,
+                        1 / labelScale,
+                      );
+                      if (
+                        dragPills.some(
+                          (pill) =>
+                            rectGap(box, pill) <
+                            RADAR_CLEARANCE.pill / labelScale,
+                        )
+                      )
+                        return null;
+                    }
                     return label ? (
                       <RadarItemLabel
                         key={bubble.item.id}

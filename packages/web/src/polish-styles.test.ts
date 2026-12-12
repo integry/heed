@@ -196,12 +196,12 @@ it("shows one 40 px microphone or Send on a phone", () => {
   ).toMatch(/display: none/);
 });
 
-it("hides drag grips and the reorder hint on touch screens", () => {
+it("hides drag grips, the reorder hint and quick prompts on touch screens", () => {
   expect(
     mediaRule(
       attentionCss,
       "(pointer: coarse)",
-      ".attention-grip, .attention-card-head .attention-hint",
+      ".attention-app .command-prompts, .attention-grip, .attention-card-head .attention-hint",
     ),
   ).toMatch(/display: none/);
 });

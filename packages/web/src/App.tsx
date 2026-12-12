@@ -344,7 +344,7 @@ function Workspace({
     [],
   );
   const [replyId, setReplyId] = useState<string>();
-  // Answers waiting out their undo delay, by item.
+  // Answers waiting out their undo delay or awaiting acknowledgement, by item.
   const [pendingAnswers, setPendingAnswers] = useState<
     ReadonlyMap<string, string>
   >(() => new Map());
@@ -358,8 +358,6 @@ function Workspace({
         /** Whether the item was in the workspace snapshot, not only a card. */
         onCanvas: boolean;
         cancel: () => void;
-        /** Takes the answer back before it is sent (the card's Undo). */
-        withdraw: () => void;
       }
     >(),
   );
@@ -382,13 +380,10 @@ function Workspace({
     capabilities.transcription,
     capabilities.command,
     executeCommand,
-    () => {
-      if (replyId) setReplyId(undefined);
-      return { selected: inspectedId.current, replyTo: replyId };
-    },
+    () => ({ selected: inspectedId.current }),
     connection.getSnapshot,
     notify,
-    (text) => runViewCommand(text),
+    runLocalInput,
   );
   const { line } = command;
   useLayoutEffect(() => {
@@ -1273,7 +1268,6 @@ function Workspace({
             options: handoffOptions(item),
             pending,
             replying: replyTarget?.id === item.id,
-            withdraw: () => withdrawAnswer(item.id),
             answer: (text: string) => answerLater(item, text),
             reply: () => typeReply(item),
             disabled: !live || command.busy,
@@ -1448,12 +1442,18 @@ function Workspace({
       { type: "ANSWER_HANDOFF", input: { item_id: id, text } },
       `Answered “${item?.title ?? "question"}”.`,
     );
-    notify(result.summary);
+    toasts.actions.show({
+      text: result.summary,
+      key: `answer:${id}`,
+      handoff: true,
+      brief: true,
+    });
   }
 
   /** Answers a question after a five-second undo window. */
   function answerLater(item: Item, text: string) {
-    if (answerTimers.current.has(item.id)) return;
+    if (pendingAnswers.has(item.id) || answerTimers.current.has(item.id))
+      return;
     const question = questionKey(item);
     const onCanvas = connection.getSnapshot().items.has(item.id);
     const forget = () => {
@@ -1472,6 +1472,7 @@ function Workspace({
       toasts.actions.show({
         text: `The question changed, so “${text}” wasn’t sent.`,
         key: `answer:${item.id}`,
+        handoff: true,
       });
     };
     const timer = setTimeout(() => {
@@ -1482,12 +1483,18 @@ function Workspace({
         cancel();
         return;
       }
-      forget();
-      answerQuestion(item.id, text).catch((error: unknown) =>
-        notify(
-          error instanceof Error ? error.message : "Couldn’t send the answer.",
-        ),
-      );
+      // From dispatch until ACK, the answer can no longer be undone but
+      // the same question must not offer a second reply yet.
+      answerTimers.current.delete(item.id);
+      answerQuestion(item.id, text)
+        .catch((error: unknown) =>
+          notify(
+            error instanceof Error
+              ? error.message
+              : "Couldn’t send the answer.",
+          ),
+        )
+        .finally(forget);
     }, ANSWER_DELAY_MS);
     const withdraw = () => {
       clearTimeout(timer);
@@ -1498,23 +1505,15 @@ function Workspace({
       question,
       onCanvas,
       cancel,
-      withdraw: () => {
-        withdraw();
-        toasts.actions.dismiss(toast);
-      },
     });
     setPendingAnswers((current) => new Map(current).set(item.id, text));
-    const toast = toasts.actions.show({
+    toasts.actions.show({
       text: `Sending “${text}” to ${asker(item)}`,
       key: `answer:${item.id}`,
+      handoff: true,
       countdown: ANSWER_DELAY_MS,
       undo: withdraw,
     });
-  }
-
-  /** Takes back an answer still waiting out its undo delay. */
-  function withdrawAnswer(id: string) {
-    answerTimers.current.get(id)?.withdraw();
   }
 
   function exitReply() {
@@ -1657,13 +1656,14 @@ function Workspace({
   }
 
   /** The first open question in Needs you, which "reply to <agent>" answers. */
-  function firstQuestion(agent?: string) {
+  function firstQuestion(agent?: string, includePending = false) {
     const rows = [...derived.groups.needs];
     for (const row of rows) {
       rows.push(...row.children);
       const { item } = row;
       if (
         hasOpenHandoff(item) &&
+        (includePending || !pendingAnswers.has(item.id)) &&
         (!agent ||
           (item.agent_name ?? item.title).toLowerCase() === agent.toLowerCase())
       )
@@ -1672,13 +1672,18 @@ function Workspace({
     return undefined;
   }
 
-  /**
-   * Runs a typed view command in the browser: no model call and no chat
-   * exchange, at most a quiet one-line note. False when the text is not one
-   * (or names nothing here), so it goes on to the interpreter.
-   */
-  function runViewCommand(text: string) {
-    if (replyId) return false;
+  // Handoff replies, like view commands, must bypass the chat queue. In
+  // particular "close" can be an answer, not a command to close the card.
+  function runLocalInput(text: string) {
+    if (replyId) {
+      // A suggestion may have been clicked while the line was in reply
+      // mode. Keep a second draft local until the user takes it back.
+      if (pendingAnswers.has(replyId)) return "keep-draft" as const;
+      setReplyId(undefined);
+      if (replyTarget) answerLater(replyTarget, text);
+      else notify("That question is no longer open.");
+      return true;
+    }
     const wanted = parseViewCommand(text);
     if (!wanted) return false;
     const note = (text: string, undo?: () => void) =>
@@ -1723,7 +1728,7 @@ function Workspace({
         return true;
       case "reply": {
         const item = firstQuestion(wanted.agent);
-        if (!item) return false;
+        if (!item) return firstQuestion(wanted.agent, true) !== undefined;
         typeReply(item);
         return true;
       }
@@ -1737,25 +1742,13 @@ function Workspace({
 
   async function executeCommand(
     text: string,
-    { selected, replyTo }: { selected?: string; replyTo?: string },
+    { selected }: { selected?: string },
   ): Promise<string | LocalCommandResult | undefined> {
     const selectedItem = selected
       ? (view.items.get(selected) ??
         (selected === inspected?.id ? inspected : undefined))
       : undefined;
-    const reply = replyTo
-      ? (view.items.get(replyTo) ??
-        (replyTo === inspected?.id ? inspected : undefined))
-      : undefined;
-    if (replyTo && (!reply || !hasOpenHandoff(reply)))
-      return "That question is no longer open.";
-    // A typed reply waits out the same undo delay as a suggested answer, so
-    // the card shows it at once and it can be taken back.
-    if (reply && text.trim()) {
-      answerLater(reply, text.trim());
-      return "";
-    }
-    if (!reply && assistant.current && /^open chat$/i.test(text))
+    if (assistant.current && /^open chat$/i.test(text))
       return assistant.current.open();
     const context = {
       selected: selectedItem,
@@ -1763,7 +1756,6 @@ function Workspace({
         selectedItem && !view.items.has(selectedItem.id)
           ? [...view.items.values(), selectedItem]
           : [...view.items.values()],
-      replyTo: reply,
       today: Date.now(),
       timezone,
       projects,
@@ -2364,7 +2356,6 @@ function Workspace({
             answers={{
               pending: pendingAnswers,
               replying: replyTarget?.id,
-              withdraw: withdrawAnswer,
               answer: answerLater,
               reply: typeReply,
               disabled: !live || command.busy,

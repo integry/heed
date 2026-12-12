@@ -6,6 +6,9 @@ const BRIEF_TOAST_MS = 2500;
 export interface ToastMessage {
   text: string;
   undo?: () => void;
+  /** A handoff's countdown or acknowledgement belongs to the question,
+   * not the conversation: it neither reopens nor closes with chat. */
+  handoff?: boolean;
   /** Clears sooner than other messages. */
   brief?: boolean;
   /** Replaces the shown toast with the same key. Plain repeats use the text. */
