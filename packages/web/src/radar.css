@@ -1908,3 +1908,37 @@ path.radar-bubble-token {
     scale: 0.4;
   }
 }
+
+.radar-view-controls {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.radar-view-controls button {
+  display: grid;
+  place-items: center;
+  min-height: 30px;
+  min-width: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--border, var(--ring));
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--radar-card);
+  font-size: 0.82rem;
+}
+
+.radar-view-controls button:hover,
+.radar-view-controls button[aria-pressed="true"] {
+  background: var(--ring-soft);
+}
+
+.radar-view-controls .radar-fullscreen {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 1;
+  white-space: nowrap;
+  box-shadow: var(--menu-shadow);
+}

@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { TagShapes } from "@heedwork/core";
 import type { StreamRow } from "@heedwork/core";
 import type { CanvasItem, RadarBand } from "@heedwork/core";
@@ -20,6 +20,9 @@ export interface RadarZoomRequest {
 }
 
 export interface LensProps {
+  viewControls?: ReactNode;
+  /** Measure the new frame before paint on view changes, including pinning. */
+  radarFrame?: "large" | "stack" | "normal";
   tree: readonly StreamRow<CanvasItem>[];
   projects: readonly Project[];
   items: ReadonlyMap<string, CanvasItem>;

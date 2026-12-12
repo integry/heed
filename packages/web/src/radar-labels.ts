@@ -261,6 +261,25 @@ function rimExtent(labels: readonly RimLabelBox[], scale: number) {
 }
 
 /**
+ * Wide desktop: keep the exact same centred circle before and after the
+ * snapshot, including when a pinned rail leaves less room for long names.
+ * Allow for a vertical leader and half a badge on both sides. A taller or
+ * narrower chart falls back to the adaptive fit below.
+ */
+export function wideRadarViewport(width: number, height: number) {
+  if (width <= 1050 || height <= 100 || width - height < 360) return;
+  const gutter = RIM_LABEL.leaderEnd + RIM_LABEL.badgeHeight / 2 + RIM_PIN_PAD;
+  const scale = (height - 2 * gutter) / (2 * RADAR_RADIUS);
+  return {
+    scale,
+    x: CENTER.x - width / (2 * scale),
+    y: CENTER.y - height / (2 * scale),
+    width: width / scale,
+    height: height / scale,
+  };
+}
+
+/**
  * Fits the globe and its project labels in the view, centred on their whole
  * bounding box.
  */
@@ -491,6 +510,19 @@ export function fitRimNames(
   specs: readonly RimLabelSpec[],
   measure: Measure,
 ): string[] {
+  const wide = wideRadarViewport(width, height);
+  if (wide)
+    return specs.map(({ angle, name, fixed }) => {
+      const place = rimLabelPlace(angle, 0, wide.scale);
+      const room =
+        (place.right ? wide.x + wide.width - place.x : place.x - wide.x) *
+        wide.scale;
+      return clipRimName(
+        name,
+        Math.min(RIM_LABEL.nameWidth, room - fixed - RIM_PIN_PAD),
+        measure,
+      );
+    });
   const whole = specs.map(({ name }) =>
     clipRimName(name, RIM_LABEL.nameWidth, measure),
   );
@@ -908,9 +940,11 @@ export function itemLabelVariants(
   kind: Exclude<ItemLabelKind, "selected">,
   sub: string | undefined,
   measure: Measure = labelWidth,
+  budget = 1,
 ): ItemLabelVariants {
-  const full = itemLabelText(title, kind, sub, measure);
-  const short = itemLabelText(title, kind, sub, measure, 1);
+  const width = ITEM_LABEL[kind].width * budget;
+  const full = itemLabelText(title, kind, sub, measure, undefined, width);
+  const short = itemLabelText(title, kind, sub, measure, 1, width);
   const tight = itemLabelText(title, kind, sub, measure, 1, ITEM_LABEL.tight);
   if (kind === "today") {
     // A long whole line (past two thirds of the width, about 14

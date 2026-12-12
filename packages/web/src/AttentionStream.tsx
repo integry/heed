@@ -647,7 +647,7 @@ function CompactRow({
  * Under the item card: the other questions, as plain rows like Up next that
  * open their card, then "+N more", which scrolls to the Needs you list.
  */
-function NeedsStrip({
+export function NeedsStrip({
   rows,
   openId,
   select,
