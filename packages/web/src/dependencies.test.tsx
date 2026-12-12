@@ -674,6 +674,43 @@ it.each([
   },
 );
 
+it.each([false, true])(
+  "inspects omitted prerequisites without editing links (multiple: %s)",
+  async (multiple) => {
+    await openWorkspace({
+      ...chain,
+      items: [...chain.items, tomorrow],
+      dependencies: [
+        ...edges,
+        { item_id: ios.id, blocked_by_id: analytics.id },
+        ...(multiple ? [{ item_id: ios.id, blocked_by_id: tomorrow.id }] : []),
+      ],
+    });
+    fireEvent.click(stream().getByRole("button", { name: trading.title }));
+    fireEvent.click(
+      card().getByRole("button", { name: "Open dependency graph" }),
+    );
+    const graph = within(
+      screen.getByRole("region", {
+        name: `Dependency chain for ${trading.title}`,
+      }),
+    );
+    if (multiple)
+      fireEvent.change(graph.getByRole("combobox"), {
+        target: { value: tomorrow.id },
+      });
+    else
+      fireEvent.click(
+        graph.getByRole("button", { name: "+1 more prerequisite" }),
+      );
+    expect(
+      screen.getByRole("region", {
+        name: `Dependency chain for ${multiple ? tomorrow.title : analytics.title}`,
+      }),
+    ).toBeTruthy();
+  },
+);
+
 it("opens a phone chain from List without the sheet and retains it after inspecting a node", async () => {
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
@@ -695,7 +732,11 @@ it("opens a phone chain from List without the sheet and retains it after inspect
   });
   expect(screen.queryByRole("region", { name: "Selected item" })).toBeNull();
   expect(graph.dataset.narrow).toBe("true");
-  expect(within(graph).getByText("+1 more prerequisite")).toBeTruthy();
+  const more = within(graph).getByRole("button", {
+    name: "+1 more prerequisite",
+  });
+  expect(more.title).toBe("Also waits on: " + analytics.title);
+  expect(screen.getByText(/^Goals are top-level items/)).toBeTruthy();
   expect(within(graph).getByText("Origin")).toBeTruthy();
   expect(within(graph).getByTitle("Zupaflow")).toBeTruthy();
   expect(within(graph).getAllByText("Today").length).toBeGreaterThan(0);

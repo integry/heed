@@ -2454,27 +2454,23 @@ it("zooms out of an item view one level at a time", async () => {
   expect(itemView()).toBeNull();
 });
 
-it.each(["Back to radar", "Close dependency graph"])(
-  "leaves the graph for the radar with %s",
-  async (name) => {
-    await openWorkspace();
-    fireEvent.click(
-      selectItem(goal.title).getByRole("button", {
-        name: "Open dependency graph",
-      }),
-    );
-    expect(inGraph()).toBe(true);
-    expect(window.location.hash).toBe("#graph-goal");
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: name === "Back to radar" ? /Back to radar$/ : name,
-      }),
-    );
-    expect(inGraph()).toBe(false);
-    expect(itemView()).toBeNull();
-    await waitFor(() => expect(window.location.hash).toBe(""));
-  },
-);
+it("leaves the graph for the radar with a single back control", async () => {
+  await openWorkspace();
+  fireEvent.click(
+    selectItem(goal.title).getByRole("button", {
+      name: "Open dependency graph",
+    }),
+  );
+  expect(inGraph()).toBe(true);
+  expect(window.location.hash).toBe("#graph-goal");
+  expect(
+    screen.queryByRole("button", { name: "Close dependency graph" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Back to radar$/ }));
+  expect(inGraph()).toBe(false);
+  expect(itemView()).toBeNull();
+  await waitFor(() => expect(window.location.hash).toBe(""));
+});
 
 it("goes up one level with Escape, except while typing or cancelling a connection", async () => {
   await openWorkspace(undefined, nested);
@@ -2549,9 +2545,7 @@ const chainRegion = (title: string) =>
 const graphNode = (region: HTMLElement, title: string) =>
   within(region).getByTitle(title).closest("button")!;
 async function closeThenForward(between = () => {}) {
-  fireEvent.click(
-    screen.getByRole("button", { name: "Close dependency graph" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: /Back to radar$/ }));
   await waitFor(() => expect(window.location.hash).toBe(""));
   between();
   window.history.forward();
@@ -12813,6 +12807,30 @@ describe("agent status pill", () => {
     last_heartbeat_at: "2024-04-03T10:00:00Z",
   } as const;
 
+  it("uses the first outside tap only to dismiss agent status", async () => {
+    await openWorkspace(undefined, { ...snapshot, items: [working] });
+    const pill = screen.getByRole("button", {
+      name: /^Build agent working on/,
+    });
+    fireEvent.click(pill);
+    expect(pill.getAttribute("aria-expanded")).toBe("true");
+    const row = within(
+      document.querySelector<HTMLElement>(".attention-stream")!,
+    ).getByRole("button", { name: goal.title });
+    const tap = () => {
+      const press = createEvent.pointerDown(row);
+      Object.defineProperty(press, "pointerType", { value: "touch" });
+      fireEvent(row, press);
+      fireEvent.pointerUp(row);
+      fireEvent.click(row);
+    };
+    tap();
+    expect(pill.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("region", { name: "Selected item" })).toBeNull();
+    tap();
+    expect(screen.getByRole("region", { name: "Selected item" })).toBeTruthy();
+  });
+
   it("names the latest working agent, +N for the others and the count", async () => {
     await openWorkspace(undefined, {
       ...snapshot,
@@ -13829,6 +13847,27 @@ describe("the live 0.4.43 workspace", () => {
     expect(position(moved.id)).toBeTruthy();
     expect(position(moved.id)).not.toBe(start);
     expect(others.map(position)).toEqual(before);
+  });
+
+  it("dismisses a phone card menu without closing the sheet underneath", async () => {
+    mockViewport(false, true);
+    mockRadarSize(350, 480);
+    const { container } = await openWorkspace(undefined, live043Snapshot);
+    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+    fireEvent.click(container.querySelector('[data-radar-bubble="twitter"]')!);
+    const more = screen.getByRole("button", { name: /^More actions for/ });
+    fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    const svg = container.querySelector(".radar-svg")!;
+    const press = rotationPointer("touch", 0);
+    fireEvent.pointerDown(svg, press);
+    fireEvent.pointerUp(svg, press);
+    fireEvent.click(svg);
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      container.querySelector(".attention-stream[data-card]"),
+    ).toBeTruthy();
+    expect(container.querySelector(".radar-start-bubble")).toBeNull();
   });
 
   it("shows a waiting pill and omits the selected phone label while the sheet is open", async () => {

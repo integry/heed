@@ -5,7 +5,9 @@ import { type RefObject, useEffect, useEffectEvent } from "react";
  * Escape (focus goes back to `trigger`). Both listen in the capture phase,
  * ahead of the workspace's own Escape handling and the radar's gestures.
  *
- * With `consume`, the outside pointerdown that closes the popover is used up:
+ * Listen on the window before the phone sheet observes a press on the
+ * document. On touch (or for every pointer with `consume`), the outside
+ * pointerdown that closes the popover is used up:
  * it, the mouse events and the click that follow it never reach what is
  * underneath, so a click that only dismisses never also starts something
  * there (a radar draft, a rotation, a selection).
@@ -39,18 +41,14 @@ export function useDismiss({
         root.current?.contains(event.target)
       )
         return;
-      if (consume) {
-        event.preventDefault();
-        event.stopPropagation();
-        swallowGesture();
-      }
+      consumeDismissal(event, consume);
       onClose();
     }
     window.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
     };
   }, [open, consume, root, trigger]);
 }
@@ -60,7 +58,10 @@ export function useDismiss({
  * click) from reaching the page. It ends at that click, or at the next
  * pointerdown when the gesture never produced one (a drag off, a scroll).
  */
-function swallowGesture() {
+export function consumeDismissal(event: PointerEvent, allPointers = false) {
+  if (!allPointers && event.pointerType !== "touch") return;
+  event.preventDefault();
+  event.stopPropagation();
   const events = ["mousedown", "mouseup", "pointerup", "click"] as const;
   function swallow(event: Event) {
     event.preventDefault();
@@ -70,10 +71,14 @@ function swallowGesture() {
   function done() {
     for (const type of events)
       document.removeEventListener(type, swallow, true);
-    document.removeEventListener("pointerdown", done, true);
+    window.removeEventListener("pointerdown", done, true);
+    document.removeEventListener("keydown", done, true);
+    document.removeEventListener("pointercancel", done, true);
   }
   for (const type of events) document.addEventListener(type, swallow, true);
+  document.addEventListener("keydown", done, true);
+  document.addEventListener("pointercancel", done, true);
   // Registered after the dismissing listener has run, so it sees only the
   // next gesture's pointerdown.
-  queueMicrotask(() => document.addEventListener("pointerdown", done, true));
+  queueMicrotask(() => window.addEventListener("pointerdown", done, true));
 }

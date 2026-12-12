@@ -3,8 +3,8 @@
  * quiet placeholders and the radar's rings pulse softly; on the first
  * snapshot it is revealed in one short, choreographed pass (about 900 ms):
  *
- * 1. the headline fades and rises over its placeholder,
- * 2. the right column's cards fade and rise in a short stagger,
+ * 1. the headline replaces its placeholder immediately and rises,
+ * 2. the right column's cards appear at once and rise in a short stagger,
  * 3. the radar's rings ease from their loading radii to their final ones
  *    while the sector lines and project tags fade in; once the rings are
  *    home the bubbles grow into place ring by ring from Today out, each
@@ -21,7 +21,7 @@
 import type { CSSProperties } from "react";
 import { RADAR_BANDS, RADAR_FULL_BAND_ITEMS } from "./radar-geometry";
 
-/** The headline fades in and rises 4 px over this long. */
+/** The headline rises 4 px over this long. */
 export const REVEAL_HEADLINE_MS = 200;
 /** The right column's cards start after this and each takes 200 ms. */
 export const REVEAL_CARDS_AT_MS = 80;

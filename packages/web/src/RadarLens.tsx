@@ -1,3 +1,4 @@
+import { consumeDismissal } from "./popover";
 import { zoomIdentity, type ZoomTransform } from "d3-zoom";
 import { nestProblem, nestTarget } from "./radar-nesting";
 import { shapeContains, shapeReach } from "./radar-shapes";
@@ -633,8 +634,10 @@ function RadarPopover({
         event.target instanceof Node &&
         !element.contains(event.target) &&
         !anchor.contains(event.target)
-      )
+      ) {
+        consumeDismissal(event);
         closePopover();
+      }
     }
     function escape(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.isComposing) return;
@@ -652,7 +655,7 @@ function RadarPopover({
         : new ResizeObserver(place);
     observer?.observe(element);
     observer?.observe(anchor);
-    document.addEventListener("pointerdown", dismiss, true);
+    window.addEventListener("pointerdown", dismiss, true);
     document.addEventListener("keydown", escape, true);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
@@ -660,7 +663,7 @@ function RadarPopover({
     window.visualViewport?.addEventListener("scroll", place);
     return () => {
       observer?.disconnect();
-      document.removeEventListener("pointerdown", dismiss, true);
+      window.removeEventListener("pointerdown", dismiss, true);
       document.removeEventListener("keydown", escape, true);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);

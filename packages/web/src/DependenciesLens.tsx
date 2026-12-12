@@ -46,15 +46,6 @@ export function DependenciesLens(props: LensProps) {
             <span aria-hidden="true">← </span>
             <span className="view-back-label">{back}</span>
           </button>
-          <button
-            className="subtle"
-            type="button"
-            aria-label="Close dependency graph"
-            title="Close"
-            onClick={closeDependencies}
-          >
-            ×
-          </button>
         </div>
       )}
       <DependencyGraph key={props.goalId} {...props} />
@@ -80,6 +71,7 @@ function DependencyGraph({
   savingDependency,
 }: LensProps) {
   const arrow = useId();
+  const goalHint = useId();
   const phone = usePhone();
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
@@ -299,7 +291,7 @@ function DependencyGraph({
         <button
           type="button"
           className="subtle"
-          title="Choose a top-level item to see dependencies among its children."
+          aria-describedby={goalHint}
           onClick={() => {
             // Clearing the selection too, so the goal list shows, not a chain.
             select(null);
@@ -309,6 +301,10 @@ function DependencyGraph({
           {chainId ? "Show goals" : "Change goal"}
         </button>
       </div>
+      <p className="dependency-help" id={goalHint}>
+        Goals are top-level items. Choose one to see how its children depend on
+        each other.
+      </p>
       {graph.nodes.size ? (
         <>
           <p className="dependency-help" aria-live="polite">
@@ -418,7 +414,14 @@ function DependencyGraph({
                       : placed && placed !== "done-today"
                         ? bandName(placed)
                         : "Unscheduled";
-                const other = graph.otherNeeds.get(id) ?? 0;
+                const other = graph.otherNeeds.get(id);
+                const alsoWaits =
+                  other && "Also waits on: " + other.map(title).join(", ");
+                function inspectPrerequisite(blocker: string) {
+                  cancelConnection();
+                  setChosenEdge(undefined);
+                  select(blocker);
+                }
                 const count = graph.counts.get(id) ?? 0;
                 const keyBlocker = count > 0 && count === graph.maxCount;
                 const external =
@@ -490,11 +493,6 @@ function DependencyGraph({
                           </span>
                         )}
                       </span>
-                      {other > 0 && (
-                        <span className="dependency-labels">
-                          +{other} more prerequisite{other === 1 ? "" : "s"}
-                        </span>
-                      )}
                       {(external || keyBlocker) && (
                         <span className="dependency-labels">
                           {external && <span>External</span>}
@@ -506,6 +504,37 @@ function DependencyGraph({
                         </span>
                       )}
                     </button>
+                    {other &&
+                      (other.length === 1 ? (
+                        <button
+                          type="button"
+                          className="dependency-more"
+                          title={alsoWaits}
+                          aria-description={alsoWaits}
+                          onClick={() => inspectPrerequisite(other[0])}
+                        >
+                          +1 more prerequisite
+                        </button>
+                      ) : (
+                        <select
+                          className="dependency-more"
+                          title={alsoWaits}
+                          aria-label={`More prerequisites for ${item.title}`}
+                          value=""
+                          onChange={(event) =>
+                            inspectPrerequisite(event.target.value)
+                          }
+                        >
+                          <option disabled value="">
+                            +{other.length} more prerequisites
+                          </option>
+                          {other.map((blocker) => (
+                            <option key={blocker} value={blocker}>
+                              {title(blocker)}
+                            </option>
+                          ))}
+                        </select>
+                      ))}
                     <button
                       type="button"
                       className="dependency-handle"
