@@ -363,7 +363,7 @@ describe("add destinations", () => {
       "Draft a checklist",
       "release",
       "2026-11-23",
-      "Ops for Release for tomorrow",
+      "Ops for Release for tomorrow (Mon)",
     ],
     [
       "add Send notes to Anna for Ops for Release",
@@ -384,14 +384,14 @@ describe("add destinations", () => {
       "Review",
       "inbox",
       "2026-11-27",
-      "Inbox for friday",
+      "Inbox for Friday (Nov 27)",
     ],
     [
       "add Review to next week",
       "Review",
       "inbox",
       "2026-11-23",
-      "Inbox for next week",
+      "Inbox for tomorrow (Mon)",
     ],
     ["add Review to later", "Review", "inbox", "2026-11-24", "Inbox for later"],
     ["add Review in backlog", "Review", "inbox", null, "Inbox backlog"],
@@ -404,10 +404,10 @@ describe("add destinations", () => {
     ],
     [
       "add talk to Anna tomorrow",
-      "talk to Anna tomorrow",
+      "talk to Anna",
       "inbox",
-      "2026-11-22",
-      "Inbox for today",
+      "2026-11-23",
+      "Inbox for tomorrow (Mon)",
     ],
     [
       "Propr backlog: Fix menu: mobile",
@@ -421,7 +421,7 @@ describe("add destinations", () => {
       "Review",
       "release",
       "2026-11-26",
-      "Ops for Release for thursday",
+      "Ops for Release for Thursday (Nov 26)",
     ],
   ])("places %s", (command, title, project, date, destination) => {
     expect(interpretCommand(command, withProjects)).toEqual({
@@ -431,6 +431,91 @@ describe("add destinations", () => {
         input: { title, project, scheduled_on: date },
       },
       text: `Added “${title}” to ${destination}.`,
+    });
+  });
+
+  it.each([
+    ["tomorrow", "2026-11-26", "tomorrow (Thu)"],
+    ["next week", "2026-11-30", "next week (Mon, Nov 30)"],
+    ["on Friday", "2026-11-27", "Friday (Nov 27)"],
+    ["for FRIDAY", "2026-11-27", "Friday (Nov 27)"],
+    ["later", "2026-11-30", "later"],
+    ["2028-02-29", "2028-02-29", "Tue, Feb 29"],
+  ])(
+    "schedules a trailing %s in the workspace timezone",
+    (suffix, date, label) => {
+      const title = "Call the accountant about Q4 VAT";
+      const today = Date.parse("2026-11-26T02:30:00Z");
+      expect(
+        interpretCommand(`add ${title} ${suffix}`, { ...withProjects, today }),
+      ).toEqual({
+        type: "mutate",
+        mutation: {
+          type: "ADD_ITEM",
+          input: { title, project: "inbox", scheduled_on: date },
+        },
+        text: `Added “${title}” to Inbox for ${label}.`,
+      });
+    },
+  );
+
+  it.each([
+    "Review backlog",
+    "Review tomorrow's agenda",
+    "Plan Friday lunch",
+    'Read "Tomorrow"',
+    "Tomorrow",
+    "Send notes to Anna",
+    "Check LaterPay",
+  ])("preserves the literal title %s", (title) => {
+    expect(interpretCommand(`add ${title}`, withProjects)).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "ADD_ITEM",
+        input: { title, project: "inbox", scheduled_on: "2026-11-22" },
+      },
+    });
+  });
+
+  it("does not consume a verb particle before a relative date", () => {
+    expect(
+      interpretCommand("add Turn the lights on tomorrow", withProjects),
+    ).toMatchObject({
+      mutation: {
+        input: { title: "Turn the lights on", scheduled_on: "2026-11-23" },
+      },
+    });
+  });
+
+  it("does not silently schedule an impossible date for today", () => {
+    expect(interpretCommand("add Review on 2026-02-29", withProjects)).toEqual({
+      type: "message",
+      text: "Enter a valid calendar date.",
+    });
+  });
+
+  it("keeps an exact project ending in a date, and accepts on Friday after a project", () => {
+    const projects = [
+      ...withProjects.projects,
+      { id: "ship", name: "Ship Tomorrow" },
+    ];
+    expect(
+      interpretCommand("add Review to Ship Tomorrow", { ...context, projects }),
+    ).toMatchObject({
+      mutation: {
+        input: { title: "Review", project: "ship", scheduled_on: "2026-11-22" },
+      },
+    });
+    expect(
+      interpretCommand("add Review to Propr on Friday", withProjects),
+    ).toMatchObject({
+      mutation: {
+        input: {
+          title: "Review",
+          project: "propr",
+          scheduled_on: "2026-11-27",
+        },
+      },
     });
   });
 
