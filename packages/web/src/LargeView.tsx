@@ -182,7 +182,6 @@ export function LargeViewControls({
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const [failed, setFailed] = useState(false);
-  const title = large ? "Normal view" : "Larger view";
   function fullscreen() {
     setOpen(false);
     setFailed(false);
@@ -210,9 +209,8 @@ export function LargeViewControls({
       <button
         type="button"
         aria-pressed={large}
-        aria-label={title}
         aria-keyshortcuts="F"
-        title={title + " (F)"}
+        title={large ? "Exit Larger view (F or Esc)" : "Larger view (F)"}
         onClick={() => {
           setOpen(false);
           change(!large);
@@ -230,7 +228,7 @@ export function LargeViewControls({
             }
           />
         </svg>
-        {title}
+        Larger view
       </button>
       {document.fullscreenEnabled && (
         <>

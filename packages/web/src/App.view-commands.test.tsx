@@ -420,9 +420,10 @@ it.each(["large", "pinned"])(
     const stream = screen.getByRole("complementary", { name: "Day stream" });
     expect(stream.querySelectorAll(".attention-row")).toHaveLength(8);
     expect(screen.queryByRole("button", { name: /pin rail/i })).toBeNull();
-    const toggle = screen.getByRole("button", { name: "Normal view" });
-    expect(toggle.title).toBe("Normal view (F)");
-    expect(toggle.textContent).toContain("Normal view");
+    const toggle = screen.getByRole("button", { name: "Larger view" });
+    expect(toggle.title).toBe("Exit Larger view (F or Esc)");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.textContent).toBe("Larger view");
     fireEvent.click(stream.querySelector(".attention-row")!);
     expect(
       within(stream).getByRole("region", { name: "Selected item" }),
@@ -555,7 +556,13 @@ it("never enters fullscreen implicitly or animates with reduced motion", async (
     vi.spyOn(radar, "getBoundingClientRect").mockReturnValue(
       new DOMRect(10, 20, 1200, 820),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Larger view" }));
+    const toggle = screen.getByRole("button", { name: "Larger view" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.title).toBe("Larger view (F)");
+    fireEvent.click(toggle);
+    expect(
+      screen.getByRole("button", { name: "Larger view", pressed: true }),
+    ).toBe(toggle);
     expect(animate).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole("button", { name: "Review 1 rolled over" }),
@@ -592,7 +599,7 @@ it("leaves smaller windows alone without forgetting the wide view", async () => 
   await type("larger view");
   ranInBrowser();
   expect(document.querySelector(".attention-app[data-view]")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Normal view" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Larger view" })).toBeNull();
   expect(localStorage.getItem("heed.radarView")).toBe("large");
 });
 
