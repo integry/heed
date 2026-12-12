@@ -478,6 +478,10 @@ export function useCommandBar(
       suggested: suggested?.suggestion,
       status: "queued",
     };
+    // Keep an answer beside its question, but don't let consecutive new
+    // commands grow the history into the radar's space.
+    if (!answerTo && !suggested && current.exchanges.length)
+      setHistoryOpen(false);
     setLatestId(exchange.id);
     const entries =
       current.exchanges.length >= SESSION_LIMIT && oldest
@@ -1646,8 +1650,8 @@ export function CommandBar({
           data-action={action}
           onSubmit={(event) => {
             event.preventDefault();
-            submit();
             input.current?.focus({ preventScroll: true });
+            submit();
           }}
         >
           {command.prefillRevision !== undefined && (

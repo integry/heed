@@ -3030,8 +3030,20 @@ button.chat-chip:hover {
 
 /* A phone's pill shows only its lead ("2 agents"). */
 @media (max-width: 760px) {
+  /* Reserve the loaded geometry without suggesting controls or items
+     that an empty workspace won't have. */
+  .phone-tabs[aria-hidden="true"] {
+    visibility: hidden;
+    min-height: 38px;
+  }
+
   .shell-pill {
     width: 6rem;
+    visibility: hidden;
+  }
+
+  .attention-stream .shell-card {
+    display: none;
   }
 }
 

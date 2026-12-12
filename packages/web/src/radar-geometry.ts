@@ -1555,7 +1555,13 @@ function cellGuards(
       ].every(([x, y]) => inSlice(x, y))
     )
       return false;
-    if (labelInner > 0 && pointRectDistance(CENTER, rect) < labelInner + margin)
+    // Match the visible Today rim guard before choosing a side. Otherwise
+    // a valid alternate position can be lost when the highlight fades.
+    const innerMargin = focus === "today" ? rimMargin * unit : margin;
+    if (
+      labelInner > 0 &&
+      pointRectDistance(CENTER, rect) < labelInner + innerMargin
+    )
       return false;
     if (
       !whole &&

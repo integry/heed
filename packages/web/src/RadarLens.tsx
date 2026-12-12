@@ -1778,8 +1778,9 @@ export function RadarLens({
           if (sector === -1) return [];
           const band = bandById.get(item.id)!;
           const measure = measureLabel ?? labelWidth;
-          // A phone's labels are short (see `phoneLabelTitle`).
-          const title = phone
+          // On sparse phones offer the whole title before shorter cuts.
+          const compact = phone && entries.length > 6;
+          const title = compact
             ? phoneLabelTitle(listTitle(item))
             : listTitle(item);
           // The focused band's and Today's labels are full, the others'
@@ -1794,7 +1795,13 @@ export function RadarLens({
           const token = goal ? null : bubbleToken(item, timeFormatter);
           const variants = (sub?: string) =>
             phone && band === "today"
-              ? phoneTodayLabels(listTitle(item), sub, measure, budget)
+              ? phoneTodayLabels(
+                  listTitle(item),
+                  sub,
+                  measure,
+                  budget,
+                  !compact,
+                )
               : itemLabelVariants(
                   title,
                   full ? "today" : "outer",

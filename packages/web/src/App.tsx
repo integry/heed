@@ -2248,7 +2248,10 @@ function Workspace({
       {/* An empty workspace has nothing to switch between; while loading
           the switch keeps its row, so nothing moves when the data comes. */}
       {phone && (loading || state.items.size > 0) && (
-        <PhoneTabs tab={phoneTab} choose={choosePhoneTab} />
+        <PhoneTabs
+          tab={phoneTab}
+          choose={loading ? undefined : choosePhoneTab}
+        />
       )}
       <main
         className="attention-stage"
