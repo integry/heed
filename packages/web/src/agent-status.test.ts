@@ -528,3 +528,14 @@ it("lists an agent working under a name no connection carries in the dialog too"
     connectedAgents(items, now, [chatgptApp]).map(({ name }) => name),
   ).toEqual(["Codex", "ChatGPT"]);
 });
+
+it("counts an agent with no connection of its own the same in the pill, the menu and the dialog", () => {
+  // One signed-in app (`agents_connected` 1) while Codex works under a name
+  // no connection carries: the pill counts the menu's list, not the server's.
+  const items = [codex, oldClaude];
+  const menu = connectedAgents(items, now, [chatgptApp]);
+  const rows = agentRows([], [chatgptApp], items, now);
+  expect(menu).toHaveLength(2);
+  expect(rows).toHaveLength(menu.length);
+  expect(agentPillText(menu, menu.length).count).toBe(`${rows.length} agents`);
+});

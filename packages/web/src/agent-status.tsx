@@ -306,7 +306,7 @@ export function agentActivity(
   return `${label} · last seen ${ago === "just now" ? ago : `${ago} ago`}`;
 }
 
-/** Connected tokens and apps, fetched only while the popover is open. */
+/** Connected tokens and apps, fetched only while `enabled`. */
 function useConnections(
   enabled: boolean,
   revision: unknown,
@@ -350,9 +350,26 @@ export function AgentStatus({
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const popoverId = useId();
-  const connected = useConnections(open && showConnections, connectedCount);
+  // Only an agent working, waiting or stalled right now can join the menu
+  // under a name no connection carries; with none, the menu's list is exactly
+  // the connections and `agents_connected` already counts it. So the
+  // connections load while the menu is open or while such an agent exists.
+  const active = agentSummaries(items.values(), now).some(
+    ({ state }) =>
+      state === "working" || state === "waiting" || state === "stalled",
+  );
+  const connected = useConnections(
+    showConnections && (open || active),
+    connectedCount,
+  );
   const summaries = connectedAgents(items.values(), now, connected);
-  const pill = agentPillText(summaries, connectedCount);
+  // Once the connections are known, N is the menu's own list, so an agent
+  // reporting under a name no connection carries counts in the pill too.
+  // Until then (or when the host hides them), the server's count.
+  const pill = agentPillText(
+    summaries,
+    connected ? summaries.length : connectedCount,
+  );
   const tone = agentPillTone(summaries);
 
   useEffect(() => {

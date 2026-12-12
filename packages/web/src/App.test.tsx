@@ -8887,6 +8887,64 @@ it("names a working agent's item by its short title and project", async () => {
   ).toBeTruthy();
 });
 
+it("counts an agent with no connection of its own in the pill, the menu and the dialog", async () => {
+  // One signed-in app, ChatGPT (`agents_connected` 1), while Codex works
+  // under a name no connection carries: the menu and the dialog list both,
+  // so the pill must not say "1 agent".
+  await openWorkspace(
+    undefined,
+    {
+      ...snapshot,
+      items: [
+        {
+          ...goal,
+          status: "active",
+          agent_name: "Codex",
+          last_heartbeat_at: "2024-04-03T11:59:30Z",
+        },
+        // An idle claude-code, named only on an old finished item, is no
+        // connected agent anywhere.
+        {
+          ...child,
+          status: "done",
+          agent_name: "claude-code",
+          last_heartbeat_at: "2024-03-20T10:00:00Z",
+        },
+      ],
+      settings: { ...snapshot.settings, agents_connected: 1 },
+    },
+    (path) =>
+      path === "/api/connected-apps"
+        ? Response.json([
+            {
+              id: "grant-chatgpt",
+              label: "ChatGPT",
+              client_name: "ChatGPT",
+              scope: "report",
+              last_used_at: "2024-04-03 11:00:00",
+            },
+          ])
+        : Response.json([]),
+  );
+  const header = within(screen.getByRole("banner"));
+  const pill = await header.findByRole("button", {
+    name: `Codex working on ${goal.title}, 2 agents`,
+  });
+  fireEvent.click(pill);
+  const menu = within(screen.getByRole("dialog", { name: "Agent status" }));
+  expect(
+    Array.from(
+      document.querySelectorAll(".agent-popover-name"),
+      (name) => name.textContent,
+    ),
+  ).toEqual(["Codex", "ChatGPT"]);
+  fireEvent.click(menu.getByRole("button", { name: "Manage agents" }));
+  const panel = within(screen.getByRole("dialog", { name: "Agents" }));
+  expect(
+    await panel.findByRole("heading", { name: "Connected · 2" }),
+  ).toBeTruthy();
+});
+
 it.each([
   ["Nightly", { type: "REVOKE_TOKEN", input: { token_id: "token-nightly" } }],
   ["Docs", { type: "REVOKE_CONNECTED_APP", input: { grant_id: "grant-docs" } }],
