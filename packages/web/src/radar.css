@@ -317,14 +317,6 @@
   color: var(--muted);
 }
 
-/* Today: on while the view rests zoomed into the Today band. */
-/* Pressed, it is filled dark, so it reads apart from Reset beside it. */
-.radar-zoom-controls .radar-today-toggle[aria-pressed="true"] {
-  background: var(--text);
-  color: var(--radar-card);
-  font-weight: 650;
-}
-
 .radar {
   display: flex;
   flex: 1;
@@ -1932,9 +1924,16 @@ path.radar-bubble-token {
   font-size: 0.82rem;
 }
 
-.radar-view-controls button:hover,
-.radar-view-controls button[aria-pressed="true"] {
+.radar-view-controls button:hover {
   background: var(--ring-soft);
+}
+
+/* Both radar toggles stay visibly pressed, even while hovered. */
+.radar-view-controls button[aria-pressed="true"],
+.radar-zoom-controls .radar-today-toggle[aria-pressed="true"] {
+  background: var(--text);
+  color: var(--radar-card);
+  font-weight: 650;
 }
 
 .radar-view-controls .radar-fullscreen {

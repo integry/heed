@@ -17,10 +17,10 @@ function rule(source: string, selector: string) {
   return flat.slice(flat.indexOf("{", at) + 1, flat.indexOf("}", at));
 }
 
-it("fills the Today button dark while the view is zoomed into Today", () => {
+it("fills the Today and Larger view toggles dark while pressed", () => {
   const pressed = rule(
     radarCss,
-    '.radar-zoom-controls .radar-today-toggle[aria-pressed="true"]',
+    '.radar-view-controls button[aria-pressed="true"], .radar-zoom-controls .radar-today-toggle[aria-pressed="true"]',
   );
   expect(pressed).toMatch(/background: var\(--text\)/);
   expect(pressed).toMatch(/color: var\(--radar-card\)/);
