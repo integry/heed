@@ -163,6 +163,10 @@ export type LocalCommandResult = Pick<CommandResult, "summary" | "changes"> & {
   undo?: WorkspaceMutation;
 };
 
+function isAddPrefix(text: string) {
+  return /^add$/i.test(text.trim());
+}
+
 export function useCommandBar(
   save: SaveMutation,
   transcription: boolean,
@@ -417,6 +421,9 @@ export function useCommandBar(
       setValidation("");
       return "view" as const;
     }
+    // A handoff reply was handled locally above. Clarification answers may
+    // also literally be "add", but a command needs a title even on Enter.
+    if (!answerTo && !suggested && isAddPrefix(text)) return false;
     const current = currentChat.current;
     if (
       answerTo &&
@@ -1466,6 +1473,8 @@ export function CommandBar({
   const condensed = compact && !focused && !promptFocused && !command.draft;
   const showPrompts = promptsAllowed && !condensed;
   const typed = Boolean(command.draft.trim());
+  const incompleteAdd =
+    !replyName && !command.canAnswer && isAddPrefix(command.draft);
   const stoppable = command.working && !typed;
   const action = typed
     ? "send"
@@ -1741,7 +1750,7 @@ export function CommandBar({
               Stop
             </button>
           ) : (
-            <button className="command-send" disabled={!typed}>
+            <button className="command-send" disabled={!typed || incompleteAdd}>
               Send
             </button>
           )}

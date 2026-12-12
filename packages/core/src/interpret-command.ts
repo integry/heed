@@ -113,8 +113,8 @@ const timePattern = new RegExp(
   "i",
 );
 const addSchedulePattern = `backlog|this[ -]week|later|${datePattern}`;
-const projectSchedulePattern = new RegExp(
-  `^(.+?) (${addSchedulePattern})$`,
+const trailingSchedulePattern = new RegExp(
+  `^(.+?)\\s+(${addSchedulePattern})$`,
   "i",
 );
 const zoomCellPattern =
@@ -265,7 +265,8 @@ function itemAddition(context: CommandContext) {
       };
     if (label === "later") return { label, date: dates.laterStart };
     const date = commandDate(label, dates);
-    if (date !== undefined) return { label, date };
+    if (date !== undefined)
+      return { label: commandDateWords(label, date, dates), date };
   };
   const create = (
     title: string,
@@ -304,6 +305,13 @@ function itemAddition(context: CommandContext) {
   return { matchProject, schedule, create, inProject };
 }
 
+// Keep verb particles in titles like "Turn the lights on tomorrow".
+// "on" introduces a weekday or calendar date, not a relative date.
+function beforeSchedule(name: string, word: string) {
+  const onDate = weekdays.includes(word.toLowerCase()) || /^\d/.test(word);
+  return name.replace(onDate ? /\s+(?:on|for)$/i : /\s+for$/i, "");
+}
+
 function addItemIntent(title: string, context: CommandContext) {
   const { matchProject, schedule, create, inProject } = itemAddition(context);
   for (const separator of title.matchAll(/(?<=\s)(to|in|into|for)\s+/gi)) {
@@ -315,13 +323,18 @@ function addItemIntent(title: string, context: CommandContext) {
     const { matches, exact } = matchProject(name);
     if (exact) return inProject(itemTitle, name, matches);
 
-    const placed = projectSchedulePattern.exec(name);
+    const placed = trailingSchedulePattern.exec(name);
     if (placed) {
       const [, projectName, band] = placed;
       const when = schedule(band);
-      const projectMatch = matchProject(projectName);
+      // Prefer a complete project name (including a final "on" or "for").
+      const full = matchProject(projectName);
+      const target = full.exact
+        ? projectName
+        : beforeSchedule(projectName, band);
+      const projectMatch = target === projectName ? full : matchProject(target);
       if (when && projectMatch.matches.length)
-        return inProject(itemTitle, projectName, projectMatch.matches, when);
+        return inProject(itemTitle, target, projectMatch.matches, when);
     }
     if (/^(?:to|in)$/i.test(separator[1])) {
       const when = schedule(name);
@@ -329,6 +342,16 @@ function addItemIntent(title: string, context: CommandContext) {
     }
 
     if (matches.length) return inProject(itemTitle, name, matches);
+  }
+  // Project destinations take precedence, including exact names ending in
+  // a date. Otherwise leave the rest of the title (e.g. "talk to Anna") alone.
+  // "Review backlog" is a title; use "in backlog" to unschedule.
+  const dated = trailingSchedulePattern.exec(title);
+  if (dated && dated[2].toLowerCase() !== "backlog") {
+    const when = schedule(dated[2]);
+    if (!when)
+      return { type: "message" as const, text: "Enter a valid calendar date." };
+    return create(beforeSchedule(dated[1], dated[2]), undefined, when);
   }
   return create(title);
 }
@@ -707,7 +730,7 @@ export function interpretCommand(
       ),
     );
   }
-  if ((match = /^add (.+)$/i.exec(text)))
+  if ((match = /^add\s+(.+)$/i.exec(text)))
     return addItemIntent(match[1], context);
   if ((match = /^(?:select|find) (.+)$/i.exec(text)))
     return item(match[1], ({ id }) => ({ type: "select", id }));

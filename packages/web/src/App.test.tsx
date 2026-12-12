@@ -7890,6 +7890,51 @@ it("keeps one selected question as visibility changes and removes it when termin
   expect(socket.send).not.toHaveBeenCalled();
 });
 
+it("keeps the Add item prefix unsent until a title is entered, then confirms its date", async () => {
+  await openWorkspace();
+  fireEvent.click(menuAction("Add item…"));
+  const input = commandInput();
+  const send = screen.getByRole<HTMLButtonElement>("button", { name: "Send" });
+  const socket = TestSocket.current;
+  expect(input.value).toBe("add ");
+  expect(send.disabled).toBe(true);
+  fireEvent.change(input, { target: { value: "  ADD   " } });
+  expect(send.disabled).toBe(true);
+  await act(async () => {
+    fireEvent.submit(input.form!);
+  });
+  expect(input.value).toBe("  ADD   ");
+  expect(socket.send).not.toHaveBeenCalled();
+
+  fireEvent.change(input, {
+    target: { value: "add Check billing logs tomorrow" },
+  });
+  expect(send.disabled).toBe(false);
+  await act(async () => {
+    fireEvent.click(send);
+  });
+  expect(socket.latestRequest()).toMatchObject({
+    type: "ADD_ITEM",
+    input: {
+      title: "Check billing logs",
+      project: "inbox",
+      scheduled_on: "2024-04-04",
+    },
+  });
+  await act(async () =>
+    socket.receive({
+      type: "ACK",
+      seq: 2,
+      requestId: socket.latestRequest().requestId,
+    }),
+  );
+  expect(
+    await screen.findByText(
+      "Added “Check billing logs” to Inbox for tomorrow (Thu).",
+    ),
+  ).toBeTruthy();
+});
+
 it("starts item creation without answering the open handoff in reply mode", async () => {
   const item = { ...goal, handoff: 1, agent_name: "Release agent" } as const;
   await openWorkspace(undefined, { ...snapshot, items: [item] });
