@@ -4844,6 +4844,16 @@ it.each([
   },
 );
 
+it("keeps a sub-item’s inherited project read-only", async () => {
+  await openWorkspace();
+  const stream = within(
+    screen.getByRole("complementary", { name: "Day stream" }),
+  );
+  fireEvent.click(stream.getByRole("button", { name: child.title }));
+  const card = within(screen.getByRole("region", selectedRegion));
+  expect(card.getByRole("heading", { name: child.title })).toBeTruthy();
+  expect(card.queryByRole("button", { name: /^Move to project/ })).toBeNull();
+});
 it("cancels a priority resize with Escape", async () => {
   await openWorkspace();
   const radar = within(screen.getByRole("region", { name: "Attention field" }));

@@ -1406,7 +1406,7 @@ function Workspace({
     const pending = pendingAnswers.get(item.id);
     return {
       projectMove:
-        canEdit && open && view.items.has(item.id)
+        canEdit && open && item.parent_id === null && view.items.has(item.id)
           ? {
               projects: view.projects,
               move: (id: string) =>

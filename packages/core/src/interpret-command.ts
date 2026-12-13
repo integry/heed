@@ -7,6 +7,8 @@ import { z } from "zod";
 
 type Named = { id: string; title: string };
 type CommandItem = Named & {
+  parent_id?: string | null;
+  project_id?: string;
   priority?: number;
   handoff?: number | boolean;
   status?: Status;
@@ -1015,19 +1017,41 @@ export function interpretCommand(
     );
   const placement = projectPlacementIntent(text, context);
   if (placement) return placement;
-  if ((match = /^(?:move (?:(.+?) )?to project|project) (.+)$/i.exec(text))) {
-    const [, target, name] = match;
-    return project(name, (id) => patch(target, { project: id }));
-  }
-  // Keep dates, explicit “to project” and project reordering ahead of this shorthand.
-  if ((match = /^move (?:(.+?) )?to (.+)$/i.exec(text))) {
-    const [, target, name] = match;
+  // Shorthand only claims an exact, known project suffix. Longer requests
+  // (e.g. “move X to Today and add a note”) still go to the assistant.
+  const explicitMove = /^(?:move (?:(.+) )?to project|project) (.+)$/i.exec(
+    text,
+  );
+  const destinationProject =
+    !explicitMove && command.startsWith("move ")
+      ? context.projects
+          ?.filter(({ name }) =>
+            text.toLowerCase().endsWith(" to " + name.toLowerCase()),
+          )
+          .sort((a, b) => b.name.length - a.name.length)[0]
+      : undefined;
+  if (explicitMove || destinationProject) {
+    const name = explicitMove?.[2] ?? destinationProject!.name;
+    const target = explicitMove
+      ? explicitMove[1]
+      : text.slice(5, -(" to " + name).length).trim() || undefined;
     return project(name, (id, destination) =>
-      patch(
-        target,
-        { project: id },
-        (title) => `Moved “${title}” to ${destination}.`,
-      ),
+      item(target, (source) => {
+        if (source.parent_id)
+          return {
+            type: "message",
+            text: "Sub-items inherit their parent’s project. Move the parent instead.",
+          };
+        if (source.project_id === id)
+          return {
+            type: "message",
+            text: `“${source.title}” is already in ${destination}.`,
+          };
+        return mutate(
+          { type: "UPDATE_ITEM", input: { item_id: source.id, project: id } },
+          `Moved “${source.title}” to ${destination}.`,
+        );
+      }),
     );
   }
   if ((match = /^(hide|show|delete) project (.+)$/i.exec(text))) {
