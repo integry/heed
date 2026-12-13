@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import type { AttentionCounts } from "./workspace-view";
 
 /**
  * Wider screens than a phone; phones get the List | Radar switch. Matches the
@@ -48,14 +47,4 @@ export function savePhoneTab(tab: PhoneTab) {
   } catch {
     // Private browsing can refuse storage. The choice lasts for this visit.
   }
-}
-
-/** The one-line header once the list scrolls: "14 need you · 49 up next". */
-export function compactCounts({
-  needs,
-  upNext,
-}: Pick<AttentionCounts, "needs" | "upNext">) {
-  return needs > 0
-    ? `${needs} ${needs === 1 ? "needs" : "need"} you · ${upNext} up next`
-    : `${upNext} up next`;
 }

@@ -2,6 +2,7 @@
 @import "./attention.css";
 @import "./agents.css";
 
+@import "./phone-workspace.css";
 :root {
   font: 15px/1.45 var(--body);
   color: var(--text);

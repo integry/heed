@@ -20,6 +20,7 @@ const KEEPS_SHEET = [
   "[data-radar-bubble]",
   "[data-label-for]",
   ".attention-footer",
+  ".attention-header",
   "dialog",
   "[role='dialog']",
   ".radar-popover",

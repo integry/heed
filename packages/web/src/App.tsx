@@ -59,6 +59,7 @@ import {
   isFirstRun,
 } from "./FirstRun";
 import { SelectedItem } from "./SelectedItem";
+import { PhoneHeader, PhoneList, type PhonePlace } from "./PhoneWorkspace";
 import { usePhoneSheet } from "./phone-sheet";
 import { HiddenPopover } from "./HiddenPopover";
 import { WorkspaceMenu } from "./WorkspaceMenu";
@@ -88,7 +89,6 @@ import {
 } from "./ProjectBadge";
 import { rolledOverAge } from "./AgeTag";
 import {
-  compactCounts,
   readPhoneTab,
   savePhoneTab,
   usePhone,
@@ -109,7 +109,6 @@ import {
   AgentPillPlaceholder,
   CountsPlaceholder,
   HeadlinePlaceholder,
-  PhoneTabs,
   SessionShell,
   StreamPlaceholder,
 } from "./WorkspaceShell";
@@ -1251,15 +1250,24 @@ function Workspace({
   // "N hidden" counts what the person hid; its popover also lists the
   // projects left off the radar for having nothing drawn.
   const counts = countParts(derived.counts);
-  // On a phone the list and the radar are tabs, and scrolling the list
-  // collapses the header and the text line.
+  // Only List/Radar persists. A drawer destination is local to this visit.
   const phone = usePhone();
   const [phoneTab, setPhoneTab] = useState<PhoneTab>(readPhoneTab);
-  const [listScrolled, setListScrolled] = useState(false);
+  const [place, setPlace] = useState<PhonePlace | null>(null);
+  const phoneScroll = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (phone && phoneScroll.current) phoneScroll.current.scrollTop = 0;
+  }, [place, phoneTab, phone, reviewing]);
+  function showPlace(destination: PhonePlace | null) {
+    closeItemCard();
+    setTeaching(null);
+    setReviewing(false);
+    setPlace(destination);
+    choosePhoneTab("list");
+  }
   const choosePhoneTab = (tab: PhoneTab) => {
     setPhoneTab(tab);
     savePhoneTab(tab);
-    setListScrolled(false);
   };
   // A desktop graph can cross the phone breakpoint with an open side
   // card and a saved List tab. Only reset on entry, not on subsequent
@@ -1272,14 +1280,10 @@ function Workspace({
     if (phone && inGraph) revealPhoneGraph();
   }, [phone, inGraph]);
   const inspectedCard = inspected && cardDetails(inspected);
-  // On a phone's Radar view the open card is a bottom sheet over the radar:
+  // List and Radar both show an inspected item in a bottom sheet:
   // a tap outside it or a swipe down closes it (see `usePhoneSheet`).
-  usePhoneSheet(
-    phone &&
-      phoneTab === "radar" &&
-      !firstRun &&
-      Boolean(inspected || teaching),
-    () => (inspected ? closeItemCard() : setTeaching(null)),
+  usePhoneSheet(phone && !firstRun && Boolean(inspected || teaching), () =>
+    inspected ? closeItemCard() : setTeaching(null),
   );
 
   /** What the item card shows beyond the item itself. */
@@ -1795,7 +1799,8 @@ function Workspace({
           note("Nothing rolled over.");
           return true;
         }
-        closeItemCard();
+        if (phone) showPlace(null);
+        else closeItemCard();
         setReviewing(true);
         return true;
       case "reply": {
@@ -2155,43 +2160,61 @@ function Workspace({
       )}
       <p className="day-counts">
         {loading && <CountsPlaceholder />}
-        {[counts.today, counts.done].filter(Boolean).join(" · ")}
-        {counts.hidden && (
+        {phone ? (
+          [
+            derived.counts.today ? derived.counts.today + " left today" : null,
+            counts.done,
+            counts.rolledOver,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        ) : (
           <>
-            {(counts.today || counts.done) && " · "}
-            <HiddenPopover
-              label={counts.hidden}
-              hidden={{ ...derived.hidden, empty: emptyProjects }}
-              projects={view.projects}
-              showEmptyProject={showEmptyProject}
-              showProject={
-                canEdit
-                  ? (id) =>
-                      connection.mutate({
-                        type: "UPDATE_PROJECT",
-                        project_id: id,
-                        input: { hidden: 0 },
-                      })
-                  : undefined
-              }
-              showItem={
-                canEdit ? (id) => updateItem(id, { hidden: false }) : undefined
-              }
-              openItem={selectStreamItem}
-            />
+            {[counts.today, counts.done].filter(Boolean).join(" · ")}
+            {counts.hidden && (
+              <>
+                {(counts.today || counts.done) && " · "}
+                <HiddenPopover
+                  label={counts.hidden}
+                  hidden={{ ...derived.hidden, empty: emptyProjects }}
+                  projects={view.projects}
+                  showEmptyProject={showEmptyProject}
+                  showProject={
+                    canEdit
+                      ? (id) =>
+                          connection.mutate({
+                            type: "UPDATE_PROJECT",
+                            project_id: id,
+                            input: { hidden: 0 },
+                          })
+                      : undefined
+                  }
+                  showItem={
+                    canEdit
+                      ? (id) => updateItem(id, { hidden: false })
+                      : undefined
+                  }
+                  openItem={selectStreamItem}
+                />
+              </>
+            )}
+            {counts.rolledOver &&
+              (counts.today || counts.done || counts.hidden
+                ? ` · ${counts.rolledOver}`
+                : counts.rolledOver)}
           </>
         )}
-        {counts.rolledOver &&
-          (counts.today || counts.done || counts.hidden
-            ? ` · ${counts.rolledOver}`
-            : counts.rolledOver)}
       </p>
     </div>
   );
 
   // List keeps the lens mounted with display:none. Re-measure it in
   // Radar's layout effect when it becomes visible, before the next paint.
-  const visiblePhoneTab = phone ? (firstRun ? "list" : phoneTab) : undefined;
+  const visiblePhoneTab = phone
+    ? !loading && !state.items.size
+      ? "list"
+      : phoneTab
+    : undefined;
   const workspace = (
     <div
       className="attention-app"
@@ -2200,90 +2223,122 @@ function Workspace({
       // A new workspace's phone shows the List view, where its card sits.
       data-phone-tab={visiblePhoneTab}
       data-first-run={firstRun || undefined}
-      data-scrolled={(phone && listScrolled) || undefined}
+      data-reviewing={(phone && reviewing) || undefined}
       data-cold-start={coldStartPhase ?? undefined}
     >
       <header className="attention-header">
-        <WorkspaceMenu
-          wordmark={<Wordmark />}
-          lensId={lens.id}
-          headerStart={HeaderStart && <HeaderStart {...slotProps} />}
-          headerEnd={HeaderEnd && <HeaderEnd {...slotProps} />}
-          backToRadar={
-            lens.id === "dependencies" && radarLens ? closeGraph : undefined
-          }
-          addItem={() => {
-            // Focus first: focusing the line reopens the conversation, which
-            // a new command then closes.
-            command.line.current?.focus({ preventScroll: true });
-            setReplyId(undefined);
-            command.newCommand();
-            command.setDraft("add ");
-          }}
-          addDisabled={!live || command.busy || Boolean(command.voice)}
-          openHistory={() => setActivePanel({ kind: "history" })}
-          openHidden={() => setActivePanel({ kind: "hidden" })}
-          hiddenCount={derived.counts.hidden}
-          showFinished={showGhosts}
-          toggleFinished={() => setShowGhosts(!showGhosts)}
-          openAgents={() => setActivePanel({ kind: "agents" })}
-          openGuidance={() => setActivePanel({ kind: "guidance" })}
-          guidanceDisabled={!state.settings}
-          openSettings={
-            options?.extraSettingsScreens?.length
-              ? () => setActivePanel({ kind: "host" })
-              : undefined
-          }
-          version={import.meta.env.HEED_VERSION}
-        />
-        {phone && listScrolled && (
-          <p className="phone-summary">{compactCounts(derived.counts)}</p>
-        )}
-        {!phone && daySentence}
-        <div className="attention-meta">
-          {/* The first-run card's Connect an agent does what this would. */}
-          {loading && <AgentPillPlaceholder />}
-          {!loading && !firstRun && (
-            <AgentStatus
-              compact={phone && listScrolled}
-              items={view.items}
-              projects={view.projects}
-              now={now}
-              live={live}
-              connectedCount={connectedCount}
-              showConnections={!options?.hideScreens?.includes("tokens")}
-              select={(id) => selectStreamItem(id)}
-              manage={() => setActivePanel({ kind: "agents" })}
-            />
-          )}
-          <time>{date}</time>
-        </div>
-      </header>
-
-      {/* An empty workspace has nothing to switch between; while loading
-          the switch keeps its row, so nothing moves when the data comes. */}
-      {phone && (loading || state.items.size > 0) && (
-        <PhoneTabs
-          tab={phoneTab}
-          choose={loading ? undefined : choosePhoneTab}
-        />
-      )}
-      <main
-        className="attention-stage"
-        onScroll={
-          phone
-            ? (event) => {
-                const scrolled = event.currentTarget.scrollTop > 8;
-                if (scrolled !== listScrolled) setListScrolled(scrolled);
+        {phone ? (
+          <PhoneHeader
+            day={derived}
+            items={view.items}
+            now={now}
+            connectedCount={connectedCount}
+            showConnections={!options?.hideScreens?.includes("tokens")}
+            tab={phoneTab}
+            choose={
+              !loading && state.items.size
+                ? (tab) => {
+                    closeItemCard();
+                    setTeaching(null);
+                    setReviewing(false);
+                    if (tab === "radar" && !inGraph && radarLens)
+                      setLensId(radarLens.id);
+                    choosePhoneTab(tab);
+                  }
+                : undefined
+            }
+            finished={showGhosts}
+            toggle={() => setShowGhosts(!showGhosts)}
+            showPlace={showPlace}
+            review={() => {
+              showPlace(null);
+              setReviewing(true);
+            }}
+            open={(kind) => setActivePanel({ kind })}
+            loading={loading}
+            slots={
+              <>
+                {HeaderStart && <HeaderStart {...slotProps} />}
+                {HeaderEnd && <HeaderEnd {...slotProps} />}
+              </>
+            }
+            backToRadar={
+              lens.id === "dependencies" && radarLens
+                ? () => {
+                    closeGraph();
+                    choosePhoneTab("radar");
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <>
+            <WorkspaceMenu
+              wordmark={<Wordmark />}
+              lensId={lens.id}
+              headerStart={HeaderStart && <HeaderStart {...slotProps} />}
+              headerEnd={HeaderEnd && <HeaderEnd {...slotProps} />}
+              backToRadar={
+                lens.id === "dependencies" && radarLens ? closeGraph : undefined
               }
-            : undefined
-        }
-      >
+              addItem={() => {
+                // Focus first: focusing the line reopens the conversation, which
+                // a new command then closes.
+                command.line.current?.focus({ preventScroll: true });
+                setReplyId(undefined);
+                command.newCommand();
+                command.setDraft("add ");
+              }}
+              addDisabled={!live || command.busy || Boolean(command.voice)}
+              openHistory={() => setActivePanel({ kind: "history" })}
+              openHidden={() => setActivePanel({ kind: "hidden" })}
+              hiddenCount={derived.counts.hidden}
+              showFinished={showGhosts}
+              toggleFinished={() => setShowGhosts(!showGhosts)}
+              openAgents={() => setActivePanel({ kind: "agents" })}
+              openGuidance={() => setActivePanel({ kind: "guidance" })}
+              guidanceDisabled={!state.settings}
+              openSettings={
+                options?.extraSettingsScreens?.length
+                  ? () => setActivePanel({ kind: "host" })
+                  : undefined
+              }
+              version={import.meta.env.HEED_VERSION}
+            />
+            {daySentence}{" "}
+            <div className="attention-meta">
+              {/* The first-run card's Connect an agent does what this would. */}
+              {loading && <AgentPillPlaceholder />}
+              {!loading && !firstRun && (
+                <AgentStatus
+                  items={view.items}
+                  projects={view.projects}
+                  now={now}
+                  live={live}
+                  connectedCount={connectedCount}
+                  showConnections={!options?.hideScreens?.includes("tokens")}
+                  select={(id) => selectStreamItem(id)}
+                  manage={() => setActivePanel({ kind: "agents" })}
+                />
+              )}
+              <time>{date}</time>
+            </div>
+          </>
+        )}
+      </header>
+      <main className="attention-stage">
         <section
           className="attention-field"
+          ref={phoneScroll}
           data-lens={lens.id}
           aria-keyshortcuts="1 2 3 4"
-          aria-label={lens.id === "radar" ? "Attention field" : lens.label}
+          aria-label={
+            phone
+              ? undefined
+              : lens.id === "radar"
+                ? "Attention field"
+                : lens.label
+          }
           onClick={(event) => {
             if (
               event.target instanceof Element &&
@@ -2292,9 +2347,36 @@ function Workspace({
               command.setHistoryOpen(false);
           }}
         >
-          {phone && daySentence}
+          {phone &&
+            (!place || visiblePhoneTab === "radar" || firstRun) &&
+            !reviewing &&
+            daySentence}
+          {phone &&
+            visiblePhoneTab === "list" &&
+            !reviewing &&
+            !loading &&
+            !firstRun && (
+              <div inert={Boolean(inspected || teaching)}>
+                <PhoneList
+                  day={derived}
+                  projects={view.projects}
+                  now={now}
+                  place={place}
+                  showPlace={showPlace}
+                  select={selectStreamItem}
+                />
+              </div>
+            )}
           <div
             className="attention-lens"
+            role={phone ? "region" : undefined}
+            aria-label={
+              phone
+                ? lens.id === "radar"
+                  ? "Attention field"
+                  : lens.label
+                : undefined
+            }
             onPointerOver={(event) => {
               if (!reviewing || !(event.target instanceof Element)) return;
               const bubble = event.target.closest(
@@ -2421,174 +2503,176 @@ function Workspace({
             status={phone && phoneTab === "list" ? loadingStatus : undefined}
           />
         ) : (
-          <AttentionStream
-            groups={derived.groups}
-            rolledOver={derived.rolledOver}
-            reviewButton={reviewButton}
-            notes={derived.notes}
-            timezone={timezone}
-            items={view.items}
-            projects={view.projects}
-            now={now}
-            selectedId={selectedId}
-            select={selectStreamItem}
-            editTitle={
-              canEdit ? (id) => selectStreamItem(id, false, true) : undefined
-            }
-            reorder={canEdit ? connection.mutate : undefined}
-            triage={canEdit ? triage : undefined}
-            reviewing={reviewing}
-            setReviewing={setReviewing}
-            highlightedId={highlightedId}
-            highlight={setLinkedId}
-            finish={canEdit ? (item) => finishItem(item, "done") : undefined}
-            answers={{
-              pending: pendingAnswers,
-              replying: replyTarget?.id,
-              answer: answerLater,
-              reply: typeReply,
-              disabled: !live || command.busy,
-              replyDisabled: command.clarification,
-            }}
-            closeCard={inspected ? closeItemCard : () => setTeaching(null)}
-            start={
-              firstRun && (
-                <FirstRun
-                  connect={() => setActivePanel({ kind: "agents" })}
-                  say={fillLine}
-                  disabled={!live || command.busy || Boolean(command.voice)}
-                />
-              )
-            }
-            card={
-              inspected ? (
-                <SelectedItem
-                  key={inspected.id}
-                  item={view.items.get(inspected.id) ?? inspected}
-                  {...inspectedCard}
-                  activity={activity}
-                  titleEditRequest={selectedItem?.titleEditRequest}
-                  titleEditEnded={() =>
-                    updateSelectedItem((current) =>
-                      current?.titleEditRequest === undefined
-                        ? current
-                        : { ...current, titleEditRequest: undefined },
-                    )
-                  }
-                  rename={
-                    canEdit
-                      ? (title) => updateItem(inspected.id, { title })
-                      : undefined
-                  }
-                  history={
-                    <ItemActivity
-                      item={inspected}
-                      activity={activity}
-                      timezone={timezone}
-                      live={live}
-                      save={connection.save}
-                    />
-                  }
-                  openGraph={openGraph}
-                  links={inspectedLinks ?? undefined}
-                  selectItem={selectStreamItem}
-                  startDependencyPick={
-                    canPickDependency ? startDependencyPick : undefined
-                  }
-                  unlink={
-                    live
-                      ? (edge) =>
-                          connection.mutate({
-                            type: "SET_DEPENDENCY",
-                            input: { ...edge, action: "remove" },
-                          })
-                      : undefined
-                  }
-                  state={
-                    derived.notes.get(inspected.id)?.after
-                      ? "waiting"
-                      : derived.notes.get(inspected.id)?.ready
-                        ? "ready"
+          (!phone || reviewing || firstRun || inspected || teaching) && (
+            <AttentionStream
+              groups={derived.groups}
+              rolledOver={derived.rolledOver}
+              reviewButton={reviewButton}
+              notes={derived.notes}
+              timezone={timezone}
+              items={view.items}
+              projects={view.projects}
+              now={now}
+              selectedId={selectedId}
+              select={selectStreamItem}
+              editTitle={
+                canEdit ? (id) => selectStreamItem(id, false, true) : undefined
+              }
+              reorder={canEdit ? connection.mutate : undefined}
+              triage={canEdit ? triage : undefined}
+              reviewing={reviewing}
+              setReviewing={setReviewing}
+              highlightedId={highlightedId}
+              highlight={setLinkedId}
+              finish={canEdit ? (item) => finishItem(item, "done") : undefined}
+              answers={{
+                pending: pendingAnswers,
+                replying: replyTarget?.id,
+                answer: answerLater,
+                reply: typeReply,
+                disabled: !live || command.busy,
+                replyDisabled: command.clarification,
+              }}
+              closeCard={inspected ? closeItemCard : () => setTeaching(null)}
+              start={
+                firstRun && (
+                  <FirstRun
+                    connect={() => setActivePanel({ kind: "agents" })}
+                    say={fillLine}
+                    disabled={!live || command.busy || Boolean(command.voice)}
+                  />
+                )
+              }
+              card={
+                inspected ? (
+                  <SelectedItem
+                    key={inspected.id}
+                    item={view.items.get(inspected.id) ?? inspected}
+                    {...inspectedCard}
+                    activity={activity}
+                    titleEditRequest={selectedItem?.titleEditRequest}
+                    titleEditEnded={() =>
+                      updateSelectedItem((current) =>
+                        current?.titleEditRequest === undefined
+                          ? current
+                          : { ...current, titleEditRequest: undefined },
+                      )
+                    }
+                    rename={
+                      canEdit
+                        ? (title) => updateItem(inspected.id, { title })
                         : undefined
-                  }
-                  keep={
-                    canEdit
-                      ? () =>
-                          connection.mutate({
-                            type: "KEEP_ITEM",
-                            input: { item_id: inspected.id },
-                          })
-                      : undefined
-                  }
-                  deleteUnwanted={
-                    canEdit
-                      ? () => {
-                          connection.mutate({
-                            type: "DELETE_UNWANTED_ITEM",
-                            input: { item_id: inspected.id },
-                          });
-                          setSelectedItem(null);
-                        }
-                      : undefined
-                  }
-                  remove={
-                    canEdit
-                      ? () =>
-                          confirmMutation(
-                            {
-                              type: "DELETE_ITEM",
+                    }
+                    history={
+                      <ItemActivity
+                        item={inspected}
+                        activity={activity}
+                        timezone={timezone}
+                        live={live}
+                        save={connection.save}
+                      />
+                    }
+                    openGraph={openGraph}
+                    links={inspectedLinks ?? undefined}
+                    selectItem={selectStreamItem}
+                    startDependencyPick={
+                      canPickDependency ? startDependencyPick : undefined
+                    }
+                    unlink={
+                      live
+                        ? (edge) =>
+                            connection.mutate({
+                              type: "SET_DEPENDENCY",
+                              input: { ...edge, action: "remove" },
+                            })
+                        : undefined
+                    }
+                    state={
+                      derived.notes.get(inspected.id)?.after
+                        ? "waiting"
+                        : derived.notes.get(inspected.id)?.ready
+                          ? "ready"
+                          : undefined
+                    }
+                    keep={
+                      canEdit
+                        ? () =>
+                            connection.mutate({
+                              type: "KEEP_ITEM",
                               input: { item_id: inspected.id },
-                            },
-                            `Deleted “${inspected.title}” and any children.`,
-                          )
-                      : undefined
-                  }
-                  teachUnwanted={
-                    canEdit
-                      ? () =>
-                          void teachUnwanted(
-                            view.items.get(inspected.id) ?? inspected,
-                          ).catch((error: unknown) =>
-                            notify(
-                              error instanceof Error
-                                ? error.message
-                                : "Couldn’t delete the item.",
-                            ),
-                          )
-                      : undefined
-                  }
-                  finish={
-                    canEdit
-                      ? (status) => finishItem(inspected, status)
-                      : undefined
-                  }
-                  reopen={
-                    canEdit
-                      ? () =>
-                          connection.mutate({
-                            type: "REOPEN_ITEM",
-                            input: {
-                              item_id: inspected.id,
-                              reason: "Reopened from the item card",
-                            },
-                          })
-                      : undefined
-                  }
-                  close={closeItemCard}
-                />
-              ) : teaching ? (
-                <UnwantedProposal
-                  teaching={teaching}
-                  live={live}
-                  save={connection.save}
-                  done={(message) => {
-                    setTeaching(null);
-                    if (message) notify(message);
-                  }}
-                />
-              ) : undefined
-            }
-          />
+                            })
+                        : undefined
+                    }
+                    deleteUnwanted={
+                      canEdit
+                        ? () => {
+                            connection.mutate({
+                              type: "DELETE_UNWANTED_ITEM",
+                              input: { item_id: inspected.id },
+                            });
+                            setSelectedItem(null);
+                          }
+                        : undefined
+                    }
+                    remove={
+                      canEdit
+                        ? () =>
+                            confirmMutation(
+                              {
+                                type: "DELETE_ITEM",
+                                input: { item_id: inspected.id },
+                              },
+                              `Deleted “${inspected.title}” and any children.`,
+                            )
+                        : undefined
+                    }
+                    teachUnwanted={
+                      canEdit
+                        ? () =>
+                            void teachUnwanted(
+                              view.items.get(inspected.id) ?? inspected,
+                            ).catch((error: unknown) =>
+                              notify(
+                                error instanceof Error
+                                  ? error.message
+                                  : "Couldn’t delete the item.",
+                              ),
+                            )
+                        : undefined
+                    }
+                    finish={
+                      canEdit
+                        ? (status) => finishItem(inspected, status)
+                        : undefined
+                    }
+                    reopen={
+                      canEdit
+                        ? () =>
+                            connection.mutate({
+                              type: "REOPEN_ITEM",
+                              input: {
+                                item_id: inspected.id,
+                                reason: "Reopened from the item card",
+                              },
+                            })
+                        : undefined
+                    }
+                    close={closeItemCard}
+                  />
+                ) : teaching ? (
+                  <UnwantedProposal
+                    teaching={teaching}
+                    live={live}
+                    save={connection.save}
+                    done={(message) => {
+                      setTeaching(null);
+                      if (message) notify(message);
+                    }}
+                  />
+                ) : undefined
+              }
+            />
+          )
         )}
       </main>
 
@@ -2612,7 +2696,7 @@ function Workspace({
         <CommandBar
           compactHistory={heavyDay}
           dismissConversation={dismissConversation}
-          compact={phone && (listScrolled || reviewing)}
+          compact={phone && reviewing}
           command={command}
           showMentions={showReplyMentions}
           promptList={
@@ -2839,7 +2923,26 @@ function Workspace({
           <ShadowJudgeAgreement revision={state.judgeAgreementRevision} />
         </Panel>
       )}
-      {panel === "host" && (
+      {panel === "host" && !options?.extraSettingsScreens?.length && (
+        <Panel title="Settings" close={closePanel} className="phone-settings">
+          <button
+            type="button"
+            onClick={() => setActivePanel({ kind: "hidden" })}
+          >
+            Hidden items · {derived.counts.hidden}
+          </button>
+          {!options?.hideScreens?.includes("notifications") && (
+            <button
+              type="button"
+              onClick={() => setActivePanel({ kind: "push" })}
+            >
+              Notifications
+            </button>
+          )}
+          <small>Heed {import.meta.env.HEED_VERSION}</small>
+        </Panel>
+      )}
+      {panel === "host" && Boolean(options?.extraSettingsScreens?.length) && (
         <SettingsPanel
           screens={options?.extraSettingsScreens ?? []}
           screenProps={screenProps}

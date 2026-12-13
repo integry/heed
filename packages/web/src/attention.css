@@ -2355,152 +2355,26 @@ button.chat-chip:hover {
   user-select: all;
 }
 
-.phone-tabs,
-.phone-summary,
 .phone-sheet-handle {
   display: none;
 }
-
 @media (max-width: 760px) {
-  .attention-stream:not([data-review])
-    > [data-group="needs"]:has(+ [data-group="today"]) {
-    max-height: calc(var(--attention-height, 100dvh) * 0.3);
-  }
-
-  .attention-stream > [data-group="needs"][data-more-below]::after {
-    content: "";
-    display: block;
-    position: sticky;
-    bottom: -12px;
-    height: 28px;
-    margin: -28px -14px 0;
-    pointer-events: none;
-    background: linear-gradient(
-      transparent,
-      color-mix(in srgb, var(--attention-soft) 55%, var(--card))
-    );
-  }
-
   .attention-app {
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
-    gap: 6px;
-    padding-block-start: max(10px, env(safe-area-inset-top));
-    padding-block-end: max(8px, env(safe-area-inset-bottom));
-    padding-inline: max(16px, env(safe-area-inset-left))
-      max(16px, env(safe-area-inset-right));
-  }
-
-  /* An empty workspace has no List | Radar switch, so no row for it. */
-  .attention-app:not(:has(> .phone-tabs)) {
     grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 0;
+    padding: max(6px, env(safe-area-inset-top)) env(safe-area-inset-right)
+      max(10px, env(safe-area-inset-bottom)) env(safe-area-inset-left);
   }
-
-  /* One header line: the wordmark, the count once scrolled, and agents. */
-  .attention-header {
-    flex-wrap: nowrap;
-    align-items: center;
-    min-width: 0;
-  }
-
-  .attention-meta {
-    flex-wrap: nowrap;
-    min-width: 0;
-  }
-
-  .attention-meta time,
-  .agent-pill-what {
-    display: none;
-  }
-
-  .phone-summary {
-    display: block;
-    flex: 1;
-    min-width: 0;
-    margin: 0;
-    overflow: hidden;
-    color: var(--attention);
-    font: 650 14px / 1.2 var(--body);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .attention-app[data-scrolled] .attention-header {
-    gap: 6px;
-  }
-
-  .attention-app[data-scrolled] .agent-pill {
-    gap: 5px;
-    padding-inline: 8px;
-  }
-
-  .attention-app[data-scrolled] .phone-summary {
-    white-space: normal;
-    text-wrap: balance;
-  }
-
-  /* The List | Radar switch. */
-  /* A quiet segmented control: a muted track and, for the active option, a
-     lighter pill (white in the light theme) at the normal weight. Solid dark stays reserved for the
-     single primary action, such as "✓ Done". */
-  .phone-tabs {
-    display: flex;
-    gap: 2px;
-    padding: 2px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--ring-soft);
-  }
-
-  .phone-tabs button {
-    flex: 1;
-    min-height: 32px;
-    padding: 4px 12px;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font: 400 13.5px / 1.2 var(--body);
-  }
-
-  .phone-tabs button[aria-selected="true"] {
-    background: var(--segment-active);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
-    color: var(--text);
-    font-weight: 400;
-  }
-
-  /* List: the headline, Needs you, Up next, then the rolled-over banner. */
   .attention-app[data-phone-tab="list"] .attention-lens {
     display: none;
   }
 
-  .attention-card[data-group="today"] {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .attention-card[data-group="today"] > .attention-banner {
-    order: 1;
-  }
-
-  /* Radar: the full width and height, and the card below when one is open. */
   .attention-app[data-phone-tab="radar"] .attention-stream:not([data-card]) {
     display: none;
   }
 
-  .attention-app[data-phone-tab="radar"] .attention-stage {
-    position: relative;
-    grid-template-rows: 100%;
-    overflow: hidden;
-  }
-
-  /*
-   * The open item card is a bottom sheet over the radar, which stays in view
-   * above it: a tap outside, a swipe down or its × closes it. It is at most
-   * the stage's height, the space between the List | Radar switch and the
-   * command bar, and may cover the radar card's legend and zoom row.
-   */
-  .attention-app[data-phone-tab="radar"] .attention-stream[data-card] {
+  /* Both phone views keep the workspace behind the item sheet. */
+  .attention-app[data-phone-tab] .attention-stream[data-card] {
     position: absolute;
     inset: auto 0 0;
     z-index: 20;
@@ -2517,7 +2391,7 @@ button.chat-chip:hover {
     transition: transform 160ms ease;
   }
 
-  .attention-app[data-phone-tab="radar"]
+  .attention-app[data-phone-tab]
     .attention-stream[data-card]
     > .phone-sheet-handle {
     position: sticky;
@@ -2531,7 +2405,7 @@ button.chat-chip:hover {
     touch-action: none;
   }
 
-  .attention-app[data-phone-tab="radar"]
+  .attention-app[data-phone-tab]
     .attention-stream[data-card]
     > .phone-sheet-handle::before {
     content: "";
@@ -2544,15 +2418,13 @@ button.chat-chip:hover {
   }
 
   /* The sheet holds the card alone; the lists stay on the List view. */
-  .attention-app[data-phone-tab="radar"]
+  .attention-app[data-phone-tab]
     .attention-stream[data-card]
     > :not(.phone-sheet-handle, .item-card, .not-wanted) {
     display: none;
   }
 
-  .attention-app[data-phone-tab="radar"]
-    .attention-stream[data-card]
-    > .item-card {
+  .attention-app[data-phone-tab] .attention-stream[data-card] > .item-card {
     /* The card fits the sheet: its body scrolls and its actions stay pinned. */
     flex: 0 1 auto;
     min-height: 0;
@@ -2562,7 +2434,7 @@ button.chat-chip:hover {
     box-shadow: none;
   }
 
-  .attention-app[data-phone-tab="radar"]
+  .attention-app[data-phone-tab]
     .attention-stream[data-card]
     > .item-card
     > .item-card-body {
@@ -2585,15 +2457,13 @@ button.chat-chip:hover {
   }
 
   .attention-stage {
+    position: relative;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: max-content max-content;
+    grid-template-rows: minmax(0, 1fr);
     align-content: start;
-    gap: 10px;
-    /* The last row scrolls clear of the dock's top border. */
-    padding-bottom: 12px;
-    overflow: auto;
+    gap: 0;
+    overflow: hidden;
   }
-
   .attention-field[data-lens="radar"] .day-sentence {
     position: static;
     max-width: 100%;
@@ -2631,10 +2501,9 @@ button.chat-chip:hover {
     width: auto;
     max-width: none;
     justify-self: stretch;
-    margin-inline: calc(-1 * max(16px, env(safe-area-inset-left)))
-      calc(-1 * max(16px, env(safe-area-inset-right)));
-    padding: 8px max(16px, env(safe-area-inset-right)) 0
-      max(16px, env(safe-area-inset-left));
+    margin-inline: 0;
+    padding: 8px max(12px, env(safe-area-inset-right)) 0
+      max(12px, env(safe-area-inset-left));
     border-top: 1px solid var(--border);
     background: var(--page);
   }
@@ -2935,8 +2804,7 @@ button.chat-chip:hover {
 
 /* First run: a new workspace (no items, no agent) has no legend, zoom
    toolbar or List | Radar switch to show; its card starts it instead. */
-.attention-app[data-first-run] .radar-footer,
-.attention-app[data-first-run] .phone-tabs {
+.attention-app[data-first-run] .radar-footer {
   display: none;
 }
 
@@ -3060,13 +2928,6 @@ button.chat-chip:hover {
 
 /* A phone's pill shows only its lead ("2 agents"). */
 @media (max-width: 760px) {
-  /* Reserve the loaded geometry without suggesting controls or items
-     that an empty workspace won't have. */
-  .phone-tabs[aria-hidden="true"] {
-    visibility: hidden;
-    min-height: 38px;
-  }
-
   .shell-pill {
     width: 6rem;
     visibility: hidden;

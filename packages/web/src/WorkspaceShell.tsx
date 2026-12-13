@@ -11,7 +11,7 @@ import { Microphone } from "./CommandBar";
 import { voiceAvailable } from "./command-voice";
 import { LargeViewControls, useLargeView } from "./LargeView";
 import type { Lens } from "./lenses";
-import { readPhoneTab, usePhone, type PhoneTab } from "./phone-layout";
+import { readPhoneTab, usePhone } from "./phone-layout";
 import type { SaveMutation } from "./workspace-controls";
 import type { Toasts } from "./toasts";
 
@@ -73,32 +73,6 @@ export function StreamPlaceholder({ status }: { status?: string }) {
   );
 }
 
-/** The List | Radar switch, which keeps its row from the first paint. */
-export function PhoneTabs({
-  tab,
-  choose,
-}: {
-  tab: PhoneTab;
-  choose?: (tab: PhoneTab) => void;
-}) {
-  if (!choose) return <div className="phone-tabs" aria-hidden="true" />;
-  return (
-    <div className="phone-tabs" role="tablist" aria-label="View">
-      {(["list", "radar"] as const).map((option) => (
-        <button
-          key={option}
-          type="button"
-          role="tab"
-          aria-selected={tab === option}
-          onClick={() => choose(option)}
-        >
-          {option === "list" ? "List" : "Radar"}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 const ignore = () => {};
 const noItems: ReadonlyMap<string, CanvasItem> = new Map();
 const noToasts: Toasts = { show: () => 0, dismiss: ignore, clear: ignore };
@@ -143,23 +117,32 @@ export function SessionShell({ lens, status }: { lens: Lens; status: string }) {
       data-cold-start="loading"
     >
       <header className="attention-header">
-        {/* The workspace menu's trigger, inert until the workspace loads, so
-            the wordmark does not move when it comes. */}
-        <div className="wordmark-menu">
-          <span className="wordmark-trigger" data-inert>
+        {phone ? (
+          <>
+            <span className="phone-menu" aria-hidden="true" />
             <span className="wordmark">heed</span>
-            <span className="wordmark-caret" aria-hidden="true">
-              ▾
-            </span>
-          </span>
-        </div>
-        {!phone && daySentence}
-        <div className="attention-meta">
-          <AgentPillPlaceholder />
-          <time>{date}</time>
-        </div>
+          </>
+        ) : (
+          <>
+            {" "}
+            {/* The workspace menu's trigger, inert until the workspace loads, so
+            the wordmark does not move when it comes. */}
+            <div className="wordmark-menu">
+              <span className="wordmark-trigger" data-inert>
+                <span className="wordmark">heed</span>
+                <span className="wordmark-caret" aria-hidden="true">
+                  ▾
+                </span>
+              </span>
+            </div>
+            {daySentence}
+            <div className="attention-meta">
+              <AgentPillPlaceholder />
+              <time>{date}</time>
+            </div>
+          </>
+        )}
       </header>
-      {phone && <PhoneTabs tab={tab} />}
       <main className="attention-stage">
         <section
           className="attention-field"

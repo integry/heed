@@ -1,0 +1,267 @@
+@media (max-width: 760px) {
+  .attention-app .attention-header {
+    min-width: 0;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 0 12px 4px 4px;
+  }
+  .attention-header .wordmark {
+    margin-inline-end: auto;
+  }
+  .phone-menu,
+  .phone-status,
+  .phone-switch,
+  .phone-drawer nav button,
+  .phone-settings > button,
+  .phone-list button {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+  }
+  .phone-menu {
+    flex: none;
+    width: 44px;
+    justify-content: center;
+    margin-right: -8px;
+  }
+  .phone-switch {
+    min-height: 38px;
+    padding: 0 15px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    font-size: 14px;
+    font-weight: 550;
+    background: var(--surface);
+  }
+  .phone-status {
+    gap: 5px;
+    font-size: 13px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .phone-status[data-urgent="true"] {
+    color: var(--attention);
+  }
+  .phone-status span {
+    font-size: 9px;
+  }
+  .phone-drawer[open] {
+    position: fixed;
+    inset: 0 auto 0 0;
+    margin: 0;
+    width: min(80vw, 340px);
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    padding: max(16px, env(safe-area-inset-top)) 20px
+      max(16px, env(safe-area-inset-bottom))
+      max(20px, env(safe-area-inset-left));
+    overscroll-behavior: contain;
+  }
+  .phone-drawer .panel-heading {
+    margin-bottom: 8px;
+    min-height: 44px;
+  }
+  .phone-drawer .panel-heading h2 {
+    font: 700 18px var(--display);
+  }
+  .phone-drawer .panel-heading button {
+    width: 44px;
+    height: 44px;
+    max-width: 44px;
+    max-height: 44px;
+    margin-right: -10px;
+  }
+  .phone-drawer nav button,
+  .phone-settings > button {
+    width: 100%;
+    justify-content: space-between;
+    min-height: 48px;
+    gap: 8px;
+    font-size: 16px;
+  }
+  .phone-drawer nav button span {
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .phone-drawer nav + nav {
+    margin: 12px 0;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .phone-switch-track {
+    display: block;
+    flex: none;
+    width: 44px;
+    padding: 3px;
+    border-radius: 20px;
+    background: var(--border);
+  }
+  .phone-switch-track::before {
+    content: "";
+    display: block;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--surface);
+  }
+  [aria-checked="true"] .phone-switch-track {
+    background: var(--text);
+  }
+  [aria-checked="true"] .phone-switch-track::before {
+    margin-left: auto;
+  }
+  .attention-app .day-sentence {
+    padding: 10px 20px 14px;
+    margin: 0;
+  }
+  .attention-app .day-sentence h1 {
+    font-size: clamp(24px, 7vw, 32px);
+  }
+  .attention-app .day-counts {
+    font: 13px/1.4 var(--body);
+    margin-top: 4px;
+  }
+  .attention-app .attention-stage > * {
+    grid-area: 1/1;
+  }
+  .attention-app[data-phone-tab="list"] .attention-field {
+    display: block;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding-bottom: 12px;
+  }
+  .attention-app:is([data-first-run], [data-reviewing]) .attention-stage,
+  .attention-app:has(.attention-stream[data-loading]) .attention-stage {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .attention-app .attention-stage > .attention-stream:not([data-card]) {
+    grid-row: 2;
+    overflow: auto;
+    padding: 0;
+  }
+  .attention-app[data-phone-tab="radar"] .attention-stage {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .attention-app[data-phone-tab="radar"] .attention-field .radar-frame {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  .attention-app[data-phone-tab] .attention-card {
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+  }
+  .attention-app .attention-stream[data-review] > [data-group="needs"] {
+    max-height: none;
+    overflow: visible;
+  }
+  .attention-app .attention-review-bar,
+  .attention-app .attention-rows > li[data-review] {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .attention-app .attention-rows > li[data-review] {
+    margin: 0 -14px;
+    padding-inline: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .attention-app .attention-stream[data-card] {
+    padding: 0;
+    gap: 0;
+  }
+  .attention-app[data-phone-tab="list"] .attention-stream[data-card] {
+    box-shadow: 0 0 0 100vmax #0003;
+  }
+  .attention-app .command-bar {
+    width: 100%;
+  }
+  .attention-app .command-prompts {
+    display: none;
+  }
+  .phone-list button {
+    width: 100%;
+    padding: 11px 20px;
+    gap: 12px;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+  .phone-questions {
+    background: var(--attention-soft);
+    border-block: 1px solid
+      color-mix(in srgb, var(--attention) 35%, transparent);
+  }
+  .phone-questions button {
+    align-items: flex-start;
+  }
+  .phone-questions strong {
+    display: block;
+    font-weight: 600;
+    font-size: 16px;
+  }
+  .phone-questions strong + span {
+    display: block;
+    margin-top: 3px;
+    font-size: 14px;
+    color: color-mix(in srgb, var(--text) 78%, var(--muted));
+    white-space: pre-line;
+  }
+  .phone-questions button > span:last-child {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 19px;
+    line-height: 1;
+  }
+  .phone-questions .phone-more {
+    padding-left: 60px;
+    color: var(--attention);
+    align-items: center;
+  }
+  .phone-questions .phone-more strong {
+    font-size: 14px;
+  }
+  .phone-up-next h2 {
+    margin: 18px 20px 3px;
+    color: var(--muted);
+    font: 500 13px/1.3 var(--body);
+  }
+  .phone-up-next button {
+    font-size: 16px;
+    min-height: 46px;
+  }
+  .phone-list button + button {
+    border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  }
+  .phone-up-next .chat-dot {
+    flex-basis: 10px;
+    height: 10px;
+  }
+  .phone-place {
+    padding-inline: 20px;
+  }
+  .phone-place button {
+    padding: 0;
+    color: var(--muted);
+  }
+  .phone-place h1 {
+    margin: 0 0 10px;
+    font: 700 24px/1.2 var(--display);
+  }
+  .phone-list .empty {
+    padding: 0 20px;
+  }
+  :is(.phone-list, .phone-drawer) button:active {
+    background: var(--hover-tint);
+  }
+}
