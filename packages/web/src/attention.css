@@ -254,10 +254,34 @@ button.wordmark-trigger:hover,
 }
 
 .day-sentence h1 {
+  height: 2lh;
   margin: 0;
   font: 600 clamp(24px, 2.6vw, 36px) / 1.05 var(--display);
   letter-spacing: -0.025em;
   text-wrap: balance;
+}
+
+.needs-headline {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  text-wrap: wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.needs-headline > span {
+  position: absolute;
+  inset: 0 0 auto;
+  visibility: hidden;
 }
 
 /* One line that adds up: "8 today: 2 need you, 6 up next · 1 hidden". It
@@ -1860,6 +1884,13 @@ button.wordmark-trigger:hover,
 }
 
 @media (max-width: 760px) {
+  /* Make room for a useful title as well as the count on narrow phones. */
+  .needs-headline {
+    font-size: min(0.9em, clamp(18px, 5.2vw, 24px));
+    line-height: 1.15;
+    height: 2lh;
+  }
+
   /* Bound the whole compact card, including its 36px touch close control.
      History retains its larger reading area. Only one scrollport per reply. */
   .command-conversation[data-open="false"] .chat-thread {
@@ -2459,6 +2490,13 @@ button.chat-chip:hover {
     height: 100%;
   }
 
+  /* Make room for a useful title as well as the count on narrow phones. */
+  .needs-headline {
+    font-size: min(0.9em, clamp(18px, 5.2vw, 24px));
+    line-height: 1.15;
+    height: 2lh;
+  }
+
   .attention-app[data-phone-tab="radar"] .day-sentence h1 {
     font-size: 22px;
   }
@@ -2917,7 +2955,7 @@ button.chat-chip:hover {
   vertical-align: middle;
 }
 
-/* Inside the line, so the slot is exactly one line of the real text high. */
+/* One muted bar inside the two reserved lines. */
 .day-sentence .shell-headline {
   width: min(100%, 11em);
   height: 0.8em;
@@ -3249,9 +3287,8 @@ button.chat-chip:hover {
 
   [data-view="large"] .day-sentence h1 {
     font-size: 19px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 1;
   }
 
   [data-view="large"] :is(.command-prompts, .attention-hint) {
