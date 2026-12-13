@@ -1884,13 +1884,6 @@ button.wordmark-trigger:hover,
 }
 
 @media (max-width: 760px) {
-  /* Make room for a useful title as well as the count on narrow phones. */
-  .needs-headline {
-    font-size: min(0.9em, clamp(18px, 5.2vw, 24px));
-    line-height: 1.15;
-    height: 2lh;
-  }
-
   /* Bound the whole compact card, including its 36px touch close control.
      History retains its larger reading area. Only one scrollport per reply. */
   .command-conversation[data-open="false"] .chat-thread {
