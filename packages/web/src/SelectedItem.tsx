@@ -474,7 +474,10 @@ function CardPopover({
     const menu = list.current,
       anchor = button.current;
     if (!open || !menu || !anchor) return;
-    menu.showPopover?.();
+    if (typeof menu.showPopover === "function") {
+      menu.popover = "manual";
+      menu.showPopover();
+    }
     const fit = () => {
       const rect = anchor.getBoundingClientRect();
       const { offsetWidth: width, offsetHeight: height } = menu;
@@ -534,7 +537,6 @@ function CardPopover({
         <div
           ref={list}
           id={menuId}
-          popover="manual"
           className="item-card-menu"
           role="menu"
           aria-label={label}
