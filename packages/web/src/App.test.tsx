@@ -7676,7 +7676,7 @@ it("groups the day and shows an item summary that follows selection in both dire
     "Done today · 1",
   ]);
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-    "One thing needs you.",
+    "Build agent is waiting for your review of this item.",
   );
   expect(document.querySelector(".day-counts")?.textContent).toBe(
     "3 left today (1 needs you) · 1 done",

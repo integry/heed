@@ -1,3 +1,4 @@
+import { NeedsHeadline } from "./NeedsHeadline";
 import type { PendingAnswer } from "./HandoffActions";
 import {
   useCallback,
@@ -2155,7 +2156,17 @@ function Workspace({
         </h1>
       ) : (
         <h1 data-needs={derived.groups.needs.length > 0}>
-          {firstRun ? FIRST_RUN_HEADLINE : derived.sentence.attention}
+          {firstRun ? (
+            FIRST_RUN_HEADLINE
+          ) : derived.groups.needs.length ? (
+            <NeedsHeadline
+              rows={derived.groups.needs}
+              projects={view.projects}
+              open={selectStreamItem}
+            />
+          ) : (
+            derived.sentence.attention
+          )}
         </h1>
       )}
       <p className="day-counts">
