@@ -187,6 +187,11 @@ export function PhoneHeader({
             <button type="button" onClick={() => go(() => open("history"))}>
               History
             </button>
+            {day.counts.hidden > 0 && (
+              <button type="button" onClick={() => go(() => open("hidden"))}>
+                Hidden items <span>· {day.counts.hidden}</span>
+              </button>
+            )}
           </nav>
           <nav aria-label="Settings">
             <button type="button" onClick={() => go(() => open("agents"))}>
@@ -208,11 +213,6 @@ export function PhoneHeader({
               Show finished items
               <span className="phone-switch-track" />
             </button>
-            {day.counts.hidden > 0 && (
-              <button type="button" onClick={() => go(() => open("hidden"))}>
-                Hidden items <span>{day.counts.hidden}</span>
-              </button>
-            )}
             <button type="button" onClick={() => go(() => open("host"))}>
               Settings
             </button>

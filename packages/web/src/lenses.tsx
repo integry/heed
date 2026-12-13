@@ -65,6 +65,8 @@ export interface LensProps {
     date: string | null | undefined,
     ring?: {
       band: RadarBand;
+      /** A card deferral may move an overdue time with the schedule. */
+      shiftedTime?: string;
       position?: RadarPlacement["position"];
       project?: string;
     },

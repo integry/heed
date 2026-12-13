@@ -804,7 +804,7 @@ export function interpretCommand(
       if (action === "clear handoff")
         return mutate(
           { type: "CLEAR_HANDOFF", input: { item_id } },
-          `Cleared the question on “${title}”.`,
+          `Cleared “${title}”: no input needed.`,
         );
       if (action === "unblock")
         return mutate(
@@ -958,7 +958,7 @@ export function interpretCommand(
         return item(undefined, ({ id, title }) =>
           mutate(
             { type: "FLAG_HANDOFF", input: { item_id: id, note: value } },
-            `Added a question to “${title}”.`,
+            `Marked “${title}” as needing my input.`,
           ),
         );
     }
