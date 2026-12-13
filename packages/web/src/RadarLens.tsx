@@ -3149,6 +3149,41 @@ export function RadarLens({
         );
         if (position)
           return { text: selected, side: "below" as const, ...position };
+        // A crowded short screen can fit two words stacked beside a dot
+        // where a single horizontal line would run across its neighbours.
+        const wrapped = itemLabelText(
+          item.title,
+          "selected",
+          undefined,
+          measureLabel ?? labelWidth,
+          Infinity,
+          Math.min(width - 24, 64),
+        );
+        if (wrapped.width < selected.width) {
+          const slot = phoneSelection(
+            layout.radar,
+            item.id,
+            wrapped,
+            labelScale,
+          );
+          if (slot) return { text: wrapped, side: "below" as const, ...slot };
+        }
+        // In portrait, use the clear space above the whole globe rather
+        // than overwrite any question. In a packed square the open sheet
+        // already shows the full title; keep the selection ring visible.
+        const point = rotatePoint(bubble.point, restAngle);
+        const margin = height / 2 - RADAR_RADIUS * labelScale;
+        if (margin >= selected.height + 24)
+          return {
+            text: selected,
+            side: "above" as const,
+            offsetX: (CENTER.x - point.x) * labelScale,
+            top:
+              (CENTER.y - point.y - RADAR_RADIUS) * labelScale -
+              selected.height -
+              12,
+          };
+        return null;
       }
       const side =
         !phone &&
