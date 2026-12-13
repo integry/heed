@@ -1,3 +1,4 @@
+import { usePhone } from "./phone-layout";
 import { useApi } from "./api";
 import {
   useCallback,
@@ -67,7 +68,12 @@ type ChatCanvas = {
 };
 
 /** A change's name and project, with the colour the radar shows for it. */
-type ChangeLabel = { name: string; project?: Project; color?: string };
+type ChangeLabel = {
+  name: string;
+  shortName?: string;
+  project?: Project;
+  color?: string;
+};
 
 function labelled(
   name: string,
@@ -96,7 +102,10 @@ export function commandChangeLabel(
   }
   const item = canvas.items.get(change.id);
   return (
-    item && labelled(item.title, canvas.projects.get(item.project_id), canvas)
+    item && {
+      ...labelled(item.title, canvas.projects.get(item.project_id), canvas),
+      shortName: item.short_title?.trim() || undefined,
+    }
   );
 }
 
@@ -922,6 +931,7 @@ function ChatExchange({
   live,
   changeTarget,
   echoed = false,
+  onPhoneSelect,
 }: {
   exchange: Exchange;
   command: Command;
@@ -932,6 +942,7 @@ function ChatExchange({
   changeTarget: (change: CommandChange) => ChangeTarget;
   /** The message already shows in the card's head, beside the ×. */
   echoed?: boolean;
+  onPhoneSelect?: () => void;
 }) {
   const { id, status } = exchange;
   // Item links on read-only answers must never become mutations in the
@@ -945,6 +956,33 @@ function ChatExchange({
             type: "item",
             id,
           }));
+  const rows = targets.map((change, index) => {
+    const target = changeTarget(change);
+    const label = target.name
+      ? target
+      : status === "done"
+        ? exchange.labels[index]
+        : undefined;
+    const name =
+      (onPhoneSelect && label?.shortName) || label?.name || change.type;
+    return {
+      name,
+      fullName: label?.name ?? name,
+      project: label?.project?.name,
+      color: label?.color,
+      select: target.select,
+    };
+  });
+  // Only shorten the engine's exact plan action. Arbitrary reply labels may
+  // have different effects, and the original text is always what gets sent.
+  const proposal =
+    onPhoneSelect &&
+    status === "done" &&
+    !exchange.result.changes.length &&
+    !exchange.result.refusal &&
+    rows.length > 0 &&
+    /^\s*plan\s+(for\s+)?tomorrow\b/i.test(exchange.text) &&
+    exchange.result.suggestions?.[0]?.label === "Schedule these for tomorrow";
   return (
     <article
       className="chat-exchange"
@@ -981,21 +1019,30 @@ function ChatExchange({
       {status === "done" &&
         (exchange.result.summary || exchange.result.changes.length > 0) && (
           <div className="chat-reply">
-            {exchange.result.summary && (
-              <div role="status">
-                <ReplyText text={exchange.result.summary} />
-              </div>
+            {proposal ? (
+              <strong className="phone-plan-title">Tomorrow</strong>
+            ) : (
+              exchange.result.summary && (
+                <div role="status">
+                  <ReplyText text={exchange.result.summary} />
+                </div>
+              )
             )}
             <div className="chat-actions">
-              {targets.map((change, index) => {
-                const {
-                  name,
-                  color: targetColor,
-                  select,
-                } = changeTarget(change);
-                const label = exchange.labels[index];
-                const displayedName = name ?? label?.name ?? change.type;
-                const color = name ? targetColor : label?.color;
+              {rows.map(({ name, fullName, project, color, select }, index) => {
+                let displayedName = name;
+                if (onPhoneSelect) {
+                  const matches = rows.filter((row) => row.name === name);
+                  if (
+                    matches.some(
+                      (row) =>
+                        row.project === project && row.fullName !== fullName,
+                    )
+                  )
+                    displayedName = fullName;
+                  if (project && matches.some((row) => row.project !== project))
+                    displayedName += " (" + project + ")";
+                }
                 const dot = (
                   <span
                     className="chat-dot"
@@ -1008,7 +1055,10 @@ function ChatExchange({
                     type="button"
                     key={index}
                     className="chat-chip"
-                    onClick={select}
+                    onClick={() => {
+                      onPhoneSelect?.();
+                      select();
+                    }}
                   >
                     {dot}
                     {displayedName}
@@ -1051,6 +1101,13 @@ function ChatExchange({
                 <Undo command={command} live={live} />
               )}
             </div>
+            {proposal && (
+              <div role="status" className="phone-plan-reason">
+                <ReplyText
+                  text={exchange.result.summary.replace(/^.+? Why: (?=\S)/, "")}
+                />
+              </div>
+            )}
             {latest && command.suggestions.length > 0 && (
               <div
                 className="chat-suggestions"
@@ -1079,7 +1136,11 @@ function ChatExchange({
                       next?.focus({ preventScroll: true });
                     }}
                   >
-                    {suggestion.label}
+                    {proposal &&
+                    index === 0 &&
+                    suggestion.label === "Schedule these for tomorrow"
+                      ? `Schedule ${rows.length} ${rows.length === 1 ? "item" : "items"}`
+                      : suggestion.label}
                   </button>
                 ))}
               </div>
@@ -1113,6 +1174,7 @@ function Conversation({
   live,
   changeTarget,
   collapsed,
+  phone,
   reopen,
   close,
 }: {
@@ -1120,6 +1182,7 @@ function Conversation({
   live: boolean;
   changeTarget: (change: CommandChange) => ChangeTarget;
   collapsed: boolean;
+  phone: boolean;
   reopen: () => void;
   /** Hides the card, compact or open. */
   close: () => void;
@@ -1145,6 +1208,25 @@ function Conversation({
   const pending = exchanges.filter((entry) => entry.status !== "done");
   const scroll = useRef<HTMLDivElement>(null);
   const historyId = useId();
+  const [expanded, setExpanded] = useState<number>();
+  const outcome = useRef<HTMLButtonElement>(null);
+  const expandedOutcome =
+    phone && expanded !== undefined && expanded === latest?.id && !historyOpen;
+  const wasExpanded = useRef(false);
+
+  // The tapped button unmounts on expansion. Transfer focus to the sheet,
+  // not the input (which would raise the keyboard), and back on dismissal.
+  useLayoutEffect(() => {
+    if (expandedOutcome) scroll.current?.focus({ preventScroll: true });
+    else if (wasExpanded.current && document.activeElement === document.body)
+      outcome.current?.focus({ preventScroll: true });
+    wasExpanded.current = expandedOutcome;
+  }, [expandedOutcome]);
+
+  function dismiss() {
+    if (expandedOutcome) setExpanded(undefined);
+    else close();
+  }
 
   useLayoutEffect(() => {
     const panel = scroll.current;
@@ -1178,7 +1260,36 @@ function Conversation({
   // Nothing to read yet: the bar says "Working…" instead of an empty card.
   if (!exchanges.some(({ status }) => status === "done" || status === "failed"))
     return null;
-  if (!historyOpen && collapsed && latest && !head) {
+  if (
+    phone &&
+    latest &&
+    !historyOpen &&
+    !head &&
+    !latest.result.needsClarification &&
+    (latest.result.changes.length ||
+      latest.undoneAt ||
+      latest.localAdd ||
+      latest.id === command.undoTarget?.id ||
+      collapsed) &&
+    (expanded !== latest.id || collapsed)
+  ) {
+    return (
+      <div className="phone-outcome" role="status">
+        <button
+          type="button"
+          aria-expanded={false}
+          ref={outcome}
+          onClick={() => setExpanded(latest.id)}
+        >
+          {shortOutcome(latest.result.summary) || latest.text}
+        </button>
+        {latest.id === command.undoTarget?.id && (
+          <Undo command={command} live={live} />
+        )}
+      </div>
+    );
+  }
+  if (!phone && !historyOpen && collapsed && latest && !head) {
     return (
       <div className="chat-idle">
         <button type="button" className="chat-idle-outcome" onClick={reopen}>
@@ -1206,7 +1317,11 @@ function Conversation({
   const echo = visible.length === 1 ? visible[0] : undefined;
   return (
     <section
-      className="command-conversation"
+      className={
+        phone
+          ? "command-conversation phone-reply-sheet"
+          : "command-conversation"
+      }
       data-open={historyOpen}
       aria-label="Command conversation"
       onKeyDown={(event) => {
@@ -1214,11 +1329,11 @@ function Conversation({
         // This Escape only closes the card, not the view behind it.
         event.preventDefault();
         event.stopPropagation();
-        close();
+        dismiss();
       }}
     >
       <div className="chat-head">
-        {!historyOpen && earlierCount > 0 && (
+        {!phone && !historyOpen && earlierCount > 0 && (
           <button
             type="button"
             className="text-control chat-earlier"
@@ -1242,7 +1357,7 @@ function Conversation({
           onClick={(event) => {
             // Dismissing must not count as chat activity.
             event.stopPropagation();
-            close();
+            dismiss();
           }}
         />
       </div>
@@ -1262,6 +1377,7 @@ function Conversation({
             latest={exchange === exchanges.at(-1)}
             faded={!historyOpen && exchange === latest && Boolean(head)}
             echoed={exchange === echo}
+            onPhoneSelect={phone ? close : undefined}
             {...{ exchange, command, live, changeTarget }}
           />
         ))}
@@ -1318,6 +1434,7 @@ export function CommandBar({
   /** The empty line's placeholder, when not replying or answering. */
   placeholder?: string;
 }) {
+  const phone = usePhone();
   const input = command.line;
   // A view command's note sits in the prompts' row, in flow, so it never
   // covers the radar toolbar; the others stack above the chat card.
@@ -1397,7 +1514,7 @@ export function CommandBar({
     if (clarification || head?.status === "failed") setClosed(undefined);
   }
   function focusLine() {
-    if (compactHistory) restoreAction();
+    if (compactHistory || phone) restoreAction();
     else {
       // Restore just the current exchange. Expanding everything here would
       // resize the radar on every click, including a click in a focused line.
@@ -1411,7 +1528,12 @@ export function CommandBar({
   const showConversation =
     !closed &&
     (historyOpen || exchanges.at(-1)?.id !== command.closedClarificationId) &&
-    !(compactHistory && command.working && !clarification && !historyOpen);
+    !(
+      (compactHistory || phone) &&
+      command.working &&
+      !clarification &&
+      !historyOpen
+    );
   const cardShown =
     showConversation &&
     exchanges.some(({ status }) => status === "done" || status === "failed");
@@ -1544,7 +1666,7 @@ export function CommandBar({
       : voice === "transcribing"
         ? "Transcribing…"
         : command.notice;
-  const promptsAllowed = !replyName && !command.clarification;
+  const promptsAllowed = !phone && !replyName && !command.clarification;
   // A prompt that unmounts or turns disabled while focused fires no blur.
   if (promptFocused && (!promptsAllowed || !live)) setPromptFocused(false);
   const condensed = compact && !focused && !promptFocused && !command.draft;
@@ -1621,7 +1743,7 @@ export function CommandBar({
           <ToastRegion list={stacked} dismiss={dismissToast} />
           {showConversation && (
             <Conversation
-              {...{ command, live, changeTarget, collapsed, close }}
+              {...{ command, live, changeTarget, collapsed, close, phone }}
               reopen={openHistory}
             />
           )}

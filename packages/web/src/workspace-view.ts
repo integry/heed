@@ -366,6 +366,8 @@ export function selectWorkspace(data: WorkspaceData, now: number) {
     filtered,
     tree,
     groups,
+    later: bands.later,
+    backlog: bands.backlog,
     sentence,
     counts,
     rolledOver,

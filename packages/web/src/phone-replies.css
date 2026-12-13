@@ -1,0 +1,120 @@
+/* A change reserves one row in the dock. A conversation floats above it so
+   the radar and the scroll position don't change as a suggestion opens. */
+.phone-outcome {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  background: #202b40;
+  color: #fff;
+  border-radius: var(--button-radius);
+}
+
+.phone-outcome > button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 500 14px/1.3 var(--body);
+  text-align: start;
+  white-space: nowrap;
+}
+.phone-outcome > button:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phone-outcome .text-control {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 650;
+}
+
+.command-overlay:has(> .phone-reply-sheet) {
+  position: relative;
+}
+
+.command-conversation.phone-reply-sheet {
+  position: absolute;
+  z-index: 24;
+  bottom: 100%;
+  left: calc(-1 * max(12px, env(safe-area-inset-left)));
+  right: calc(-1 * max(12px, env(safe-area-inset-right)));
+  width: auto;
+  max-width: none;
+  padding: 6px max(16px, env(safe-area-inset-right)) 10px
+    max(16px, env(safe-area-inset-left));
+  border: none;
+  border-radius: 20px 20px 0 0;
+  background: var(--surface);
+  box-shadow:
+    0 -12px 40px rgb(0 0 0 / 14%),
+    0 -100vh 0 100vh rgb(12 17 26 / 20%);
+  font-size: 15px;
+}
+.phone-reply-sheet .chat-head {
+  margin: 0 -6px 0 0;
+}
+.phone-reply-sheet .chat-echo {
+  margin-right: auto;
+  font: 500 14px var(--body);
+}
+.phone-reply-sheet .chat-head > .close-control {
+  width: 44px;
+  height: 44px;
+  max-width: 44px;
+  max-height: 44px;
+}
+.command-conversation.phone-reply-sheet[data-open] .chat-thread {
+  max-height: max(
+    72px,
+    min(
+      calc(var(--attention-height, 100dvh) * 0.68 - 60px),
+      calc(var(--attention-height, 100dvh) - 190px)
+    )
+  );
+}
+.phone-reply-sheet .chat-reply {
+  max-width: none;
+  justify-self: stretch;
+  padding: 0;
+}
+.phone-reply-sheet .chat-actions {
+  gap: 0 8px;
+}
+.phone-reply-sheet .chat-actions > button {
+  min-height: 44px;
+  font: 600 15px var(--body);
+}
+.phone-reply-sheet .chat-chip {
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 0;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  font: 500 15px/1.35 var(--body);
+}
+.phone-reply-sheet .chat-dot {
+  flex-basis: 9px;
+  height: 9px;
+}
+.phone-plan-title {
+  font: 650 20px/1.25 var(--body);
+}
+.phone-plan-reason {
+  margin-block: 10px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.phone-reply-sheet .chat-suggestion {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding-inline: 10px;
+  text-align: center;
+  font-size: 15px;
+}

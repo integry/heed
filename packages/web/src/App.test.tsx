@@ -454,6 +454,12 @@ function rowTitle(row: HTMLElement) {
 }
 
 function openMenu() {
+  const mobile = screen.queryByRole("button", { name: "Open menu" });
+  if (mobile) {
+    if (mobile.getAttribute("aria-expanded") !== "true")
+      fireEvent.click(mobile);
+    return screen.getByRole("dialog", { name: "heed" });
+  }
   const trigger = screen.getByRole("button", { name: "Heed workspace menu" });
   if (trigger.getAttribute("aria-expanded") !== "true")
     fireEvent.click(trigger);
@@ -905,23 +911,18 @@ it("reveals omitted outer titles on hover and selection even with an empty Today
   expect(label(hidden.id)?.getAttribute("data-selected")).toBe("true");
 });
 
-it("fades the phone Needs you band only when more questions remain below", async () => {
+it("opens all questions from the first two, then inspects one in a sheet", async () => {
   mockViewport(false, true);
   await openWorkspace(undefined, heavySnapshot);
-  const section = screen.getByRole("region", { name: "Needs you" });
-  expect(section.hasAttribute("data-more-below")).toBe(false);
-  Object.defineProperties(section, {
-    clientHeight: { value: 250 },
-    scrollHeight: { value: 550 },
-  });
-  fireEvent.scroll(section);
-  expect(section.hasAttribute("data-more-below")).toBe(true);
-  section.scrollTop = 299.5;
-  fireEvent.scroll(section);
-  expect(section.hasAttribute("data-more-below")).toBe(false);
-  section.scrollTop = 100;
-  fireEvent.scroll(section);
-  expect(section.hasAttribute("data-more-below")).toBe(true);
+  const questions = () =>
+    within(screen.getByRole("region", { name: "Needs you" }));
+  expect(questions().getAllByRole("button")).toHaveLength(3);
+  fireEvent.click(
+    questions().getByRole("button", { name: /3 more questions/ }),
+  );
+  expect(questions().getAllByRole("button")).toHaveLength(5);
+  fireEvent.click(questions().getAllByRole("button")[0]);
+  expect(document.querySelector(".attention-stream[data-card]")).toBeTruthy();
 });
 
 it("rings only an acknowledged add briefly and confirms the stored title", async () => {
@@ -968,18 +969,44 @@ it("rings only an acknowledged add briefly and confirms the stored title", async
   }
 });
 
-it("hides only dense phone overview labels, not the accessible bubbles", async () => {
+it("keeps dense phone questions legible without the desktop zoom controls", async () => {
   mockViewport(false, true);
+  mockRadarSize(390, 590);
   await openWorkspace(undefined, heavySnapshot);
-  fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
-  expect(
-    document.querySelector("[data-radar-bubble]")?.getAttribute("aria-label"),
-  ).toMatch(/Publish release notes/);
-  expect(document.querySelector(".radar-bubble-label")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Zoom into Today" }));
-  await waitFor(() =>
-    expect(document.querySelector(".radar-bubble-label")).toBeTruthy(),
+  fireEvent.click(screen.getByRole("button", { name: "Radar" }));
+  expect(document.querySelectorAll("[data-radar-bubble]")).toHaveLength(18);
+  expect(document.querySelectorAll(".radar-bubble-label")).toHaveLength(5);
+  expect(screen.queryByRole("button", { name: "Zoom into Today" })).toBeNull();
+});
+
+it("rings all phone reply targets without overlapping the packed question labels", async () => {
+  mockViewport(false, true);
+  mockRadarSize(390, 590);
+  localStorage.setItem("heed.phoneTab", "radar");
+  const mentions = ["task-0", "task-3", "task-15", "task-17"];
+  const { send } = await openCommandBar(
+    commandResult("Plan ready.", { mentions }),
   );
+  act(() => TestSocket.current.receive(heavySnapshot));
+  const labels = () =>
+    [...document.querySelectorAll(".radar-bubble-label")]
+      .map((node) => node.getAttribute("data-label-for"))
+      .sort();
+  const packed = labels();
+  expect(packed).toHaveLength(5);
+  send("plan tomorrow");
+  await waitFor(() =>
+    expect(
+      [
+        ...document.querySelectorAll(
+          ".radar-node[data-highlighted] [data-radar-bubble]",
+        ),
+      ]
+        .map((node) => node.getAttribute("data-radar-bubble"))
+        .sort(),
+    ).toEqual([...mentions].sort()),
+  );
+  expect(labels()).toEqual(packed);
 });
 
 it("keeps three consecutive commands compact until earlier replies are requested", async () => {
@@ -2748,6 +2775,7 @@ it("zooms out of an item view one level at a time", async () => {
   expect(itemView()).toBe(goal.title);
   fireEvent.click(attentionField().getByRole("button", { name: "Zoom out" }));
   expect(itemView()).toBeNull();
+  await waitFor(() => expect(window.location.hash).toBe(""));
 });
 
 it("leaves the graph for the radar with a single back control", async () => {
@@ -3177,6 +3205,10 @@ it.each([
     }
 
     expectLabels();
+    if (phone) {
+      expect(screen.queryByRole("button", { name: "Zoom in" })).toBeNull();
+      return;
+    }
     const names = svg.querySelector(".radar-project-labels")!.innerHTML;
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
     expectLabels();
@@ -3348,7 +3380,7 @@ function radarBubbleGeometry(bubble: Element) {
 }
 
 it("renders packed bubbles apart, clear of the ring labels, on a phone and a desktop", async () => {
-  mockViewport(false);
+  const resizeViewport = mockViewport(false);
   const resize = mockRadarSize(360, 300);
   const titles = ["Review payment retries", "Test failover alerts"];
   // Sixteen slices, all but one empty but kept, make the crowded cell thin.
@@ -3378,10 +3410,7 @@ it("renders packed bubbles apart, clear of the ring labels, on a phone and a des
     [...container.querySelectorAll<SVGGElement>(".radar-band-label")]
       .filter((label) => label.style.display !== "none")
       .map((label) => label.textContent);
-  // On a small phone the empty bands are strips without labels. Its bubbles
-  // keep their size, and the crowded cell drops its item labels before This
-  // week's tag gives way, so no Time bands control stands in for it.
-  expect(labels()).toEqual(["THIS WEEK"]);
+  expect(labels()).toEqual([]);
   const bands = radar.queryByRole("group", { name: "Time bands" });
   expect(
     bands && within(bands).queryByRole("button", { name: "This week" }),
@@ -3399,6 +3428,7 @@ it("renders packed bubbles apart, clear of the ring labels, on a phone and a des
   // least the tag's height and 3 px either side), so TODAY shows. A thicker
   // band never goes without while a thinner one keeps its tag, so This week
   // keeps its own too, and its two bubbles on the top spoke move clear of it.
+  resizeViewport(true);
   resize(800, 655);
   const [, , viewWidth] = container
     .querySelector(".radar-svg")!
@@ -4419,7 +4449,7 @@ it("retains short Today labels in a seven-item phone radar", async () => {
   mockViewport(false, true);
   mockRadarSize(356, 480);
   const { container } = await openWorkspace(undefined, walkthrough);
-  fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+  fireEvent.click(screen.getByRole("button", { name: "Radar" }));
   const labels = container.querySelectorAll(
     '[data-label-for][data-band="today"]',
   );
@@ -5654,12 +5684,29 @@ describe("deep zoom", () => {
     },
   );
 
+  it("only offers Reset above 1x and resets on a blank phone double tap", async () => {
+    mockViewport(false, true);
+    localStorage.setItem("heed.phoneTab", "radar");
+    const { svg, scale, radar } = await open();
+    const reset = () => radar.queryByRole("button", { name: "Reset" });
+    expect(reset()).toBeNull();
+    vi.spyOn(performance, "now").mockReturnValue(0);
+    const pinch = radarZoomGesture(svg, "pinch", {
+      x: CENTER.x + 50,
+      y: CENTER.y - 20,
+    });
+    pinch.scale(1.1);
+    pinch.scale(1.7);
+    expect(scale()).toBeGreaterThan(1);
+    pinch.end();
+    await waitFor(() => expect(reset()).toBeTruthy());
+    doubleTapEmpty(svg, empty);
+    await waitFor(() => expect(scale()).toBe(1));
+    expect(reset()).toBeNull();
+  });
+
   it("lets a pan take over a cell still being fitted", async () => {
-    vi.stubGlobal("matchMedia", () => ({
-      matches: false,
-      addEventListener() {},
-      removeEventListener() {},
-    }));
+    mockViewport(true);
     const { svg, resize } = await open();
     vi.spyOn(performance, "now").mockReturnValue(100);
     const frame = vi.spyOn(window, "requestAnimationFrame");
@@ -6806,6 +6853,7 @@ it("discloses activity and the latest shadow verdict in the mobile item card", a
   await openWorkspace(undefined, { ...snapshot, items: [judged, child] }, () =>
     Response.json(events),
   );
+  fireEvent.click(menuAction("Done today 1"));
   const summary = selectItem(goal.title);
   const history = summary.getByText("History").closest("details")!;
   expect(history.open).toBe(false);
@@ -13307,7 +13355,8 @@ describe("phone layout", () => {
     scheduled_on: "2024-03-27",
   };
   const phoneDay = { ...snapshot, items: [rolled, child] };
-  const tabs = () => within(screen.getByRole("tablist", { name: "View" }));
+  const menu = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
   const app = () => document.querySelector<HTMLElement>(".attention-app")!;
 
   it("shows no List | Radar switch on a wide screen", async () => {
@@ -13322,7 +13371,7 @@ describe("phone layout", () => {
     await openWorkspace(undefined, { ...snapshot, items: [] });
     expect(screen.queryByRole("tablist", { name: "View" })).toBeNull();
     TestSocket.current.receive({ ...snapshot, seq: 2 });
-    expect(await screen.findByRole("tablist", { name: "View" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Radar" })).toBeTruthy();
   });
 
   it("shows only the microphone while the line is empty, Send once typed", async () => {
@@ -13339,18 +13388,14 @@ describe("phone layout", () => {
   it("defaults to the list on a phone and remembers the choice per device", async () => {
     mockViewport(false);
     const first = await openWorkspace();
-    expect(
-      tabs().getByRole("tab", { name: "List" }).getAttribute("aria-selected"),
-    ).toBe("true");
+    expect(screen.queryByRole("button", { name: "List" })).toBeNull();
     expect(app().dataset.phoneTab).toBe("list");
-    fireEvent.click(tabs().getByRole("tab", { name: "Radar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Radar" }));
     expect(app().dataset.phoneTab).toBe("radar");
     expect(localStorage.getItem("heed.phoneTab")).toBe("radar");
     first.unmount();
     await openWorkspace();
-    expect(
-      tabs().getByRole("tab", { name: "Radar" }).getAttribute("aria-selected"),
-    ).toBe("true");
+    expect(screen.queryByRole("button", { name: "Radar" })).toBeNull();
     expect(app().dataset.phoneTab).toBe("radar");
   });
 
@@ -13371,73 +13416,54 @@ describe("phone layout", () => {
     });
     const view = () => chart.querySelector("svg")!.getAttribute("viewBox");
     const initial = view();
-    fireEvent.click(tabs().getByRole("tab", { name: "Radar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Radar" }));
     const first = view();
     expect(first).not.toBe(initial);
     expect(chart.querySelector("[data-compact]")).toBeTruthy();
-    fireEvent.click(tabs().getByRole("tab", { name: "List" }));
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
     width = 284;
-    fireEvent.click(tabs().getByRole("tab", { name: "Radar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Radar" }));
     expect(view()).not.toBe(first);
   });
 
-  it("collapses the header to one line and compacts the text line once the list scrolls", async () => {
+  it("uses the phone menu for places and settings, with no quick prompts on focus", async () => {
     mockViewport(false);
-    await openWorkspace(undefined, phoneDay);
-    const stage = document.querySelector<HTMLElement>(".attention-stage")!;
-    const bar = () => document.querySelector<HTMLElement>(".command-bar")!;
-    expect(document.querySelector(".phone-summary")).toBeNull();
-    expect(screen.getByRole("group", { name: "Quick prompts" })).toBeTruthy();
-    stage.scrollTop = 120;
-    fireEvent.scroll(stage);
-    expect(app().dataset.scrolled).toBe("true");
-    expect(document.querySelector(".phone-summary")?.textContent).toBe(
-      "1 needs you · 1 up next",
-    );
-    expect(bar().dataset.compact).toBe("true");
+    await openWorkspace(undefined, {
+      ...phoneDay,
+      items: [
+        rolled,
+        {
+          ...rolled,
+          id: "later",
+          title: "Long term",
+          scheduled_on: "2025-01-02",
+        },
+        { ...rolled, id: "backlog", title: "No date", scheduled_on: null },
+      ],
+    });
+    expect(
+      screen.queryByRole("button", { name: /Review 1 rolled/ }),
+    ).toBeNull();
     expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeNull();
-    // Focusing the line brings the prompts back.
     fireEvent.focus(screen.getByRole("textbox", { name: "Workspace command" }));
-    expect(bar().dataset.compact).toBeUndefined();
-    expect(screen.getByRole("group", { name: "Quick prompts" })).toBeTruthy();
-    fireEvent.blur(screen.getByRole("textbox", { name: "Workspace command" }));
-    // Back at the top, the header and the prompts return.
-    stage.scrollTop = 0;
-    fireEvent.scroll(stage);
-    expect(app().dataset.scrolled).toBeUndefined();
-    expect(document.querySelector(".phone-summary")).toBeNull();
-    expect(screen.getByRole("group", { name: "Quick prompts" })).toBeTruthy();
-  });
-
-  it("keeps revealed prompts usable while the compact line hands focus to them", async () => {
-    mockViewport(false);
-    await openWorkspace(undefined, phoneDay);
-    const stage = document.querySelector<HTMLElement>(".attention-stage")!;
-    const bar = () => document.querySelector<HTMLElement>(".command-bar")!;
-    const line = screen.getByRole("textbox", { name: "Workspace command" });
-    const prompt = () => screen.getByRole("button", { name: "edit guidance" });
-    stage.scrollTop = 120;
-    fireEvent.scroll(stage);
-    expect(bar().dataset.compact).toBe("true");
-
-    // Pressing a revealed prompt keeps focus in the line, so it stays.
-    fireEvent.focus(line);
-    expect(fireEvent.mouseDown(prompt())).toBe(false);
-
-    // Moving focus from the line to a prompt (Tab, or a browser that
-    // focuses buttons on press) keeps the line expanded until the click.
-    const target = prompt();
-    fireEvent.blur(line, { relatedTarget: target });
-    fireEvent.focus(target);
-    expect(bar().dataset.compact).toBeUndefined();
-    expect(prompt()).toBe(target);
-    fireEvent.click(target);
-    await screen.findByRole("dialog", { name: "Guidance" });
-
-    // Leaving the prompts collapses the line again.
-    fireEvent.blur(prompt(), { relatedTarget: document.body });
-    expect(bar().dataset.compact).toBe("true");
     expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeNull();
+    menu();
+    const toggle = screen.getByRole("switch", { name: "Show finished items" });
+    const before = toggle.getAttribute("aria-checked");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-checked")).not.toBe(before);
+    fireEvent.click(screen.getByRole("button", { name: /Later 1/ }));
+    expect(document.querySelector(".phone-up-next")?.textContent).toBe(
+      "Long term",
+    );
+    menu();
+    fireEvent.click(screen.getByRole("button", { name: /Backlog 1/ }));
+    expect(document.querySelector(".phone-up-next")?.textContent).toBe(
+      "No date",
+    );
+    menu();
+    fireEvent.click(screen.getByRole("button", { name: "Guidance" }));
+    expect(screen.getByRole("dialog", { name: "Guidance" })).toBeTruthy();
   });
 
   it("compacts the text line while reviewing rolled-over items", async () => {
@@ -13445,8 +13471,9 @@ describe("phone layout", () => {
     await openWorkspace(undefined, phoneDay);
     const bar = () => document.querySelector<HTMLElement>(".command-bar")!;
     expect(bar().dataset.compact).toBeUndefined();
+    menu();
     fireEvent.click(
-      screen.getByRole("button", { name: "Review 1 rolled over" }),
+      screen.getByRole("button", { name: /Rolled over 1 · Review/ }),
     );
     expect(bar().dataset.compact).toBe("true");
     expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeNull();
@@ -14240,7 +14267,7 @@ describe("the live 0.4.43 workspace", () => {
     mockViewport(false, true);
     mockRadarSize(350, 480);
     const { container } = await openWorkspace(undefined, live043Snapshot);
-    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Radar" }));
     fireEvent.click(container.querySelector('[data-radar-bubble="twitter"]')!);
     const more = screen.getByRole("button", { name: /^More actions for/ });
     fireEvent.click(more);
@@ -14257,32 +14284,17 @@ describe("the live 0.4.43 workspace", () => {
     expect(container.querySelector(".radar-start-bubble")).toBeNull();
   });
 
-  it("shows a waiting pill and omits the selected phone label while the sheet is open", async () => {
+  it("shows a waiting pill and retains the selected phone label while the sheet is open", async () => {
     mockViewport(false, true);
     mockRadarSize(350, 480);
     const { container } = await openWorkspace(undefined, {
       ...live043Snapshot,
       settings: { ...live043Snapshot.settings, agents_connected: 0 },
     });
-    expect(container.querySelector(".agent-pill")?.textContent).toContain(
-      "waiting for you",
+    expect(container.querySelector(".phone-status")?.textContent).toContain(
+      "waiting",
     );
-    expect(
-      container.querySelector(".agent-pill-dot[data-waiting]"),
-    ).toBeTruthy();
-    const stage = container.querySelector<HTMLElement>(".attention-stage")!;
-    const pill = container.querySelector(".agent-pill")!;
-    const fullName = pill.getAttribute("aria-label");
-    stage.scrollTop = 90;
-    fireEvent.scroll(stage);
-    expect(pill.querySelector(".agent-pill-text")?.textContent).toMatch(
-      /^\d+ waiting$/,
-    );
-    expect(pill.getAttribute("aria-label")).toBe(fullName);
-    stage.scrollTop = 0;
-    fireEvent.scroll(stage);
-    expect(pill.textContent).toContain("waiting for you");
-    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Radar" }));
     const label = () => container.querySelector('[data-label-for="analytics"]');
     expect(label()).toBeTruthy();
     fireEvent.click(
@@ -14291,13 +14303,13 @@ describe("the live 0.4.43 workspace", () => {
     expect(
       container.querySelector(".attention-stream[data-card]"),
     ).toBeTruthy();
-    expect(label()).toBeNull();
+    expect(label()?.getAttribute("data-selected")).toBe("true");
     expect(container.querySelector(".selected-title")).not.toBe(
       document.activeElement,
     );
     fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
-    fireEvent.click(screen.getByRole("tab", { name: "List" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Radar" }));
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    fireEvent.click(screen.getByRole("button", { name: "Radar" }));
     const bubble = container.querySelector('[data-radar-bubble="analytics"]')!;
     expect(bubble.getAttribute("aria-pressed")).toBe("false");
     expect(bubble.querySelector(".radar-selection")).toBeNull();
@@ -14469,10 +14481,10 @@ describe("radar cold start", () => {
   it("reserves the phone switch row without advertising views before the snapshot", async () => {
     mockViewport(false);
     const socket = await connect();
-    expect(document.querySelector(".phone-tabs")?.textContent).toBe("");
+    expect(document.querySelector(".phone-tabs")).toBeNull();
     expect(screen.queryByRole("tablist")).toBeNull();
     socket.receive(snapshot);
-    expect(screen.getByRole("tab", { name: "Radar" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Radar" })).toBeTruthy();
   });
 
   it("pulses the rings while loading, with no first-run card or hint yet", async () => {

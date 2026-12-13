@@ -172,10 +172,7 @@ import {
   pinRimLabels,
   RIM_PIN_PAD,
   rimLabelPlace,
-  clampPhoneRim,
   phoneRadarViewport,
-  phoneRimBox,
-  phoneRimPlace,
   PHONE_RIM,
   phoneLabelTitle,
   phoneTodayLabels,
@@ -218,6 +215,12 @@ import {
 } from "./radar-layout-hold";
 import "./radar.css";
 import { useProjectColors } from "./ProjectBadge";
+import {
+  PHONE_BADGE_RADIUS,
+  PHONE_EDGES,
+  phoneLayout,
+  phoneSelection,
+} from "./radar-phone";
 import { usePhone } from "./phone-layout";
 import {
   COLD_START_CLEAR_MS,
@@ -239,12 +242,6 @@ const LOADING_RIM_LABELS = Array.from({ length: 4 }, (_, index) => ({
   angle: -Math.PI / 2 + (index * Math.PI) / 2,
   width: 130,
 }));
-/** The same stand-ins for a phone's compact badges. */
-const LOADING_PHONE_RIM = LOADING_RIM_LABELS.map(({ angle }) => ({
-  angle,
-  ...phoneRimBox(24, 0),
-}));
-
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const sameOrder = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id, index) => id === b[index]);
@@ -1044,8 +1041,7 @@ function RadarProjectLabels({
   /** A tag's width with the count it shows, in CSS pixels. */
   const widthOf = (id: string) => {
     const label = labels.get(id)!;
-    if (label.compactHeight !== undefined)
-      return phoneRimBox(label.badgeWidth, countOf(id)).width;
+    if (label.compactHeight !== undefined) return label.badgeWidth;
     const digits = (count: number) => String(count).length;
     return (
       label.width +
@@ -1066,26 +1062,14 @@ function RadarProjectLabels({
   );
 
   /**
-   * A phone's compact badge, just outside the rim at its slice's middle and
-   * kept inside the view while it is not magnified (see `phoneRimPlace`):
-   * its box's left and middle, in scene units, with no leader.
+   * A phone's compact badge, at its slice's middle and
+   * centred between Today and the outer rim.
    */
-  const compactPlace = (angle: number, width: number, height: number) => {
-    const box = { angle, width, height };
-    let point = phoneRimPlace(box, RADAR_RADIUS * scale);
-    if (zoom.k === 1)
-      point = clampPhoneRim(
-        point,
-        box,
-        viewport.width * viewport.scale,
-        viewport.height * viewport.scale,
-      );
-    return {
-      x: CENTER.x + (point.x - width / 2) / scale,
-      y: CENTER.y + point.y / scale,
-      leader: [] as Point[],
-    };
-  };
+  const compactPlace = (angle: number, width: number) => ({
+    x: CENTER.x + Math.cos(angle) * PHONE_BADGE_RADIUS - width / (2 * scale),
+    y: CENTER.y + Math.sin(angle) * PHONE_BADGE_RADIUS,
+    leader: [] as Point[],
+  });
   const tag = (project: Project) => {
     const sector = sectorOf.get(project.id)!;
     const label = labels.get(project.id)!;
@@ -1104,7 +1088,7 @@ function RadarProjectLabels({
           leader: [] as Point[],
         }
       : compact !== undefined
-        ? compactPlace(middle, width, compact)
+        ? compactPlace(middle, width)
         : rimLabelPlace(middle, label.width, scale);
     const canEdit = openEditor && project.id !== INBOX_PROJECT_ID;
     const movable = reorder && project.id !== INBOX_PROJECT_ID;
@@ -1204,6 +1188,7 @@ function RadarProjectLabels({
             textAnchor={compact !== undefined ? "middle" : undefined}
             data-compact={compact !== undefined || undefined}
             className="radar-project-label"
+            fillOpacity={compact !== undefined ? 0 : undefined}
             role={canEdit ? "button" : undefined}
             tabIndex={canEdit ? 0 : undefined}
             aria-label={canEdit ? `Edit ${project.name}` : undefined}
@@ -1453,7 +1438,7 @@ export function RadarLens({
   // Auto and earlier-palette colours resolve against every project.
   const projectColors = useProjectColors(allProjects);
   // A phone draws compact project badges, and a bubble drags only after a
-  // long-press (see `PHONE_RIM` and `useCanvasDrag`).
+  // long-press (see `phoneLayout` and `useCanvasDrag`).
   const phone = usePhone();
   // Keep the project tint even when the bubble has no badge.
   const identities = useMemo(
@@ -1562,7 +1547,7 @@ export function RadarLens({
   const [focusPaused, setFocusPaused] = useState(false);
   const shownFocus = useRef(0);
   const shadeId = useId();
-  // On a phone the key hides behind an ⓘ button.
+  // The key toggle belongs to narrow desktop containers.
   const keyId = useId();
   const [keyOpen, setKeyOpen] = useState(false);
   const chart = useRef<HTMLDivElement>(null);
@@ -1793,7 +1778,7 @@ export function RadarLens({
           // A token inside the bubble leaves the sub-line. Where the packer
           // makes the bubble too small to hold it, the token comes back to
           // the sub-line, so the packer sizes that label with the line too.
-          const token = goal ? null : bubbleToken(item, timeFormatter);
+          const token = goal || phone ? null : bubbleToken(item, timeFormatter);
           const variants = (sub?: string) =>
             phone && band === "today"
               ? phoneTodayLabels(
@@ -1812,7 +1797,26 @@ export function RadarLens({
                 );
           const texts = goal
             ? undefined
-            : variants(full ? subLine(item, token !== null) : undefined);
+            : phone && state === "needs"
+              ? {
+                  ...phoneTodayLabels(
+                    listTitle(item),
+                    undefined,
+                    measure,
+                    budget,
+                  ),
+                  full: itemLabelText(
+                    measure(listTitle(item).split(/\s+/)[0], 12) > 114
+                      ? phoneLabelTitle(listTitle(item))
+                      : listTitle(item),
+                    "today",
+                    undefined,
+                    measure,
+                    1,
+                    118,
+                  ),
+                }
+              : variants(full ? subLine(item, token !== null) : undefined);
           // Compact outer labels have no sub-line, so a token outside an
           // outer bubble leaves them as they are.
           const fallbackSub = full && token ? subLine(item, false) : undefined;
@@ -2017,9 +2021,8 @@ export function RadarLens({
             count,
             countWidth,
           }): [string, RimLabel] => {
-            // A phone shows the chip and its count only (see `PHONE_RIM`).
+            // Phone badges are centred on the same rim, without counts.
             if (phone) {
-              const box = phoneRimBox(badgeWidth, count);
               return [
                 project.id,
                 {
@@ -2027,8 +2030,8 @@ export function RadarLens({
                   count,
                   badge,
                   badgeWidth,
-                  width: box.width,
-                  compactHeight: box.height,
+                  width: badgeWidth,
+                  compactHeight: RIM_LABEL.badgeHeight,
                 },
               ];
             }
@@ -2085,22 +2088,8 @@ export function RadarLens({
           },
         ];
       });
-      // A phone: the globe fills the view's width, with compact badges just
-      // outside its rim (see `phoneRadarViewport`).
-      if (phone && !inGoal)
-        return phoneRadarViewport(
-          width,
-          height,
-          hasRimLabels
-            ? drawnAngles.map(({ angle, label }) => ({
-                angle,
-                width: label.width,
-                height: label.compactHeight ?? RIM_LABEL.badgeHeight,
-              }))
-            : loading
-              ? LOADING_PHONE_RIM
-              : [],
-        );
+      // Phone badges sit inside the outer ring; reserve only an edge inset.
+      if (phone && !inGoal) return phoneRadarViewport(width, height);
       const wide = !inGoal && wideRadarViewport(width, height);
       if (wide) return wide;
       // Loading, the globe is drawn at the size it will most likely have
@@ -2137,12 +2126,14 @@ export function RadarLens({
     if (goal) return needs;
     const scale = loadViewport.scale;
     const screenRadius = RADAR_RADIUS * scale;
-    const bounds = radarBoundaries(
-      0,
-      usedBands,
-      usedBandFloor(screenRadius),
-      todayDiscFloor(screenRadius),
-    );
+    const bounds = phone
+      ? PHONE_EDGES
+      : radarBoundaries(
+          0,
+          usedBands,
+          usedBandFloor(screenRadius),
+          todayDiscFloor(screenRadius),
+        );
     const tiers = bandRankedTiers(labelled);
     const turn = (restAngle * Math.PI) / 180;
     const top =
@@ -2161,6 +2152,7 @@ export function RadarLens({
     return needs;
   }, [
     goal,
+    phone,
     loadViewport,
     usedBands,
     labelled,
@@ -2288,8 +2280,10 @@ export function RadarLens({
   const shapeBands = loading && !goal ? COLD_START_LOADING_BANDS : bands;
   const boundsFor = useCallback(
     (value: number) =>
-      radarBoundaries(value, shapeBands, bandFloor, todayFloor),
-    [shapeBands, bandFloor, todayFloor],
+      phone && !goal && value === 0
+        ? PHONE_EDGES
+        : radarBoundaries(value, shapeBands, bandFloor, todayFloor),
+    [phone, goal, shapeBands, bandFloor, todayFloor],
   );
   const baseEdges = useMemo(() => boundsFor(0), [boundsFor]);
   const edges = useMemo(() => boundsFor(layoutFocus), [boundsFor, layoutFocus]);
@@ -2394,10 +2388,12 @@ export function RadarLens({
     }
     const radar = goal
       ? undefined
-      : layoutRadar(seeded, layoutScale, {
-          ...packing,
-          held: last && ids.size ? { ...last, ids } : undefined,
-        });
+      : phone && focusedBand === "today"
+        ? phoneLayout(seeded, layoutScale, restAngle)
+        : layoutRadar(seeded, layoutScale, {
+            ...packing,
+            held: last && ids.size ? { ...last, ids } : undefined,
+          });
     return {
       gridKey,
       sectorKeys,
@@ -3059,7 +3055,12 @@ export function RadarLens({
   const highlighted = (id: string) =>
     id === highlightedId || Boolean(replyIds?.has(id));
   const labelOrder = densePhone
-    ? displayed.filter(({ item }) => highlighted(item.id))
+    ? displayed.filter(
+        ({ item }) =>
+          highlighted(item.id) ||
+          item.id === selectedId ||
+          layout.radar?.placements.get(item.id)?.label,
+      )
     : [
         ...displayed.filter(
           ({ item }) => item.id !== topLabelId && !highlighted(item.id),
@@ -3087,7 +3088,7 @@ export function RadarLens({
   function overviewToken(
     bubble: Bubble,
   ): { token: BubbleToken; font: number } | null {
-    if (densePhone || !overviewLabels || !bubble.slot) return null;
+    if (phone || !overviewLabels || !bubble.slot) return null;
     const token = bubbleToken(bubble.item, timeFormatter);
     if (!token) return null;
     const shape = itemShape(readTags(bubble.item.tags), tagShapes);
@@ -3108,6 +3109,17 @@ export function RadarLens({
    * An overview label as drawn, with the sizes it was packed at: without the
    * token where it is inside the bubble, else with it on the sub-line.
    */
+  function rimFootprint(bubble: Bubble) {
+    if (
+      !phone ||
+      focusedBand !== "today" ||
+      !overviewLabels ||
+      !bubble.slot ||
+      bubble.slot.cell.band === "today"
+    )
+      return;
+    return layout.radar?.footprints.get(bubble.item.id);
+  }
   function overviewLabel(bubble: Bubble) {
     const { item, slot } = bubble;
     if (!slot) return null;
@@ -3123,12 +3135,58 @@ export function RadarLens({
       const selected = itemLabelText(
         item.title,
         "selected",
-        full ? subLine(item, inside) : undefined,
+        !phone && full ? subLine(item, inside) : undefined,
         measureLabel ?? labelWidth,
-        2,
-        240,
+        phone ? Infinity : 2,
+        phone ? Math.min(width - 24, 220) : 240,
       );
+      if (phone && atOverview && layout.radar) {
+        const position = phoneSelection(
+          layout.radar,
+          item.id,
+          selected,
+          labelScale,
+        );
+        if (position)
+          return { text: selected, side: "below" as const, ...position };
+        // A crowded short screen can fit two words stacked beside a dot
+        // where a single horizontal line would run across its neighbours.
+        const wrapped = itemLabelText(
+          item.title,
+          "selected",
+          undefined,
+          measureLabel ?? labelWidth,
+          Infinity,
+          Math.min(width - 24, 64),
+        );
+        if (wrapped.width < selected.width) {
+          const slot = phoneSelection(
+            layout.radar,
+            item.id,
+            wrapped,
+            labelScale,
+          );
+          if (slot) return { text: wrapped, side: "below" as const, ...slot };
+        }
+        // In portrait, use the clear space above the whole globe rather
+        // than overwrite any question. In a packed square the open sheet
+        // already shows the full title; keep the selection ring visible.
+        const point = rotatePoint(bubble.point, restAngle);
+        const margin = height / 2 - RADAR_RADIUS * labelScale;
+        if (margin >= selected.height + 24)
+          return {
+            text: selected,
+            side: "above" as const,
+            offsetX: (CENTER.x - point.x) * labelScale,
+            top:
+              (CENTER.y - point.y - RADAR_RADIUS) * labelScale -
+              selected.height -
+              12,
+          };
+        return null;
+      }
       const side =
+        !phone &&
         layout.radar &&
         labelSideInLayout(
           layout.radar,
@@ -3139,14 +3197,21 @@ export function RadarLens({
           packing,
         );
       const point = rotatePoint(bubble.point, restAngle);
-      // Where neither side fits, grow towards the centre of the field.
+      // Near a phone edge, slide the full title inwards rather than cutting
+      // it. The field is centred in the chart, including at a live pan.
+      const centre = (zoom.applyX(point.x) - CENTER.x) * layoutScale;
+      const limit = Math.max(0, (width - selected.width) / 2 - 12);
       return {
         text: selected,
+        offsetX: phone ? Math.min(limit, Math.max(-limit, centre)) - centre : 0,
         side:
           side ||
           (point.y > CENTER.y ? ("above" as const) : ("below" as const)),
       };
     }
+    // Reply rings still identify every target. Unpacked text can obscure
+    // both the questions and the dots they refer to on a crowded phone.
+    if (phone && atOverview && !packed) return null;
     if (!texts && highlighted(item.id))
       return {
         text: highlightedLabelText(
@@ -3179,7 +3244,19 @@ export function RadarLens({
         );
       return side ? { text, side } : { text: packedText, side: packed.side };
     }
-    if (packed && text) return { text, side: packed.side };
+    if (packed && text) {
+      const rect = rimFootprint(bubble)?.rects[0];
+      if (rect) {
+        const point = rotatePoint(bubble.point, restAngle);
+        return {
+          text,
+          side: packed.side,
+          offsetX: ((rect.left + rect.right) / 2 - point.x) * labelScale,
+          top: (rect.top - point.y) * labelScale,
+        };
+      }
+      return { text, side: packed.side };
+    }
     // A highlighted item whose label the slice had to hide shows it anyway,
     // on top, cut to one narrow line; an outer title with no readable variant
     // (see `itemLabelVariants`) gets the shortest readable cut instead.
@@ -4758,10 +4835,14 @@ export function RadarLens({
   const canDoubleActivate = (bubble: Bubble) =>
     Boolean(editTitle || (zoomedCell && bubble.opensGoal));
 
-  /** Double-tapping empty space fits the cell there, or zooms out again. */
+  /** Double-tap resets a phone; tablet touch toggles a fitted cell. */
   function zoomAt(event: MouseEvent<SVGSVGElement>) {
     if (goal || picking || drag.dragging()) return false;
     if ((event.target as Element).closest(EMPTY_RADAR_TARGET)) return false;
+    if (phone) {
+      resetView();
+      return true;
+    }
     const point = scenePoint(event);
     const cell = cellAt(point, boundsFor(shownFocus.current));
     const project = cell && projects[cell.sector];
@@ -5031,6 +5112,11 @@ export function RadarLens({
               {parentView?.title ?? "All projects"}
             </span>
           </button>
+          {phone && openDependencies && (
+            <button type="button" className="subtle" onClick={openDependencies}>
+              Dependencies
+            </button>
+          )}
           <span aria-current="page" title={goal.item.title}>
             {goal.item.title}
           </span>
@@ -5189,7 +5275,7 @@ export function RadarLens({
                 !("pointerType" in event.nativeEvent) ||
                 event.nativeEvent.pointerType !== "touch";
               // On empty space a mouse double-click starts an item there; a
-              // finger's double-tap fits the cell instead (see onClick).
+              // finger's double-tap resets a phone or fits a tablet cell.
               if (!bubble) {
                 if (mouse && !picking) startAt(event);
                 return;
@@ -5405,6 +5491,8 @@ export function RadarLens({
                     magnification={magnification}
                     detailed={detailed && cellLayout!.items.has(bubble.item.id)}
                     compact={overviewLabels && Boolean(bubble.slot)}
+                    rimBadge={rimFootprint(bubble)?.circles[1]}
+                    rimRotation={restAngle}
                     token={overviewToken(bubble) ?? undefined}
                     outer={Boolean(
                       bubble.slot && bubble.slot.cell.band !== "today",
@@ -5507,7 +5595,6 @@ export function RadarLens({
                     );
                   })}
                 {labelOrder.map((bubble) => {
-                  if (phone && bubble.item.id === selectedId) return null;
                   if (omitted.has(bubble.item.id)) return null;
                   if (finishing && bubble.item.id === preview?.id) return null;
                   if (overviewLabels && bubble.slot) {
@@ -5536,6 +5623,8 @@ export function RadarLens({
                         scale={labelScale}
                         text={label.text}
                         side={label.side}
+                        offsetX={"offsetX" in label ? label.offsetX : 0}
+                        labelTop={"top" in label ? label.top : undefined}
                         selected={bubble.item.id === selectedId}
                         highlighted={highlighted(bubble.item.id)}
                         dimmed={dimmedIds?.has(bubble.item.id)}
@@ -5625,7 +5714,11 @@ export function RadarLens({
                 </text>
               )}
               {!goal && (
-                <g ref={ringLabels} className="radar-ring-labels">
+                <g
+                  ref={ringLabels}
+                  className="radar-ring-labels"
+                  style={phone ? { display: "none" } : undefined}
+                >
                   {/* Every band's tag is mounted, so keyboard focus can move
                       between a tag and its Time bands control; `paintFocus`
                       hides those not drawn. */}
@@ -5862,6 +5955,15 @@ export function RadarLens({
               {loadingStatus}
             </p>
           )}
+          {phone && zoom.k > 1 && (
+            <button
+              className="radar-phone-reset"
+              type="button"
+              onClick={resetView}
+            >
+              Reset
+            </button>
+          )}
           {tooltip && !preview && !picking && needsTooltip(tooltip.id) && (
             <p className="radar-tooltip">{tooltip.text}</p>
           )}
@@ -5876,6 +5978,7 @@ export function RadarLens({
         </div>
         <div
           className="radar-footer"
+          hidden={phone && !showFinish}
           data-key-open={keyOpen || undefined}
           data-finishing={showFinish || undefined}
         >
@@ -5988,7 +6091,7 @@ export function RadarLens({
               </div>
             </div>
           )}
-          {goal && openDependencies && (
+          {!phone && goal && openDependencies && (
             <button
               className="radar-footer-action"
               type="button"

@@ -39,19 +39,7 @@ const app = `<!doctype html>
   <body>
     <div id="root">
       <div class="attention-app" data-phone-tab="radar">
-        <header class="attention-header"><span class="wordmark">heed</span>
-         <div hidden>
-           <div class="workspace-menu-group workspace-menu-slot"></div>
-           <div class="workspace-menu-divider"></div>
-           <div class="workspace-menu-group">Settings</div>
-           <div class="workspace-menu-divider"></div>
-           <div class="workspace-menu-group workspace-menu-slot"></div>
-         </div>
-        </header>
-        <div class="phone-tabs" role="tablist">
-          <button role="tab" aria-selected="false">List</button>
-          <button role="tab" aria-selected="true">Radar</button>
-        </div>
+        <header class="attention-header"><button>Menu</button><span class="wordmark">heed</span><button class="phone-switch">List</button></header>
         <main class="attention-stage">
           <section class="attention-field" data-lens="radar">
             <div class="day-sentence"><h1>Nothing needs you.</h1></div>
@@ -156,7 +144,7 @@ async function measure(width: number, height: number) {
         return {
           width: window.innerWidth,
           height: window.innerHeight,
-          tabs: one(".phone-tabs"),
+          header: one(".attention-header"),
           emptySlotsHidden: [
             ...document.querySelectorAll(
               ".workspace-menu-slot, .workspace-menu-divider",
@@ -200,7 +188,7 @@ it.skipIf(!browser).each([
     expect(layout.exit.right).toBeLessThanOrEqual(width);
     expect(layout.exit.left).toBeGreaterThan(0);
     // The sheet fits between the List | Radar switch and the command bar...
-    expect(layout.sheet.top).toBeGreaterThanOrEqual(layout.tabs.bottom);
+    expect(layout.sheet.top).toBeGreaterThanOrEqual(layout.header.bottom);
     expect(layout.sheet.bottom).toBeLessThanOrEqual(layout.commandBar.top);
     // ...its long body scrolls inside it...
     expect(layout.body.scrollHeight).toBeGreaterThan(layout.body.clientHeight);

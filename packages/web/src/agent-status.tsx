@@ -302,7 +302,7 @@ export function agentActivity(
 }
 
 /** Connected tokens and apps, fetched only while `enabled`. */
-function useConnections(
+export function useConnections(
   enabled: boolean,
   revision: unknown,
 ): AgentConnection[] | undefined {

@@ -1,0 +1,164 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { CommandBar, useCommandBar } from "./CommandBar";
+import { project } from "./workspace-fixtures";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const plan = {
+  summary: "Proposed: Ship A and Ship B. Why: Both unblock the release.",
+  changes: [],
+  mentions: ["a", "b"],
+  needsClarification: false,
+  suggestions: [
+    {
+      label: "Schedule these for tomorrow",
+      text: "schedule Ship A and Ship B for tomorrow",
+    },
+    { label: "Smaller set", text: "schedule Ship A for tomorrow" },
+  ],
+};
+const change = {
+  summary: "Scheduled both. Another sentence.",
+  changes: [
+    { type: "item", id: "a" },
+    { type: "item", id: "b" },
+  ],
+  needsClarification: false,
+  undoId: "undo-1",
+};
+
+function mount(phone: boolean, ...results: unknown[]) {
+  const save = vi.fn().mockResolvedValue(undefined);
+  const select = vi.fn();
+  const mentions = vi.fn();
+  const request = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
+    async () => {
+      const result = await results.shift();
+      return Response.json(result);
+    },
+  );
+  vi.stubGlobal("matchMedia", () => ({ matches: !phone }));
+  vi.stubGlobal("fetch", request);
+  function TestBar() {
+    const command = useCommandBar(
+      save,
+      false,
+      true,
+      async () => undefined,
+      () => ({}),
+      () => ({ projects: new Map(), items: new Map() }),
+      vi.fn(),
+    );
+    return (
+      <CommandBar
+        command={command}
+        toasts={[]}
+        dismissToast={vi.fn()}
+        live
+        exitReply={vi.fn()}
+        showMentions={mentions}
+        changeTarget={({ id }) => ({
+          name: "Ship " + id?.toUpperCase(),
+          shortName: "Ship",
+          project: { ...project, name: id === "a" ? "Alpha" : "Beta" },
+          color: "blue",
+          select: () => select(id),
+        })}
+      />
+    );
+  }
+  render(<TestBar />);
+  const line = screen.getByRole("textbox");
+  function send(text: string) {
+    fireEvent.change(line, { target: { value: text } });
+    fireEvent.submit(line.closest("form")!);
+  }
+  return { send, select, mentions, save, request };
+}
+
+it("turns a phone plan into named rows and sends the unchanged suggestion, then expands and undoes the change", async () => {
+  const { send, mentions, save, request } = mount(true, plan, change);
+  expect(screen.queryByLabelText("Quick prompts")).toBeNull();
+  send("plan tomorrow");
+  await screen.findByText("Both unblock the release.");
+  expect(
+    screen
+      .getByText("Ship (Alpha)")
+      .querySelector(".chat-dot")
+      ?.getAttribute("data-project"),
+  ).toBe("blue");
+  expect(screen.getByText("Ship (Beta)")).toBeTruthy();
+  await waitFor(() => expect(mentions).toHaveBeenCalledWith(["a", "b"]));
+  fireEvent.click(screen.getByText("Schedule 2 items"));
+  const outcome = await screen.findByText("Scheduled both.");
+  expect(JSON.parse(String(request.mock.calls[1][1].body)).text).toBe(
+    plan.suggestions[0].text,
+  );
+  expect(screen.queryByLabelText("Command conversation")).toBeNull();
+  fireEvent.click(outcome);
+  expect(screen.getByText(change.summary)).toBeTruthy();
+  expect(screen.queryByText(/earlier/)).toBeNull();
+  expect(document.activeElement).toBe(document.querySelector(".chat-thread"));
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(screen.queryByLabelText("Command conversation")).toBeNull();
+  const restored = screen.getByText("Scheduled both.");
+  expect(document.activeElement).toBe(restored);
+  fireEvent.click(restored);
+  fireEvent.click(screen.getByLabelText("Dismiss"));
+  fireEvent.click(screen.getByText("Undo"));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      { type: "UNDO_COMMAND", input: { id: "undo-1" } },
+      expect.anything(),
+    ),
+  );
+  expect(await screen.findByText("Command undone.")).toBeTruthy();
+});
+
+it("closes a phone reply on inspection, clears radar highlights and keeps Working and Cancel", async () => {
+  let resolve!: (value: unknown) => void;
+  const pending = new Promise((done) => {
+    resolve = done;
+  });
+  const { send, select, mentions } = mount(true, plan, pending);
+  send("plan tomorrow");
+  fireEvent.click(await screen.findByText("Ship (Beta)"));
+  expect(select).toHaveBeenCalledWith("b");
+  await waitFor(() => expect(mentions).toHaveBeenLastCalledWith([]));
+  expect(screen.queryByLabelText("Command conversation")).toBeNull();
+  send("move Ship");
+  expect(await screen.findByLabelText("Working")).toBeTruthy();
+  expect(screen.queryByLabelText("Command conversation")).toBeNull();
+  resolve({
+    summary: "Which project?",
+    needsClarification: true,
+    options: ["Alpha", "Beta"],
+    changes: [],
+  });
+  fireEvent.click(await screen.findByText("Cancel"));
+  expect(screen.queryByText("Which project?")).toBeNull();
+});
+
+it("keeps the desktop conversation, full names, prompt list and original action labels", async () => {
+  const { send } = mount(false, plan, change);
+  expect(screen.getByLabelText("Quick prompts")).toBeTruthy();
+  send("plan tomorrow");
+  await screen.findByText(plan.summary);
+  expect(screen.getByText("Ship A")).toBeTruthy();
+  fireEvent.click(screen.getByText("Schedule these for tomorrow"));
+  await screen.findByText(change.summary);
+  expect(screen.getByText(/1 earlier/)).toBeTruthy();
+  expect(
+    document.querySelector(".phone-outcome, .phone-reply-sheet"),
+  ).toBeNull();
+});
