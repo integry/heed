@@ -1189,6 +1189,7 @@ function phoneSummary(summary: string) {
 
 function PhoneOutcome({
   outcome,
+  fullText,
   summary,
   expand,
   expanded = false,
@@ -1197,6 +1198,7 @@ function PhoneOutcome({
   children,
 }: {
   outcome?: React.Ref<HTMLButtonElement>;
+  fullText: string;
   summary: React.ReactNode;
   expand: () => void;
   expanded?: boolean;
@@ -1252,6 +1254,7 @@ function PhoneOutcome({
       <button
         type="button"
         aria-expanded={expanded}
+        aria-label={fullText}
         ref={outcome}
         onClick={expand}
       >
@@ -1282,6 +1285,7 @@ function PhoneAction({
   const [expanded, setExpanded] = useState(false);
   return (
     <PhoneOutcome
+      fullText={toast.text}
       summary={
         expanded || !toast.text.startsWith("Moved “")
           ? toast.text
@@ -1416,6 +1420,7 @@ function Conversation({
       <PhoneOutcome
         key={strip.id}
         outcome={outcome}
+        fullText={strip.result.summary || strip.text}
         summary={phoneSummary(strip.result.summary) || strip.text}
         expand={() => setExpanded(strip.id)}
         collapseStrip={collapseStrip}

@@ -351,6 +351,9 @@ it.skipIf(!browser).each([
         true,
       );
       const chip = page.locator(".item-card-project > button");
+      expect(
+        (await chip.locator(".item-project-caret").innerText()).trim(),
+      ).toBe("▾");
       await hit(chip);
       const rows = page.getByRole("menuitemradio");
       expect(await rows.last().getAttribute("aria-label")).toBe("Inbox");
@@ -362,10 +365,38 @@ it.skipIf(!browser).each([
       await hit(chip);
       const destination = current === "Heed" ? "Goforex" : "Heed";
       await hit(page.getByRole("menuitemradio", { name: destination }));
+      const strip = page.locator(".phone-outcome");
+      if (phone) {
+        const summary = strip.getByText("→ " + destination, { exact: true });
+        await summary.waitFor();
+        expect(
+          await strip
+            .getByRole("button", {
+              name: new RegExp("Moved .* to " + destination),
+            })
+            .isVisible(),
+        ).toBe(true);
+        expect(
+          await strip.evaluate((el) => ({
+            color: getComputedStyle(el).backgroundColor,
+            fullWidth: el.clientWidth === el.parentElement!.clientWidth,
+          })),
+        ).toEqual({ color: "rgb(32, 43, 64)", fullWidth: true });
+        expect(
+          await strip
+            .getByRole("button", { name: "Dismiss result" })
+            .isVisible(),
+        ).toBe(true);
+        await hit(summary);
+      }
       await page
         .getByText(new RegExp("Moved .* to " + destination))
         .first()
         .waitFor();
+      if (!phone) {
+        expect(await strip.count()).toBe(0);
+        expect(await page.locator(".view-toast").isVisible()).toBe(true);
+      }
       expect(moves).toHaveLength(1);
       expect(moves[0]).toEqual({
         item_id: expect.any(String),
