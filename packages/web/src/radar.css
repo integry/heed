@@ -854,7 +854,10 @@
   font-size: 12px;
   font-weight: 600;
   line-height: 1.3;
-  white-space: nowrap;
+  max-width: calc(50% - 16px);
+  width: max-content;
+  overflow-wrap: anywhere;
+  text-align: center;
   pointer-events: none;
   transform: translate(16px, 18px);
 }
@@ -865,6 +868,8 @@
 
 /* A finger covers the spot under it: the pill sits above it. */
 .radar-drop-label[data-touch] {
+  --pill-half: min(145px, 50%);
+  max-width: calc(2 * var(--pill-half));
   transform: translate(-50%, calc(-100% - 48px));
 }
 

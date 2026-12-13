@@ -61,7 +61,8 @@ export interface LensProps {
   move: (mutation: StreamMove) => boolean;
   reschedule: (
     id: string,
-    date: string | null,
+    /** Undefined preserves the schedule on a project-only move. */
+    date: string | null | undefined,
     ring?: {
       band: RadarBand;
       position?: RadarPlacement["position"];

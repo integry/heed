@@ -4764,7 +4764,11 @@ export function RadarLens({
       if (!drop) return;
       const { band: target, ...placement } = drop;
       if (canApplySchedule(item, target, placement.scheduled_on, dropTime)) {
-        if (placement.scheduled_on === undefined) moveRadar(item.id, placement);
+        if (
+          placement.scheduled_on === undefined &&
+          placement.project === undefined
+        )
+          moveRadar(item.id, placement);
         else
           reschedule(item.id, placement.scheduled_on, {
             band: target,
@@ -5022,7 +5026,15 @@ export function RadarLens({
     else if (goal) dropBand = goalDropTarget(preview.point) ?? null;
     else dropBand = highlight?.band ?? null;
   }
-  const dropUnchanged = dropBand !== null && (home || dropBand === movedBand);
+  const targetProject = highlight && projects[highlight.sector];
+  const dropProject =
+    targetProject &&
+    moving &&
+    targetProject.id !== items.get(preview.id)?.project_id
+      ? targetProject.name
+      : undefined;
+  const dropUnchanged =
+    dropBand !== null && !dropProject && (home || dropBand === movedBand);
   const finishLabel =
     finishing &&
     FINISH_TARGETS.find(({ status }) => status === finishing)!.label;
@@ -5034,6 +5046,7 @@ export function RadarLens({
           Math.max(now, Date.now()),
           timezone,
           dropUnchanged,
+          dropProject,
         )
       : null;
   const dropRing =
@@ -5915,9 +5928,14 @@ export function RadarLens({
               data-touch={preview.touch || undefined}
               // Left of the pointer on the chart's right side, so it stays in.
               data-flip={
-                preview.client.x > preview.client.width * 0.7 || undefined
+                preview.client.x > preview.client.width * 0.5 || undefined
               }
-              style={{ left: preview.client.x, top: preview.client.y }}
+              style={{
+                left: preview.touch
+                  ? `clamp(var(--pill-half), ${preview.client.x}px, 100% - var(--pill-half))`
+                  : preview.client.x,
+                top: preview.client.y,
+              }}
               aria-hidden="true"
             >
               {dropText}

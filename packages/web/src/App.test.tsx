@@ -4311,6 +4311,91 @@ it("keeps today's radar drop when the bubble is released off the finish targets"
   });
 });
 
+it.each(["today", "this-week"] as const)(
+  "announces and undoes a radar project change into %s",
+  async (band) => {
+    const target = { ...project, id: "heed", name: "Heed", sort: 1 };
+    const source = {
+      ...goal,
+      title: "Russian proofreading",
+      priority: 1,
+      scheduled_on: "2024-04-02",
+      kept_on: "2024-04-03",
+      layout_pos: JSON.stringify({ radar: { angle: 0.3, radius: 0.6 } }),
+    };
+    await openWorkspace(undefined, {
+      ...snapshot,
+      projects: [project, target],
+      items: [
+        source,
+        { ...goal, id: "other", project_id: target.id, scheduled_on: null },
+      ],
+    });
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    const socket = TestSocket.current;
+    const bubble = radar.getByRole("button", { name: source.title });
+    const drag = startRadarFinishDrag(bubble);
+    const point = cellPoint(
+      { band, sector: 1, sectors: 2 },
+      { angle: 0.5, radius: 0.5 },
+    );
+    drag.move(point);
+    const pill = document.querySelector<HTMLElement>(".radar-drop-label")!;
+    const label =
+      band === "today" ? "Heed · Today" : "Heed · This week · Thu 4 – Sun 7";
+    expect(pill?.textContent).toBe(label);
+    expect(pill.dataset.kind).toBe("ring");
+    expect(screen.getByText(`Drop in ${label}`)).toBeTruthy();
+    expect(
+      document.querySelector(".radar-drop-ring")?.hasAttribute("data-neutral"),
+    ).toBe(false);
+    expect(socket.send).not.toHaveBeenCalled();
+    drag.release(point);
+    expect(socket.send).toHaveBeenCalledTimes(1);
+    const request = socket.latestRequest();
+    if (request.type !== "UPDATE_ITEM") throw new Error("Expected item update");
+    expect(request.input.project).toBe(target.id);
+    expect(request.input.scheduled_on).toBe(
+      band === "today" ? undefined : "2024-04-04",
+    );
+    expect(screen.queryByText(/Moved .* to Heed/)).toBeNull();
+    socket.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: {
+        ...source,
+        project_id: target.id,
+        layout_pos: JSON.stringify(request.input.layout_pos),
+        ...(band === "this-week" && {
+          scheduled_on: "2024-04-04",
+          kept_on: null,
+        }),
+      },
+    });
+    socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+    const destination = band === "today" ? "Heed" : "Heed · This week (Thu)";
+    expect(
+      await screen.findByText(
+        `Moved “Russian proofreading” to ${destination}.`,
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    const undo = socket.latestRequest();
+    if (undo.type !== "UPDATE_ITEM") throw new Error("Expected item update");
+    expect(undo.input).toEqual({
+      item_id: source.id,
+      project: project.id,
+      layout_pos: JSON.parse(source.layout_pos),
+      ...(band === "this-week" && {
+        scheduled_on: source.scheduled_on,
+        kept_on: source.kept_on,
+      }),
+    });
+  },
+);
+
 it.each(["rejected", "rescheduled", "repositioned", "reset", "disconnected"])(
   "does not undo a %s ring move",
   async (scenario) => {
