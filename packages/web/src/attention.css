@@ -281,7 +281,7 @@ button.wordmark-trigger:hover,
 @media (max-width: 760px) {
   /* Make room for a useful title as well as the count on narrow phones. */
   .needs-headline {
-    font-size: clamp(18px, 5.2vw, 24px);
+    font-size: min(0.9em, clamp(18px, 5.2vw, 24px));
     line-height: 1.15;
     height: 2lh;
   }
