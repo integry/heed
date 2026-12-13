@@ -119,6 +119,7 @@ import {
 } from "./radar-cold-start";
 import { LargeViewControls, useLargeView } from "./LargeView";
 import { matchItem, parseViewCommand } from "./view-commands";
+import { shortWeekday } from "./radar-drop-target";
 import { RADAR_LABELS } from "./radar-geometry";
 import { commandUndo } from "./command-undo";
 import { createWorkspaceConnection } from "./workspace-connection";
@@ -1119,11 +1120,23 @@ function Workspace({
   }
 
   const reschedule: LensProps["reschedule"] = (id, date, ring) => {
-    if (!ring) return updateItem(id, { scheduled_on: date });
+    if (!ring) {
+      if (date !== undefined) updateItem(id, { scheduled_on: date });
+      return;
+    }
     const start = connection.getSnapshot();
-    const item = workspaceView(start).items.get(id);
+    const initial = workspaceView(start);
+    const item = initial.items.get(id);
     if (!item) return;
     const { position, project, band } = ring;
+    const projectName =
+      project && (initial.projects.get(project)?.name ?? project);
+    const scheduled = date !== undefined;
+    const destination = !projectName
+      ? RADAR_LABELS[band]
+      : !scheduled
+        ? projectName
+        : `${projectName} · ${RADAR_LABELS[band]}${date && band !== "today" ? ` (${shortWeekday(date)})` : ""}`;
     type Positions = Record<string, Record<string, number>>;
     const previous = JSON.parse(item.layout_pos) as Positions;
     const currentDrop = () => {
@@ -1133,8 +1146,11 @@ function Workspace({
         snapshot.connection !== "live" ||
         snapshot.resetVersion !== start.resetVersion ||
         !current ||
-        current.scheduled_on !== date ||
-        current.kept_on ||
+        current.scheduled_on !== (scheduled ? date : item.scheduled_on) ||
+        (current.kept_on ?? null) !==
+          (scheduled && date !== item.scheduled_on
+            ? null
+            : (item.kept_on ?? null)) ||
         current.parent_id !== item.parent_id ||
         current.project_id !== (project ?? item.project_id) ||
         current.status !== item.status
@@ -1155,7 +1171,7 @@ function Workspace({
           type: "UPDATE_ITEM",
           input: {
             item_id: id,
-            scheduled_on: date,
+            ...(scheduled && { scheduled_on: date }),
             project,
             ...(position && { layout_pos: { ...previous, radar: position } }),
           },
@@ -1168,7 +1184,7 @@ function Workspace({
           // be pending: check the projected state both now and when Undo is used.
           if (!currentDrop()) return;
           toasts.actions.show({
-            text: `Moved “${item.short_title ?? item.title}” to ${RADAR_LABELS[band]}.`,
+            text: `Moved “${item.short_title ?? item.title}” to ${destination}.`,
             // Use the prompts' line so the confirmation cannot resize the radar.
             quiet: true,
             key: "view-command",
@@ -1183,8 +1199,8 @@ function Workspace({
               if (previous.radar) restored.radar = previous.radar;
               else delete restored.radar;
               updateItem(id, {
-                scheduled_on: item.scheduled_on,
-                ...(item.kept_on && { kept_on: item.kept_on }),
+                ...(scheduled && { scheduled_on: item.scheduled_on }),
+                ...(scheduled && item.kept_on && { kept_on: item.kept_on }),
                 ...(project !== undefined && { project: item.project_id }),
                 ...(position && { layout_pos: restored }),
               });
@@ -1198,7 +1214,7 @@ function Workspace({
             text:
               error instanceof Error
                 ? error.message
-                : "The ring change could not be saved.",
+                : "The move could not be saved.",
           });
         },
       );

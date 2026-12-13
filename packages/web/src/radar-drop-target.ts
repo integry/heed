@@ -11,10 +11,14 @@ export const MIN_DROP_HIGHLIGHT_PX = 14;
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
+export function shortWeekday(date: string) {
+  return WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()];
+}
+
 /** "Mon 14" for a workspace calendar date ("2026-12-14"). */
 export function shortDay(date: string) {
   const day = new Date(`${date}T00:00:00Z`);
-  return `${WEEKDAYS[day.getUTCDay()]} ${day.getUTCDate()}`;
+  return `${shortWeekday(date)} ${day.getUTCDate()}`;
 }
 
 /**
@@ -23,15 +27,18 @@ export function shortDay(date: string) {
  * days it implies. The date is the `scheduled_on` the drop writes
  * (`scheduleForRing`), so This week runs from that day to the week's Sunday
  * and Later starts on it. Today and Backlog need no date. Dropping back into
- * the item's own ring changes nothing, and says so.
+ * the item's own ring and project changes nothing, and says so.
  */
 export function dropTargetText(
   band: RadarBand,
   now: number,
   timezone: string,
   unchanged = false,
+  project?: string,
 ) {
-  const name = RADAR_LABELS[band];
+  const name = project
+    ? `${project} · ${RADAR_LABELS[band]}`
+    : RADAR_LABELS[band];
   if (unchanged) return `${name} (no change)`;
   const date = scheduleForRing(band, now, timezone);
   if (!date || band === "today") return name;

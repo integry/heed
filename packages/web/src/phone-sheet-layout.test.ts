@@ -11,6 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium, errors, type Browser } from "playwright-core";
+import { build } from "vite";
+import { goal, liveProjects, snapshot } from "./workspace-fixtures";
+import { PHONE_HOLD_MS } from "./use-canvas-drag";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
 const BROWSERS = [
@@ -213,4 +216,126 @@ it.skipIf(!browser).each([
     }
   },
   90_000,
+);
+
+// A single touchmove followed by a stationary release catches a geometry
+// change that a second move would mask by recomputing the target.
+it.skipIf(!browser)(
+  "drops into the project and ring announced before the phone finish targets appear",
+  async () => {
+    if (!chrome) throw new Error("Chrome was not started");
+    const outDir = join(dir, "radar");
+    await build({
+      root: import.meta.dirname,
+      configFile: false,
+      logLevel: "silent",
+      define: { "import.meta.env.HEED_VERSION": JSON.stringify("test") },
+      build: { outDir, minify: false, copyPublicDir: false },
+    });
+    const page = await chrome.newPage({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      reducedMotion: "reduce",
+      serviceWorkers: "block",
+    });
+    try {
+      const projects = [
+        "inbox",
+        "goforex",
+        "heed",
+        "digvin",
+        "trading",
+        "solv",
+      ].map((id, sort) => ({
+        ...liveProjects.find((p) => p.id === id)!,
+        sort,
+      }));
+      const items = Array.from({ length: 20 }, (_, i) => ({
+        ...goal,
+        id: "t" + i,
+        title: i === 0 ? "Russian proofreading" : "Task " + i,
+        project_id:
+          projects[i < 4 ? 1 : i < 10 ? 2 : i < 14 ? 3 : i < 17 ? 4 : 5].id,
+        priority: (i % 10) + 1,
+        progress: { done: 0, total: 0 },
+        ...(i >= 8 && i < 13 && { handoff: 1, handoff_note: "Approve?" }),
+      }));
+      await page.clock.setFixedTime(new Date("2024-04-03T12:00:00Z"));
+      await page.route("**/*", (route) => {
+        const { pathname, host } = new URL(route.request().url());
+        if (host !== "localhost") return route.abort();
+        if (pathname.startsWith("/api/"))
+          return route.fulfill({
+            json:
+              pathname === "/api/me"
+                ? { workspaceId: "default", email: "test@example.test" }
+                : [],
+          });
+        if (pathname !== "/" && !pathname.startsWith("/assets/"))
+          return route.abort();
+        return route.fulfill({
+          path: join(outDir, pathname === "/" ? "index.html" : pathname),
+        });
+      });
+      const moves: unknown[] = [];
+      await page.routeWebSocket("**/ws**", (ws) => {
+        ws.onMessage((raw) => {
+          const msg = JSON.parse(String(raw));
+          if (msg.type === "UPDATE_ITEM") moves.push(msg.input);
+        });
+        ws.send(JSON.stringify({ ...snapshot, items, projects }));
+      });
+      await page.goto("http://localhost/");
+      const bubble = page.locator('[data-radar-bubble="t0"]');
+      await bubble.waitFor({ state: "attached" });
+      await page.getByRole("button", { name: "Radar", exact: true }).click();
+      await bubble.waitFor();
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const chart = page.locator(".radar-chart");
+      const before = await chart.boundingBox();
+      const start = await bubble.evaluate((e) => {
+        const m = (e as SVGGraphicsElement).getScreenCTM()!;
+        return { x: m.e, y: m.f };
+      });
+      // Just inside the Heed/Today cell. A footer in flow used to shrink the
+      // chart by 91px and put the same point in dig.vin / This week.
+      const point = await page
+        .locator(".radar-band")
+        .first()
+        .evaluate((e) => {
+          const p = new DOMPoint(
+            400 + Math.cos(0.62) * 225,
+            380 + Math.sin(0.62) * 225,
+          ).matrixTransform((e as SVGGraphicsElement).getScreenCTM()!);
+          return { x: p.x, y: p.y };
+        });
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [start],
+      });
+      await page.waitForTimeout(PHONE_HOLD_MS + 150);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [point],
+      });
+      await page.locator('[data-drop-finish="done"]').waitFor();
+      expect(await page.locator(".radar-drop-label").textContent()).toBe(
+        "Heed · Today",
+      );
+      expect(await chart.boundingBox()).toEqual(before);
+      expect(moves).toHaveLength(0);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await expect.poll(() => moves.length).toBe(1);
+      expect(moves[0]).toMatchObject({ item_id: "t0", project: "heed" });
+      expect(moves[0]).not.toHaveProperty("scheduled_on");
+    } finally {
+      await page.close();
+    }
+  },
+  90000,
 );

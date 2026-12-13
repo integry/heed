@@ -854,7 +854,10 @@
   font-size: 12px;
   font-weight: 600;
   line-height: 1.3;
-  white-space: nowrap;
+  max-width: calc(50% - 16px);
+  width: max-content;
+  overflow-wrap: anywhere;
+  text-align: center;
   pointer-events: none;
   transform: translate(16px, 18px);
 }
@@ -865,6 +868,8 @@
 
 /* A finger covers the spot under it: the pill sits above it. */
 .radar-drop-label[data-touch] {
+  --pill-half: min(145px, 50%);
+  max-width: calc(2 * var(--pill-half));
   transform: translate(-50%, calc(-100% - 48px));
 }
 
@@ -1981,6 +1986,20 @@ path.radar-bubble-token {
 }
 
 @media (max-width: 760px) {
+  /* Phones have no resting toolbar. Use the command dock's space during
+     a drag instead of inserting a footer that changes the drop coordinates. */
+  .radar-footer[data-finishing] {
+    position: fixed;
+    z-index: 4;
+    inset: auto env(safe-area-inset-right)
+      max(10px, env(safe-area-inset-bottom)) env(safe-area-inset-left);
+    height: 52px;
+  }
+
+  .radar-footer[data-finishing] > :not(.radar-finish) {
+    display: none;
+  }
+
   .radar-chart[data-overview] .radar-sector-line {
     stroke-width: 1;
     opacity: 0.5;
