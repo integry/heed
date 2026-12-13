@@ -58,7 +58,8 @@ button.wordmark-trigger:hover,
   outline: none;
 }
 
-.wordmark-caret {
+.wordmark-caret,
+.item-project-caret {
   color: var(--muted);
   font-size: 11px;
 }
@@ -1403,6 +1404,7 @@ button.item-card-meta {
   overflow-wrap: anywhere;
 }
 button.item-card-meta:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--hover-tint);
   color: var(--text);
 }
 .item-card-project .item-card-menu button {

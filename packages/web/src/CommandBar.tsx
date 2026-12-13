@@ -1187,6 +1187,124 @@ function phoneSummary(summary: string) {
   );
 }
 
+function PhoneOutcome({
+  outcome,
+  summary,
+  expand,
+  expanded = false,
+  collapseStrip,
+  busy = false,
+  children,
+}: {
+  outcome?: React.Ref<HTMLButtonElement>;
+  summary: React.ReactNode;
+  expand: () => void;
+  expanded?: boolean;
+  collapseStrip: () => void;
+  busy?: boolean;
+  children: React.ReactNode;
+}) {
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const [interacting, setInteracting] = useState(false);
+  const hideStrip = useEffectEvent(collapseStrip);
+  useEffect(() => {
+    if (expanded || interacting || busy) return;
+    const timer = window.setTimeout(() => hideStrip(), 8000);
+    return () => clearTimeout(timer);
+  }, [expanded, interacting, busy]);
+
+  return (
+    <div
+      className="phone-outcome"
+      role="status"
+      onFocus={(event) =>
+        setInteracting(event.target.matches(":focus-visible"))
+      }
+      onBlur={() => setInteracting(false)}
+      onTouchStart={(event) => {
+        const touch = event.touches[0];
+        swipe.current = { x: touch.clientX, y: touch.clientY };
+        setInteracting(true);
+      }}
+      onTouchCancel={() => {
+        swipe.current = null;
+        setInteracting(false);
+      }}
+      onTouchEnd={(event) => {
+        const start = swipe.current;
+        swipe.current = null;
+        setInteracting(false);
+        const touch = event.changedTouches[0];
+        if (
+          start &&
+          Math.abs(touch.clientX - start.x) > 48 &&
+          Math.abs(touch.clientX - start.x) > Math.abs(touch.clientY - start.y)
+        )
+          collapseStrip();
+      }}
+      onKeyDown={(event) => {
+        if (expanded && event.key === "Escape") {
+          event.stopPropagation();
+          expand();
+        }
+      }}
+    >
+      <button
+        type="button"
+        aria-expanded={expanded}
+        ref={outcome}
+        onClick={expand}
+      >
+        {summary}
+      </button>
+      {children}
+      <button
+        type="button"
+        className="phone-outcome-close"
+        aria-label="Dismiss result"
+        onClick={collapseStrip}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
+function PhoneAction({
+  toast,
+  dismiss,
+  collapse,
+}: {
+  toast: Toast;
+  dismiss: Toasts["dismiss"];
+  collapse: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <PhoneOutcome
+      summary={
+        expanded || !toast.text.startsWith("Moved “")
+          ? toast.text
+          : phoneSummary(toast.text)
+      }
+      expanded={expanded}
+      expand={() => setExpanded(!expanded)}
+      collapseStrip={collapse}
+    >
+      <button
+        type="button"
+        className="text-control"
+        onClick={() => {
+          toast.undo?.();
+          dismiss(toast.id);
+        }}
+      >
+        Undo
+      </button>
+    </PhoneOutcome>
+  );
+}
+
 function Conversation({
   command,
   live,
@@ -1233,9 +1351,6 @@ function Conversation({
   const expandedOutcome =
     phone && expanded !== undefined && expanded === latest?.id && !historyOpen;
   const wasExpanded = useRef(false);
-  const swipe = useRef<{ x: number; y: number } | null>(null);
-  const [interacting, setInteracting] = useState(false);
-  const hideStrip = useEffectEvent(collapseStrip);
   const strip =
     phone &&
     latest &&
@@ -1250,12 +1365,6 @@ function Conversation({
     (expanded !== latest.id || collapsed)
       ? latest
       : undefined;
-  useEffect(() => {
-    if (!strip || interacting || command.undoing) return;
-    const timer = window.setTimeout(() => hideStrip(), 8000);
-    return () => clearTimeout(timer);
-  }, [strip, interacting, command.undoing]);
-
   // The tapped button unmounts on expansion. Transfer focus to the sheet,
   // not the input (which would raise the keyboard), and back on dismissal.
   useLayoutEffect(() => {
@@ -1304,56 +1413,18 @@ function Conversation({
     return null;
   if (strip) {
     return (
-      <div
-        className="phone-outcome"
-        role="status"
-        onFocus={(event) =>
-          setInteracting(event.target.matches(":focus-visible"))
-        }
-        onBlur={() => setInteracting(false)}
-        onTouchStart={(event) => {
-          const touch = event.touches[0];
-          swipe.current = { x: touch.clientX, y: touch.clientY };
-          setInteracting(true);
-        }}
-        onTouchCancel={() => {
-          swipe.current = null;
-          setInteracting(false);
-        }}
-        onTouchEnd={(event) => {
-          const start = swipe.current;
-          swipe.current = null;
-          setInteracting(false);
-          const touch = event.changedTouches[0];
-          if (
-            start &&
-            Math.abs(touch.clientX - start.x) > 48 &&
-            Math.abs(touch.clientX - start.x) >
-              Math.abs(touch.clientY - start.y)
-          )
-            collapseStrip();
-        }}
+      <PhoneOutcome
+        key={strip.id}
+        outcome={outcome}
+        summary={phoneSummary(strip.result.summary) || strip.text}
+        expand={() => setExpanded(strip.id)}
+        collapseStrip={collapseStrip}
+        busy={command.undoing}
       >
-        <button
-          type="button"
-          aria-expanded={false}
-          ref={outcome}
-          onClick={() => setExpanded(strip.id)}
-        >
-          {phoneSummary(strip.result.summary) || strip.text}
-        </button>
         {strip.id === command.undoTarget?.id && (
           <Undo command={command} live={live} />
         )}
-        <button
-          type="button"
-          className="phone-outcome-close"
-          aria-label="Dismiss result"
-          onClick={collapseStrip}
-        >
-          ×
-        </button>
-      </div>
+      </PhoneOutcome>
     );
   }
   if (!phone && !historyOpen && collapsed && latest && !head) {
@@ -1503,10 +1574,17 @@ export function CommandBar({
 }) {
   const phone = usePhone();
   const input = command.line;
-  // A view command's note sits in the prompts' row, in flow, so it never
-  // covers the radar toolbar; the others stack above the chat card.
-  const viewToasts = toasts.filter(({ quiet }) => quiet).slice(0, 1);
-  const stacked = toasts.filter(({ quiet }) => !quiet);
+  // Outside the phone strip, quiet notes take the prompt row; the rest
+  // stack above the chat card.
+  // An answer awaiting dispatch has its own five-second clock and must
+  // never lose its Undo when a new result takes over the phone strip.
+  const isAction = (toast: Toast) => phone && toast.undo && !toast.handoff;
+  const actions = toasts.filter(isAction);
+  const actionToast = actions[0];
+  const viewToasts = toasts
+    .filter((toast) => toast.quiet && !isAction(toast))
+    .slice(0, 1);
+  const stacked = toasts.filter((toast) => !toast.quiet && !isAction(toast));
   // Dismissing an unrelated command must never take away a pending
   // handoff's only Undo while its five-second send timer is still running.
   const chatToasts = stacked.filter(({ handoff }) => !handoff);
@@ -1580,6 +1658,26 @@ export function CommandBar({
       (closed.strip && !phone))
   )
     setClosed(undefined);
+  // Keep the latest direct action restorable until another action or
+  // command takes its place. Never insert synthetic exchanges into history.
+  const [direct, setDirect] = useState<{
+    id: number;
+    exchanges: typeof exchanges;
+    hidden: boolean;
+  }>();
+  if (actionToast?.id !== direct?.id) {
+    setDirect(actionToast && { id: actionToast.id, exchanges, hidden: false });
+    if (actionToast && !head && !clarification && !historyOpen)
+      setClosed({ exchanges });
+  }
+  const currentAction =
+    actionToast && direct?.exchanges === exchanges ? actionToast : undefined;
+  useEffect(() => {
+    for (const older of actions) {
+      if (older !== currentAction) dismissToast(older.id);
+    }
+  }, [actions, currentAction, dismissToast]);
+
   // A clarification owns the next input, and a failure blocks the queue.
   // Never leave these actions hidden as the person starts typing, even when
   // Escape left focus in the line and no new focus event will fire.
@@ -1587,7 +1685,9 @@ export function CommandBar({
     if (clarification || head?.status === "failed") setClosed(undefined);
   }
   function focusLine() {
-    if (phone && !replyName && !command.draft && closed?.strip) {
+    if (currentAction && direct?.hidden && !replyName && !command.draft) {
+      setDirect({ ...direct, hidden: false });
+    } else if (phone && !replyName && !command.draft && closed?.strip) {
       reopen();
       setClosed(undefined);
     } else if (compactHistory || phone) restoreAction();
@@ -1603,6 +1703,7 @@ export function CommandBar({
   // count. Don't bring a previous reply back just to fill the card.
   const showConversation =
     !closed &&
+    (!currentAction || historyOpen || Boolean(head || clarification)) &&
     (historyOpen || exchanges.at(-1)?.id !== command.closedClarificationId) &&
     !(
       (compactHistory || phone) &&
@@ -1817,6 +1918,14 @@ export function CommandBar({
           onClick={reopen}
         >
           <ToastRegion list={stacked} dismiss={dismissToast} />
+          {currentAction && direct && !direct.hidden && !historyOpen && (
+            <PhoneAction
+              key={currentAction.id}
+              toast={currentAction}
+              dismiss={dismissToast}
+              collapse={() => setDirect({ ...direct, hidden: true })}
+            />
+          )}
           {showConversation && (
             <Conversation
               {...{ command, live, changeTarget, collapsed, close, phone }}

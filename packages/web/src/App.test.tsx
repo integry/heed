@@ -4844,6 +4844,44 @@ it.each([
   },
 );
 
+it("uses the phone Undo strip for an acknowledged sheet priority tap and marks the editable project", async () => {
+  mockViewport(false, true);
+  const item = { ...goal, priority: 2 };
+  await openWorkspace(undefined, { ...snapshot, items: [item] });
+  fireEvent.click(screen.getAllByRole("button", { name: item.title })[0]);
+  const card = within(screen.getByRole("region", selectedRegion));
+  const chip = card.getByRole("button", { name: /^Move to project/ });
+  expect(
+    chip
+      .querySelector('[aria-hidden="true"].item-project-caret')
+      ?.textContent?.trim(),
+  ).toBe("▾");
+  fireEvent.click(card.getByRole("button", { name: "High" }));
+  const socket = TestSocket.current;
+  const request = socket.latestRequest();
+  expect(screen.queryByLabelText("Dismiss result")).toBeNull();
+  socket.receive({
+    type: "ITEM_UPSERT",
+    seq: 2,
+    item: { ...item, priority: 8 },
+  });
+  socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+  const result = await screen.findByLabelText("Dismiss result");
+  const strip = result.closest(".phone-outcome")!;
+  expect(strip.textContent).toContain("high priority.");
+  expect(document.querySelector(".view-toast")).toBeNull();
+  fireEvent.click(result);
+  expect(screen.queryByText("Undo")).toBeNull();
+  fireEvent.click(
+    document.querySelector(".command-bar input, .command-bar textarea")!,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: goal.id, priority: 2 },
+  });
+});
+
 it("keeps a sub-item’s inherited project read-only", async () => {
   await openWorkspace();
   const stream = within(
@@ -4853,6 +4891,7 @@ it("keeps a sub-item’s inherited project read-only", async () => {
   const card = within(screen.getByRole("region", selectedRegion));
   expect(card.getByRole("heading", { name: child.title })).toBeTruthy();
   expect(card.queryByRole("button", { name: /^Move to project/ })).toBeNull();
+  expect(document.querySelector(".item-project-caret")).toBeNull();
 });
 it("cancels a priority resize with Escape", async () => {
   await openWorkspace();
@@ -12467,7 +12506,7 @@ describe("right column", () => {
     const section = screen.getByRole("region", selectedRegion);
     // Inbox's neutral "IN" badge leads the header, as on the radar rim.
     expect(section.querySelector(".item-card-meta")?.textContent).toBe(
-      "INInbox · Today7d",
+      "INInbox ▾ · Today7d",
     );
     expect(card().getByRole("heading", { level: 2 }).textContent).toBe(
       trading.title,
