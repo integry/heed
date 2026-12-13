@@ -262,23 +262,30 @@ export function phoneSelection(
   const unit = 1 / scale;
   const gap = { circle: 0, label: 4 * unit, labelCircle: 3 * unit, pill: 0 };
   const max = PHONE_EDGES[1] - 4 * unit;
-  const sides = (["below", "above"] as const).map((side) =>
-    labelBox(point, point.r, size, side, unit),
-  );
-  for (let distance = 0; distance <= 100; distance += 4)
-    for (let x = 0; x <= distance; x += 4)
-      for (const offsetX of x ? [-x, x] : [0])
-        for (const box of sides) {
-          const dy = (box.top > point.y ? distance - x : x - distance) * unit;
+  // Sweep a diamond in screen pixels so a selection near the rim can
+  // sit beside its dot when neither of the ordinary vertical slots fits.
+  const baseline = labelBox(point, point.r, size, "below", unit);
+  const halfWidth = (size.width / 2) * unit;
+  const halfHeight = (size.height / 2) * unit;
+  const preferred = Math.ceil((baseline.top - point.y + halfHeight) * scale);
+  for (let distance = preferred; distance <= 152; distance += 4) {
+    for (let x = 0; x <= distance; x += 4) {
+      for (const offsetX of x ? [-x, x] : [0]) {
+        for (const offsetY of [distance - x, x - distance]) {
+          const cx = point.x + offsetX * unit;
+          const cy = point.y + offsetY * unit;
           const rect = {
-            left: box.left + offsetX * unit,
-            right: box.right + offsetX * unit,
-            top: box.top + dy,
-            bottom: box.bottom + dy,
+            left: cx - halfWidth,
+            right: cx + halfWidth,
+            top: cy - halfHeight,
+            bottom: cy + halfHeight,
           };
           if (labelReach(rect) > max) continue;
           const print = { circles: [], rects: [rect] };
           if (blockers.every((other) => footprintsClear(print, other, gap)))
             return { offsetX, top: (rect.top - point.y) * scale };
         }
+      }
+    }
+  }
 }
