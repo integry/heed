@@ -280,16 +280,16 @@ export function phoneSelection(
   );
   const unit = 1 / scale;
   blockers.push({ circles: [], rects: [phoneTodayTag(scale)] });
-  const gap = { circle: 0, label: 4 * unit, labelCircle: 6 * unit, pill: 0 };
-  const max = PHONE_EDGES[1] - 9 * unit;
+  const gap = { circle: 0, label: 4 * unit, labelCircle: 3 * unit, pill: 0 };
+  const max = PHONE_EDGES[1] - 5 * unit;
   // Sweep a diamond in screen pixels so a selection near the rim can
   // sit beside its dot when neither of the ordinary vertical slots fits.
   const baseline = labelBox(point, point.r, size, "below", unit);
   const halfWidth = (size.width / 2) * unit;
   const halfHeight = (size.height / 2) * unit;
   const preferred = Math.ceil((baseline.top - point.y + halfHeight) * scale);
-  for (let distance = preferred; distance <= 152; distance += 4) {
-    for (let x = 0; x <= distance; x += 4) {
+  for (let distance = preferred; distance <= 220; distance += 3) {
+    for (let x = 0; x <= distance; x += 3) {
       for (const offsetX of x ? [-x, x] : [0]) {
         for (const offsetY of [distance - x, x - distance]) {
           const cx = point.x + offsetX * unit;

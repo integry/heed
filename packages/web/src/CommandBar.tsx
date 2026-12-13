@@ -1169,6 +1169,24 @@ function shortOutcome(summary: string) {
   return normalized.match(/^.*?[.!?](?=\s|$)/)?.[0] || normalized;
 }
 
+// Keep the destination outside the ellipsized title. The complete result
+// remains available in the sheet, including after the strip times out.
+function phoneSummary(summary: string) {
+  const match = /^(Moved|Added) “(.+)” to (.+)\.$/u.exec(summary);
+  if (!match) return shortOutcome(summary);
+  const [, verb, title, where] = match;
+  const destination =
+    verb === "Added" ? where.replace(/^Inbox for /u, "") : where;
+  return (
+    <>
+      <span>
+        {verb} “{title}”
+      </span>{" "}
+      <span>→ {destination}</span>
+    </>
+  );
+}
+
 function Conversation({
   command,
   live,
@@ -1177,6 +1195,7 @@ function Conversation({
   phone,
   reopen,
   close,
+  collapseStrip,
 }: {
   command: Command;
   live: boolean;
@@ -1184,6 +1203,7 @@ function Conversation({
   collapsed: boolean;
   phone: boolean;
   reopen: () => void;
+  collapseStrip: () => void;
   /** Hides the card, compact or open. */
   close: () => void;
 }) {
@@ -1213,6 +1233,28 @@ function Conversation({
   const expandedOutcome =
     phone && expanded !== undefined && expanded === latest?.id && !historyOpen;
   const wasExpanded = useRef(false);
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const [interacting, setInteracting] = useState(false);
+  const hideStrip = useEffectEvent(collapseStrip);
+  const strip =
+    phone &&
+    latest &&
+    !historyOpen &&
+    !head &&
+    !latest.result.needsClarification &&
+    (latest.result.changes.length ||
+      latest.undoneAt ||
+      latest.localAdd ||
+      latest.id === command.undoTarget?.id ||
+      collapsed) &&
+    (expanded !== latest.id || collapsed)
+      ? latest
+      : undefined;
+  useEffect(() => {
+    if (!strip || interacting || command.undoing) return;
+    const timer = window.setTimeout(() => hideStrip(), 8000);
+    return () => clearTimeout(timer);
+  }, [strip, interacting, command.undoing]);
 
   // The tapped button unmounts on expansion. Transfer focus to the sheet,
   // not the input (which would raise the keyboard), and back on dismissal.
@@ -1260,32 +1302,57 @@ function Conversation({
   // Nothing to read yet: the bar says "Working…" instead of an empty card.
   if (!exchanges.some(({ status }) => status === "done" || status === "failed"))
     return null;
-  if (
-    phone &&
-    latest &&
-    !historyOpen &&
-    !head &&
-    !latest.result.needsClarification &&
-    (latest.result.changes.length ||
-      latest.undoneAt ||
-      latest.localAdd ||
-      latest.id === command.undoTarget?.id ||
-      collapsed) &&
-    (expanded !== latest.id || collapsed)
-  ) {
+  if (strip) {
     return (
-      <div className="phone-outcome" role="status">
+      <div
+        className="phone-outcome"
+        role="status"
+        onFocus={(event) =>
+          setInteracting(event.target.matches(":focus-visible"))
+        }
+        onBlur={() => setInteracting(false)}
+        onTouchStart={(event) => {
+          const touch = event.touches[0];
+          swipe.current = { x: touch.clientX, y: touch.clientY };
+          setInteracting(true);
+        }}
+        onTouchCancel={() => {
+          swipe.current = null;
+          setInteracting(false);
+        }}
+        onTouchEnd={(event) => {
+          const start = swipe.current;
+          swipe.current = null;
+          setInteracting(false);
+          const touch = event.changedTouches[0];
+          if (
+            start &&
+            Math.abs(touch.clientX - start.x) > 48 &&
+            Math.abs(touch.clientX - start.x) >
+              Math.abs(touch.clientY - start.y)
+          )
+            collapseStrip();
+        }}
+      >
         <button
           type="button"
           aria-expanded={false}
           ref={outcome}
-          onClick={() => setExpanded(latest.id)}
+          onClick={() => setExpanded(strip.id)}
         >
-          {shortOutcome(latest.result.summary) || latest.text}
+          {phoneSummary(strip.result.summary) || strip.text}
         </button>
-        {latest.id === command.undoTarget?.id && (
+        {strip.id === command.undoTarget?.id && (
           <Undo command={command} live={live} />
         )}
+        <button
+          type="button"
+          className="phone-outcome-close"
+          aria-label="Dismiss result"
+          onClick={collapseStrip}
+        >
+          ×
+        </button>
       </div>
     );
   }
@@ -1501,10 +1568,16 @@ export function CommandBar({
 
   // Any message, reply or toast after the dismissal, or opening the thread,
   // ends it. Every change to the chat makes a new exchanges array.
-  const [closed, setClosed] = useState<{ exchanges: typeof exchanges }>();
+  const [closed, setClosed] = useState<{
+    exchanges: typeof exchanges;
+    strip?: boolean;
+  }>();
   if (
     closed &&
-    (closed.exchanges !== exchanges || chatToasts.length > 0 || historyOpen)
+    (closed.exchanges !== exchanges ||
+      (!closed.strip && chatToasts.length > 0) ||
+      historyOpen ||
+      (closed.strip && !phone))
   )
     setClosed(undefined);
   // A clarification owns the next input, and a failure blocks the queue.
@@ -1514,7 +1587,10 @@ export function CommandBar({
     if (clarification || head?.status === "failed") setClosed(undefined);
   }
   function focusLine() {
-    if (compactHistory || phone) restoreAction();
+    if (phone && !replyName && !command.draft && closed?.strip) {
+      reopen();
+      setClosed(undefined);
+    } else if (compactHistory || phone) restoreAction();
     else {
       // Restore just the current exchange. Expanding everything here would
       // resize the radar on every click, including a click in a focused line.
@@ -1745,6 +1821,7 @@ export function CommandBar({
             <Conversation
               {...{ command, live, changeTarget, collapsed, close, phone }}
               reopen={openHistory}
+              collapseStrip={() => setClosed({ exchanges, strip: true })}
             />
           )}
           {command.retainedTranscript && (

@@ -1,7 +1,12 @@
 import { expect, it } from "vitest";
 import { CENTER, RADAR_RADIUS, labelReach } from "./radar-geometry";
 import { footprintsClear } from "./radar-packing";
-import { PHONE_EDGES, phoneLayout, phoneSelection } from "./radar-phone";
+import {
+  PHONE_EDGES,
+  phoneLayout,
+  phoneSelection,
+  phoneTodayTag,
+} from "./radar-phone";
 
 function day(count: number, sectors: number) {
   return Array.from({ length: count }, (_, i) => ({
@@ -50,6 +55,34 @@ it.each([1, 3, 5, 8])(
     }
   },
 );
+it.each([320, 390])(
+  "leaves room for Today, question outlines and text on %ipx phones",
+  (width) => {
+    const scale = (width - 24) / 2 / RADAR_RADIUS;
+    const gap = {
+      circle: 5 / scale,
+      label: 4 / scale,
+      labelCircle: 7 / scale,
+      pill: 0,
+    };
+    for (const angle of [0, 45, 177]) {
+      const layout = phoneLayout(day(22, 5), scale, angle);
+      const shapes = [...layout.footprints.values()];
+      const tag = { circles: [], rects: [phoneTodayTag(scale)] };
+      for (const shape of shapes.slice(0, 5)) {
+        expect(shape.rects).toHaveLength(1);
+        expect(labelReach(shape.rects[0])).toBeLessThanOrEqual(
+          PHONE_EDGES[1] - 9 / scale,
+        );
+        expect(footprintsClear(shape, tag, gap)).toBe(true);
+        for (const other of shapes)
+          if (other !== shape)
+            expect(footprintsClear(shape, other, gap)).toBe(true);
+      }
+    }
+  },
+);
+
 it("keeps ordinary labels on a sparse phone", () => {
   const { placements } = phoneLayout(
     day(2, 2).map((item) => ({ ...item, attention: 0 })),

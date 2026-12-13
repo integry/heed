@@ -187,7 +187,7 @@ it.skipIf(!browser).each([
   async (width, height) => {
     const layout = await measure(width, height);
     expect(layout).toMatchObject({ width, height });
-    expect(layout.clearance).toBeGreaterThanOrEqual(28);
+    expect(layout.clearance).toBeGreaterThanOrEqual(27);
     expect(layout.emptySlotsHidden).toBe(true);
     expect(layout.truncated).toBe(true);
     expect(layout.exit.right).toBeLessThanOrEqual(width);

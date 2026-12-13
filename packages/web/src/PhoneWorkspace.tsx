@@ -126,7 +126,11 @@ export function PhoneHeader({
         </svg>
       </button>
       <span className="wordmark">heed</span>
-      {!loading && showConnections && connectedCount === 0 && items.size > 0 ? (
+      {!loading &&
+      showConnections &&
+      !status &&
+      connectedCount === 0 &&
+      items.size > 0 ? (
         <button
           type="button"
           className="phone-status phone-connect"
