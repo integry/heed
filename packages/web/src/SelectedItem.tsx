@@ -830,7 +830,13 @@ export function SelectedItem({
     <>
       <ProjectBadge project={project ?? { name: "Inbox", code: "IN" }} />
       <span>
-        {[project?.name ?? "Inbox", band].filter(Boolean).join(" · ")}
+        {project?.name ?? "Inbox"}
+        {projectMove && (
+          <span className="item-project-caret" aria-hidden="true">
+            {" ▾"}
+          </span>
+        )}
+        {band && ` · ${band}`}
       </span>
     </>
   );

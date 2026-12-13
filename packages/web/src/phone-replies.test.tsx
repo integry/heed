@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CommandBar, useCommandBar } from "./CommandBar";
+import { useToasts } from "./toasts";
 import { project } from "./workspace-fixtures";
 
 afterEach(() => {
@@ -51,7 +52,10 @@ function mount(phone: boolean, ...results: unknown[]) {
   );
   vi.stubGlobal("matchMedia", () => ({ matches: !phone }));
   vi.stubGlobal("fetch", request);
+  let show!: ReturnType<typeof useToasts>["actions"]["show"];
   function TestBar() {
+    const toasts = useToasts();
+    show = toasts.actions.show;
     const command = useCommandBar(
       save,
       false,
@@ -64,8 +68,8 @@ function mount(phone: boolean, ...results: unknown[]) {
     return (
       <CommandBar
         command={command}
-        toasts={[]}
-        dismissToast={vi.fn()}
+        toasts={toasts.list}
+        dismissToast={toasts.actions.dismiss}
         live
         exitReply={vi.fn()}
         showMentions={mentions}
@@ -85,7 +89,7 @@ function mount(phone: boolean, ...results: unknown[]) {
     fireEvent.change(line, { target: { value: text } });
     fireEvent.submit(line.closest("form")!);
   }
-  return { send, select, mentions, save, request };
+  return { send, select, mentions, save, request, show };
 }
 
 it("turns a phone plan into named rows and sends the unchanged suggestion, then expands and undoes the change", async () => {
@@ -192,4 +196,46 @@ it("keeps the desktop conversation, full names, prompt list and original action 
   expect(
     document.querySelector(".phone-outcome, .phone-reply-sheet"),
   ).toBeNull();
+});
+
+it("shares one phone strip across sheet, menu and command changes without reviving stale actions", async () => {
+  const { send, show } = mount(true, change, {
+    ...change,
+    summary: "Next command.",
+  });
+  send("schedule both");
+  await screen.findByText("Scheduled both.");
+  const undo = vi.fn();
+  act(() => {
+    show({ text: "Moved “Ship A” to Heed.", quiet: true, undo });
+  });
+  expect(screen.getByText("→ Heed")).toBeTruthy();
+  expect(screen.getAllByText("Undo")).toHaveLength(1);
+  fireEvent.click(screen.getByText("→ Heed"));
+  expect(screen.getByText("Moved “Ship A” to Heed.")).toBeTruthy();
+  act(() => {
+    show({ text: "Marked Ship B done.", undo });
+  });
+  expect(screen.getAllByText("Undo")).toHaveLength(1);
+  expect(
+    screen.getByText("Marked Ship B done.").closest(".phone-outcome"),
+  ).toBeTruthy();
+  const strip = screen.getByRole("status");
+  fireEvent.touchStart(strip, { touches: [{ clientX: 10, clientY: 20 }] });
+  fireEvent.touchEnd(strip, {
+    changedTouches: [{ clientX: 125, clientY: 20 }],
+  });
+  expect(screen.queryByText("Undo")).toBeNull();
+  vi.useFakeTimers();
+  fireEvent.click(screen.getByRole("textbox"));
+  expect(screen.getByText("Undo")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(8100));
+  expect(screen.queryByText("Undo")).toBeNull();
+  vi.useRealTimers();
+  fireEvent.click(screen.getByRole("textbox"));
+  send("another");
+  await screen.findByText("Next command.");
+  expect(screen.getAllByText("Undo")).toHaveLength(1);
+  expect(screen.queryByText("Marked Ship B done.")).toBeNull();
+  expect(undo).not.toHaveBeenCalled();
 });

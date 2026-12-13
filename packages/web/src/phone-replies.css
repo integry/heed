@@ -30,6 +30,11 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+.phone-outcome > button:first-child[aria-expanded="true"] {
+  display: block;
+  max-height: 25dvh;
+  overflow-y: auto;
+}
 .phone-outcome > button:first-child:has(span) {
   display: flex;
   align-items: center;
