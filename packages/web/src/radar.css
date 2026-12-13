@@ -1986,6 +1986,20 @@ path.radar-bubble-token {
 }
 
 @media (max-width: 760px) {
+  /* Phones have no resting toolbar. Use the command dock's space during
+     a drag instead of inserting a footer that changes the drop coordinates. */
+  .radar-footer[data-finishing] {
+    position: fixed;
+    z-index: 4;
+    inset: auto env(safe-area-inset-right)
+      max(10px, env(safe-area-inset-bottom)) env(safe-area-inset-left);
+    height: 52px;
+  }
+
+  .radar-footer[data-finishing] > :not(.radar-finish) {
+    display: none;
+  }
+
   .radar-chart[data-overview] .radar-sector-line {
     stroke-width: 1;
     opacity: 0.5;
