@@ -9,6 +9,7 @@ import {
   labelReach,
   sliceMiddle,
   type PackedLabel,
+  type LabelSize,
   type Position,
   type Point,
   type RadarLayout,
@@ -243,4 +244,41 @@ export function phoneLayout(
     }
   }
   return layout;
+}
+
+/** Find the nearest free title slot without moving any bubbles on selection.
+ * Check in CSS pixels, in the same settled orientation as the overview. */
+export function phoneSelection(
+  layout: RadarLayout,
+  id: string,
+  size: LabelSize,
+  scale: number,
+) {
+  const point = layout.footprints.get(id)?.circles[0];
+  if (!point) return;
+  const blockers = [...layout.footprints].map(([key, shape]) =>
+    key === id ? { circles: shape.circles, rects: [] } : shape,
+  );
+  const unit = 1 / scale;
+  const gap = { circle: 0, label: 4 * unit, labelCircle: 3 * unit, pill: 0 };
+  const max = PHONE_EDGES[1] - 4 * unit;
+  const sides = (["below", "above"] as const).map((side) =>
+    labelBox(point, point.r, size, side, unit),
+  );
+  for (let distance = 0; distance <= 100; distance += 4)
+    for (let x = 0; x <= distance; x += 4)
+      for (const offsetX of x ? [-x, x] : [0])
+        for (const box of sides) {
+          const dy = (box.top > point.y ? distance - x : x - distance) * unit;
+          const rect = {
+            left: box.left + offsetX * unit,
+            right: box.right + offsetX * unit,
+            top: box.top + dy,
+            bottom: box.bottom + dy,
+          };
+          if (labelReach(rect) > max) continue;
+          const print = { circles: [], rects: [rect] };
+          if (blockers.every((other) => footprintsClear(print, other, gap)))
+            return { offsetX, top: (rect.top - point.y) * scale };
+        }
 }

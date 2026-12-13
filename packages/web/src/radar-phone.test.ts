@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { CENTER, RADAR_RADIUS, labelReach } from "./radar-geometry";
 import { footprintsClear } from "./radar-packing";
-import { PHONE_EDGES, phoneLayout } from "./radar-phone";
+import { PHONE_EDGES, phoneLayout, phoneSelection } from "./radar-phone";
 
 function day(count: number, sectors: number) {
   return Array.from({ length: count }, (_, i) => ({
@@ -92,4 +92,36 @@ it("does not collapse saturated rim dots at one angle", () => {
     new Set([...placements.values()].map(({ position }) => position.angle))
       .size,
   ).toBe(50);
+});
+
+it("makes room for the full selected title without moving dots or hiding questions", () => {
+  const scale = (390 - 24) / 2 / RADAR_RADIUS;
+  const layout = phoneLayout(day(20, 5), scale, 0);
+  const size = { width: 85, height: 15 };
+  for (const id of ["15", "10", "5", "0"]) {
+    const point = layout.footprints.get(id)!.circles[0];
+    const slot = phoneSelection(layout, id, size, scale);
+    expect(slot).toBeDefined();
+    const left = point.x + (slot!.offsetX - size.width / 2) / scale;
+    const top = point.y + slot!.top / scale;
+    const print = {
+      circles: [],
+      rects: [
+        {
+          left,
+          top,
+          right: left + size.width / scale,
+          bottom: top + size.height / scale,
+        },
+      ],
+    };
+    for (const [other, shape] of layout.footprints)
+      expect(
+        footprintsClear(
+          print,
+          other === id ? { circles: shape.circles, rects: [] } : shape,
+          { circle: 0, label: 2 / scale, labelCircle: 2 / scale, pill: 0 },
+        ),
+      ).toBe(true);
+  }
 });

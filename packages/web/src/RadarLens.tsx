@@ -215,7 +215,12 @@ import {
 } from "./radar-layout-hold";
 import "./radar.css";
 import { useProjectColors } from "./ProjectBadge";
-import { PHONE_BADGE_RADIUS, PHONE_EDGES, phoneLayout } from "./radar-phone";
+import {
+  PHONE_BADGE_RADIUS,
+  PHONE_EDGES,
+  phoneLayout,
+  phoneSelection,
+} from "./radar-phone";
 import { usePhone } from "./phone-layout";
 import {
   COLD_START_CLEAR_MS,
@@ -3135,6 +3140,16 @@ export function RadarLens({
         phone ? Infinity : 2,
         phone ? Math.min(width - 24, 220) : 240,
       );
+      if (phone && atOverview && layout.radar) {
+        const position = phoneSelection(
+          layout.radar,
+          item.id,
+          selected,
+          labelScale,
+        );
+        if (position)
+          return { text: selected, side: "below" as const, ...position };
+      }
       const side =
         !phone &&
         layout.radar &&
@@ -3159,6 +3174,9 @@ export function RadarLens({
           (point.y > CENTER.y ? ("above" as const) : ("below" as const)),
       };
     }
+    // Reply rings still identify every target. Unpacked text can obscure
+    // both the questions and the dots they refer to on a crowded phone.
+    if (phone && atOverview && !packed) return null;
     if (!texts && highlighted(item.id))
       return {
         text: highlightedLabelText(

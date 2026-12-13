@@ -26,16 +26,11 @@ it("fills the Today and Larger view toggles dark while pressed", () => {
   expect(pressed).toMatch(/color: var\(--radar-card\)/);
 });
 
-it("gives the segmented control a quiet active option, never solid dark", () => {
-  // Solid dark is reserved for the single primary action, such as "✓ Done".
-  expect(rule(attentionCss, ".phone-tabs")).toMatch(
-    /background: var\(--ring-soft\)/,
+it("uses a single phone switch instead of a segmented control", () => {
+  expect(rule(css("phone-workspace.css"), ".phone-switch")).toMatch(
+    /border-radius: 999px/,
   );
-  const active = rule(attentionCss, '.phone-tabs button[aria-selected="true"]');
-  expect(active).toMatch(/background: var\(--segment-active\)/);
-  expect(active).toMatch(/color: var\(--text\)/);
-  expect(active).toMatch(/font-weight: 400/);
-  expect(active).not.toMatch(/background: var\(--(text|primary)\)/);
+  expect(attentionCss).not.toContain(".phone-tabs");
 });
 
 it("fades the backlog band out, zoomed into Today", () => {
@@ -170,9 +165,12 @@ it("keeps room for Up next beside a scrollable queue of questions", () => {
     '.attention-stream:not([data-review]) > [data-group="needs"]:has(+ [data-group="today"])';
   expect(rule(attentionCss, selector)).toContain("max-height: 40%");
   expect(rule(attentionCss, selector)).toContain("overflow-y: auto");
-  expect(mediaRule(attentionCss, "(max-width: 760px)", selector)).toContain(
-    "max-height: calc(var(--attention-height, 100dvh) * 0.3)",
-  );
+  expect(
+    rule(
+      css("phone-workspace.css"),
+      '.attention-app[data-phone-tab="list"] .attention-field',
+    ),
+  ).toContain("overflow: auto");
 });
 
 it("gives the phone's command dock an opaque background and a top border", () => {
@@ -185,7 +183,10 @@ it("gives the phone's command dock an opaque background and a top border", () =>
   expect(footer).toMatch(/background: var\(--page\)/);
   // The list scrolls clear of the dock instead of under it.
   expect(
-    mediaRule(attentionCss, "(max-width: 760px)", ".attention-stage"),
+    rule(
+      css("phone-workspace.css"),
+      '.attention-app[data-phone-tab="list"] .attention-field',
+    ),
   ).toMatch(/padding-bottom: 12px/);
 });
 

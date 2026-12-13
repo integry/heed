@@ -722,6 +722,18 @@ it("opens a phone chain from List without the sheet and retains it after inspect
     items: [...chain.items, goal, child, tomorrow],
     dependencies: [...edges, { item_id: ios.id, blocked_by_id: analytics.id }],
   });
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value(this: HTMLDialogElement) {
+      this.open = true;
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: /This week/,
+    }),
+  );
   fireEvent.click(stream().getByRole("button", { name: trading.title }));
   fireEvent.click(
     card().getByRole("button", { name: "Open dependency graph" }),
