@@ -4706,6 +4706,38 @@ it("cancels a move only inside the origin outline as drawn, not its circle", asy
   expect(document.querySelector(".radar-origin")).toBeNull();
 });
 
+it("offers priority Undo only after ACK and restores the exact former value", async () => {
+  await openWorkspace(undefined, {
+    ...snapshot,
+    items: [{ ...goal, priority: 9 }],
+  });
+  const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  fireEvent.click(radar.getByRole("button", { name: goal.title }));
+  const row = within(screen.getByRole("group", { name: "Priority" }));
+  fireEvent.click(row.getByRole("button", { name: "Normal" }));
+  const socket = TestSocket.current;
+  const request = socket.latestRequest();
+  expect(request).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: goal.id, priority: 5 },
+  });
+  expect(
+    row.getByRole("button", { name: "Normal", pressed: true }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  socket.receive({
+    type: "ITEM_UPSERT",
+    seq: 2,
+    item: { ...goal, priority: 5 },
+  });
+  socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: goal.id, priority: 9 },
+  });
+});
+
 it("cancels a priority resize with Escape", async () => {
   await openWorkspace();
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
@@ -4715,7 +4747,7 @@ it("cancels a priority resize with Escape", async () => {
     name: `Priority for ${tomorrow.title}`,
   });
   Object.defineProperty(
-    handle.closest(".radar-node")!.parentElement,
+    handle.closest(".radar-resize-anchor")!.parentElement,
     "getScreenCTM",
     {
       configurable: true,

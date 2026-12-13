@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { band } from "./derived-state.js";
-import { interpretCommand, type CommandContext } from "./interpret-command.js";
+import {
+  interpretCommand,
+  priorityBand,
+  type CommandContext,
+} from "./interpret-command.js";
 
 const sdk = { id: "sdk", title: "SDK upgrade" };
 const sdkDocs = { id: "docs", title: "SDK documentation" };
@@ -17,6 +21,53 @@ const context: CommandContext = {
 };
 
 describe("interpretCommand", () => {
+  it("maps each priority to its displayed band", () => {
+    expect(Array.from({ length: 10 }, (_, i) => priorityBand(i + 1))).toEqual([
+      "Low",
+      "Low",
+      "Low",
+      "Normal",
+      "Normal",
+      "Normal",
+      "High",
+      "High",
+      "High",
+      "High",
+    ]);
+  });
+
+  it.each([
+    ["make SDK upgrade high priority", 5, 8],
+    ["SDK upgrade high priority", 5, 8],
+    ["set SDK upgrade to high priority", 5, 8],
+    ["SDK upgrade priority high", 5, 8],
+    ["raise SDK upgrade", 2, 5],
+    ["raise SDK upgrade", 6, 8],
+    ["lower SDK upgrade", 9, 5],
+    ["lower SDK upgrade", 4, 3],
+    ["SDK upgrade is urgent", 8, 10],
+    ["deprioritize SDK upgrade", 10, 3],
+  ] as const)("handles %s from %i", (text, priority, expected) => {
+    expect(
+      interpretCommand(text, { ...context, items: [{ ...sdk, priority }] }),
+    ).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "UPDATE_ITEM",
+        input: { item_id: sdk.id, priority: expected },
+      },
+    });
+  });
+  it.each([
+    ["raise it", 9],
+    ["lower it", 1],
+  ] as const)("does not flatten the boundary on %s", (text, priority) => {
+    expect(
+      interpretCommand(text, { ...context, selected: { ...sdk, priority } })
+        .type,
+    ).toBe("message");
+  });
+
   it.each([
     ["today", "2026-11-22"],
     ["tomorrow", "2026-11-23"],
@@ -235,7 +286,7 @@ describe("interpretCommand", () => {
     ["urgent", 10],
     ["high", 8],
     ["normal", 5],
-    ["low", 2],
+    ["low", 3],
   ])("sets %s priority", (word, priority) => {
     expect(
       interpretCommand(`make it ${word}`, { ...context, selected: sdk }),

@@ -6,7 +6,11 @@ import type { WorkspaceMutation } from "./workspace-socket.js";
 import { z } from "zod";
 
 type Named = { id: string; title: string };
-type CommandItem = Named & { handoff?: number | boolean; status?: Status };
+type CommandItem = Named & {
+  priority?: number;
+  handoff?: number | boolean;
+  status?: Status;
+};
 
 export function hasOpenHandoff(
   item: Pick<CommandItem, "handoff" | "status">,
@@ -123,11 +127,17 @@ const radarPrefillDelimiter = new RegExp(
   ` (${addSchedulePattern}):(?=\\s+.+$)`,
   "gi",
 );
+export const priorityLevels = { Low: 3, Normal: 5, High: 8 } as const;
+
+export function priorityBand(priority: number): keyof typeof priorityLevels {
+  return priority <= 3 ? "Low" : priority <= 6 ? "Normal" : "High";
+}
+
 const priorities = new Map([
   ["urgent", 10],
-  ["high", 8],
-  ["normal", 5],
-  ["low", 2],
+  ["high", priorityLevels.High],
+  ["normal", priorityLevels.Normal],
+  ["low", priorityLevels.Low],
 ]);
 
 const shortWeekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -391,7 +401,7 @@ const builtInLenses = ["radar", "board", "treemap", "list", "dependencies"].map(
 );
 
 export const COMMAND_HELP =
-  "I didn’t catch that. Try “add <title>”, “done <item>”, “move <item> to friday” or “zoom into today”.";
+  "I didn’t catch that. Try “add <title>”, “done <item>”, “move <item> to friday” or “make <item> high priority”.";
 
 /**
  * "X needs Y first", "Y has to be done before X" and "X waits on Y" all make
@@ -835,12 +845,45 @@ export function interpretCommand(
       : { type: "message", text: "Enter a valid calendar date." };
   }
 
+  if ((match = /^(raise|lower|deprioritize) (.+)$/i.exec(text))) {
+    const [, verb, name] = match;
+    return item(name, ({ id, title, priority = priorityLevels.Normal }) => {
+      const current = priorityBand(priority);
+      const next =
+        verb.toLowerCase() === "raise"
+          ? current === "Low"
+            ? "Normal"
+            : "High"
+          : verb.toLowerCase() === "lower" && current === "High"
+            ? "Normal"
+            : "Low";
+      if (current === next)
+        return {
+          type: "message",
+          text: `“${title}” is already ${current.toLowerCase()} priority.`,
+        };
+      return mutate(
+        {
+          type: "UPDATE_ITEM",
+          input: { item_id: id, priority: priorityLevels[next] },
+        },
+        `Set “${title}” to ${next.toLowerCase()} priority.`,
+      );
+    });
+  }
+
   if (
     (match =
       /^(?:make (.+?) |(?:set )?priority (?:to )?)?(urgent|high|normal|low|10|[1-9])$/i.exec(
         text,
-      )) &&
-    (match[1] || !/^\d+$/.test(text))
+      ) ??
+      /^(?:(?:make |set )?(.+?) (?:to )?)?(urgent|high|normal|low) priority$/i.exec(
+        text,
+      ) ??
+      /^(.+?) priority (urgent|high|normal|low)$/i.exec(text) ??
+      /^(.+?) is (urgent)$/i.exec(text)) &&
+    (match[1] || !/^\d+$/.test(text)) &&
+    !/^(?:rename|note|ask|link|tags|criteria|unlock) /i.test(text)
   ) {
     const [, name, value] = match;
     const priority = priorities.get(value.toLowerCase()) ?? Number(value);

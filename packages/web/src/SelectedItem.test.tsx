@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import type { CanvasItem, Event } from "@heedwork/core";
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import {
+  fireEvent,
+  cleanup,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import { linkLabel, SelectedItem } from "./SelectedItem";
 import { goal, now } from "./workspace-fixtures";
 
@@ -31,10 +37,15 @@ function event(id: number, kind: Event["kind"], detail?: object): Event {
   } as Event;
 }
 
-function renderCard(item: CanvasItem, events: Event[] = []) {
+function renderCard(
+  item: CanvasItem,
+  events: Event[] = [],
+  setPriority?: (priority: number) => void,
+) {
   render(
     <SelectedItem
       item={item}
+      setPriority={setPriority}
       activity={{ data: events, loading: false, reload: () => {} }}
       close={() => {}}
       now={now}
@@ -153,4 +164,19 @@ it("aligns acceptance marks with a criterion's first line, in readable text", ()
   } finally {
     style.remove();
   }
+});
+
+it("preserves an agent's exact priority on a repeat tap and sends one change otherwise", () => {
+  const change = vi.fn();
+  const card = renderCard({ ...quiet, priority: 9 }, [], change);
+  const row = within(card.getByRole("group", { name: "Priority" }));
+  fireEvent.click(row.getByRole("button", { name: "High", pressed: true }));
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.click(row.getByRole("button", { name: "Low" }));
+  expect(change.mock.calls).toEqual([[3]]);
+});
+it("omits priority controls for a read-only card", () => {
+  expect(
+    renderCard(quiet).queryByRole("group", { name: "Priority" }),
+  ).toBeNull();
 });

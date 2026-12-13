@@ -972,6 +972,48 @@ button.wordmark-trigger:hover,
   background-color: var(--card);
 }
 
+.item-priority {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-block: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.item-priority span {
+  margin-right: 4px;
+}
+.item-priority button {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  padding: 0 6px;
+  min-height: 32px;
+  cursor: pointer;
+}
+.item-priority button + button {
+  position: relative;
+}
+.item-priority button + button::before {
+  content: "·";
+  position: absolute;
+  left: -4px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.item-priority button[aria-pressed="true"] {
+  color: var(--live);
+  font-weight: 700;
+}
+.item-priority button:hover {
+  text-decoration: underline;
+}
+@media (pointer: coarse) {
+  .item-priority button {
+    min-height: 44px;
+  }
+}
 .item-card-head {
   display: flex;
   align-items: center;

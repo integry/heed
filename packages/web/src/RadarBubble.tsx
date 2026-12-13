@@ -2,6 +2,7 @@ import { rotatePoint } from "./radar-zoom";
 import {
   memo,
   useMemo,
+  type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
   type SVGProps,
@@ -664,7 +665,7 @@ export const RadarBubble = memo(function RadarBubble({
   const { done, total } = item.progress;
   const px = 1 / labelScale;
   const progressRadius = radius + 2 * px;
-  const handle = (radius + 6 * px) / Math.SQRT2;
+
   const top = shapeTop(shape, radius);
   // The small marks need room on screen.
   const roomy = radius * labelScale >= 14;
@@ -734,6 +735,7 @@ export const RadarBubble = memo(function RadarBubble({
           if (!disabled) onActivate(bubble, event);
         }}
         onKeyDown={(event) => {
+          if (showResize) priorityKey(event, item, onPriority);
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             if (!disabled) onActivate(bubble);
@@ -932,49 +934,81 @@ export const RadarBubble = memo(function RadarBubble({
           </g>
         )}
       </g>
-      {showResize && (
-        <g
-          className="radar-resize"
-          data-canvas-drag
-          data-radar-resize
-          role="slider"
-          tabIndex={0}
-          aria-label={`Priority for ${item.title}`}
-          aria-valuemin={1}
-          aria-valuemax={10}
-          aria-valuenow={item.priority}
-          transform={`translate(${handle},${handle})`}
-          onClick={(event) => event.stopPropagation()}
-          onPointerDown={(event) => onGesture(event, bubble, "resize")}
-          onKeyDown={(event) => {
-            const steps: Record<string, number> = {
-              ArrowRight: 1,
-              ArrowUp: 1,
-              ArrowLeft: -1,
-              ArrowDown: -1,
-            };
-            const priority =
-              event.key === "Home"
-                ? 1
-                : event.key === "End"
-                  ? 10
-                  : item.priority + (steps[event.key] ?? 0);
-            if (
-              event.key === "Home" ||
-              event.key === "End" ||
-              event.key in steps
-            ) {
-              event.preventDefault();
-              const next = Math.min(10, Math.max(1, priority));
-              if (next !== item.priority) onPriority(item.id, next);
-            }
-          }}
-        >
-          <title>Drag to resize</title>
-          <circle r={12} fill="transparent" />
-          <circle className="radar-handle" r={5} />
-        </g>
-      )}
     </g>
   );
 });
+
+function priorityKey(
+  event: KeyboardEvent<SVGElement>,
+  item: CanvasItem,
+  onPriority: (id: string, priority: number) => void,
+) {
+  const steps: Record<string, number> = {
+    ArrowRight: 1,
+    ArrowUp: 1,
+    ArrowLeft: -1,
+    ArrowDown: -1,
+  };
+  const priority =
+    event.key === "Home"
+      ? 1
+      : event.key === "End"
+        ? 10
+        : item.priority + (steps[event.key] ?? 0);
+  if (event.key === "Home" || event.key === "End" || event.key in steps) {
+    event.preventDefault();
+    event.stopPropagation();
+    const next = Math.min(10, Math.max(1, priority));
+    if (next !== item.priority) onPriority(item.id, next);
+  }
+}
+
+// Draw this in the scene after all labels, not inside the bubble they cover.
+// Its coordinates are scene units; the target and knob are sized in CSS pixels.
+export function RadarResize({
+  bubble,
+  labelScale,
+  onGesture,
+  onPriority,
+}: {
+  bubble: Bubble;
+  labelScale: number;
+  onGesture: (
+    event: PointerEvent<SVGElement>,
+    bubble: Bubble,
+    kind: "resize",
+  ) => void;
+  onPriority: (id: string, priority: number) => void;
+}) {
+  const { item, point, radius } = bubble;
+  // At tiny sizes leave the centre available for selection and moving.
+  const handle =
+    Math.max(radius + 6 / labelScale, 16 / labelScale) / Math.SQRT2;
+  return (
+    <g
+      className="radar-resize-anchor"
+      transform={`translate(${point.x},${point.y})`}
+      style={{ transform: radarNodeTransform(point) }}
+    >
+      <g
+        className="radar-resize"
+        data-canvas-drag
+        data-radar-resize
+        role="slider"
+        tabIndex={0}
+        aria-label={`Priority for ${item.title}`}
+        aria-valuemin={1}
+        aria-valuemax={10}
+        aria-valuenow={item.priority}
+        transform={`translate(${handle},${handle})`}
+        onClick={(event) => event.stopPropagation()}
+        onPointerDown={(event) => onGesture(event, bubble, "resize")}
+        onKeyDown={(event) => priorityKey(event, item, onPriority)}
+      >
+        <title>Drag to resize</title>
+        <circle r={13 / labelScale} fill="transparent" />
+        <circle className="radar-handle" r={5 / labelScale} />
+      </g>
+    </g>
+  );
+}

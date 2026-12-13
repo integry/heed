@@ -158,3 +158,15 @@ it("makes room for the full selected title without moving dots or hiding questio
       ).toBe(true);
   }
 });
+
+it("sizes phone dots by priority rank without changing the equal-priority default", () => {
+  const items = day(20, 5);
+  const radius = (priority: number) =>
+    phoneLayout(
+      items.map((entry, i) => (i === 8 ? { ...entry, priority } : entry)),
+      0.55,
+      0,
+    ).footprints.get("8")!.circles[0].r;
+  expect(radius(3)).toBeLessThan(radius(5));
+  expect(radius(8)).toBeGreaterThan(radius(5));
+});
