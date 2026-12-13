@@ -3346,13 +3346,22 @@ it("shows a short title on the radar and in the Stream, and the full title in th
   expect(
     within(screen.getByRole("region", selectedRegion)).getByText(fullTitle),
   ).toBeTruthy();
-  expect(label.parentElement?.lastElementChild).toBe(label);
+  // The selected label paints above the other labels; only the priority
+  // handle paints above it, so the label can never cover the handle.
+  const topLabel = () =>
+    [...label.parentElement!.querySelectorAll(":scope > [data-label-for]")].at(
+      -1,
+    );
+  expect(topLabel()).toBe(label);
+  expect(label.parentElement?.lastElementChild?.classList).toContain(
+    "radar-resize-anchor",
+  );
 
   const other = container.querySelector(`[data-label-for="${goal.id}"]`)!;
   fireEvent.pointerEnter(radar.getByRole("button", { name: goal.title }), {
     pointerType: "mouse",
   });
-  expect(label.parentElement?.lastElementChild).toBe(other);
+  expect(topLabel()).toBe(other);
 });
 
 it("shows the built web version as the workspace menu's last line", async () => {
