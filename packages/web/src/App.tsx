@@ -20,6 +20,8 @@ import {
   bandName,
   effectiveSchedule,
   firstDayOfBand,
+  priorityBand,
+  priorityLevels,
   projectCode,
   projectColor,
   streamOrder,
@@ -1029,10 +1031,15 @@ function Workspace({
         () => {
           // ACK follows the item update. Don't offer or apply an obsolete inverse.
           if (!current()) return;
+          const band = priorityBand(priority);
+          const description =
+            priorityLevels[band] === priority
+              ? `${band.toLowerCase()} priority`
+              : `priority ${priority}`;
           toasts.actions.show({
             quiet: true,
             key: "view-command",
-            text: `Set “${item.short_title ?? item.title}” to priority ${priority}.`,
+            text: `Set “${item.short_title ?? item.title}” to ${description}.`,
             undo: () => {
               if (current()) updateItem(id, { priority: item.priority });
               else
@@ -1398,6 +1405,22 @@ function Workspace({
     );
     const pending = pendingAnswers.get(item.id);
     return {
+      projectMove:
+        canEdit && open && item.parent_id === null && view.items.has(item.id)
+          ? {
+              projects: view.projects,
+              move: (id: string) =>
+                reschedule(item.id, undefined, {
+                  project: id,
+                  band:
+                    placed === "tomorrow"
+                      ? "this-week"
+                      : !placed || placed === "done-today"
+                        ? "backlog"
+                        : placed,
+                }),
+            }
+          : undefined,
       project: project && {
         name: project.name,
         logo: project.logo,

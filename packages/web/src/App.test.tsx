@@ -4800,38 +4800,60 @@ it("cancels a move only inside the origin outline as drawn, not its circle", asy
   expect(document.querySelector(".radar-origin")).toBeNull();
 });
 
-it("offers priority Undo only after ACK and restores the exact former value", async () => {
-  await openWorkspace(undefined, {
-    ...snapshot,
-    items: [{ ...goal, priority: 9 }],
-  });
-  const radar = within(screen.getByRole("region", { name: "Attention field" }));
-  fireEvent.click(radar.getByRole("button", { name: goal.title }));
-  const row = within(screen.getByRole("group", { name: "Priority" }));
-  fireEvent.click(row.getByRole("button", { name: "Normal" }));
-  const socket = TestSocket.current;
-  const request = socket.latestRequest();
-  expect(request).toMatchObject({
-    type: "UPDATE_ITEM",
-    input: { item_id: goal.id, priority: 5 },
-  });
-  expect(
-    row.getByRole("button", { name: "Normal", pressed: true }),
-  ).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
-  socket.receive({
-    type: "ITEM_UPSERT",
-    seq: 2,
-    item: { ...goal, priority: 5 },
-  });
-  socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
-  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
-  expect(socket.latestRequest()).toMatchObject({
-    type: "UPDATE_ITEM",
-    input: { item_id: goal.id, priority: 9 },
-  });
-});
+it.each([
+  ["Low", 3, 9],
+  ["Normal", 5, 9],
+  ["High", 8, 2],
+] as const)(
+  "names %s priority only after ACK and restores the exact former value",
+  async (name, priority, previous) => {
+    await openWorkspace(undefined, {
+      ...snapshot,
+      items: [{ ...goal, priority: previous }],
+    });
+    const radar = within(
+      screen.getByRole("region", { name: "Attention field" }),
+    );
+    fireEvent.click(radar.getByRole("button", { name: goal.title }));
+    const row = within(screen.getByRole("group", { name: "Priority" }));
+    fireEvent.click(row.getByRole("button", { name }));
+    const socket = TestSocket.current;
+    const request = socket.latestRequest();
+    expect(request).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: goal.id, priority },
+    });
+    expect(row.getByRole("button", { name, pressed: true })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    socket.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: { ...goal, priority },
+    });
+    socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+    expect(
+      await screen.findByText(
+        `Set “${goal.title}” to ${name.toLowerCase()} priority.`,
+      ),
+    ).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(socket.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: goal.id, priority: previous },
+    });
+  },
+);
 
+it("keeps a sub-item’s inherited project read-only", async () => {
+  await openWorkspace();
+  const stream = within(
+    screen.getByRole("complementary", { name: "Day stream" }),
+  );
+  fireEvent.click(stream.getByRole("button", { name: child.title }));
+  const card = within(screen.getByRole("region", selectedRegion));
+  expect(card.getByRole("heading", { name: child.title })).toBeTruthy();
+  expect(card.queryByRole("button", { name: /^Move to project/ })).toBeNull();
+});
 it("cancels a priority resize with Escape", async () => {
   await openWorkspace();
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
@@ -7802,7 +7824,7 @@ it("groups the day and shows an item summary that follows selection in both dire
     "Done today · 1",
   ]);
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-    "Build agent is waiting for your review of this item.",
+    `Build agent is waiting for your review of ${review.title}.`,
   );
   expect(document.querySelector(".day-counts")?.textContent).toBe(
     "3 left today (1 needs you) · 1 done",

@@ -1000,6 +1000,49 @@ describe("project placement", () => {
     });
   });
 
+  it("files an item into a named project without changing its schedule", () => {
+    expect(interpretCommand("move SDK upgrade to Heed", placing)).toEqual({
+      type: "mutate",
+      mutation: {
+        type: "UPDATE_ITEM",
+        input: { item_id: sdk.id, project: "heed" },
+      },
+      text: "Moved “SDK upgrade” to Heed.",
+    });
+  });
+  it.each([
+    "move SDK upgrade to Heed",
+    "move SDK upgrade to project Heed",
+    "project Heed",
+  ])("does not claim to move a sub-item with %s", (command) => {
+    const child = { ...sdk, parent_id: "parent" };
+    expect(
+      interpretCommand(command, {
+        ...placing,
+        items: [child],
+        selected: child,
+      }),
+    ).toMatchObject({
+      type: "message",
+      text: expect.stringContaining("inherit"),
+    });
+  });
+  it("keeps to in the item title and leaves compound requests to the assistant", () => {
+    expect(
+      interpretCommand("move Call to bank to Heed", {
+        ...placing,
+        items: [{ ...sdk, title: "Call to bank" }],
+      }),
+    ).toMatchObject({
+      mutation: { input: { item_id: sdk.id, project: "heed" } },
+    });
+    expect(
+      interpretCommand(
+        "move the review to Today and attach this note: check",
+        placing,
+      ),
+    ).toEqual({ type: "unknown" });
+  });
   it("keeps Inbox in place and names the problem", () => {
     expect(interpretCommand("put inbox first", placing)).toEqual({
       type: "message",
