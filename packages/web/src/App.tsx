@@ -2241,6 +2241,7 @@ function Workspace({
                     closeItemCard();
                     setTeaching(null);
                     setReviewing(false);
+                    if (tab === "list") setPlace(null);
                     if (tab === "radar" && !inGraph && radarLens)
                       setLensId(radarLens.id);
                     choosePhoneTab(tab);

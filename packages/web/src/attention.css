@@ -2440,6 +2440,19 @@ button.chat-chip:hover {
     > .item-card-body {
     overflow: auto;
     overscroll-behavior: contain;
+    padding-bottom: 28px;
+    scroll-padding-bottom: 28px;
+  }
+
+  .attention-app[data-phone-tab]
+    .item-card[data-scroll-shadow]
+    .item-card-foot::before {
+    content: "";
+    position: absolute;
+    inset: -20px 0 auto;
+    height: 20px;
+    background: linear-gradient(transparent, var(--surface));
+    pointer-events: none;
   }
 
   .attention-app[data-phone-tab="radar"] .attention-field {
