@@ -12248,6 +12248,45 @@ describe("right column", () => {
     expect(ageTag(overdueDeadline.title)).toBeNull();
   });
 
+  it.each(["fixed", "deadline"] as const)(
+    "moves only the schedule to Later without rewriting a future %s time",
+    async (time_type) => {
+      const item = {
+        ...task,
+        scheduled_on: today,
+        time_type,
+        time_at: "2024-04-04T13:00:00Z",
+      };
+      await openWorkspace(undefined, { ...snapshot, items: [item] });
+      fireEvent.click(stream().getByRole("button", { name: item.title }));
+      fireEvent.click(
+        card().getByRole("button", { name: `More actions for ${item.title}` }),
+      );
+      expect(
+        card().queryByRole("menuitem", { name: "Move to Backlog" }),
+      ).toBeNull();
+      fireEvent.click(card().getByRole("menuitem", { name: "Move to Later" }));
+      const socket = TestSocket.current;
+      const request = socket.latestRequest();
+      expect(request).toMatchObject({ type: "UPDATE_ITEM" });
+      expect(request).toHaveProperty("input", {
+        item_id: item.id,
+        scheduled_on: "2024-04-08",
+      });
+      socket.receive({
+        type: "ITEM_UPSERT",
+        seq: 2,
+        item: { ...item, scheduled_on: "2024-04-08" },
+      });
+      socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+      fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+      expect(socket.latestRequest()).toHaveProperty("input", {
+        item_id: item.id,
+        scheduled_on: today,
+      });
+    },
+  );
+
   it("moves an overdue time along with the card's Move to This week", async () => {
     await openWorkspace(undefined, { ...snapshot, items: [overdueDeadline] });
     fireEvent.click(
@@ -12258,6 +12297,13 @@ describe("right column", () => {
         name: `More actions for ${overdueDeadline.title}`,
       }),
     );
+    expect(
+      screen.queryByRole("menuitem", { name: "Move to Later" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("menuitem", { name: "Move to Backlog" }),
+    ).toBeNull();
+    expect(TestSocket.current.send).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole("menuitem", { name: "Move to This week" }),
     );

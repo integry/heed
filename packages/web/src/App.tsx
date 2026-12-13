@@ -1365,16 +1365,13 @@ function Workspace({
       const current = placed === "tomorrow" ? "this-week" : placed;
       for (const band of RADAR_BANDS) {
         if (band === current) continue;
-        const date =
-          band === "this-week"
-            ? weekStart()
-            : scheduleForRing(band, now, timezone);
-        // Keep the existing This week deferral for overdue times, but
-        // never erase a deadline or detach a child just to reach Backlog.
+        // Only the existing This week action defers an earlier time.
+        // Other bands, like radar drops, must never change a deadline.
         const patch =
-          date && band !== "today"
-            ? deferTo(item, date)
-            : { scheduled_on: date };
+          band === "this-week"
+            ? deferral(item)
+            : { scheduled_on: scheduleForRing(band, now, timezone) };
+        if (!patch) continue;
         const lands = itemBand(
           { ...item, ...patch },
           view.items,
@@ -1385,7 +1382,7 @@ function Workspace({
         moves.push([
           `Move to ${RADAR_LABELS[band]}`,
           () =>
-            reschedule(item.id, date, {
+            reschedule(item.id, patch.scheduled_on, {
               band,
               shiftedTime: "time_at" in patch ? patch.time_at : undefined,
             }),
