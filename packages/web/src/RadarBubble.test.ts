@@ -91,7 +91,7 @@ it("draws the selection as a clean ring under the corner badge, with no dot on i
       }),
       createElement(RadarResize, {
         bubble,
-        labelScale: 0.5,
+        screenScale: 0.5,
         onGesture: noop,
         onPriority: noop,
       }),

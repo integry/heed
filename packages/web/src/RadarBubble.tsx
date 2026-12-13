@@ -967,12 +967,12 @@ function priorityKey(
 // Its coordinates are scene units; the target and knob are sized in CSS pixels.
 export function RadarResize({
   bubble,
-  labelScale,
+  screenScale,
   onGesture,
   onPriority,
 }: {
   bubble: Bubble;
-  labelScale: number;
+  screenScale: number;
   onGesture: (
     event: PointerEvent<SVGElement>,
     bubble: Bubble,
@@ -983,7 +983,7 @@ export function RadarResize({
   const { item, point, radius } = bubble;
   // At tiny sizes leave the centre available for selection and moving.
   const handle =
-    Math.max(radius + 6 / labelScale, 16 / labelScale) / Math.SQRT2;
+    Math.max(radius + 6 / screenScale, 16 / screenScale) / Math.SQRT2;
   return (
     <g
       className="radar-resize-anchor"
@@ -1006,8 +1006,8 @@ export function RadarResize({
         onKeyDown={(event) => priorityKey(event, item, onPriority)}
       >
         <title>Drag to resize</title>
-        <circle r={13 / labelScale} fill="transparent" />
-        <circle className="radar-handle" r={5 / labelScale} />
+        <circle r={13 / screenScale} fill="transparent" />
+        <circle className="radar-handle" r={5 / screenScale} />
       </g>
     </g>
   );
