@@ -278,15 +278,6 @@ button.wordmark-trigger:hover,
   cursor: pointer;
 }
 
-@media (max-width: 760px) {
-  /* Make room for a useful title as well as the count on narrow phones. */
-  .needs-headline {
-    font-size: min(0.9em, clamp(18px, 5.2vw, 24px));
-    line-height: 1.15;
-    height: 2lh;
-  }
-}
-
 .needs-headline > span {
   position: absolute;
   inset: 0 0 auto;
@@ -2490,6 +2481,13 @@ button.chat-chip:hover {
 
   .attention-app[data-phone-tab="radar"] .attention-field {
     height: 100%;
+  }
+
+  /* Make room for a useful title as well as the count on narrow phones. */
+  .needs-headline {
+    font-size: min(0.9em, clamp(18px, 5.2vw, 24px));
+    line-height: 1.15;
+    height: 2lh;
   }
 
   .attention-app[data-phone-tab="radar"] .day-sentence h1 {
