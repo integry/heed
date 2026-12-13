@@ -51,6 +51,7 @@ import {
   Outline,
   PROJECT_LOGO_MAX_ASPECT,
   RadarBubble,
+  RadarResize,
   RadarBubbleLabel,
   RadarItemLabel,
   checkPath,
@@ -294,7 +295,7 @@ function paintGestureScale(chart: HTMLElement | null, scale: number) {
   chart.toggleAttribute("data-zooming", zooming);
   const value = zooming ? String(scale) : "";
   for (const node of chart.querySelectorAll<SVGElement>(
-    ".radar-node > *, .radar-bubble-label > *, .radar-band-label",
+    ".radar-node > *, .radar-resize-anchor > *, .radar-bubble-label > *, .radar-band-label",
   ))
     node.style.setProperty("scale", value);
 }
@@ -2993,6 +2994,12 @@ export function RadarLens({
             : bubbleRadius(preview.priority) * bubble.scale,
     };
   });
+  const resizeBubble =
+    live && !pickSource && selectedId
+      ? displayed.find(
+          ({ item }) => item.id === selectedId && item.status !== "done",
+        )
+      : undefined;
   const isPickDisabled = (item: CanvasItem) =>
     Boolean(pickSource && (!isOpen(item) || excluded?.has(item.id)));
   const topLabelId = preview?.id ?? tooltip?.id ?? selectedId;
@@ -4572,6 +4579,15 @@ export function RadarLens({
       );
       node.style.opacity = turning ? String(bubble.visibility) : "";
     }
+    // The independently painted handle must follow the selected bubble
+    // through an animated change of focus as well as a settled layout.
+    const anchor = element.querySelector<SVGGElement>(".radar-resize-anchor");
+    const resized = resizeBubble && projected.get(resizeBubble.item.id);
+    if (anchor && resized && resizeBubble)
+      anchor.style.transform = radarNodeTransform(
+        resized.point,
+        turning ? resized.radius / resizeBubble.radius : 1,
+      );
     for (const label of element.querySelectorAll<SVGGElement>(
       "[data-label-for]",
     )) {
@@ -5704,6 +5720,16 @@ export function RadarLens({
                     }
                   />
                 ))}
+                {resizeBubble && (
+                  <RadarResize
+                    bubble={resizeBubble}
+                    // The drawing can shrink without repacking. Use its actual
+                    // screen scale, not the held label scale, for hit testing.
+                    screenScale={viewport.scale * zoom.k}
+                    onGesture={onGesture}
+                    onPriority={setPriority}
+                  />
+                )}
               </g>
               {phone &&
                 !goal &&

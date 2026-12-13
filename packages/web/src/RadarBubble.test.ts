@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { rollUpRing, type CanvasItem } from "@heedwork/core";
 import {
   RadarBubble,
+  RadarResize,
   rollUpBadge,
   stateBadge,
   type Bubble,
@@ -88,6 +89,12 @@ it("draws the selection as a clean ring under the corner badge, with no dot on i
         onPriority: noop,
         onTooltip: noop,
       }),
+      createElement(RadarResize, {
+        bubble,
+        screenScale: 0.5,
+        onGesture: noop,
+        onPriority: noop,
+      }),
     ),
   );
   const node = container.querySelector(".radar-node")!;
@@ -110,7 +117,12 @@ it("draws the selection as a clean ring under the corner badge, with no dot on i
   }
   // The resize handle on the ring at the lower right shows only while it is
   // pointed at or focused: at rest the ring carries no dot.
-  const handle = node.querySelector(".radar-resize .radar-handle")!;
+  expect(
+    Number(container.querySelector(".radar-resize circle")!.getAttribute("r")) *
+      2 *
+      0.5,
+  ).toBeGreaterThanOrEqual(24);
+  const handle = container.querySelector(".radar-resize .radar-handle")!;
   expect(getComputedStyle(handle).opacity).toBe("0");
   style.remove();
 });

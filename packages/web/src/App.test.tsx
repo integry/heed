@@ -3346,13 +3346,22 @@ it("shows a short title on the radar and in the Stream, and the full title in th
   expect(
     within(screen.getByRole("region", selectedRegion)).getByText(fullTitle),
   ).toBeTruthy();
-  expect(label.parentElement?.lastElementChild).toBe(label);
+  // The selected label paints above the other labels; only the priority
+  // handle paints above it, so the label can never cover the handle.
+  const topLabel = () =>
+    [...label.parentElement!.querySelectorAll(":scope > [data-label-for]")].at(
+      -1,
+    );
+  expect(topLabel()).toBe(label);
+  expect(label.parentElement?.lastElementChild?.classList).toContain(
+    "radar-resize-anchor",
+  );
 
   const other = container.querySelector(`[data-label-for="${goal.id}"]`)!;
   fireEvent.pointerEnter(radar.getByRole("button", { name: goal.title }), {
     pointerType: "mouse",
   });
-  expect(label.parentElement?.lastElementChild).toBe(other);
+  expect(topLabel()).toBe(other);
 });
 
 it("shows the built web version as the workspace menu's last line", async () => {
@@ -4791,6 +4800,38 @@ it("cancels a move only inside the origin outline as drawn, not its circle", asy
   expect(document.querySelector(".radar-origin")).toBeNull();
 });
 
+it("offers priority Undo only after ACK and restores the exact former value", async () => {
+  await openWorkspace(undefined, {
+    ...snapshot,
+    items: [{ ...goal, priority: 9 }],
+  });
+  const radar = within(screen.getByRole("region", { name: "Attention field" }));
+  fireEvent.click(radar.getByRole("button", { name: goal.title }));
+  const row = within(screen.getByRole("group", { name: "Priority" }));
+  fireEvent.click(row.getByRole("button", { name: "Normal" }));
+  const socket = TestSocket.current;
+  const request = socket.latestRequest();
+  expect(request).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: goal.id, priority: 5 },
+  });
+  expect(
+    row.getByRole("button", { name: "Normal", pressed: true }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  socket.receive({
+    type: "ITEM_UPSERT",
+    seq: 2,
+    item: { ...goal, priority: 5 },
+  });
+  socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(socket.latestRequest()).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: goal.id, priority: 9 },
+  });
+});
+
 it("cancels a priority resize with Escape", async () => {
   await openWorkspace();
   const radar = within(screen.getByRole("region", { name: "Attention field" }));
@@ -4800,7 +4841,7 @@ it("cancels a priority resize with Escape", async () => {
     name: `Priority for ${tomorrow.title}`,
   });
   Object.defineProperty(
-    handle.closest(".radar-node")!.parentElement,
+    handle.closest(".radar-resize-anchor")!.parentElement,
     "getScreenCTM",
     {
       configurable: true,

@@ -1008,6 +1008,46 @@ function Workspace({
     connection.mutate({ type: "UPDATE_ITEM", input: { item_id, ...patch } });
   }
 
+  function setPriority(id: string, priority: number) {
+    if (!canEdit) return;
+    const start = connection.getSnapshot();
+    const item =
+      workspaceView(start).items.get(id) ??
+      (fallback?.id === id ? fallback : undefined);
+    if (!item || item.priority === priority) return;
+    const current = () => {
+      const snapshot = connection.getSnapshot();
+      return (
+        snapshot.connection === "live" &&
+        snapshot.resetVersion === start.resetVersion &&
+        workspaceView(snapshot).items.get(id)?.priority === priority
+      );
+    };
+    void connection
+      .save({ type: "UPDATE_ITEM", input: { item_id: id, priority } })
+      .then(
+        () => {
+          // ACK follows the item update. Don't offer or apply an obsolete inverse.
+          if (!current()) return;
+          toasts.actions.show({
+            quiet: true,
+            key: "view-command",
+            text: `Set “${item.short_title ?? item.title}” to priority ${priority}.`,
+            undo: () => {
+              if (current()) updateItem(id, { priority: item.priority });
+              else
+                notify(
+                  "Priority changed or the workspace disconnected. Check the item before trying again.",
+                );
+            },
+          });
+        },
+        () => {
+          /* Errors are reported by the workspace connection. */
+        },
+      );
+  }
+
   function changeDependency(edge: Dependency, action: "add" | "remove") {
     const scope = dependencyScope;
     if (!live || !scope) return;
@@ -2486,7 +2526,7 @@ function Workspace({
               move={connection.mutate}
               reschedule={reschedule}
               moveProject={(id, project) => updateItem(id, { project })}
-              setPriority={(id, priority) => updateItem(id, { priority })}
+              setPriority={setPriority}
               setPosition={(id, position) => placeItem(id, lens.id, position)}
               moveRadar={(id, { position, ...patch }, key = "radar") =>
                 placeItem(id, key, position, patch)
@@ -2585,6 +2625,11 @@ function Workspace({
                           ? current
                           : { ...current, titleEditRequest: undefined },
                       )
+                    }
+                    setPriority={
+                      canEdit
+                        ? (priority) => setPriority(inspected.id, priority)
+                        : undefined
                     }
                     rename={
                       canEdit

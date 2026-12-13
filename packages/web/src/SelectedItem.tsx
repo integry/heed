@@ -1,6 +1,8 @@
 import { consumeDismissal } from "./popover";
 import { HandoffActions, type PendingAnswer } from "./HandoffActions";
 import {
+  priorityBand,
+  priorityLevels,
   classifyJudgeProbability,
   JudgedDetailSchema,
   readUnwantedMark,
@@ -678,6 +680,7 @@ export function SelectedItem({
   activity,
   history,
   rename,
+  setPriority,
   titleEditRequest,
   titleEditEnded,
   openGraph,
@@ -718,6 +721,7 @@ export function SelectedItem({
   titleEditRequest?: number;
   /** The title editor has closed, so the request is spent. */
   titleEditEnded?: () => void;
+  setPriority?: (priority: number) => void;
   rename?: (title: string) => void;
   openGraph?: () => void;
   close: () => void;
@@ -816,6 +820,26 @@ export function SelectedItem({
               </span>
             )}
           </p>
+        )}
+        {setPriority && (
+          <div className="item-priority" role="group" aria-label="Priority">
+            <span>Priority</span>
+            {Object.entries(priorityLevels).map(([label, value]) => {
+              const current = priorityBand(item.priority) === label;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={current}
+                  onClick={() => {
+                    if (!current) setPriority(value);
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
         )}
         {block && item.status === "blocked" && (
           <BlockedBox

@@ -2,6 +2,7 @@ import {
   CENTER,
   RADAR_RADIUS,
   badgeCircle,
+  bandRankedTiers,
   bandBounds,
   bubbleRadius,
   cellPoint,
@@ -158,6 +159,7 @@ export function phoneLayout(
     });
   }
   const counts = new Map<string, number>();
+  const tiers = bandRankedTiers(items);
   const sparse = items.filter((item) => item.cell.band === "today").length < 15;
   for (const entry of [...items].sort(
     (a, b) =>
@@ -180,7 +182,12 @@ export function phoneLayout(
       }
     }
     labels.push(null);
-    const preferred = today ? (needs ? 13 : sparse ? 11 : 8) : 3;
+    // Respect the same priority ranks as desktop, reserving room for badges
+    // and settling for a smaller tier only when the slice is crowded.
+    const tier = tiers.get(id) ?? 1;
+    const preferred = today
+      ? (needs ? 13 : sparse ? 11 : 8) + (tier - 1) * 2
+      : 3 + (tier - 1) * 0.75;
     const place = (
       position: Position,
       r: number,
