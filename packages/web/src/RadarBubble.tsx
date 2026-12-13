@@ -1,3 +1,4 @@
+import { rotatePoint } from "./radar-zoom";
 import {
   memo,
   useMemo,
@@ -368,6 +369,8 @@ export const RadarItemLabel = memo(function RadarItemLabel({
   scale,
   text,
   side,
+  offsetX = 0,
+  labelTop,
   selected,
   highlighted,
   dimmed,
@@ -381,6 +384,9 @@ export const RadarItemLabel = memo(function RadarItemLabel({
   scale: number;
   text: ItemLabelText;
   side: LabelSide;
+  /** Keep a full selected title on screen near a phone edge. */
+  offsetX?: number;
+  labelTop?: number;
   /** The radar's cold start: the label fades in with its bubble. */
   settle?: ColdStartSettle;
   selected?: boolean;
@@ -395,10 +401,13 @@ export const RadarItemLabel = memo(function RadarItemLabel({
   // Centred under or above the bubble, or beside it.
   const below = side === "below" || side === "above";
   const top =
-    side === "above"
+    labelTop ??
+    (side === "above"
       ? -labelAboveOffset(radius) - text.height
-      : radius + LABEL_GAP_BELOW;
-  const x = below ? 0 : (side === "right" ? 1 : -1) * (radius + LABEL_GAP_SIDE);
+      : radius + LABEL_GAP_BELOW);
+  const x = below
+    ? offsetX
+    : (side === "right" ? 1 : -1) * (radius + LABEL_GAP_SIDE);
   // Baselines: lines stack under or above the bubble, or one line beside its
   // middle.
   const baseline = (line: number) =>
@@ -580,6 +589,8 @@ export const RadarBubble = memo(function RadarBubble({
   outer,
   project,
   showProjectBadge,
+  rimBadge,
+  rimRotation = 0,
   shape = "circle",
   timeFormatter,
   onActivate,
@@ -611,6 +622,8 @@ export const RadarBubble = memo(function RadarBubble({
   outer?: boolean;
   project?: RadarBadgeProject;
   showProjectBadge?: boolean;
+  rimBadge?: Point;
+  rimRotation?: number;
   shape?: ItemShape;
   timeFormatter: Intl.DateTimeFormat;
   onActivate: (bubble: Bubble, event?: MouseEvent<SVGElement>) => void;
@@ -672,6 +685,11 @@ export const RadarBubble = memo(function RadarBubble({
     : 0;
   const readyChipTop = badgeBottom + (timeText ? 16 / labelScale : 0);
   const corner = state && badgeCircle({ x: 0, y: 0 }, radius, px);
+  if (corner && state === "needs" && rimBadge) {
+    const origin = rotatePoint(point, rimRotation);
+    corner.x = rimBadge.x - origin.x;
+    corner.y = rimBadge.y - origin.y;
+  }
 
   return (
     <g

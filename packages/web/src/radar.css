@@ -1963,3 +1963,35 @@ path.radar-bubble-token {
   white-space: nowrap;
   box-shadow: var(--menu-shadow);
 }
+
+.radar-footer[hidden] {
+  display: none;
+}
+
+.radar-phone-reset {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  border: 1px solid var(--radar-line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.85rem;
+  padding: 0.5rem 0.85rem;
+}
+
+@media (max-width: 760px) {
+  .radar-chart[data-overview] .radar-sector-line {
+    stroke-width: 1;
+    opacity: 0.5;
+  }
+  .radar-chart[data-overview]:not([data-level])
+    .radar-bubble
+    :is(
+      .radar-state-badge:not([data-state="needs"]),
+      .radar-progress-ring,
+      .radar-waiting-mark
+    ) {
+    display: none;
+  }
+}
