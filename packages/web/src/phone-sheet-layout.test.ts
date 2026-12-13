@@ -218,20 +218,178 @@ it.skipIf(!browser).each([
   90_000,
 );
 
+const outDir = join(dir, "radar");
+beforeAll(async () => {
+  if (!browser) return;
+  await build({
+    root: import.meta.dirname,
+    configFile: false,
+    logLevel: "silent",
+    define: { "import.meta.env.HEED_VERSION": JSON.stringify("test") },
+    build: { outDir, minify: false, copyPublicDir: false },
+  });
+}, 60000);
+
+async function heavyDay(
+  page: import("playwright-core").Page,
+  acknowledge = false,
+) {
+  const projects = [
+    "inbox",
+    "goforex",
+    "heed",
+    "digvin",
+    "trading",
+    "solv",
+  ].map((id, sort) => ({
+    ...liveProjects.find((p) => p.id === id)!,
+    sort,
+  }));
+  const items = Array.from({ length: 20 }, (_, i) => ({
+    ...goal,
+    id: "t" + i,
+    title: i === 0 ? "Russian proofreading" : "Task " + i,
+    project_id:
+      projects[i < 4 ? 1 : i < 10 ? 2 : i < 14 ? 3 : i < 17 ? 4 : 5].id,
+    priority: (i % 10) + 1,
+    progress: { done: 0, total: 0 },
+    ...(i >= 8 && i < 13 && { handoff: 1, handoff_note: "Approve?" }),
+  }));
+  await page.clock.setFixedTime(new Date("2024-04-03T12:00:00Z"));
+  await page.route("**/*", (route) => {
+    const { pathname, host } = new URL(route.request().url());
+    if (host !== "localhost") return route.abort();
+    if (pathname.startsWith("/api/"))
+      return route.fulfill({
+        json:
+          pathname === "/api/me"
+            ? { workspaceId: "default", email: "test@example.test" }
+            : [],
+      });
+    if (pathname !== "/" && !pathname.startsWith("/assets/"))
+      return route.abort();
+    return route.fulfill({
+      path: join(outDir, pathname === "/" ? "index.html" : pathname),
+    });
+  });
+  const moves: unknown[] = [];
+  let seq = 1;
+  await page.routeWebSocket("**/ws**", (ws) => {
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.type !== "UPDATE_ITEM") return;
+      moves.push(msg.input);
+      if (!acknowledge) return;
+      const item = items.find((i) => i.id === msg.input.item_id)!;
+      if (msg.input.project) item.project_id = msg.input.project;
+      if (msg.input.priority) item.priority = msg.input.priority;
+      ws.send(JSON.stringify({ type: "ITEM_UPSERT", seq: ++seq, item }));
+      ws.send(
+        JSON.stringify({ type: "ACK", seq: ++seq, requestId: msg.requestId }),
+      );
+    });
+    ws.send(JSON.stringify({ ...snapshot, items, projects }));
+  });
+  await page.goto("http://localhost/");
+
+  return moves;
+}
+
+it.skipIf(!browser).each([
+  [1400, 850],
+  [1280, 760],
+  [390, 844],
+])(
+  "fits every action and files a project once with Undo at %i×%i",
+  async (width, height) => {
+    if (!chrome) throw new Error("Chrome was not started");
+    const phone = width === 390;
+    const page = await chrome.newPage({
+      viewport: { width, height },
+      isMobile: phone,
+      hasTouch: phone,
+      reducedMotion: "reduce",
+      serviceWorkers: "block",
+    });
+    try {
+      const moves = await heavyDay(page, true);
+      const hit = (target: import("playwright-core").Locator) =>
+        phone ? target.tap() : target.click();
+      const button = (name: string) =>
+        page.getByRole("button", { name, exact: true });
+      await hit(page.locator(".needs-headline:visible").first());
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const more = page.locator(".item-card-more > button");
+      await hit(more);
+      const menu = page.locator(".item-card-more .item-card-menu");
+      expect(
+        await menu.getByRole("menuitem", { name: /^Delete/ }).count(),
+      ).toBe(2);
+      expect(
+        await menu.evaluate(
+          (el) =>
+            el.clientHeight === el.scrollHeight &&
+            [...el.querySelectorAll("button")].every((button) => {
+              const r = button.getBoundingClientRect();
+              return (
+                r.top >= 0 &&
+                r.bottom <= innerHeight &&
+                r.left >= 0 &&
+                r.right <= innerWidth &&
+                button.contains(
+                  document.elementFromPoint(
+                    r.x + r.width / 2,
+                    r.y + r.height / 2,
+                  ),
+                )
+              );
+            }),
+        ),
+      ).toBe(true);
+      await page.keyboard.press("Escape");
+      expect(await more.evaluate((el) => document.activeElement === el)).toBe(
+        true,
+      );
+      const chip = page.locator(".item-card-project > button");
+      await hit(chip);
+      const rows = page.getByRole("menuitemradio");
+      expect(await rows.last().getAttribute("aria-label")).toBe("Inbox");
+      const current = await page
+        .getByRole("menuitemradio", { checked: true })
+        .getAttribute("aria-label");
+      await hit(page.getByRole("menuitemradio", { checked: true }));
+      expect(moves).toHaveLength(0);
+      await hit(chip);
+      const destination = current === "Heed" ? "Goforex" : "Heed";
+      await hit(page.getByRole("menuitemradio", { name: destination }));
+      await page
+        .getByText(new RegExp("Moved .* to " + destination))
+        .first()
+        .waitFor();
+      expect(moves).toHaveLength(1);
+      expect(moves[0]).toEqual({
+        item_id: expect.any(String),
+        project: destination.toLowerCase(),
+      });
+      await hit(button("Undo"));
+      await expect.poll(() => moves.length).toBe(2);
+      expect(moves[1]).toEqual({
+        item_id: expect.any(String),
+        project: liveProjects.find((p) => p.name === current)!.id,
+      });
+    } finally {
+      await page.close();
+    }
+  },
+  90000,
+);
+
 // A single touchmove followed by a stationary release catches a geometry
 // change that a second move would mask by recomputing the target.
 it.skipIf(!browser)(
   "drops into the project and ring announced before the phone finish targets appear",
   async () => {
     if (!chrome) throw new Error("Chrome was not started");
-    const outDir = join(dir, "radar");
-    await build({
-      root: import.meta.dirname,
-      configFile: false,
-      logLevel: "silent",
-      define: { "import.meta.env.HEED_VERSION": JSON.stringify("test") },
-      build: { outDir, minify: false, copyPublicDir: false },
-    });
     const page = await chrome.newPage({
       viewport: { width: 390, height: 844 },
       hasTouch: true,
@@ -240,53 +398,7 @@ it.skipIf(!browser)(
       serviceWorkers: "block",
     });
     try {
-      const projects = [
-        "inbox",
-        "goforex",
-        "heed",
-        "digvin",
-        "trading",
-        "solv",
-      ].map((id, sort) => ({
-        ...liveProjects.find((p) => p.id === id)!,
-        sort,
-      }));
-      const items = Array.from({ length: 20 }, (_, i) => ({
-        ...goal,
-        id: "t" + i,
-        title: i === 0 ? "Russian proofreading" : "Task " + i,
-        project_id:
-          projects[i < 4 ? 1 : i < 10 ? 2 : i < 14 ? 3 : i < 17 ? 4 : 5].id,
-        priority: (i % 10) + 1,
-        progress: { done: 0, total: 0 },
-        ...(i >= 8 && i < 13 && { handoff: 1, handoff_note: "Approve?" }),
-      }));
-      await page.clock.setFixedTime(new Date("2024-04-03T12:00:00Z"));
-      await page.route("**/*", (route) => {
-        const { pathname, host } = new URL(route.request().url());
-        if (host !== "localhost") return route.abort();
-        if (pathname.startsWith("/api/"))
-          return route.fulfill({
-            json:
-              pathname === "/api/me"
-                ? { workspaceId: "default", email: "test@example.test" }
-                : [],
-          });
-        if (pathname !== "/" && !pathname.startsWith("/assets/"))
-          return route.abort();
-        return route.fulfill({
-          path: join(outDir, pathname === "/" ? "index.html" : pathname),
-        });
-      });
-      const moves: unknown[] = [];
-      await page.routeWebSocket("**/ws**", (ws) => {
-        ws.onMessage((raw) => {
-          const msg = JSON.parse(String(raw));
-          if (msg.type === "UPDATE_ITEM") moves.push(msg.input);
-        });
-        ws.send(JSON.stringify({ ...snapshot, items, projects }));
-      });
-      await page.goto("http://localhost/");
+      const moves = await heavyDay(page);
       const bubble = page.locator('[data-radar-bubble="t0"]');
       await bubble.waitFor({ state: "attached" });
       await page.getByRole("button", { name: "Radar", exact: true }).click();

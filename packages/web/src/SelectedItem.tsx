@@ -1,6 +1,7 @@
-import { consumeDismissal } from "./popover";
+import { useDismiss } from "./popover";
 import { HandoffActions, type PendingAnswer } from "./HandoffActions";
 import {
+  INBOX_PROJECT_ID,
   priorityBand,
   priorityLevels,
   classifyJudgeProbability,
@@ -15,7 +16,6 @@ import {
 } from "@heedwork/core";
 import {
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -35,7 +35,7 @@ import {
   shortAgo,
   type AgentStateText,
 } from "./agent-state";
-import { ProjectBadge } from "./ProjectBadge";
+import { badgeProject, ProjectBadge } from "./ProjectBadge";
 import { AgeTag } from "./AgeTag";
 
 export function safeLink(value: string) {
@@ -451,40 +451,109 @@ export function linkLabel(href: string) {
   return name ? `Open ${name} ↗` : "Open link ↗";
 }
 
-/** Moves focus into an open menu and closes it on Escape or outside clicks. */
-function useMenu(open: boolean, close: () => void) {
-  const menu = useRef<HTMLDivElement>(null);
-  // The card can be much shorter than the expanded list of actions. Keep
-  // every entry reachable without scrolling the surrounding sheet.
+/** The top layer escapes both the scrolling card and the transformed phone
+ * sheet while preserving DOM ancestry for sheet dismissal and focus. */
+function CardPopover({
+  label,
+  trigger,
+  triggerClass,
+  children,
+}: {
+  label: string;
+  trigger: ReactNode;
+  triggerClass: string;
+  children: (run: (action: () => void) => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  useDismiss({ open, root, trigger: button, close: () => setOpen(false) });
   useLayoutEffect(() => {
-    const list = menu.current;
-    const body = list?.closest(".item-card")?.querySelector(".item-card-body");
-    if (!open || !list || !body) return;
+    const menu = list.current,
+      anchor = button.current;
+    if (!open || !menu || !anchor) return;
+    menu.showPopover?.();
     const fit = () => {
-      list.style.maxHeight = `${body.clientHeight}px`;
+      const rect = anchor.getBoundingClientRect();
+      const { offsetWidth: width, offsetHeight: height } = menu;
+      const below = rect.bottom + 4;
+      const top =
+        below + height <= window.innerHeight - 8
+          ? below
+          : rect.top - height - 4;
+      const left =
+        triggerClass === "item-card-meta" ? rect.left : rect.right - width;
+      menu.style.top = Math.max(8, top) + "px";
+      menu.style.left =
+        Math.max(8, Math.min(left, window.innerWidth - width - 8)) + "px";
     };
     fit();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(fit);
-    observer.observe(body);
-    return () => observer.disconnect();
+    menu.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    const observer =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    observer?.observe(menu);
+    observer?.observe(anchor);
+    window.addEventListener("resize", fit);
+    window.addEventListener("scroll", fit, true);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", fit);
+      window.removeEventListener("scroll", fit, true);
+      if (menu.hidePopover && menu.isConnected) menu.hidePopover();
+    };
   }, [open]);
-  useEffect(() => {
-    if (!open) return;
-    menu.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
-    function onPointerDown(event: PointerEvent) {
-      if (
-        event.target instanceof Node &&
-        !menu.current?.parentElement?.contains(event.target)
-      ) {
-        consumeDismissal(event);
-        close();
+  function run(action: () => void) {
+    setOpen(false);
+    button.current?.focus({ preventScroll: true });
+    action();
+  }
+  return (
+    <div
+      ref={root}
+      className={
+        triggerClass === "item-card-meta"
+          ? "item-card-project"
+          : "item-card-more"
       }
-    }
-    window.addEventListener("pointerdown", onPointerDown, true);
-    return () => window.removeEventListener("pointerdown", onPointerDown, true);
-  }, [open, close]);
-  return menu;
+    >
+      <button
+        ref={button}
+        type="button"
+        className={triggerClass}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        {trigger}
+      </button>
+      {open && (
+        <div
+          ref={list}
+          id={menuId}
+          popover="manual"
+          className="item-card-menu"
+          role="menu"
+          aria-label={label}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+            event.preventDefault();
+            const entries = [...event.currentTarget.querySelectorAll("button")];
+            const index = entries.indexOf(
+              document.activeElement as HTMLButtonElement,
+            );
+            const step = event.key === "ArrowDown" ? 1 : -1;
+            entries[(index + step + entries.length) % entries.length]?.focus();
+          }}
+        >
+          {children(run)}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function CardMenuButton({
@@ -498,11 +567,6 @@ function CardMenuButton({
   remove?: () => void;
   teachUnwanted?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const [close] = useState(() => () => setOpen(false));
-  const list = useMenu(open, close);
-  const menuId = useId();
   const entries: [string, (() => void) | undefined, boolean?][] = [
     ...(menu.moves ?? []),
     ["Rename", menu.rename],
@@ -519,55 +583,14 @@ function CardMenuButton({
   ];
   const dangerous = danger.filter(([, action]) => action);
   if (!general.length && !dangerous.length) return null;
-  function run(action: () => void) {
-    setOpen(false);
-    button.current?.focus();
-    action();
-  }
   return (
-    <div className="item-card-more">
-      <button
-        ref={button}
-        type="button"
-        className="item-card-button"
-        aria-label={`More actions for ${title}`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        onClick={() => setOpen(!open)}
-      >
-        ⋯
-      </button>
-      {open && (
-        <div
-          ref={list}
-          id={menuId}
-          className="item-card-menu"
-          role="menu"
-          aria-label={`Actions for ${title}`}
-          onKeyDown={(event) => {
-            const entries = [
-              ...event.currentTarget.querySelectorAll<HTMLElement>(
-                "[role='menuitem']",
-              ),
-            ];
-            const index = entries.indexOf(
-              document.activeElement as HTMLElement,
-            );
-            if (event.key === "Escape") {
-              event.preventDefault();
-              event.stopPropagation();
-              setOpen(false);
-              button.current?.focus();
-            } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              event.preventDefault();
-              const step = event.key === "ArrowDown" ? 1 : -1;
-              entries[
-                (index + step + entries.length) % entries.length
-              ]?.focus();
-            }
-          }}
-        >
+    <CardPopover
+      label={`More actions for ${title}`}
+      trigger="⋯"
+      triggerClass="item-card-button"
+    >
+      {(run) => (
+        <>
           {general.map(([label, action]) => (
             <button
               key={label}
@@ -592,9 +615,9 @@ function CardMenuButton({
               {label}
             </button>
           ))}
-        </div>
+        </>
       )}
-    </div>
+    </CardPopover>
   );
 }
 
@@ -687,6 +710,7 @@ export function useMoreBelow<T extends HTMLElement>() {
 export function SelectedItem({
   item,
   project,
+  projectMove,
   band,
   age,
   agent,
@@ -717,6 +741,10 @@ export function SelectedItem({
   now = Date.now(),
 }: {
   item: Item;
+  projectMove?: {
+    projects: ReadonlyMap<string, Project>;
+    move: (id: string) => void;
+  };
   /** The project, for the chip; without one the chip is Inbox's neutral "IN". */
   project?: Pick<Project, "name" | "logo"> & {
     code: string;
@@ -796,6 +824,14 @@ export function SelectedItem({
     links && (links.needs.length || links.unblocks.length),
   );
   const [body, moreBelow] = useMoreBelow<HTMLDivElement>();
+  const chip = (
+    <>
+      <ProjectBadge project={project ?? { name: "Inbox", code: "IN" }} />
+      <span>
+        {[project?.name ?? "Inbox", band].filter(Boolean).join(" · ")}
+      </span>
+    </>
+  );
   const cardRef = useRef<HTMLElement>(null);
   return (
     <section
@@ -807,13 +843,48 @@ export function SelectedItem({
     >
       <div className="item-card-body" ref={body}>
         <div className="item-card-head">
-          <span className="item-card-meta">
-            <ProjectBadge project={project ?? { name: "Inbox", code: "IN" }} />
-            <span>
-              {[project?.name ?? "Inbox", band].filter(Boolean).join(" · ")}
-            </span>
+          <div className="item-card-meta">
+            {projectMove ? (
+              <CardPopover
+                label={`Move to project, current: ${project?.name ?? "Inbox"}`}
+                trigger={chip}
+                triggerClass="item-card-meta"
+              >
+                {(run) =>
+                  [
+                    ...[...projectMove.projects.keys()].filter(
+                      (id) => id !== INBOX_PROJECT_ID,
+                    ),
+                    INBOX_PROJECT_ID,
+                  ].map((id) => {
+                    const badge = badgeProject(id, projectMove.projects)!;
+                    const current = id === item.project_id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-label={badge.name}
+                        aria-checked={current}
+                        onClick={() =>
+                          run(() => {
+                            if (!current) projectMove.move(id);
+                          })
+                        }
+                      >
+                        <ProjectBadge project={badge} slot />
+                        <span>{badge.name}</span>
+                        {current && <span aria-hidden="true">✓</span>}
+                      </button>
+                    );
+                  })
+                }
+              </CardPopover>
+            ) : (
+              chip
+            )}
             <AgeTag days={age ?? null} />
-          </span>
+          </div>
           <CloseButton label="Clear selection" onClick={close} />
         </div>
         <EditableTitle

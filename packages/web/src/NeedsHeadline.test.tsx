@@ -22,7 +22,7 @@ const projects = new Map([
 const text = (needs: (typeof goal)[], max = Infinity) =>
   fitHeadline(headlineParts(needs, projects), (s) => s.length <= max);
 
-it("uses the question, short review title, or quiet agent, never the long title", () => {
+it("uses the question, short review title, or quiet agent, preferring the short title", () => {
   expect(text([question])).toBe("Codex asks: Stripe or Paddle for Goforex?");
   expect(text([{ ...question, handoff_note: " ? " }])).toBe(
     "Codex has a question about Choose a payment provider.",
@@ -31,9 +31,23 @@ it("uses the question, short review title, or quiet agent, never the long title"
     "Codex is waiting for your review of Choose a payment provider.",
   );
   expect(text([{ ...review, short_title: null }])).toBe(
-    "Codex is waiting for your review of this item.",
+    `Codex is waiting for your review of ${goal.title}.`,
   );
   expect(text([quiet])).toBe("ChatGPT went quiet on Client repo & builds.");
+});
+
+it("names an unshortened first task on a heavy day", () => {
+  const first = {
+    ...question,
+    short_title: null,
+    title: "Confirm Heed 0.5 release date",
+  };
+  expect(text([first, review, quiet, question, review])).toBe(
+    "Codex asks about Confirm Heed 0.5 release date, and 4 more need you.",
+  );
+  expect(text([{ ...first, handoff_note: "?" }])).toBe(
+    "Codex has a question about Confirm Heed 0.5 release date.",
+  );
 });
 
 it("groups exactly two matching reasons when both titles or projects fit", () => {

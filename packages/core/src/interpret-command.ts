@@ -1019,6 +1019,17 @@ export function interpretCommand(
     const [, target, name] = match;
     return project(name, (id) => patch(target, { project: id }));
   }
+  // Keep dates, explicit “to project” and project reordering ahead of this shorthand.
+  if ((match = /^move (?:(.+?) )?to (.+)$/i.exec(text))) {
+    const [, target, name] = match;
+    return project(name, (id, destination) =>
+      patch(
+        target,
+        { project: id },
+        (title) => `Moved “${title}” to ${destination}.`,
+      ),
+    );
+  }
   if ((match = /^(hide|show|delete) project (.+)$/i.exec(text))) {
     const [, verb, name] = match;
     const action = verb.toLowerCase();

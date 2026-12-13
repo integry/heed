@@ -1000,6 +1000,16 @@ describe("project placement", () => {
     });
   });
 
+  it("files an item into a named project without changing its schedule", () => {
+    expect(interpretCommand("move SDK upgrade to Heed", placing)).toEqual({
+      type: "mutate",
+      mutation: {
+        type: "UPDATE_ITEM",
+        input: { item_id: sdk.id, project: "heed" },
+      },
+      text: "Moved “SDK upgrade” to Heed.",
+    });
+  });
   it("keeps Inbox in place and names the problem", () => {
     expect(interpretCommand("put inbox first", placing)).toEqual({
       type: "message",

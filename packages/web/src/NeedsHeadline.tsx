@@ -4,7 +4,7 @@ import { asker, asks, itemOwner } from "./agent-state";
 import { flattenRows, type AttentionGroups } from "./workspace-view";
 
 function describe(item: CanvasItem) {
-  const title = item.short_title?.trim();
+  const title = item.short_title?.trim() || item.title;
   if (!item.handoff) {
     const who = itemOwner(item) ?? "The agent";
     return { prefix: who + " went quiet on ", title };
@@ -37,7 +37,7 @@ export function headlineParts(
           asker(first) === "You"
             ? "You have a question about "
             : asker(first) + " has a question about ",
-        detail: title || "this item",
+        detail: title,
         suffix: ".",
       };
     }
@@ -59,7 +59,7 @@ export function headlineParts(
   return {
     group,
     prefix,
-    detail: title || "this item",
+    detail: title,
     suffix: rest
       ? `, and ${rest} more ${rest === 1 ? "needs" : "need"} you.`
       : ".",

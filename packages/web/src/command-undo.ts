@@ -42,6 +42,11 @@ export function commandUndo(
     case "UPDATE_ITEM": {
       const { item_id, ...changes } = mutation.input;
       const keys = Object.keys(changes);
+      if (keys.length === 1 && changes.project !== undefined)
+        return {
+          type: "UPDATE_ITEM",
+          input: { item_id, project: item.project_id },
+        };
       if (
         !keys.length ||
         !keys.every((key) => (RESTORABLE as readonly string[]).includes(key))

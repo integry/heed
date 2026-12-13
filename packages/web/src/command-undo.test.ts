@@ -3,6 +3,17 @@ import { commandUndo } from "./command-undo";
 import { goal } from "./workspace-fixtures";
 
 describe("commandUndo", () => {
+  it("files a typed project move back in the original project", () => {
+    expect(
+      commandUndo(
+        { type: "UPDATE_ITEM", input: { item_id: goal.id, project: "heed" } },
+        goal,
+      ),
+    ).toEqual({
+      type: "UPDATE_ITEM",
+      input: { item_id: goal.id, project: goal.project_id },
+    });
+  });
   it("moves a rescheduled item back to its old day", () => {
     expect(
       commandUndo(
