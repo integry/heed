@@ -126,16 +126,31 @@ export function PhoneHeader({
         </svg>
       </button>
       <span className="wordmark">heed</span>
-      {!loading && status && (
+      {!loading &&
+      showConnections &&
+      !status &&
+      connectedCount === 0 &&
+      items.size > 0 ? (
         <button
-          className="phone-status"
           type="button"
-          data-urgent={Boolean(stalled || waiting)}
+          className="phone-status phone-connect"
           onClick={() => open("agents")}
         >
-          <span aria-hidden="true">● </span>
-          {status}
+          Connect an agent
         </button>
+      ) : (
+        !loading &&
+        status && (
+          <button
+            className="phone-status"
+            type="button"
+            data-urgent={Boolean(stalled || waiting)}
+            onClick={() => open("agents")}
+          >
+            <span aria-hidden="true">● </span>
+            {status}
+          </button>
+        )
       )}
       {choose && (
         <button

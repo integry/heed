@@ -141,7 +141,10 @@ async function measure(width: number, height: number) {
           );
           return { ...at, text: button.textContent, hit: button.contains(hit) };
         });
+        body.scrollTop = body.scrollHeight;
         return {
+          clearance:
+            one(".item-card-foot").top - box(body.lastElementChild!).bottom,
           width: window.innerWidth,
           height: window.innerHeight,
           header: one(".attention-header"),
@@ -176,6 +179,7 @@ async function measure(width: number, height: number) {
 }
 
 it.skipIf(!browser).each([
+  [320, 640],
   [360, 740],
   [390, 844],
 ])(
@@ -183,6 +187,7 @@ it.skipIf(!browser).each([
   async (width, height) => {
     const layout = await measure(width, height);
     expect(layout).toMatchObject({ width, height });
+    expect(layout.clearance).toBeGreaterThanOrEqual(27);
     expect(layout.emptySlotsHidden).toBe(true);
     expect(layout.truncated).toBe(true);
     expect(layout.exit.right).toBeLessThanOrEqual(width);

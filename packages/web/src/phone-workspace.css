@@ -47,6 +47,10 @@
     color: var(--muted);
     white-space: nowrap;
   }
+  .phone-connect {
+    white-space: normal;
+    line-height: 1.15;
+  }
   .phone-status[data-urgent="true"] {
     color: var(--attention);
   }

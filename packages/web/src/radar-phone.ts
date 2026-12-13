@@ -24,6 +24,18 @@ export const PHONE_EDGES = [0, 0.84, 0.895, 0.95, 1].map(
 );
 export const PHONE_BADGE_RADIUS = RADAR_RADIUS * 0.92;
 
+// Inside the top of Today, clear of the project chips on the outer rings.
+// Share the rectangle with the renderer and the selected-label search.
+export function phoneTodayTag(scale: number): Rect {
+  const top = CENTER.y - PHONE_EDGES[1] + 8 / scale;
+  return {
+    left: CENTER.x - 26 / scale,
+    right: CENTER.x + 26 / scale,
+    top,
+    bottom: top + 16 / scale,
+  };
+}
+
 type Entry = Parameters<typeof layoutRadar>[0][number];
 
 // Try the saved location first. Then spread candidates over the slice, not
@@ -91,7 +103,7 @@ function rimQuestion(
   if (size) {
     const w = (size.width * unit) / 2,
       h = (size.height * unit) / 2;
-    const reach = PHONE_EDGES[1] - 5 * unit;
+    const reach = PHONE_EDGES[1] - 9 * unit;
     const along = w * Math.abs(x) + h * Math.abs(y);
     const distance =
       Math.sqrt(Math.max(0, along ** 2 + reach ** 2 - w ** 2 - h ** 2)) - along;
@@ -111,9 +123,10 @@ export function phoneLayout(
 ): RadarLayout {
   const unit = 1 / scale;
   const gap = {
-    circle: 3 * unit,
-    label: 4 * unit,
-    labelCircle: 4 * unit,
+    // Include the white badge stroke, the question halo and text outlines.
+    circle: 6 * unit,
+    label: 5 * unit,
+    labelCircle: 8 * unit,
     pill: 3 * unit,
   };
   const layout: RadarLayout = {
@@ -123,7 +136,9 @@ export function phoneLayout(
     more: new Map(),
     pills: [],
   };
-  const occupied: Footprint[] = [];
+  const occupied: Footprint[] = [
+    { circles: [], rects: [phoneTodayTag(scale)] },
+  ];
   const sectors = new Set<number>();
   for (const { cell } of items) {
     if (sectors.has(cell.sector)) continue;
@@ -194,6 +209,10 @@ export function phoneLayout(
       if (
         !force &&
         (!inside(shape, (today ? radial.outer : RADAR_RADIUS) - 2 * unit) ||
+          (today &&
+            shape.rects.some(
+              (rect) => labelReach(rect) > radial.outer - 9 * unit,
+            )) ||
           occupied.some((other) => !footprintsClear(shape, other, gap)))
       )
         return false;
@@ -260,16 +279,17 @@ export function phoneSelection(
     key === id ? { circles: shape.circles, rects: [] } : shape,
   );
   const unit = 1 / scale;
+  blockers.push({ circles: [], rects: [phoneTodayTag(scale)] });
   const gap = { circle: 0, label: 4 * unit, labelCircle: 3 * unit, pill: 0 };
-  const max = PHONE_EDGES[1] - 4 * unit;
+  const max = PHONE_EDGES[1] - 5 * unit;
   // Sweep a diamond in screen pixels so a selection near the rim can
   // sit beside its dot when neither of the ordinary vertical slots fits.
   const baseline = labelBox(point, point.r, size, "below", unit);
   const halfWidth = (size.width / 2) * unit;
   const halfHeight = (size.height / 2) * unit;
   const preferred = Math.ceil((baseline.top - point.y + halfHeight) * scale);
-  for (let distance = preferred; distance <= 152; distance += 4) {
-    for (let x = 0; x <= distance; x += 4) {
+  for (let distance = preferred; distance <= 220; distance += 3) {
+    for (let x = 0; x <= distance; x += 3) {
       for (const offsetX of x ? [-x, x] : [0]) {
         for (const offsetY of [distance - x, x - distance]) {
           const cx = point.x + offsetX * unit;

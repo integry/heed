@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -11,6 +12,7 @@ import { project } from "./workspace-fixtures";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -147,6 +149,35 @@ it("closes a phone reply on inspection, clears radar highlights and keeps Workin
   });
   fireEvent.click(await screen.findByText("Cancel"));
   expect(screen.queryByText("Which project?")).toBeNull();
+});
+
+it("times out completed phone changes, keeps their date and restores Undo from the line", async () => {
+  const { send } = mount(true, {
+    ...change,
+    summary: "Moved “Russian proofreading” to tomorrow.",
+  });
+  send("move");
+  const destination = await screen.findByText("→ tomorrow");
+  expect(destination.previousElementSibling?.textContent).toContain(
+    "Russian proofreading",
+  );
+  const line = screen.getByRole("textbox");
+  fireEvent.click(screen.getByLabelText("Dismiss result"));
+  expect(screen.queryByText("Undo")).toBeNull();
+  vi.useFakeTimers();
+  fireEvent.click(line);
+  expect(screen.getByText("Undo")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(8100));
+  expect(screen.queryByText("Undo")).toBeNull();
+  fireEvent.click(line);
+  const strip = screen.getByRole("status");
+  fireEvent.touchStart(strip, { touches: [{ clientX: 30, clientY: 20 }] });
+  fireEvent.touchEnd(strip, {
+    changedTouches: [{ clientX: 160, clientY: 24 }],
+  });
+  expect(screen.queryByText("Undo")).toBeNull();
+  fireEvent.keyDown(line, { key: "ArrowUp" });
+  expect(screen.getByText("Undo")).toBeTruthy();
 });
 
 it("keeps the desktop conversation, full names, prompt list and original action labels", async () => {

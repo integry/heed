@@ -11,7 +11,7 @@
 
 .phone-outcome > button {
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 8px;
   border: 0;
   background: none;
   color: inherit;
@@ -24,6 +24,38 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.phone-outcome > button:first-child:has(span) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.phone-outcome > button:first-child span:first-child {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phone-outcome > button:first-child span:last-child {
+  flex: none;
+  max-width: 66%;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.phone-outcome > .phone-outcome-close {
+  width: 44px;
+  font-size: 22px;
+  text-align: center;
+}
+.phone-outcome {
+  touch-action: pan-y;
 }
 .phone-outcome .text-control {
   text-decoration: underline;

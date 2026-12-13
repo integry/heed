@@ -220,6 +220,7 @@ import {
   PHONE_EDGES,
   phoneLayout,
   phoneSelection,
+  phoneTodayTag,
 } from "./radar-phone";
 import { usePhone } from "./phone-layout";
 import {
@@ -5691,6 +5692,35 @@ export function RadarLens({
                   />
                 ))}
               </g>
+              {phone &&
+                !goal &&
+                atOverview &&
+                focusedBand === "today" &&
+                !dragPills && (
+                  <g
+                    className="radar-phone-today"
+                    pointerEvents="none"
+                    aria-hidden="true"
+                    transform={`translate(${CENTER.x},${phoneTodayTag(labelScale).top}) scale(${1 / labelScale})`}
+                  >
+                    <rect
+                      className="radar-band-pill"
+                      x={-26}
+                      width={52}
+                      height={16}
+                      rx={8}
+                    />
+                    <text
+                      textAnchor="middle"
+                      y={12}
+                      fontSize={10.5}
+                      fontWeight={700}
+                      fill="var(--muted)"
+                    >
+                      TODAY
+                    </text>
+                  </g>
+                )}
               {!goal && emptyHint && (
                 // A new workspace's one quiet line, centred in Today and
                 // wrapped in two, so it fits the disc at any size.

@@ -13374,6 +13374,17 @@ describe("phone layout", () => {
     expect(await screen.findByRole("button", { name: "Radar" })).toBeTruthy();
   });
 
+  it("opens Agents from the phone header after the first item", async () => {
+    mockViewport(false);
+    await openWorkspace(undefined, {
+      ...phoneDay,
+      settings: { ...snapshot.settings, agents_connected: 0 },
+      items: [{ ...rolled, agent_name: null }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Connect an agent" }));
+    expect(screen.getByRole("dialog", { name: /Agent/i })).toBeTruthy();
+  });
+
   it("shows only the microphone while the line is empty, Send once typed", async () => {
     mockViewport(false);
     await openWorkspace(undefined, phoneDay);
@@ -13455,6 +13466,14 @@ describe("phone layout", () => {
     fireEvent.click(screen.getByRole("button", { name: /Later 1/ }));
     expect(document.querySelector(".phone-up-next")?.textContent).toBe(
       "Long term",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Radar" }));
+    expect(document.querySelector(".radar-phone-today")?.textContent).toBe(
+      "TODAY",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(document.querySelector(".phone-up-next")?.textContent).toContain(
+      rolled.title,
     );
     menu();
     fireEvent.click(screen.getByRole("button", { name: /Backlog 1/ }));
