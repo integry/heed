@@ -21,6 +21,24 @@ const context: CommandContext = {
 };
 
 describe("interpretCommand", () => {
+  it("describes marking and clearing input without handoff jargon", () => {
+    expect(
+      interpretCommand("ask Ready?", { ...context, selected: sdk }),
+    ).toMatchObject({
+      mutation: {
+        type: "FLAG_HANDOFF",
+        input: { item_id: sdk.id, note: "Ready?" },
+      },
+      text: "Marked “SDK upgrade” as needing my input.",
+    });
+    expect(
+      interpretCommand("clear handoff", { ...context, selected: other }),
+    ).toMatchObject({
+      mutation: { type: "CLEAR_HANDOFF", input: { item_id: other.id } },
+      text: "Cleared “Build API”: no input needed.",
+    });
+  });
+
   it("maps each priority to its displayed band", () => {
     expect(Array.from({ length: 10 }, (_, i) => priorityBand(i + 1))).toEqual([
       "Low",

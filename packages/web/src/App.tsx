@@ -121,7 +121,7 @@ import {
 import { LargeViewControls, useLargeView } from "./LargeView";
 import { matchItem, parseViewCommand } from "./view-commands";
 import { shortWeekday } from "./radar-drop-target";
-import { RADAR_LABELS } from "./radar-geometry";
+import { RADAR_BANDS, RADAR_LABELS, scheduleForRing } from "./radar-geometry";
 import { commandUndo } from "./command-undo";
 import { createWorkspaceConnection } from "./workspace-connection";
 import {
@@ -1192,6 +1192,7 @@ function Workspace({
           (scheduled && date !== item.scheduled_on
             ? null
             : (item.kept_on ?? null)) ||
+        current.time_at !== (ring.shiftedTime ?? item.time_at) ||
         current.parent_id !== item.parent_id ||
         current.project_id !== (project ?? item.project_id) ||
         current.status !== item.status
@@ -1213,6 +1214,7 @@ function Workspace({
           input: {
             item_id: id,
             ...(scheduled && { scheduled_on: date }),
+            ...(ring.shiftedTime && { time_at: ring.shiftedTime }),
             project,
             ...(position && { layout_pos: { ...previous, radar: position } }),
           },
@@ -1242,6 +1244,7 @@ function Workspace({
               updateItem(id, {
                 ...(scheduled && { scheduled_on: item.scheduled_on }),
                 ...(scheduled && item.kept_on && { kept_on: item.kept_on }),
+                ...(ring.shiftedTime && { time_at: item.time_at }),
                 ...(project !== undefined && { project: item.project_id }),
                 ...(position && { layout_pos: restored }),
               });
@@ -1352,6 +1355,40 @@ function Workspace({
     const dates = workspaceCalendar(now, timezone);
     const open = item.status !== "done" && item.status !== "cancelled";
     const placed = itemBand(item, view.items, now, timezone);
+    const moves: [string, () => void][] = [];
+    if (
+      canEdit &&
+      open &&
+      item.status !== "active" &&
+      view.items.has(item.id)
+    ) {
+      const current = placed === "tomorrow" ? "this-week" : placed;
+      for (const band of RADAR_BANDS) {
+        if (band === current) continue;
+        // Only the existing This week action defers an earlier time.
+        // Other bands, like radar drops, must never change a deadline.
+        const patch =
+          band === "this-week"
+            ? deferral(item)
+            : { scheduled_on: scheduleForRing(band, now, timezone) };
+        if (!patch) continue;
+        const lands = itemBand(
+          { ...item, ...patch },
+          view.items,
+          now,
+          timezone,
+        );
+        if ((lands === "tomorrow" ? "this-week" : lands) !== band) continue;
+        moves.push([
+          `Move to ${RADAR_LABELS[band]}`,
+          () =>
+            reschedule(item.id, patch.scheduled_on, {
+              band,
+              shiftedTime: "time_at" in patch ? patch.time_at : undefined,
+            }),
+        ]);
+      }
+    }
     const unblock = () =>
       connection.mutate({ type: "UNBLOCK_ITEM", input: { item_id: item.id } });
     const children = streamOrder(
@@ -1421,13 +1458,13 @@ function Workspace({
         : undefined,
       menu: canEdit
         ? {
-            moveToWeek: (() => {
-              const patch =
-                open && placed !== "this-week" && placed !== "tomorrow"
-                  ? deferral(item)
-                  : undefined;
-              return patch && (() => updateItem(item.id, patch));
-            })(),
+            moves,
+            rename: () =>
+              setSelectedItem({
+                ...selectedItem,
+                id: item.id,
+                titleEditRequest: ++titleEditRequest.current,
+              }),
             hide:
               item.parent_id === null && item.hidden === 0
                 ? () => {

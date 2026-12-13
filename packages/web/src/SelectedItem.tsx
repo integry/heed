@@ -301,7 +301,8 @@ export interface SubItem {
 
 /** The card's ⋯ menu; each entry is absent when it doesn't apply. */
 export interface CardMenu {
-  moveToWeek?: () => void;
+  moves?: [string, () => void][];
+  rename?: () => void;
   hide?: () => void;
   flagHandoff?: () => void;
   clearHandoff?: () => void;
@@ -453,6 +454,21 @@ export function linkLabel(href: string) {
 /** Moves focus into an open menu and closes it on Escape or outside clicks. */
 function useMenu(open: boolean, close: () => void) {
   const menu = useRef<HTMLDivElement>(null);
+  // The card can be much shorter than the expanded list of actions. Keep
+  // every entry reachable without scrolling the surrounding sheet.
+  useLayoutEffect(() => {
+    const list = menu.current;
+    const body = list?.closest(".item-card")?.querySelector(".item-card-body");
+    if (!open || !list || !body) return;
+    const fit = () => {
+      list.style.maxHeight = `${body.clientHeight}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     menu.current?.querySelector<HTMLElement>("[role='menuitem']")?.focus();
@@ -488,11 +504,12 @@ function CardMenuButton({
   const list = useMenu(open, close);
   const menuId = useId();
   const entries: [string, (() => void) | undefined, boolean?][] = [
-    ["Move to This week", menu.moveToWeek],
+    ...(menu.moves ?? []),
+    ["Rename", menu.rename],
     ["Hide from radar", menu.hide],
     menu.clearHandoff
-      ? ["Clear handoff", menu.clearHandoff]
-      : ["Flag for handoff", menu.flagHandoff],
+      ? ["Clear: no input needed", menu.clearHandoff]
+      : ["Mark as needing my input", menu.flagHandoff],
     ["Unblock", menu.unblock],
   ];
   const general = entries.filter(([, action]) => action);

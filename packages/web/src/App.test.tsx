@@ -12248,6 +12248,45 @@ describe("right column", () => {
     expect(ageTag(overdueDeadline.title)).toBeNull();
   });
 
+  it.each(["fixed", "deadline"] as const)(
+    "moves only the schedule to Later without rewriting a future %s time",
+    async (time_type) => {
+      const item = {
+        ...task,
+        scheduled_on: today,
+        time_type,
+        time_at: "2024-04-04T13:00:00Z",
+      };
+      await openWorkspace(undefined, { ...snapshot, items: [item] });
+      fireEvent.click(stream().getByRole("button", { name: item.title }));
+      fireEvent.click(
+        card().getByRole("button", { name: `More actions for ${item.title}` }),
+      );
+      expect(
+        card().queryByRole("menuitem", { name: "Move to Backlog" }),
+      ).toBeNull();
+      fireEvent.click(card().getByRole("menuitem", { name: "Move to Later" }));
+      const socket = TestSocket.current;
+      const request = socket.latestRequest();
+      expect(request).toMatchObject({ type: "UPDATE_ITEM" });
+      expect(request).toHaveProperty("input", {
+        item_id: item.id,
+        scheduled_on: "2024-04-08",
+      });
+      socket.receive({
+        type: "ITEM_UPSERT",
+        seq: 2,
+        item: { ...item, scheduled_on: "2024-04-08" },
+      });
+      socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+      fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+      expect(socket.latestRequest()).toHaveProperty("input", {
+        item_id: item.id,
+        scheduled_on: today,
+      });
+    },
+  );
+
   it("moves an overdue time along with the card's Move to This week", async () => {
     await openWorkspace(undefined, { ...snapshot, items: [overdueDeadline] });
     fireEvent.click(
@@ -12258,12 +12297,36 @@ describe("right column", () => {
         name: `More actions for ${overdueDeadline.title}`,
       }),
     );
+    expect(
+      screen.queryByRole("menuitem", { name: "Move to Later" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("menuitem", { name: "Move to Backlog" }),
+    ).toBeNull();
+    expect(TestSocket.current.send).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole("menuitem", { name: "Move to This week" }),
     );
-    expect(TestSocket.current.latestRequest()).toMatchObject({
+    const socket = TestSocket.current;
+    const request = socket.latestRequest();
+    expect(request).toMatchObject({
       type: "UPDATE_ITEM",
       input: { item_id: overdueDeadline.id, ...deferred },
+    });
+    socket.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: { ...overdueDeadline, ...deferred },
+    });
+    socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    expect(socket.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: {
+        item_id: overdueDeadline.id,
+        scheduled_on: null,
+        time_at: overdueDeadline.time_at,
+      },
     });
   });
 
@@ -12464,6 +12527,73 @@ describe("right column", () => {
     ).toBeTruthy();
   });
 
+  it.each([
+    ["Today", "2024-04-04", today],
+    ["This week", today, "2024-04-05"],
+    ["Later", today, "2024-04-08"],
+    ["Backlog", today, null],
+  ] as const)(
+    "moves the card to %s with acknowledged Undo",
+    async (label, before, after) => {
+      const item = { ...task, scheduled_on: before };
+      await openWorkspace(undefined, { ...snapshot, items: [item] });
+      const radar = within(
+        screen.getByRole("region", { name: "Attention field" }),
+      );
+      fireEvent.click(radar.getByRole("button", { name: item.title }));
+      fireEvent.click(
+        card().getByRole("button", { name: `More actions for ${item.title}` }),
+      );
+      const current = before === today ? "Today" : "This week";
+      expect(
+        card().queryByRole("menuitem", { name: `Move to ${current}` }),
+      ).toBeNull();
+      fireEvent.click(
+        card().getByRole("menuitem", { name: `Move to ${label}` }),
+      );
+      const socket = TestSocket.current;
+      const request = socket.latestRequest();
+      expect(request).toMatchObject({
+        type: "UPDATE_ITEM",
+        input: { item_id: item.id, scheduled_on: after },
+      });
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+      socket.receive({
+        type: "ITEM_UPSERT",
+        seq: 2,
+        item: { ...item, scheduled_on: after },
+      });
+      socket.receive({ type: "ACK", seq: 3, requestId: request.requestId });
+      fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+      expect(socket.latestRequest()).toMatchObject({
+        type: "UPDATE_ITEM",
+        input: { item_id: item.id, scheduled_on: before },
+      });
+    },
+  );
+
+  it("renames in place and clears a request for input from the card", async () => {
+    await openWorkspace(undefined, { ...snapshot, items: [call] });
+    fireEvent.click(stream().getByRole("button", { name: call.title }));
+    const more = card().getByRole("button", {
+      name: `More actions for ${call.title}`,
+    });
+    fireEvent.click(more);
+    fireEvent.click(card().getByRole("menuitem", { name: "Rename" }));
+    const input = card().getByDisplayValue(call.title);
+    expect(document.activeElement).toBe(input);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(document.activeElement).toBe(more);
+    fireEvent.click(more);
+    fireEvent.click(
+      card().getByRole("menuitem", { name: "Clear: no input needed" }),
+    );
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "CLEAR_HANDOFF",
+      input: { item_id: call.id },
+    });
+  });
+
   it("keeps the rarer actions in the ⋯ menu, with Delete in red last", async () => {
     await openCard();
     fireEvent.click(
@@ -12473,12 +12603,18 @@ describe("right column", () => {
     const entries = menu.getAllByRole("menuitem");
     expect(entries.map(({ textContent }) => textContent)).toEqual([
       "Move to This week",
+      "Move to Later",
+      "Move to Backlog",
+      "Rename",
       "Hide from radar",
-      "Flag for handoff",
+      "Mark as needing my input",
       "Delete",
       "Delete · don’t add things like this",
     ]);
     expect(entries.map((entry) => entry.hasAttribute("data-danger"))).toEqual([
+      false,
+      false,
+      false,
       false,
       false,
       false,
@@ -12497,7 +12633,9 @@ describe("right column", () => {
     fireEvent.click(
       card().getByRole("button", { name: `More actions for ${trading.title}` }),
     );
-    fireEvent.click(card().getByRole("menuitem", { name: "Flag for handoff" }));
+    fireEvent.click(
+      card().getByRole("menuitem", { name: "Mark as needing my input" }),
+    );
     expect(commandInput().value).toBe("ask ");
     expect(document.activeElement).toBe(commandInput());
   });
@@ -13484,6 +13622,29 @@ describe("phone layout", () => {
   const menu = () =>
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
   const app = () => document.querySelector<HTMLElement>(".attention-app")!;
+
+  it("offers Hidden items in Places only when needed and restores an item", async () => {
+    mockViewport(false);
+    await openWorkspace(undefined, { ...snapshot, items: [rolled] });
+    menu();
+    const places = within(screen.getByRole("navigation", { name: "Places" }));
+    expect(screen.queryByRole("button", { name: /Hidden items/ })).toBeNull();
+    const socket = TestSocket.current;
+    socket.receive({
+      type: "ITEM_UPSERT",
+      seq: 2,
+      item: { ...rolled, hidden: 1 },
+    });
+    fireEvent.click(places.getByRole("button", { name: "Hidden items · 1" }));
+    const panel = within(screen.getByRole("dialog", { name: "Hidden items" }));
+    fireEvent.click(
+      panel.getByRole("button", { name: `Show ${rolled.title}` }),
+    );
+    expect(socket.latestRequest()).toMatchObject({
+      type: "UPDATE_ITEM",
+      input: { item_id: rolled.id, hidden: false },
+    });
+  });
 
   it("shows no List | Radar switch on a wide screen", async () => {
     mockViewport(true);

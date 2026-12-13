@@ -1397,7 +1397,10 @@ button.wordmark-trigger:hover,
   right: 12px;
   bottom: calc(100% - 4px);
   display: grid;
-  min-width: 260px;
+  min-width: min(260px, 100% - 24px);
+  max-width: calc(100% - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: 10px;
