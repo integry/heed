@@ -44,6 +44,7 @@ type Agent = Extract<Actor, { kind: "agent" }>;
 type McpWorkspace = Pick<
   Workspace,
   | "getCanvas"
+  | "listProjects"
   | "getGuidance"
   | "getShortcuts"
   | "updateShortcut"
@@ -183,10 +184,17 @@ const steerTools = new Set([
 const tools = [
   defineTool(
     "get_canvas",
-    `Call before creating an item or when you need an ID to report against. Filter by project, parent or title to find matching work and avoid duplicates. Use parent_id: null to find top-level items. waiting_on lists an item's open prerequisites; ready marks one whose prerequisites just finished. Include completed items when looking up past work. The default limit is 50 and the maximum is ${MAX_CANVAS_ITEMS}. Re-read the current guidance here when guidance_updated_at changes. Use Heed to report on work the user assigned.`,
+    `Includes projects with nullable area. Call before creating an item or when you need an ID to report against. Filter by project, parent or title to find matching work and avoid duplicates. Use parent_id: null to find top-level items. waiting_on lists an item's open prerequisites; ready marks one whose prerequisites just finished. Include completed items when looking up past work. The default limit is 50 and the maximum is ${MAX_CANVAS_ITEMS}. Re-read the current guidance here when guidance_updated_at changes. Use Heed to report on work the user assigned.`,
     CanvasQuerySchema,
     async (workspace, _actor, input) => ({
       ...(await workspace.getCanvas(input)),
+      projects: (await workspace.listProjects())
+        .slice(0, 200)
+        .map(({ id, name, area }) => ({
+          id,
+          name: name.slice(0, 120),
+          area: area ?? null,
+        })),
     }),
   ),
   defineTool(

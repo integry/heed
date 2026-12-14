@@ -1,5 +1,6 @@
 import type { ZodType } from "zod";
 import {
+  AreaChangesSchema,
   ShortcutCommandSchema,
   GuidanceBodySchema,
   HandoffBodySchema,
@@ -249,6 +250,10 @@ export async function handleHumanApi(
       }
     }
 
+    if (method === "POST" && pathname === "/api/projects/areas")
+      return await withJson(request, AreaChangesSchema, (input) =>
+        workspace().setAreas(actor, input),
+      );
     const project = /^\/api\/projects\/([^/]+)$/.exec(pathname);
     if (project && method === "PATCH") {
       const id = decodeURIComponent(project[1]);

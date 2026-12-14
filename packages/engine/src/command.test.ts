@@ -1854,3 +1854,31 @@ it("keeps numbers in names but not internal priority scores", async () => {
   const result = await runCommand(workspace, { next }, "Change the campaign");
   expect(result.summary).toBe("Moved Campaign (8) and gave it high priority.");
 });
+
+it("proposes groupings for explicit confirmation without executing a model write", async () => {
+  const { id } = await workspace.createProject({ name: "Project" });
+  const next = vi
+    .fn()
+    .mockResolvedValueOnce(
+      turn("", call("propose_areas", { rows: [{ id, area: "Study" }] })),
+    )
+    .mockResolvedValueOnce(
+      turn("", call("create_project", { name: "Unsafe" })),
+    );
+  const ask = () =>
+    runCommand(workspace, { next }, "group my projects into Work and Study");
+  expect(await ask()).toMatchObject({
+    changes: [],
+    suggestions: [
+      {
+        label: "Confirm",
+        areas: { rows: [{ id, before: null, after: "Study" }] },
+      },
+    ],
+  });
+  expect(await ask()).toMatchObject({ changes: [] });
+  expect((await workspace.listProjects()).map((p) => p.area)).toEqual([
+    null,
+    null,
+  ]);
+});

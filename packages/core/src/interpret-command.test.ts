@@ -1070,3 +1070,39 @@ describe("project placement", () => {
     });
   });
 });
+
+describe("Area commands", () => {
+  const projects = [
+    { id: "g", name: "Goforex" },
+    { id: "p", name: "ProPR", area: "Work" },
+    { id: "s", name: "solv.chat" },
+    { id: "m", name: "mcptest", area: "Study" },
+  ];
+  const intent = (s: string) => interpretCommand(s, { ...context, projects });
+  it.each([
+    ["put Goforex and ProPR in Work", ["g", "p"], "Work"],
+    ["move solv.chat to Personal", ["s"], "Personal"],
+    ["create a Study area for mcptest", ["m"], "Study"],
+    ["rename area Work to Job", ["p"], "Job"],
+    ["remove area Study", ["m"], null],
+  ] as const)("handles %s locally", (phrase, ids, after) => {
+    expect(intent(phrase)).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "SET_AREAS",
+        input: { rows: ids.map((id) => ({ id, after })) },
+      },
+    });
+  });
+  it("sends grouping to the model and rejects name collisions", () => {
+    expect(intent("group my projects into Work and Personal")).toEqual({
+      type: "unknown",
+    });
+    expect(intent("rename area Study to WORK")).toMatchObject({
+      type: "message",
+    });
+    expect(
+      intent("put Goforex in an extremely long and invalid name"),
+    ).toMatchObject({ type: "message" });
+  });
+});

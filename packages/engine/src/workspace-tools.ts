@@ -1,5 +1,8 @@
 import { z } from "zod";
 import {
+  AreaNameSchema,
+  assignAreas,
+  renameArea,
   AddUnwantedRuleSchema,
   ItemIdSchema,
   UnwantedRuleIdSchema,
@@ -87,6 +90,7 @@ export const workspaceTools = [
           name: project.name.slice(0, 120),
           color: projectIdentity(project, colors)?.color ?? null,
           code: projectIdentity(project)?.code ?? null,
+          area: project.area ?? null,
           hidden: Boolean(project.hidden),
           has_logo: Boolean(project.logo),
         })),
@@ -151,6 +155,38 @@ export const workspaceTools = [
     steer: "change item shapes",
     run: (workspace, { tag, shape }, actor) =>
       workspace.setTagShape(actor, tag, shape),
+  }),
+  tool({
+    name: "set_project_area",
+    steer: "change project areas",
+    description:
+      "Set a project’s Area by name or clear it with null, only on explicit user request. Agents may suggest an Area only for new projects when guidance names it. Never independently move existing projects.",
+    schema: z.strictObject({
+      project: projectRef,
+      area: AreaNameSchema.nullable(),
+    }),
+    run: (workspace, { project, area }, actor) =>
+      workspace.setAreas(
+        actor,
+        assignAreas(workspace.listProjects(), [
+          { id: workspace.findProject(project).id, area },
+        ]),
+      ),
+  }),
+  tool({
+    name: "rename_area",
+    steer: "rename project areas",
+    description:
+      "Rename an Area across projects or remove it with null, only when explicitly directed by the user.",
+    schema: z.strictObject({
+      area: AreaNameSchema,
+      name: AreaNameSchema.nullable(),
+    }),
+    run: (workspace, { area, name }, actor) =>
+      workspace.setAreas(
+        actor,
+        renameArea(workspace.listProjects(), area, name),
+      ),
   }),
   tool({
     name: "move_project",

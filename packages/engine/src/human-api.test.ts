@@ -847,3 +847,15 @@ it("authenticates and stores one push subscription per endpoint and removes it i
   expect(await subscriptions()).toEqual([]);
   expect(await status(updatedKeys)).toEqual({ registered: false });
 });
+
+it("writes Area assignments atomically and refuses a stale undo", async () => {
+  const { id } = await workspace.createProject({ name: "Project" });
+  const rows = [{ id, before: null, after: "Study" }];
+  const update = (input: typeof rows) =>
+    request("/api/projects/areas", "POST", { rows: input });
+  expect(await json(await update(rows))).toEqual({ updated: 1 });
+  expect((await update(rows)).ok).toBe(false);
+  expect((await workspace.listProjects()).find((p) => p.id === id)?.area).toBe(
+    "Study",
+  );
+});

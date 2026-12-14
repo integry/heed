@@ -1,3 +1,4 @@
+import { assignAreas, renameArea, type AreaProject } from "./areas.js";
 import {
   shortcutEdit,
   defaultShortcuts,
@@ -37,7 +38,7 @@ export interface CommandContext {
   today: number;
   timezone: string;
   replyTo?: CommandItem | null;
-  projects?: readonly { id: string; name: string }[];
+  projects?: readonly AreaProject[];
   lenses?: readonly { id: string; label: string }[];
   /** The workspace's "not wanted" rules, for removing one by name. */
   unwantedRules?: readonly { id: string; text: string }[];
@@ -609,6 +610,58 @@ function unwantedIntent(
   );
 }
 
+function areaIntent(
+  text: string,
+  projects: readonly AreaProject[],
+): CommandIntent | undefined {
+  const rename = /^rename area (.+?) to (.+?)\.?$/i.exec(text);
+  const remove = /^remove area (.+?)\.?$/i.exec(text);
+  if (rename || remove) {
+    const area = (rename ?? remove)![1];
+    const input = renameArea(projects, area, rename?.[2] ?? null);
+    return mutate(
+      { type: "SET_AREAS", input },
+      rename
+        ? "Renamed " + area + " to " + rename[2] + "."
+        : "Removed area " + area + ".",
+    );
+  }
+  const create = /^create (?:a |an )?(.+?) area for (.+?)\.?$/i.exec(text);
+  const move = /^(?:put|move) (.+?) (?:in|into|to) (.+?)\.?$/i.exec(text);
+  if (!move && !create) return;
+  const target = create?.[2] ?? move![1],
+    area = create?.[1] ?? move![2];
+  const exact = (name: string) =>
+    projects.filter((p) => p.name.toLowerCase() === name.trim().toLowerCase());
+  const parts = exact(target).length
+    ? [target]
+    : target.split(/\s+and\s+|,\s*/i);
+  const matches = parts.map(exact);
+  // Leave ordinary item moves and sector-order commands alone.
+  if (
+    !create &&
+    (!matches.some((m) => m.length) ||
+      /^(?:first|last|before |after |beside )/i.test(area) ||
+      /^.+ next$/i.test(target))
+  )
+    return;
+  if (matches.some((m) => m.length !== 1))
+    return { type: "message", text: "Use the exact name of each project." };
+  const group = [...new Set(matches.flat())];
+  const input = assignAreas(
+    projects,
+    group.map((p) => ({ id: p.id, area })),
+  );
+  return mutate(
+    { type: "SET_AREAS", input },
+    "Moved " +
+      group.map((p) => p.name).join(" and ") +
+      " to " +
+      input.rows[0].after +
+      ".",
+  );
+}
+
 export function interpretCommand(
   raw: string,
   context: CommandContext,
@@ -622,6 +675,9 @@ export function interpretCommand(
   const reply = /^reply(?: with)? (.+)$/i.exec(text);
   if (reply && selectedHandoff) return answer(selectedHandoff, reply[1]);
   try {
+    if (/^group my projects into /i.test(text)) return { type: "unknown" };
+    const area = areaIntent(text, context.projects ?? []);
+    if (area) return area;
     const change = shortcutEdit(text, context.shortcuts ?? defaultShortcuts);
     if (change) {
       const { before, after, summary } = change;

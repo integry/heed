@@ -93,6 +93,7 @@ const projectLogo = z
 
 // These schemas describe SQLite rows, including JSON columns stored as text.
 export const ProjectSchema = z.object({
+  area: nullableText.optional(),
   id: z.string(),
   name: z.string(),
   color: nullableText,
@@ -104,7 +105,11 @@ export const ProjectSchema = z.object({
   demo: sqliteFlag.optional(),
 });
 
-export const UpdateProjectSchema = ProjectSchema.omit({ id: true, demo: true })
+export const UpdateProjectSchema = ProjectSchema.omit({
+  id: true,
+  demo: true,
+  area: true,
+})
   .extend({ code: ProjectCodeSchema.nullable() })
   .partial()
   .strict();
