@@ -254,7 +254,12 @@ async function heavyDay(
       projects[i < 4 ? 1 : i < 10 ? 2 : i < 14 ? 3 : i < 17 ? 4 : 5].id,
     priority: (i % 10) + 1,
     progress: { done: 0, total: 0 },
-    ...(i >= 8 && i < 13 && { handoff: 1, handoff_note: "Approve?" }),
+    ...(i >= 8 &&
+      i < 13 && {
+        handoff: 1,
+        handoff_note: "Approve?",
+        ...(command && { agent_name: "Claude Code (background worker)" }),
+      }),
   }));
   const time = new Date("2024-04-03T12:00:00Z");
   if (command) await page.clock.install({ time });
@@ -574,6 +579,7 @@ it.skipIf(!browser).each([
 );
 
 it.skipIf(!browser).each([
+  [761, 750],
   [770, 740],
   [813, 780],
   [1024, 670],
@@ -589,6 +595,11 @@ it.skipIf(!browser).each([
     try {
       page.setDefaultTimeout(5000);
       await heavyDay(page, true, true);
+      await page
+        .getByRole("button", {
+          name: "reply to Claude Code (background worker)",
+        })
+        .waitFor();
       const chart = page.locator(".radar-chart");
       await page.locator('[data-radar-bubble="t0"]').waitFor();
       await page.evaluate(() => document.fonts.ready.then(() => true));
@@ -626,6 +637,14 @@ it.skipIf(!browser).each([
       ).toBe(true);
       await undo.press("Escape");
       await chip.waitFor({ state: "detached" });
+      expect(await boxes()).toEqual(before);
+      await line.fill("Plan the launch");
+      await line.press("Enter");
+      const reply = page.locator(".command-conversation");
+      await reply.getByText("Which project?").waitFor();
+      expect(await boxes()).toEqual(before);
+      await reply.getByRole("button", { name: "Cancel" }).click();
+      await reply.waitFor({ state: "detached" });
       expect(await boxes()).toEqual(before);
     } finally {
       await page.close();

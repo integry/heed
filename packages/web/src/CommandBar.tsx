@@ -1771,8 +1771,8 @@ export function CommandBar({
     function fit() {
       if (!node || !toolbar) return;
       const bottom = node.getBoundingClientRect().bottom - offset;
-      const top = toolbar.getBoundingClientRect().top;
-      offset = Math.min(0, top - bottom - 6);
+      const { top, height } = toolbar.getBoundingClientRect();
+      offset = height > 0 ? Math.min(0, top - bottom - 6) : 0;
       node.style.setProperty("--idle-reply-offset", `${offset}px`);
     }
     const resize = new ResizeObserver(fit);

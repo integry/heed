@@ -3291,6 +3291,20 @@ button.chat-chip:hover {
     translate: 0 var(--idle-reply-offset, 0px);
   }
 
+  /* A long agent name must not make the prompts taller than their empty
+     slot during a clarification. Every link is still reachable by scrolling
+     the row or tabbing to it. */
+  .command-prompts {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+
+  .command-prompts > * {
+    flex: none;
+  }
+
   .command-bar:has(.command-conversation) .command-prompts {
     visibility: hidden;
   }
