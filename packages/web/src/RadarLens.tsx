@@ -1416,6 +1416,9 @@ type DropRegistry = Map<
 export function RadarLens(props: RadarLensProps) {
   const [width, setWidth] = useState(() => window.innerWidth);
   const wide = width >= 1800;
+  const [paneStates, setPaneStates] = useState<
+    Record<string, { band: string; today: boolean }>
+  >({});
   const [sharedAction, setSharedAction] = useState<{
     name: string;
     id: number;
@@ -1591,6 +1594,14 @@ export function RadarLens(props: RadarLensProps) {
               }
               targets={focused ? undefined : targets}
               sharedAction={sharedAction}
+              onSplitState={(state) =>
+                setPaneStates((old) =>
+                  old[group.key]?.band === state.band &&
+                  old[group.key]?.today === state.today
+                    ? old
+                    : { ...old, [group.key]: state },
+                )
+              }
             />
           </section>
         ))}
@@ -1606,6 +1617,33 @@ export function RadarLens(props: RadarLensProps) {
               <button
                 type="button"
                 key={name}
+                aria-pressed={
+                  ["Today", "This week", "Later", "Backlog"].includes(name)
+                    ? shown.every((g) =>
+                        name === "Today"
+                          ? paneStates[g.key]?.today
+                          : paneStates[g.key]?.band ===
+                            {
+                              "This week": "this-week",
+                              Later: "later",
+                              Backlog: "backlog",
+                            }[name],
+                      )
+                      ? true
+                      : shown.some((g) =>
+                            name === "Today"
+                              ? paneStates[g.key]?.today
+                              : paneStates[g.key]?.band ===
+                                {
+                                  "This week": "this-week",
+                                  Later: "later",
+                                  Backlog: "backlog",
+                                }[name],
+                          )
+                        ? "mixed"
+                        : false
+                    : undefined
+                }
                 aria-label={
                   name === "−"
                     ? "Zoom all radars out"
@@ -1616,7 +1654,15 @@ export function RadarLens(props: RadarLensProps) {
                         : name
                 }
                 onClick={() =>
-                  setSharedAction((a) => ({ name, id: (a?.id ?? 0) + 1 }))
+                  setSharedAction((a) => ({
+                    name:
+                      name === "Today"
+                        ? shown.every((g) => paneStates[g.key]?.today)
+                          ? "Today off"
+                          : "Today on"
+                        : name,
+                    id: (a?.id ?? 0) + 1,
+                  }))
                 }
               >
                 {name}
@@ -1633,6 +1679,7 @@ export function RadarLens(props: RadarLensProps) {
 
 function RadarPane({
   sharedAction,
+  onSplitState,
   toggle,
   groupIds,
   targets,
@@ -1679,6 +1726,7 @@ function RadarPane({
   loadingStatus,
 }: RadarLensProps & {
   toggle?: ReactNode;
+  onSplitState?: (state: { band: string; today: boolean }) => void;
   sharedAction?: { name: string; id: number } | null;
   groupIds?: ReadonlySet<string>;
   targets?: DropRegistry;
@@ -5443,11 +5491,18 @@ function RadarPane({
     toasts.clear();
   }
 
+  const reportSplitState = useEffectEvent(() =>
+    onSplitState?.({ band: RADAR_BANDS[focus], today: todayZoomed }),
+  );
+  useEffect(() => {
+    reportSplitState();
+  }, [focus, todayZoomed]);
   const performShared = useEffectEvent((name: string) => {
     if (name === "Reset") resetView();
     else if (name === "−") stepZoom(-1);
     else if (name === "+") stepZoom(1);
-    else if (name === "Today") toggleToday();
+    else if (name === "Today on" && !todayZoomed) toggleToday();
+    else if (name === "Today off" && todayZoomed) toggleToday();
     else if (name === "This week") focusBand("this-week");
     else if (name === "Later") focusBand("later");
     else if (name === "Backlog") focusBand("backlog");
