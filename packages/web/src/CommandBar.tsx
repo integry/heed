@@ -1432,7 +1432,15 @@ function Conversation({
   }
   if (!phone && !historyOpen && collapsed && latest && !head) {
     return (
-      <div className="chat-idle">
+      <div
+        className="chat-idle"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }}
+      >
         <button type="button" className="chat-idle-outcome" onClick={reopen}>
           ✓ {shortOutcome(latest.result.summary) || latest.text}
         </button>
@@ -1736,12 +1744,50 @@ export function CommandBar({
   const latest = exchanges.at(-1);
   const collapsed = latest !== undefined && latest.id === collapsedId;
   useImperativeHandle(dismissConversation, () => () => {
-    // Idle mode can show an outcome chip or a still-actionable failure.
-    // Only the rendered conversation is a dismissible layer.
-    if (!overlay.current?.querySelector(".command-conversation")) return false;
+    if (!overlay.current?.querySelector(".command-conversation, .chat-idle"))
+      return false;
     close();
     return true;
   });
+  // Keep the persistent chip clear of the radar toolbar, even when the
+  // toolbar wraps into several rows on a narrow desktop. Moving the overlay
+  // rather than the dock keeps the radar geometry and toast stacking intact.
+  useLayoutEffect(() => {
+    const node = overlay.current;
+    const toolbar = node
+      ?.closest(".attention-app")
+      ?.querySelector(".radar-footer");
+    if (
+      phone ||
+      !collapsed ||
+      historyOpen ||
+      !node ||
+      !toolbar ||
+      !node.querySelector(".chat-idle") ||
+      typeof ResizeObserver === "undefined"
+    )
+      return;
+    let offset = 0;
+    function fit() {
+      if (!node || !toolbar) return;
+      const bottom = node.getBoundingClientRect().bottom - offset;
+      const top = toolbar.getBoundingClientRect().top;
+      offset = Math.min(0, top - bottom - 6);
+      node.style.setProperty("--idle-reply-offset", `${offset}px`);
+    }
+    const resize = new ResizeObserver(fit);
+    resize.observe(node);
+    resize.observe(toolbar);
+    // The radar card changes height when the viewport or header changes.
+    const frame = toolbar.closest(".radar-frame");
+    if (frame) resize.observe(frame);
+    fit();
+    return () => {
+      resize.disconnect();
+      node.style.removeProperty("--idle-reply-offset");
+    };
+  });
+
   const dismissOnRadar = useEffectEvent((event: MouseEvent) => {
     if (event.target instanceof Element && event.target.closest(".radar")) {
       // Selecting work dismisses the reply, not unrelated Undo controls.

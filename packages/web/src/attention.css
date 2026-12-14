@@ -3287,6 +3287,10 @@ button.chat-chip:hover {
     margin-inline: auto;
   }
 
+  .command-overlay:has(.chat-idle) {
+    translate: 0 var(--idle-reply-offset, 0px);
+  }
+
   .command-bar:has(.command-conversation) .command-prompts {
     visibility: hidden;
   }

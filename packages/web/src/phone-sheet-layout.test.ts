@@ -572,3 +572,64 @@ it.skipIf(!browser).each([
   },
   30000,
 );
+
+it.skipIf(!browser).each([
+  [770, 740],
+  [813, 780],
+  [1024, 670],
+])(
+  "keeps the radar toolbar clickable when a reply becomes an idle chip at %i×%i",
+  async (width, height) => {
+    if (!chrome) throw new Error("Chrome was not started");
+    const page = await chrome.newPage({
+      viewport: { width, height },
+      reducedMotion: "reduce",
+      serviceWorkers: "block",
+    });
+    try {
+      page.setDefaultTimeout(5000);
+      await heavyDay(page, true, true);
+      const chart = page.locator(".radar-chart");
+      await page.locator('[data-radar-bubble="t0"]').waitFor();
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const rail = page.locator(".attention-stream");
+      const boxes = () =>
+        Promise.all([chart.boundingBox(), rail.boundingBox()]);
+      const before = await boxes();
+      const line = page.getByRole("textbox", { name: "Workspace command" });
+      await line.fill("move Russian proofreading to tomorrow");
+      await line.press("Enter");
+      await page
+        .locator(".command-conversation")
+        .getByText(/^Moved/)
+        .waitFor();
+      await page.clock.fastForward(6500);
+      const chip = page.locator(".chat-idle");
+      await chip.waitFor();
+      expect(await boxes()).toEqual(before);
+      const hittable = await page
+        .locator(".radar-footer button:visible")
+        .evaluateAll((buttons) =>
+          buttons.map((button) => {
+            const { x, y, width, height } = button.getBoundingClientRect();
+            return button.contains(
+              document.elementFromPoint(x + width / 2, y + height / 2),
+            );
+          }),
+        );
+      expect(hittable.length).toBeGreaterThanOrEqual(5);
+      expect(hittable.every(Boolean)).toBe(true);
+      const undo = chip.getByRole("button", { name: "Undo" });
+      await undo.focus();
+      expect(
+        await undo.evaluate((button) => document.activeElement === button),
+      ).toBe(true);
+      await undo.press("Escape");
+      await chip.waitFor({ state: "detached" });
+      expect(await boxes()).toEqual(before);
+    } finally {
+      await page.close();
+    }
+  },
+  30000,
+);
