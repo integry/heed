@@ -1483,8 +1483,8 @@ export function RadarLens(props: RadarLensProps) {
           : "+";
       setSharedAction((a) => ({ name, id: (a?.id ?? 0) + 1 }));
     }
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [groups.length]);
   const requestedProject = props.radarZoom?.projectId;
   const requestedGroup =
@@ -5300,6 +5300,7 @@ function RadarPane({
   const resetViewEvent = useEffectEvent(resetView);
   const stepZoomEvent = useEffectEvent(stepZoom);
   useEffect(() => {
+    if (groupIds) return;
     function onKeyDown(event: KeyboardEvent) {
       if (
         !["0", "Home", "+", "=", "-", "−"].includes(event.key) ||
@@ -5321,7 +5322,7 @@ function RadarPane({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [Boolean(groupIds)]);
 
   function goBack(id: string | null) {
     const index =
