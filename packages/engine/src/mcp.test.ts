@@ -972,3 +972,43 @@ it("limits reading and updating saved shortcuts to steer tokens", async () => {
     },
   });
 });
+
+it("shares project Area operations with the canvas and refuses report edits", async () => {
+  const { token } = await workspace.createToken("Operator", "steer");
+  const { token: reporter } = await workspace.createToken("Reporter");
+  for (const name of ["Goforex", "ProPR"])
+    await workspace.createProject({ name });
+  const set = (actor: string, project: string, area: string | null) =>
+    call(actor, "set_project_area", { project, area });
+  expect((await set(reporter, "ProPR", "Work")).isError).toBe(true);
+  expect((await set(token, "Inbox", "Work")).isError).toBe(true);
+  expect((await set(token, "ProPR", "a".repeat(25))).isError).toBe(true);
+  expect((await set(token, "ProPR", "a".repeat(24))).isError).not.toBe(true);
+  await set(token, "ProPR", "Work");
+  await set(token, "Goforex", "work");
+  for (const tool of ["list_projects", "get_canvas"])
+    expect(
+      (await call(reporter, tool, tool === "get_canvas" ? { limit: 1 } : {}))
+        .structuredContent,
+    ).toMatchObject({
+      projects: expect.arrayContaining(
+        ["ProPR", "Goforex"].map((name) =>
+          expect.objectContaining({ name, area: "Work" }),
+        ),
+      ),
+    });
+  expect(
+    (await call(reporter, "rename_area", { area: "Work", name: "Job" }))
+      .isError,
+  ).toBe(true);
+  for (const [area, name] of [
+    ["work", "Job"],
+    ["Job", null],
+  ])
+    expect(
+      (await call(token, "rename_area", { area, name })).structuredContent,
+    ).toMatchObject({ updated: 2 });
+  expect((await workspace.listProjects()).every((p) => p.area === null)).toBe(
+    true,
+  );
+});

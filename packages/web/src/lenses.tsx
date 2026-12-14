@@ -24,6 +24,8 @@ export interface LensProps {
   radarHidden?: boolean;
   tree: readonly StreamRow<CanvasItem>[];
   projects: readonly Project[];
+  /** A phone Area filter narrows the graph, never picker choices or colours. */
+  projectDirectory?: readonly Project[];
   items: ReadonlyMap<string, CanvasItem>;
   dependencies: readonly Dependency[];
   filtered: ReadonlyMap<string, CanvasItem>;

@@ -398,6 +398,7 @@ it("requires exact confirmation and resets storage, sockets and agent access", a
     {
       id: INBOX_PROJECT_ID,
       name: "Inbox",
+      area: null,
       color: null,
       code: null,
       logo: null,
@@ -846,4 +847,23 @@ it("authenticates and stores one push subscription per endpoint and removes it i
   }
   expect(await subscriptions()).toEqual([]);
   expect(await status(updatedKeys)).toEqual({ registered: false });
+});
+
+it("writes Area assignments atomically and refuses a stale undo", async () => {
+  const { id } = await workspace.createProject({ name: "Project" });
+  const rows = [{ id, before: null, after: "Study" }];
+  const update = (input: typeof rows) =>
+    request("/api/projects/areas", "POST", { rows: input });
+  expect(await json(await update(rows))).toEqual({ updated: 1 });
+  expect((await update(rows)).ok).toBe(false);
+  const added = await workspace.createProject({ name: "New member" });
+  await update([{ id: added.id, before: null, after: "Study" }]);
+  const staleRename = await request("/api/projects/areas", "POST", {
+    renameFrom: "Study",
+    rows: [{ id, before: "Study", after: "Learning" }],
+  });
+  expect(staleRename.ok).toBe(false);
+  expect((await workspace.listProjects()).find((p) => p.id === id)?.area).toBe(
+    "Study",
+  );
 });

@@ -1,3 +1,6 @@
+import { AreaPicker } from "./AreaPicker";
+import { phoneProjects } from "./areas";
+import { areaNames } from "@heedwork/core";
 import { NeedsHeadline } from "./NeedsHeadline";
 import type { PendingAnswer } from "./HandoffActions";
 import {
@@ -452,11 +455,29 @@ function Workspace({
     () => workspaceView({ ...state, projects: shownProjects }),
     [state, shownProjects],
   );
+  const phone = usePhone();
+  const phoneAreaKey = "heed.area." + workspaceId;
+  const [phoneChoice, setPhoneChoice] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(phoneAreaKey);
+    } catch {
+      return null;
+    }
+  });
+  const areas = areaNames([...view.projects.values()]);
+  const activeArea =
+    phone && phoneChoice && areas.includes(phoneChoice) ? phoneChoice : null;
   const derived = useMemo(() => {
     // A broadcast can carry a heartbeat newer than the last clock tick.
     const now = Math.max(clock, Date.now());
-    return { ...selectWorkspace(view, now), now };
-  }, [view, clock]);
+    return {
+      ...selectWorkspace(
+        { ...view, projects: phoneProjects(view.projects, activeArea) },
+        now,
+      ),
+      now,
+    };
+  }, [view, clock, activeArea]);
   const { projects, tree, filtered, liveCount, timezone, now } = derived;
   const heavyDay = derived.counts.today >= 15 || derived.counts.needs > 3;
   // Every project's colour, resolved once over the whole workspace (hidden,
@@ -662,7 +683,6 @@ function Workspace({
       ? linkedItem.item
       : undefined;
   const inspected = selected ?? fallback;
-  const phone = usePhone();
   const desktopRadar = !phone && lens.id === "radar";
   // A waiting answer belongs to the question it was picked for: when that
   // question is replaced, answered elsewhere or closed, the answer is dropped.
@@ -1409,6 +1429,16 @@ function Workspace({
         canEdit && open && item.parent_id === null && view.items.has(item.id)
           ? {
               projects: view.projects,
+              areaPicker: project ? (
+                <AreaPicker
+                  project={project}
+                  projects={[...view.projects.values()]}
+                  save={connection.save}
+                  toasts={toasts.actions}
+                  startItem={(prefix) => live && command.prefill(prefix)}
+                  close={closeItemCard}
+                />
+              ) : null,
               move: (id: string) =>
                 reschedule(item.id, undefined, {
                   project: id,
@@ -1565,6 +1595,9 @@ function Workspace({
         id: projectId,
         ...(mutation.type === "CREATE_PROJECT" && { created: true }),
       });
+    if (mutation.type === "SET_AREAS")
+      for (const { id } of mutation.input.rows)
+        changes.push({ type: "project", id });
     if (mutation.type === "SET_GUIDANCE") changes.push({ type: "guidance" });
     // Finishing a prerequisite says which items it opened up.
     const summary = ack.unblocked?.length
@@ -1947,7 +1980,7 @@ function Workspace({
           : [...view.items.values()],
       today: Date.now(),
       timezone,
-      projects,
+      projects: [...view.projects.values()],
       lenses: registry,
       shortcuts: state.settings?.shortcuts,
       unwantedRules: state.settings?.unwanted_rules ?? [],
@@ -2042,6 +2075,7 @@ function Workspace({
           [
             "CREATE_PROJECT",
             "UPDATE_PROJECT",
+            "SET_AREAS",
             "MOVE_PROJECT",
             "DELETE_PROJECT",
           ].includes(intent.mutation.type)
@@ -2351,6 +2385,22 @@ function Workspace({
       <header className="attention-header">
         {phone ? (
           <PhoneHeader
+            areas={areas}
+            area={activeArea}
+            chooseArea={(value) => {
+              closeItemCard();
+              setTeaching(null);
+              setReviewing(false);
+              setPlace(null);
+              focusGoal(null);
+              setPhoneChoice(value);
+              try {
+                if (value === null) localStorage.removeItem(phoneAreaKey);
+                else localStorage.setItem(phoneAreaKey, value);
+              } catch {
+                /* keep this choice for the visit */
+              }
+            }}
             day={derived}
             items={view.items}
             now={now}
@@ -2517,6 +2567,9 @@ function Workspace({
               radarHidden={visiblePhoneTab === "list"}
               tree={tree}
               projects={projects}
+              projectDirectory={
+                activeArea ? [...view.projects.values()] : undefined
+              }
               items={view.items}
               filtered={filtered}
               changeDependency={changeDependency}

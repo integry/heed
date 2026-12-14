@@ -1,3 +1,4 @@
+import { AreaChangesSchema } from "./areas.js";
 import { ShortcutChangeSchema } from "./shortcuts.js";
 import { z } from "zod";
 import {
@@ -92,6 +93,7 @@ export const SocketRequestSchema = z.discriminatedUnion("type", [
     ItemIdSchema.extend({ note: ReportProgressSchema.shape.note.unwrap() }),
   ),
   mutation("CREATE_PROJECT", CreateProjectSchema),
+  mutation("SET_AREAS", AreaChangesSchema),
   mutation("MOVE_PROJECT", MoveProjectSchema),
   mutation("DELETE_PROJECT", z.strictObject({ project_id: resourceId })),
   mutation("SET_TIMEZONE", TimezoneBodySchema),

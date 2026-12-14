@@ -236,14 +236,19 @@ export const commandTools = [
     SetGuidanceSchema,
     (workspace, { text }, actor) => workspace.setGuidance(actor, text),
   ),
-  ...workspaceTools.map(({ name }, index) => ({
-    definition: workspaceToolDefinitions[index] satisfies ToolDefinition,
-    execute: (
-      workspace: Workspace,
-      args: unknown,
-      user: WorkspaceUser | undefined,
-    ) => workspace.runWorkspaceTool({ ...commandActor, user }, name, args),
-  })),
+  ...workspaceTools
+    .map(({ name }, index) => ({
+      definition: workspaceToolDefinitions[index] satisfies ToolDefinition,
+      execute: (
+        workspace: Workspace,
+        args: unknown,
+        user: WorkspaceUser | undefined,
+      ) => workspace.runWorkspaceTool({ ...commandActor, user }, name, args),
+    }))
+    .filter(
+      ({ definition }) =>
+        !["set_project_area", "rename_area"].includes(definition.name),
+    ),
 ];
 
 const suggestRepliesParameters = z.toJSONSchema(

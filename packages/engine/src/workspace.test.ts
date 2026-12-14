@@ -26,7 +26,7 @@ it("migrates a fresh object and seeds Inbox", async () => {
   const stub = newWorkspace();
   const settings = await stub.getSettings();
   expect(SettingsSchema.parse(settings)).toEqual({
-    schema_version: 17,
+    schema_version: 18,
     timezone: "UTC",
     guidance: "",
     guidance_updated_at: null,
@@ -35,6 +35,7 @@ it("migrates a fresh object and seeds Inbox", async () => {
     {
       id: INBOX_PROJECT_ID,
       name: "Inbox",
+      area: null,
       color: null,
       code: null,
       logo: null,
@@ -188,7 +189,7 @@ it.each([
     await evictDurableObject(stub);
 
     expect(await stub.getSettings()).toEqual({
-      schema_version: 17,
+      schema_version: 18,
       timezone: "Europe/Tallinn",
       ...guidance,
     });
@@ -217,6 +218,7 @@ it("creates, lists, updates and deletes projects", async () => {
   const stub = newWorkspace();
   const project = await stub.createProject({ name: "Dev", color: "#0033ff" });
   expect(project).toEqual({
+    area: null,
     id: expect.any(String),
     name: "Dev",
     color: "#0033ff",

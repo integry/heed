@@ -1,3 +1,4 @@
+import type { AreaChanges } from "./areas.js";
 import type { RadarBand } from "./workspace.js";
 
 export const COMMAND_TEXT_LIMIT = 2_000;
@@ -50,6 +51,8 @@ export interface CommandSuggestion {
   label: string;
   /** The message sent when the chip is tapped. */
   text: string;
+  /** Confirmed locally without asking the model for another decision. */
+  areas?: AreaChanges;
 }
 
 export interface CommandResult {

@@ -704,6 +704,48 @@ async function openCommandBar(...results: (Response | Promise<Response>)[]) {
   return { draft, send, submit, bodies };
 }
 
+it("waits for confirmation of an Area proposal and undoes it locally", async () => {
+  const member = { ...project, id: "course", name: "Training" };
+  const rows = [{ id: member.id, before: null, after: "Study" }];
+  const { send, submit } = await openCommandBar(
+    commandResult("Study: " + member.name, {
+      suggestions: [
+        { label: "Confirm", text: "Confirm Area assignments", areas: { rows } },
+      ],
+    }),
+  );
+  const socket = TestSocket.current;
+  socket.receive({ type: "PROJECT_UPSERT", seq: 2, project: member });
+  socket.send.mockClear();
+  send("group my projects into Work and Study");
+  const confirm = await screen.findByRole("button", { name: "Confirm" });
+  expect(socket.send).not.toHaveBeenCalled();
+  fireEvent.click(confirm);
+  await waitFor(() =>
+    expect(socket.latestRequest()).toMatchObject({
+      type: "SET_AREAS",
+      input: { rows },
+    }),
+  );
+  socket.receive({
+    type: "ACK",
+    seq: 3,
+    requestId: socket.latestRequest().requestId,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(socket.latestRequest()).toMatchObject({
+    type: "SET_AREAS",
+    input: { rows: [{ id: member.id, before: "Study", after: null }] },
+  });
+  socket.receive({
+    type: "ACK",
+    seq: 4,
+    requestId: socket.latestRequest().requestId,
+  });
+  await screen.findByText("Command undone.");
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
 function deferredCommandResult() {
   let resolve!: (response: Response) => void;
   const promise = new Promise<Response>((complete) => {
@@ -13698,6 +13740,45 @@ describe("phone layout", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
   const app = () => document.querySelector<HTMLElement>(".attention-app")!;
 
+  it("filters List and Radar with a local phone Area choice", async () => {
+    mockViewport(false);
+    const projects = [
+      { ...project, id: "a", name: "Alpha", area: "Personal" },
+      { ...project, id: "b", name: "Beta", area: "Work" },
+    ];
+    const items = projects.map((p) => ({
+      ...rolled,
+      id: p.id,
+      project_id: p.id,
+      title: "Task " + p.name,
+    }));
+    await openWorkspace(undefined, { ...snapshot, projects, items });
+    menu();
+    fireEvent.click(
+      within(screen.getByRole("navigation", { name: "Area" })).getByText(
+        "Work",
+      ),
+    );
+    expect(document.querySelector(".phone-area-name")?.textContent).toBe(
+      "Work",
+    );
+    expect(document.querySelector(".phone-list")?.textContent).toContain(
+      "Task Beta",
+    );
+    expect(document.querySelector(".phone-list")?.textContent).not.toContain(
+      "Task Alpha",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Radar" }));
+    expect(document.querySelector(".radar-svg")?.textContent).not.toContain(
+      "Task Alpha",
+    );
+    expect(localStorage.getItem("heed.area.default")).toBe("Work");
+    menu();
+    fireEvent.click(
+      within(screen.getByRole("navigation", { name: "Area" })).getByText("All"),
+    );
+    expect(document.querySelector(".phone-area-name")).toBeNull();
+  });
   it("offers Hidden items in Places only when needed and restores an item", async () => {
     mockViewport(false);
     await openWorkspace(undefined, { ...snapshot, items: [rolled] });

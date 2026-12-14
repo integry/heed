@@ -281,6 +281,15 @@ const migrations = [
     if (!hasReason)
       sql.exec("ALTER TABLE items ADD COLUMN blocked_by_reason_id TEXT");
   },
+  // Version 18: Area membership lives on the project itself.
+  (sql: SqlStorage) => {
+    if (
+      !sql
+        .exec("SELECT 1 FROM pragma_table_info('projects') WHERE name = 'area'")
+        .toArray().length
+    )
+      sql.exec("ALTER TABLE projects ADD COLUMN area TEXT");
+  },
 ];
 
 export function migrateWorkspace(storage: DurableObjectStorage): void {

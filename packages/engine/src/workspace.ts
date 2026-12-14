@@ -98,6 +98,9 @@ import {
   WorkspaceUserSchema,
 } from "@heedwork/core";
 import {
+  AreaChangesSchema,
+  areaKey,
+  type AreaChanges,
   MoveProjectSchema,
   moveProjectOrder,
   SocketRequestIdSchema,
@@ -577,6 +580,9 @@ export class Workspace<
         case "CREATE_PROJECT":
           projectId = this.createProject(mutation.input).id;
           break;
+        case "SET_AREAS":
+          this.setAreas(actor, mutation.input);
+          break;
         case "MOVE_PROJECT":
           this.moveProject(mutation.input);
           break;
@@ -780,6 +786,7 @@ export class Workspace<
         },
       }),
       projects: projects.slice(0, 100).map((project) => ({
+        area: project.area ?? null,
         id: project.id,
         name: project.name.slice(0, 120),
         hidden: project.hidden,
@@ -1517,6 +1524,21 @@ export class Workspace<
     this.#broadcast({ type: "EVENT_APPEND", event });
   }
 
+  // Keep the project directory and canvas in a single snapshot. Don't send
+  // project logos through the DO boundary or repeat these in command context.
+  getMcpCanvas(input: z.input<typeof CanvasQuerySchema>) {
+    const projects = this.#sql
+      .exec<{ id: string; name: string; area: string | null }>(
+        "SELECT id, substr(name, 1, 120) AS name, area FROM projects ORDER BY sort, name LIMIT 201",
+      )
+      .toArray();
+    return {
+      ...this.getCanvas(input),
+      projects: projects.slice(0, 200),
+      projects_may_have_more: projects.length > 200,
+    };
+  }
+
   getCanvas(input: z.input<typeof CanvasQuerySchema> = {}) {
     const { project, parent_id, query, include_done, limit } = parseInput(
       CanvasQuerySchema,
@@ -1919,6 +1941,60 @@ export class Workspace<
   }
 
   /** Places a project in the sector order. Returns the projects it renumbered. */
+  setAreas(actor: Actor, input: AreaChanges) {
+    requireSteering(actor, "change project areas");
+    const { rows, renameFrom } = parseInput(AreaChangesSchema, input);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    if (byId.size !== rows.length || byId.has(INBOX_PROJECT_ID))
+      throw new Error("Choose unique non-Inbox projects.");
+    const projects = this.listProjects();
+    if (renameFrom) {
+      const after = rows[0].after;
+      if (
+        rows.some((row) => row.before !== renameFrom || row.after !== after) ||
+        projects.some(
+          (p) =>
+            !byId.has(p.id) &&
+            p.area &&
+            (p.area === renameFrom ||
+              (after && areaKey(p.area) === areaKey(after))),
+        )
+      )
+        throw new Error("Area membership changed. Try again.");
+    }
+    const names = new Map<string, string>();
+    for (const project of projects) {
+      const row = byId.get(project.id);
+      if (row && row.before !== (project.area ?? null))
+        throw new Error("Area membership changed. Try again.");
+      const next = row ? row.after : project.area;
+      if (next) {
+        const key = areaKey(next);
+        if (names.has(key) && names.get(key) !== next)
+          throw new Error("Area spelling changed. Try again.");
+        names.set(key, next);
+      }
+    }
+    if (!rows.every((row) => projects.some((p) => p.id === row.id)))
+      throw new Error("Project not found.");
+    const changed = this.ctx.storage.transactionSync(() =>
+      rows
+        .filter((r) => r.before !== r.after)
+        .map((row) =>
+          this.#sql
+            .exec<Project>(
+              "UPDATE projects SET area = ? WHERE id = ? RETURNING *",
+              row.after,
+              row.id,
+            )
+            .one(),
+        ),
+    );
+    for (const project of changed)
+      this.#broadcast({ type: "PROJECT_UPSERT", project });
+    return { updated: changed.length };
+  }
+
   moveProject(input: z.input<typeof MoveProjectSchema>): Project[] {
     const move = parseInput(MoveProjectSchema, input);
     const current = this.listProjects();

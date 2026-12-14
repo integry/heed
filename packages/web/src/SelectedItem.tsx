@@ -744,6 +744,7 @@ export function SelectedItem({
 }: {
   item: Item;
   projectMove?: {
+    areaPicker?: ReactNode;
     projects: ReadonlyMap<string, Project>;
     move: (id: string) => void;
   };
@@ -858,35 +859,38 @@ export function SelectedItem({
                 trigger={chip}
                 triggerClass="item-card-meta"
               >
-                {(run) =>
-                  [
-                    ...[...projectMove.projects.keys()].filter(
-                      (id) => id !== INBOX_PROJECT_ID,
-                    ),
-                    INBOX_PROJECT_ID,
-                  ].map((id) => {
-                    const badge = badgeProject(id, projectMove.projects)!;
-                    const current = id === item.project_id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        role="menuitemradio"
-                        aria-label={badge.name}
-                        aria-checked={current}
-                        onClick={() =>
-                          run(() => {
-                            if (!current) projectMove.move(id);
-                          })
-                        }
-                      >
-                        <ProjectBadge project={badge} slot />
-                        <span>{badge.name}</span>
-                        {current && <span aria-hidden="true">✓</span>}
-                      </button>
-                    );
-                  })
-                }
+                {(run) => (
+                  <>
+                    {projectMove.areaPicker}
+                    {[
+                      ...[...projectMove.projects.keys()].filter(
+                        (id) => id !== INBOX_PROJECT_ID,
+                      ),
+                      INBOX_PROJECT_ID,
+                    ].map((id) => {
+                      const badge = badgeProject(id, projectMove.projects)!;
+                      const current = id === item.project_id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-label={badge.name}
+                          aria-checked={current}
+                          onClick={() =>
+                            run(() => {
+                              if (!current) projectMove.move(id);
+                            })
+                          }
+                        >
+                          <ProjectBadge project={badge} slot />
+                          <span>{badge.name}</span>
+                          {current && <span aria-hidden="true">✓</span>}
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
               </CardPopover>
             ) : (
               chip

@@ -1,3 +1,4 @@
+import { areaKey, assignAreas, renameArea, type AreaProject } from "./areas.js";
 import {
   shortcutEdit,
   defaultShortcuts,
@@ -37,7 +38,7 @@ export interface CommandContext {
   today: number;
   timezone: string;
   replyTo?: CommandItem | null;
-  projects?: readonly { id: string; name: string }[];
+  projects?: readonly AreaProject[];
   lenses?: readonly { id: string; label: string }[];
   /** The workspace's "not wanted" rules, for removing one by name. */
   unwantedRules?: readonly { id: string; text: string }[];
@@ -609,6 +610,92 @@ function unwantedIntent(
   );
 }
 
+// Names on either side may themselves contain "in" or "to". Prefer
+// the longest exact subject, especially for a prefilled project name.
+function areaParts(
+  text: string,
+  separator: RegExp,
+  known: (subject: string) => boolean,
+): [string, string] | undefined {
+  for (const match of [...text.matchAll(separator)].reverse()) {
+    const subject = text.slice(0, match.index).trim();
+    const name = text.slice(match.index + match[0].length).trim();
+    if (name && known(subject)) return [subject, name];
+  }
+}
+
+function areaIntent(
+  raw: string,
+  context: CommandContext,
+): CommandIntent | undefined {
+  const projects = context.projects ?? [];
+  const text = raw.replace(/\.$/, "");
+  const rename = /^rename area (.+)$/i.exec(text);
+  const remove = /^remove area (.+)$/i.exec(text);
+  if (rename || remove) {
+    const parts =
+      rename &&
+      areaParts(rename[1], / to /gi, (candidate) =>
+        projects.some((p) => p.area && areaKey(p.area) === areaKey(candidate)),
+      );
+    if (rename && !parts)
+      return {
+        type: "message",
+        text: "Choose an existing Area and a new name.",
+      };
+    const area = parts ? parts[0] : remove![1];
+    const input = renameArea(projects, area, parts?.[1] ?? null);
+    return mutate(
+      { type: "SET_AREAS", input },
+      parts
+        ? "Renamed " + area + " to " + parts[1] + "."
+        : "Removed area " + area + ".",
+    );
+  }
+  const create = /^create (?:a |an )?(.+?) area for (.+)$/i.exec(text);
+  const move = /^(put|move) (.+)$/i.exec(text);
+  if (!move && !create) return;
+  const exact = (name: string) =>
+    projects.filter((p) => p.name.toLowerCase() === name.trim().toLowerCase());
+  const resolve = (target: string) => {
+    const single = exact(target);
+    return single.length
+      ? [single]
+      : target.split(/\s+and\s+|,\s*/i).map(exact);
+  };
+  const pair =
+    move &&
+    areaParts(move[2], / (?:in|into|to) /gi, (candidate) =>
+      resolve(candidate).every((matches) => matches.length > 0),
+    );
+  if (!create && !pair) return;
+  const target = create?.[2] ?? pair![0],
+    area = create?.[1] ?? pair![1];
+  // An item and a project can share a name; keep scheduled item moves working.
+  if (
+    move?.[1].toLowerCase() === "move" &&
+    context.items.some((i) => i.title.toLowerCase() === target.toLowerCase()) &&
+    (itemAddition(context).schedule(area) || exact(area).length)
+  )
+    return;
+  const matches = resolve(target);
+  if (matches.some((m) => m.length !== 1))
+    return { type: "message", text: "Use the exact name of each project." };
+  const group = [...new Set(matches.flat())];
+  const input = assignAreas(
+    projects,
+    group.map((p) => ({ id: p.id, area })),
+  );
+  return mutate(
+    { type: "SET_AREAS", input },
+    "Moved " +
+      group.map((p) => p.name).join(" and ") +
+      " to " +
+      input.rows[0].after +
+      ".",
+  );
+}
+
 export function interpretCommand(
   raw: string,
   context: CommandContext,
@@ -622,6 +709,9 @@ export function interpretCommand(
   const reply = /^reply(?: with)? (.+)$/i.exec(text);
   if (reply && selectedHandoff) return answer(selectedHandoff, reply[1]);
   try {
+    if (/^group my projects into /i.test(text)) return { type: "unknown" };
+    const area = areaIntent(text, context);
+    if (area) return area;
     const change = shortcutEdit(text, context.shortcuts ?? defaultShortcuts);
     if (change) {
       const { before, after, summary } = change;

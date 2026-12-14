@@ -29,6 +29,9 @@ function rows(day: Day, place: PhonePlace) {
     : day.groups[place];
 }
 export function PhoneHeader({
+  areas = [],
+  area,
+  chooseArea,
   day,
   items,
   now,
@@ -45,6 +48,9 @@ export function PhoneHeader({
   backToRadar,
   loading,
 }: {
+  areas?: string[];
+  area?: string | null;
+  chooseArea?: (name: string | null) => void;
   day: Day;
   items: ReadonlyMap<string, CanvasItem>;
   now: number;
@@ -125,7 +131,9 @@ export function PhoneHeader({
           <path d="M2 5h16M2 10h16M2 15h16" />
         </svg>
       </button>
-      <span className="wordmark">heed</span>
+      <span className="wordmark">
+        heed{area && <span className="phone-area-name">{area}</span>}
+      </span>
       {!loading &&
       showConnections &&
       !status &&
@@ -167,6 +175,23 @@ export function PhoneHeader({
           className="phone-drawer"
           close={() => setDrawer(false)}
         >
+          {areas.length > 0 && chooseArea && (
+            <nav aria-label="Area">
+              <div className="phone-area-row">
+                <strong>Area</strong>
+                {[null, ...areas].map((value) => (
+                  <button
+                    type="button"
+                    aria-pressed={value === area}
+                    key={value === null ? "all" : "area:" + value}
+                    onClick={() => go(() => chooseArea(value))}
+                  >
+                    {value ?? "All"}
+                  </button>
+                ))}
+              </div>
+            </nav>
+          )}
           <nav aria-label="Places">
             {backToRadar && (
               <button type="button" onClick={() => go(backToRadar)}>

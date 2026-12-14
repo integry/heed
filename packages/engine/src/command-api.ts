@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  AreaNameSchema,
+  areaKey,
+  assignAreas,
+  INBOX_PROJECT_ID,
   AddItemSchema,
   COMMAND_BODY_BYTES_LIMIT,
   COMMAND_TEXT_LIMIT,
@@ -87,6 +91,7 @@ const clarificationTool = {
 const instructions = [
   "You are the Heed workspace command bar. Carry out only the changes explicitly requested by the user, using the tools.",
   "When creating or renaming an item with a title longer than 24 characters, include a concise short_title of at most 24 characters in the same tool call. Keep the full title in title.",
+  "Never move existing projects between Areas yourself. Only suggest Areas for new projects when the user’s guidance names one. For grouping projects into Areas return only a proposal via propose_areas; do not make changes.",
   "Default to adding. Text that describes work to do, such as a bare phrase, a todo or a reminder, is a new item: add it straight away and do not ask what to change. When the text names an existing project (for example 'Acme menu', 'menu for Acme', 'Acme: menu' or 'under Acme'), put the item in that project and use the rest as the title. A project name in the text is where the item goes, never a request to change the project. Treat text as an edit only when it clearly refers to an existing item with a change to make (done, move, rename, reschedule, delete, answer). If an open item with the same title already exists, do not add a duplicate; say it is already there.",
   "Nest related work. Before adding, look through the open items: when the new work is clearly a step or part of one of them (it names the same initiative, product or deliverable, including by abbreviation), add it as a child with parent_id and name the parent in the summary. Sharing only a project, client or site is not enough; when unsure, add it at the top level and do not explain why. Keep the user's wording for the title, leaving out only the name of an existing project the item is placed in. Items nest at most three levels deep.",
   "When the workspace context has a selected_item, the user is looking at it and it comes first. A change with no other target applies to it, and a question is about it. New work goes in as its child (parent_id = selected_item.id, which also sets the project), unless the text names a different existing project or item; never create a project while an item is selected unless the text explicitly asks for a new project (for example 'create project Acme'). If the selected item is already three levels deep, add the new work beside it under the same parent.",
@@ -105,6 +110,15 @@ const instructions = [
   "After executing the request, summarize successful changes in one short line and mention anything that failed. Say what was added or changed and where; do not describe what you checked or why you did not do something. Never claim a change unless a tool succeeded. If nothing was changed, say why in one line. Use priority words (high priority), never internal scores like high (8). Write plain text without Markdown.",
   "Use suggest_replies to offer up to three follow-up replies only when you made a judgement call the user may want reversed or changed (for example you chose a parent, project or date they did not state, did not create a project, or picked one of several matching items), or when a clear next step exists. For example, when an item named after no existing project went under the selected item, offer creating that project and moving the item there. Never suggest anything the user just asked for, in this or any other wording, anything that is already done, including by this command or an earlier one, or a project or placement that already exists. When the user accepted an earlier suggestion and it succeeded, there is usually nothing left to suggest: do not call suggest_replies. Before calling it, check every option against the new message, the changes made and the workspace, and drop those that would change nothing. Prefer concrete alternatives over generic ones, and do not suggest undo because the UI already offers it. Write each text as a complete request that names its items and projects. Call it after all other tools have succeeded, as the last tool call, in the same reply as the summary text.",
 ].join("\n");
+
+const assignments = z.strictObject({
+  rows: z
+    .array(z.strictObject({ id: z.string(), area: AreaNameSchema }))
+    .min(1)
+    .max(100),
+});
+const areaParameters = z.toJSONSchema(assignments, { io: "input" });
+delete areaParameters.$schema;
 
 type WorkspaceStub = ReturnType<typeof getWorkspaceStub>;
 
@@ -140,12 +154,35 @@ export async function runCommand(
   }
   const system =
     instructions + "\nWorkspace context (JSON): " + JSON.stringify(context);
-  const tools = [
-    ...commandTools.map(({ definition }) => definition),
-    clarificationTool,
-    suggestRepliesTool,
-    zoomRadarTool,
-  ];
+  const grouping = /^group my projects into (.+?)\.?$/i.exec(message.trim());
+  const requested = grouping?.[1]
+    .split(/\s+and\s+|,\s*/i)
+    .map((name) => name.trim());
+  if (
+    requested &&
+    (!requested.every((name) => AreaNameSchema.safeParse(name).success) ||
+      new Set(requested.map(areaKey)).size !== requested.length)
+  )
+    return {
+      summary: "Choose distinct Area names between 1 and 24 characters.",
+      needsClarification: false,
+      changes: [],
+    };
+  const tools = requested
+    ? [
+        {
+          name: "propose_areas",
+          description:
+            "Propose a grouping for each project except Inbox, using the requested area names. Use exact project IDs. The user must confirm.",
+          parameters: areaParameters,
+        },
+      ]
+    : [
+        ...commandTools.map(({ definition }) => definition),
+        clarificationTool,
+        suggestRepliesTool,
+        zoomRadarTool,
+      ];
   const history: CommandExchange[] = [];
   const effects: Awaited<
     ReturnType<WorkspaceStub["executeCommandTool"]>
@@ -169,6 +206,60 @@ export async function runCommand(
           inputTokens: turn.usage?.inputTokens ?? null,
           outputTokens: turn.usage?.outputTokens ?? null,
         });
+      }
+      if (requested) {
+        // A proposal cannot execute any model-supplied action. The button
+        // sends exactly these reviewed rows through the normal socket.
+        const call = turn.calls[0];
+        const proposed = assignments.safeParse(call?.input);
+        const projects = context.projects.filter(
+          (p) => p.id !== INBOX_PROJECT_ID,
+        );
+        if (
+          context.projects_may_have_more ||
+          !proposed.success ||
+          call?.name !== "propose_areas" ||
+          turn.calls.length !== 1 ||
+          proposed.data.rows.length !== projects.length ||
+          !projects.every((p) =>
+            proposed.data.rows.some(
+              (row) => row.id === p.id && requested.includes(row.area),
+            ),
+          )
+        )
+          return {
+            summary:
+              "Could not group all projects. Try assigning them by name.",
+            needsClarification: false,
+            changes: [],
+          };
+        const areas = assignAreas(projects, proposed.data.rows);
+        const summary = requested
+          .map(
+            (name) =>
+              name +
+              ": " +
+              projects
+                .filter((p) =>
+                  areas.rows.some(
+                    (row) =>
+                      row.id === p.id &&
+                      row.after &&
+                      areaKey(row.after) === areaKey(name),
+                  ),
+                )
+                .map((p) => p.name)
+                .join(", "),
+          )
+          .join(" · ");
+        return {
+          summary,
+          needsClarification: false,
+          changes: [],
+          suggestions: [
+            { label: "Confirm", text: "Confirm Area assignments", areas },
+          ],
+        };
       }
       // Small models occasionally answer with nothing at all; ask once more.
       if (
