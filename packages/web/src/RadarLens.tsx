@@ -1,3 +1,5 @@
+import { splitGroups } from "./areas";
+import { AreaPicker } from "./AreaPicker";
 import { FullScreenButton } from "./FullScreenButton";
 import { consumeDismissal } from "./popover";
 import { zoomIdentity, type ZoomTransform } from "d3-zoom";
@@ -350,6 +352,7 @@ type Gesture = {
   touch: boolean;
 };
 type Preview = {
+  cross?: CrossDrop;
   id: string;
   point: Point;
   priority?: number;
@@ -1395,7 +1398,166 @@ export function splitHint(text: string): string[] {
   return best < 0 ? [text] : [text.slice(0, best), text.slice(best + 1)];
 }
 
-export function RadarLens({
+type CrossDrop = {
+  drop: NonNullable<ReturnType<typeof radarDrop>>;
+  name: string;
+  left: number;
+  top: number;
+};
+type DropRegistry = Map<
+  HTMLElement,
+  (
+    event: PointerEvent<SVGSVGElement>,
+    item: CanvasItem,
+    band: RadarBand,
+  ) => CrossDrop | undefined
+>;
+
+export function RadarLens(props: RadarLensProps) {
+  const [wide, setWide] = useState(() => window.innerWidth >= 1800);
+  const [split, setSplit] = useState(() => {
+    try {
+      return localStorage.getItem("heed.split") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [lens, setLens] = useState<string | null>(null);
+  const [targets] = useState<DropRegistry>(() => new Map());
+  useEffect(() => {
+    const resize = () => setWide(window.innerWidth >= 1800);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+  const enabled =
+    wide &&
+    !props.loading &&
+    !props.goalId &&
+    !props.dependencyPick &&
+    !props.emptyHint;
+  const { projects, filtered, items, now, timezone } = props;
+  const groups = useMemo(
+    () =>
+      enabled && split
+        ? splitGroups({ projects, filtered, items, now, timezone })
+        : [],
+    [enabled, split, projects, filtered, items, now, timezone],
+  );
+  const requestedProject = props.radarZoom?.projectId;
+  const requestedGroup =
+    requestedProject &&
+    groups.find((group) => group.projectIds.has(requestedProject));
+  const focused = groups.length > 1 && groups.find((g) => g.key === lens);
+  useEffect(() => {
+    if (focused && requestedGroup && requestedGroup.key !== focused.key)
+      setLens(requestedGroup.key);
+  }, [focused, requestedGroup]);
+  useEffect(() => {
+    if (!focused) return;
+    function leave(event: KeyboardEvent) {
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        (event.target instanceof Element &&
+          event.target.closest(
+            "input,textarea,select,dialog,[contenteditable=true],[role=dialog]",
+          ))
+      )
+        return;
+      event.preventDefault();
+      setLens(null);
+    }
+    window.addEventListener("keydown", leave);
+    return () => window.removeEventListener("keydown", leave);
+  }, [focused]);
+  const toggle = enabled && (
+    <>
+      {split && groups.length < 2 && (
+        <span className="split-hint">
+          {props.projects.some((p) => p.area)
+            ? "Split needs at least 2 active groups"
+            : "Split needs at least 2 projects"}
+        </span>
+      )}
+      <div className="radar-zoom-controls split-toggle">
+        <button
+          type="button"
+          className="radar-today-toggle"
+          aria-pressed={split}
+          onClick={() => {
+            setLens(null);
+            setSplit(!split);
+            try {
+              localStorage.setItem("heed.split", String(!split));
+            } catch {
+              /* Storage is optional. */
+            }
+          }}
+        >
+          Split
+        </button>
+      </div>
+    </>
+  );
+  if (groups.length < 2) return <RadarPane {...props} toggle={toggle} />;
+  const shown = focused ? [focused] : groups;
+  return (
+    <div className="split-host">
+      <div className="split-grid" data-count={shown.length}>
+        {shown.map((group) => (
+          <section
+            key={group.key}
+            className="split-panel"
+            aria-label={group.name}
+            style={
+              { "--split-scale": focused ? 1 : group.scale } as CSSProperties
+            }
+          >
+            <header>
+              <button
+                type="button"
+                className="subtle"
+                aria-pressed={Boolean(focused)}
+                onClick={() => setLens(focused ? null : group.key)}
+              >
+                {focused ? "← " : ""}
+                {group.name}
+              </button>
+              <span>
+                {group.needs > 0 && " · " + group.needs + " need you"} ·{" "}
+                {group.today} today
+              </span>
+            </header>
+            <RadarPane
+              {...props}
+              tree={props.tree.filter((row) =>
+                group.projectIds.has(row.item.project_id),
+              )}
+              groupIds={group.projectIds}
+              radarZoom={
+                requestedGroup && requestedGroup.key !== group.key
+                  ? undefined
+                  : props.radarZoom
+              }
+              targets={focused ? undefined : targets}
+            />
+          </section>
+        ))}
+      </div>
+      <div className="split-controls">
+        {toggle}
+        {document.fullscreenEnabled && <FullScreenButton />}
+      </div>
+    </div>
+  );
+}
+
+function RadarPane({
+  toggle,
+  groupIds,
+  targets,
   radarHidden,
   tree,
   projects: allProjects,
@@ -1436,7 +1598,11 @@ export function RadarLens({
   emptyHint,
   loading = false,
   loadingStatus,
-}: RadarLensProps) {
+}: RadarLensProps & {
+  toggle?: ReactNode;
+  groupIds?: ReadonlySet<string>;
+  targets?: DropRegistry;
+}) {
   // Auto and earlier-palette colours resolve against every project.
   const projectColors = useProjectColors(allProjects);
   // A phone draws compact project badges, and a bubble drags only after a
@@ -1637,9 +1803,12 @@ export function RadarLens({
   const savedProjects = useMemo(
     () =>
       allProjects.filter(
-        ({ id, hidden }) => hidden === 0 && !emptyProjectIds?.has(id),
+        ({ id, hidden }) =>
+          hidden === 0 &&
+          !emptyProjectIds?.has(id) &&
+          (!groupIds || groupIds.has(id)),
       ),
-    [allProjects, emptyProjectIds],
+    [allProjects, emptyProjectIds, groupIds],
   );
   const savedIds = useMemo(
     () => savedProjects.map(({ id }) => id),
@@ -4287,6 +4456,54 @@ export function RadarLens({
     [startDrag, layer, svg, toasts, boundsFor],
   );
 
+  // Pointer capture stays on the source SVG. Ask the destination pane to
+  // interpret the pointer with its own zoom, rotation and weighted slices.
+  useLayoutEffect(() => {
+    const node = chart.current;
+    if (!node || !targets || !live) return;
+    targets.set(node, (event, item, band) => {
+      const rect = node.getBoundingClientRect();
+      if (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      )
+        return;
+      const point = scenePoint(event);
+      const cell = cellAt(point, edges);
+      if (!cell) return;
+      const drop = radarDrop(
+        point,
+        projectIds,
+        { band, project: item.project_id, topLevel: item.parent_id === null },
+        Math.max(now, Date.now()),
+        timezone,
+        cell,
+      );
+      if (drop?.project)
+        return {
+          drop,
+          name: projects[cell.sector].name,
+          left: event.clientX,
+          top: event.clientY,
+        };
+    });
+    return () => {
+      targets.delete(node);
+    };
+  });
+
+  function crossAt(event: PointerEvent<SVGSVGElement>, item: CanvasItem) {
+    const band = bandById.get(item.id);
+    if (!targets || !band || item.parent_id !== null) return;
+    for (const [node, resolve] of targets) {
+      if (node === chart.current) continue;
+      const target = resolve(event, item, band);
+      if (target) return target;
+    }
+  }
+
   function dragPreview(event: PointerEvent<SVGSVGElement>, active?: Gesture) {
     if (!active) return;
     const bubble = bubbles.find(({ item }) => item.id === active.id);
@@ -4311,6 +4528,7 @@ export function RadarLens({
         next: {
           id: active.id,
           point,
+          cross: crossAt(event, bubble.item),
           // Released inside its original outline, a move is cancelled. The
           // test uses the outline as drawn: the bubble's shape, centre, and size.
           home: shapeContains(
@@ -4730,6 +4948,19 @@ export function RadarLens({
     }
     // Dropped back on its origin: nothing moves.
     if (next.home) return;
+    // A zoomed source SVG can extend well outside its clipped panel.
+    // Never interpret the gutter or a missed cross-drop as a source edit.
+    if (targets && !next.cross && next.priority === undefined) {
+      const rect = chart.current?.getBoundingClientRect();
+      if (
+        !rect ||
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      )
+        return;
+    }
     const dropTime = Math.max(now, Date.now());
     const crumb = next.priority === undefined ? crumbAt(event) : null;
     const target =
@@ -4765,18 +4996,20 @@ export function RadarLens({
       }
     } else {
       const cell = cellAt(next.point, edges);
-      const drop = radarDrop(
-        next.point,
-        projectIds,
-        {
-          band: bandById.get(item.id)!,
-          project: item.project_id,
-          topLevel: item.parent_id === null,
-        },
-        dropTime,
-        timezone,
-        cell,
-      );
+      const drop =
+        next.cross?.drop ??
+        radarDrop(
+          next.point,
+          projectIds,
+          {
+            band: bandById.get(item.id)!,
+            project: item.project_id,
+            topLevel: item.parent_id === null,
+          },
+          dropTime,
+          timezone,
+          cell,
+        );
       if (!drop) return;
       const { band: target, ...placement } = drop;
       if (canApplySchedule(item, target, placement.scheduled_on, dropTime)) {
@@ -5054,17 +5287,25 @@ export function RadarLens({
   const finishLabel =
     finishing &&
     FINISH_TARGETS.find(({ status }) => status === finishing)!.label;
-  const dropText = finishLabel
-    ? finishLabel
-    : dropBand
-      ? dropTargetText(
-          dropBand,
-          Math.max(now, Date.now()),
-          timezone,
-          dropUnchanged,
-          dropProject,
-        )
-      : null;
+  const dropText = preview?.cross
+    ? dropTargetText(
+        preview.cross.drop.band,
+        Math.max(now, Date.now()),
+        timezone,
+        false,
+        preview.cross.name,
+      )
+    : finishLabel
+      ? finishLabel
+      : dropBand
+        ? dropTargetText(
+            dropBand,
+            Math.max(now, Date.now()),
+            timezone,
+            dropUnchanged,
+            dropProject,
+          )
+        : null;
   const dropRing =
     !goal && dropBand
       ? {
@@ -5915,6 +6156,14 @@ export function RadarLens({
                 anchor={projectPopover.anchor}
                 close={closeProjectPopover}
               >
+                <AreaPicker
+                  project={editedProject}
+                  projects={allProjects}
+                  save={save}
+                  startItem={startItem}
+                  toasts={toasts}
+                  close={() => closeProjectPopover()}
+                />
                 <RadarProjectEditor
                   key={editedProject.id}
                   project={editedProject}
@@ -5941,7 +6190,19 @@ export function RadarLens({
               </button>
             </div>
           )}
-          {dropText && preview?.client && (
+          {dropText &&
+            preview?.cross &&
+            createPortal(
+              <p
+                className="radar-drop-label split-drop"
+                aria-hidden="true"
+                style={{ left: preview.cross.left, top: preview.cross.top }}
+              >
+                {dropText}
+              </p>,
+              document.body,
+            )}
+          {dropText && preview?.client && !preview.cross && (
             <p
               className="radar-drop-label"
               data-kind={
@@ -6222,7 +6483,10 @@ export function RadarLens({
               +
             </button>
           </div>
-          {!phone && document.fullscreenEnabled && <FullScreenButton />}
+          {toggle}
+          {!groupIds && !phone && document.fullscreenEnabled && (
+            <FullScreenButton />
+          )}
         </div>
       </div>
     </div>
