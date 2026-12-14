@@ -1,3 +1,4 @@
+export * from "./shortcuts.js";
 export * from "./command.js";
 export * from "./derived-state.js";
 export * from "./human-api.js";

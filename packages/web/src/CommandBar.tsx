@@ -1,3 +1,5 @@
+import { Shortcuts } from "./Shortcuts";
+import type { ShortcutList } from "@heedwork/core";
 import { usePhone } from "./phone-layout";
 import { useApi } from "./api";
 import {
@@ -7,6 +9,7 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -194,7 +197,7 @@ export function useCommandBar(
    * Handles view commands and handoff replies before creating an exchange.
    * True clears the line without starting a chat or calling the model.
    */
-  runLocal?: (text: string) => boolean | "keep-draft",
+  runLocal?: (text: string, shortcut?: boolean) => boolean | "keep-draft",
 ) {
   const { postJson, requestJson } = useApi();
   const line = useRef<HTMLInputElement>(null);
@@ -417,7 +420,7 @@ export function useCommandBar(
   function enqueue(
     value: string,
     answerTo: Clarification | undefined,
-    source: "typed" | "option" | "spoken" | "suggestion",
+    source: "shortcut" | "typed" | "option" | "spoken" | "suggestion",
     // A suggestion keeps the selection it was made for, and is never a reply
     // to an open question.
     suggested?: { context: CommandContext; suggestion: CommandSuggestion },
@@ -425,7 +428,10 @@ export function useCommandBar(
     const text = value.trim();
     if (!text) return false;
     const local =
-      !answerTo && !suggested && source !== "option" && runLocal?.(text);
+      !answerTo &&
+      !suggested &&
+      source !== "option" &&
+      runLocal?.(text, source === "shortcut");
     if (local === "keep-draft") return false;
     if (local) {
       if (source === "typed") {
@@ -828,6 +834,7 @@ export function useCommandBar(
     /** Whether the line still starts with the prefix, edited or not. */
     drafting,
     submit,
+    submitShortcut: (text: string) => enqueue(text, undefined, "shortcut"),
     submitAnswer,
     suggestions,
     submitSuggestion,
@@ -840,33 +847,17 @@ export function useCommandBar(
   };
 }
 
-/**
- * The quick prompts above the line: only actions on the work, never a pure
- * view change (the radar's own controls and typed view commands do those).
- * "plan tomorrow" needs the command model, "review rolled over" something
- * rolled over, and "reply to <agent>" an open question. A chip never repeats a
- * button already on screen: the caller passes no rolled-over count while Up
- * next shows its own Review button. "edit guidance" is left out while the
- * first-run card shows.
- */
+/** These links, unlike shortcuts, disappear when their context goes away. */
 export function commandPrompts({
-  model,
   rolledOver = 0,
   replyTo,
-  guidance = true,
 }: {
-  model: boolean;
   rolledOver?: number;
-  /** The agent asking the first open question in Needs you. */
   replyTo?: string;
-  /** Whether to offer "edit guidance". */
-  guidance?: boolean;
 }): string[] {
   return [
-    ...(model ? ["plan tomorrow"] : []),
     ...(rolledOver > 0 ? ["review rolled over"] : []),
-    ...(replyTo ? [`reply to ${replyTo}`] : []),
-    ...(guidance ? ["edit guidance"] : []),
+    ...(replyTo ? ["reply to " + replyTo] : []),
   ];
 }
 
@@ -1310,6 +1301,8 @@ function PhoneAction({
 }
 
 function Conversation({
+  shortcuts,
+  pin,
   command,
   live,
   changeTarget,
@@ -1319,6 +1312,8 @@ function Conversation({
   close,
   collapseStrip,
 }: {
+  shortcuts?: ShortcutList;
+  pin?: (text: string) => void;
   command: Command;
   live: boolean;
   changeTarget: (change: CommandChange) => ChangeTarget;
@@ -1495,6 +1490,21 @@ function Conversation({
             {echo.text}
           </span>
         )}
+        {pin &&
+          echo?.status === "done" &&
+          !echo.answerTo &&
+          !shortcuts?.some((entry) => entry.text === echo.text) &&
+          !/^(?:save|edit|remove|rename) shortcut\b/i.test(echo.text) &&
+          Array.from(echo.text).length <= 80 &&
+          !/[\r\n]/.test(echo.text) && (
+            <button
+              type="button"
+              className="text-control"
+              onClick={() => pin(echo.text)}
+            >
+              Pin
+            </button>
+          )}
         <CloseButton
           label="Dismiss"
           onClick={(event) => {
@@ -1541,7 +1551,10 @@ export function CommandBar({
   changeTarget,
   compact = false,
   compactHistory = false,
-  promptList,
+  shortcuts,
+  hideShortcuts = false,
+  loading = false,
+  promptList = [],
   showMentions,
   placeholder = "Tell Heed what to change…",
 }: {
@@ -1567,7 +1580,9 @@ export function CommandBar({
   compact?: boolean;
   /** On heavy days the thread opens only through an explicit history control. */
   compactHistory?: boolean;
-  /** The quick prompts; by default those `commandPrompts` gives the model. */
+  shortcuts?: ShortcutList;
+  hideShortcuts?: boolean;
+  loading?: boolean;
   promptList?: readonly string[];
   /**
    * Called with the items the visible reply names, and with none once it is
@@ -1743,11 +1758,6 @@ export function CommandBar({
     close();
     return true;
   });
-  // A quick prompt whose reply is on screen is not offered again under it.
-  const answeredPrompt =
-    latest && showConversation && (historyOpen || !collapsed)
-      ? latest.text.trim().toLowerCase()
-      : undefined;
   // A clarification can have unrelated messages queued behind it.
   const activeReply = clarification
     ? exchanges.find(({ id }) => id === command.clarificationId)
@@ -1848,11 +1858,37 @@ export function CommandBar({
       : voice === "transcribing"
         ? "Transcribing…"
         : command.notice;
-  const promptsAllowed = !phone && !replyName && !command.clarification;
+  const promptsAllowed = !hideShortcuts;
+  const entries = useMemo(
+    () =>
+      shortcuts?.filter(
+        (entry) =>
+          command.model || entry.text.toLowerCase() !== "plan tomorrow",
+      ),
+    [shortcuts, command.model],
+  );
+  const disabled =
+    !live ||
+    !!command.voice ||
+    !!command.retainedTranscript ||
+    command.queueFull ||
+    !!command.clarification;
+  function runShortcut(text: string) {
+    if (disabled) return;
+    if (replyName) exitReply();
+    if (command.submitShortcut(text) === true) reopen();
+  }
+  function fillShortcut(text: string) {
+    if (disabled) return;
+    if (replyName) exitReply();
+    command.setDraft(text);
+    input.current?.focus({ preventScroll: true });
+  }
+
   // A prompt that unmounts or turns disabled while focused fires no blur.
   if (promptFocused && (!promptsAllowed || !live)) setPromptFocused(false);
   const condensed = compact && !focused && !promptFocused && !command.draft;
-  const showPrompts = promptsAllowed && !condensed;
+  const showPrompts = promptsAllowed && (!phone || focused || promptFocused);
   const typed = Boolean(command.draft.trim());
   const incompleteAdd =
     !replyName && !command.canAnswer && isAddPrefix(command.draft);
@@ -1874,7 +1910,7 @@ export function CommandBar({
           dismiss={dismissToast}
         />
       )}
-      {showPrompts && !viewToasts.length && (
+      {showPrompts && (
         <div
           ref={prompts}
           className="command-prompts"
@@ -1882,26 +1918,34 @@ export function CommandBar({
           aria-label="Quick prompts"
           // Pressing a prompt keeps focus in the line, so a compact line
           // does not collapse before the click.
-          onMouseDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => {
+            if (phone) event.preventDefault();
+          }}
           onFocus={() => setPromptFocused(true)}
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget))
               setPromptFocused(false);
           }}
         >
-          {(promptList ?? commandPrompts({ model: command.model }))
-            .filter((prompt) => prompt.toLowerCase() !== answeredPrompt)
-            .map((prompt) => (
-              <button
-                key={prompt}
-                type="button"
-                className="prompt-pill"
-                disabled={!live}
-                onClick={() => submit(prompt)}
-              >
-                {prompt}
-              </button>
-            ))}
+          {promptList.map((prompt) => (
+            <button
+              type="button"
+              key={prompt}
+              className="prompt-pill contextual"
+              disabled={disabled}
+              onClick={() => runShortcut(prompt)}
+            >
+              {prompt}
+            </button>
+          ))}
+          {!loading && entries && (
+            <Shortcuts
+              entries={entries}
+              disabled={disabled}
+              run={runShortcut}
+              fill={fillShortcut}
+            />
+          )}
         </div>
       )}
       <div
@@ -1934,6 +1978,12 @@ export function CommandBar({
           {showConversation && (
             <Conversation
               {...{ command, live, changeTarget, collapsed, close, phone }}
+              shortcuts={shortcuts}
+              pin={
+                entries && !hideShortcuts && !disabled
+                  ? (text) => runShortcut("save shortcut: " + text)
+                  : undefined
+              }
               reopen={openHistory}
               collapseStrip={() => setClosed({ exchanges, strip: true })}
             />

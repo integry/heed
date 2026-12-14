@@ -127,10 +127,10 @@ it("zooms into Today for real, with a quiet Undo note and no model call", async 
   expect(
     document.querySelector(".radar-chart")!.hasAttribute("data-today-zoomed"),
   ).toBe(true);
-  // One quiet line in the prompts' place, not a reply or a stacked toast.
+  // One quiet line above the shortcuts, not a reply or a stacked toast.
   const note = within(screen.getByRole("region", { name: "View" }));
   expect(note.getByRole("status").textContent).toBe("Zoomed into TodayUndo");
-  expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeTruthy();
   expect(
     document.querySelector(".command-overlay .toast-region")?.children.length,
   ).toBe(0);
@@ -212,11 +212,12 @@ it("offers only actions on work as prompts, and runs them in the browser", async
   expect(
     screen.getByRole("button", { name: "Review 1 rolled over" }),
   ).toBeTruthy();
-  expect(prompts.getAllByRole("button").map((b) => b.textContent)).toEqual([
-    "plan tomorrow",
-    "reply to ChatGPT",
-    "edit guidance",
-  ]);
+  expect(
+    prompts
+      .getAllByRole("button")
+      .filter((button) => !button.hasAttribute("aria-label"))
+      .map((b) => b.textContent),
+  ).toEqual(["reply to ChatGPT", "plan tomorrow", "edit guidance"]);
   // With a card over the list, the button is gone and the chip offers it.
   await type("open publish release notes");
   expect(
@@ -225,11 +226,12 @@ it("offers only actions on work as prompts, and runs them in the browser", async
   expect(
     within(screen.getByRole("group", { name: "Quick prompts" }))
       .getAllByRole("button")
+      .filter((button) => !button.hasAttribute("aria-label"))
       .map((b) => b.textContent),
   ).toEqual([
-    "plan tomorrow",
     "review rolled over",
     "reply to ChatGPT",
+    "plan tomorrow",
     "edit guidance",
   ]);
   await type("close");

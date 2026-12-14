@@ -85,6 +85,12 @@ import type {
 import {
   CreateProjectSchema,
   CreateTokenSchema,
+  ShortcutChangeSchema,
+  ShortcutCommandSchema,
+  ShortcutListSchema,
+  defaultShortcuts,
+  shortcutEdit,
+  type ShortcutList,
   GuidanceTextSchema,
   INBOX_PROJECT_ID,
   TimezoneSchema,
@@ -582,6 +588,9 @@ export class Workspace<
           break;
         case "SET_TIMEZONE":
           this.setTimezone(mutation.input.timezone);
+          break;
+        case "SET_SHORTCUTS":
+          this.setShortcuts(actor, mutation.input);
           break;
         case "SET_GUIDANCE":
           this.setGuidance(actor, mutation.input.text);
@@ -1647,10 +1656,50 @@ export class Workspace<
     return { guidance: value, guidance_updated_at: updatedAt };
   }
 
+  getShortcuts(actor: Actor): ShortcutList {
+    requireSteering(parseInput(ActorSchema, actor), "read shortcuts");
+    const stored = this.#sql
+      .exec<{ value: string }>(
+        "SELECT value FROM settings WHERE key='shortcuts'",
+      )
+      .toArray()[0];
+    if (stored) return ShortcutListSchema.parse(JSON.parse(stored.value));
+    this.#sql.exec(
+      "INSERT INTO settings (key,value) VALUES ('shortcuts',?)",
+      JSON.stringify(defaultShortcuts),
+    );
+    return defaultShortcuts;
+  }
+  updateShortcut(actor: Actor, input: { command: string }) {
+    const before = this.getShortcuts(actor);
+    const edit = shortcutEdit(
+      parseInput(ShortcutCommandSchema, input).command,
+      before,
+    );
+    if (!edit) throw new Error("Shortcut: expected a shortcut command.");
+    return this.setShortcuts(actor, { before, after: edit.after });
+  }
+  /** Compare-and-swap also makes Undo safe across tabs. */
+  private setShortcuts(
+    actor: Actor,
+    change: { before: ShortcutList; after: ShortcutList },
+  ) {
+    const current = this.getShortcuts(actor);
+    const { before, after } = parseInput(ShortcutChangeSchema, change);
+    if (JSON.stringify(before) !== JSON.stringify(current))
+      throw new Error("Shortcut: list changed. Please try again.");
+    this.#sql.exec(
+      "UPDATE settings SET value=? WHERE key='shortcuts'",
+      JSON.stringify(after),
+    );
+    this.#broadcastSettings();
+    return after;
+  }
   /** Settings as sent to browsers, with the live connection count. */
   #socketSettings(): Settings {
     return {
       ...this.getSettings(),
+      shortcuts: this.getShortcuts({ kind: "human" }),
       agents_connected: this.countConnectedAgents(),
       unwanted_rules: this.listUnwantedRules(),
     };

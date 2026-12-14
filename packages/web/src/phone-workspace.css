@@ -191,8 +191,8 @@
   .attention-app .command-bar {
     width: 100%;
   }
-  .attention-app .command-prompts {
-    display: none;
+  .attention-app .command-prompts button {
+    min-height: 36px;
   }
   .phone-list button {
     width: 100%;

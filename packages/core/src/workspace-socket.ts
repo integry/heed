@@ -1,3 +1,4 @@
+import { ShortcutChangeSchema } from "./shortcuts.js";
 import { z } from "zod";
 import {
   AddItemSchema,
@@ -130,6 +131,11 @@ export const SocketRequestSchema = z.discriminatedUnion("type", [
     type: z.literal("INITIALIZE_TIMEZONE"),
     requestId: SocketRequestIdSchema,
     input: TimezoneBodySchema,
+  }),
+  z.strictObject({
+    type: z.literal("SET_SHORTCUTS"),
+    requestId: SocketRequestIdSchema,
+    input: ShortcutChangeSchema,
   }),
   z.strictObject({
     type: z.literal("SET_GUIDANCE"),

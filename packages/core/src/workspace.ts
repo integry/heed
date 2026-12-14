@@ -1,3 +1,4 @@
+import { ShortcutListSchema } from "./shortcuts.js";
 import { z } from "zod";
 import { ProjectCodeSchema, TagShapesSchema } from "./project-identity.js";
 import { UnwantedRuleSchema } from "./unwanted.js";
@@ -62,6 +63,7 @@ export const GuidanceSchema = z.object({
 });
 
 export const SettingsSchema = GuidanceSchema.extend({
+  shortcuts: ShortcutListSchema.optional(),
   schema_version: z.int().positive(),
   timezone: TimezoneSchema,
   /** API tokens used at least once, plus currently connected apps. */

@@ -1266,16 +1266,17 @@ describe("the plan tomorrow reply card", () => {
     expect(submit).toHaveBeenLastCalledWith("schedule only Ship for tomorrow");
   });
 
-  it("hides the plan tomorrow prompt while its reply shows", async () => {
+  it("keeps the plan tomorrow shortcut while its reply shows", async () => {
     const { send } = await openCommandBar(plan());
     const prompts = () =>
       within(screen.getByRole("group", { name: "Quick prompts" }))
         .getAllByRole("button")
+        .filter((button) => button.className === "prompt-pill")
         .map(({ textContent }) => textContent);
     expect(prompts()).toEqual(["plan tomorrow", "edit guidance"]);
     fireEvent.click(screen.getByRole("button", { name: "plan tomorrow" }));
     await screen.findByText("Proposed for tomorrow: Ship.");
-    expect(prompts()).toEqual(["edit guidance"]);
+    expect(prompts()).toEqual(["plan tomorrow", "edit guidance"]);
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(prompts()).toEqual(["plan tomorrow", "edit guidance"]);
     send("Summarize the rollout risks");
@@ -13500,6 +13501,7 @@ describe("text line", () => {
   const prompts = () =>
     within(screen.getByRole("group", { name: "Quick prompts" }))
       .getAllByRole("button")
+      .filter((button) => button.className === "prompt-pill")
       .map(({ textContent }) => textContent);
 
   it("keeps Send muted while the line is empty and primary with text", async () => {
@@ -13534,7 +13536,9 @@ describe("text line", () => {
     expect(
       group.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    for (const pill of within(group).getAllByRole("button"))
+    for (const pill of within(group)
+      .getAllByRole("button")
+      .filter((button) => !button.hasAttribute("aria-label")))
       expect(pill.className).toBe("prompt-pill");
     fireEvent.click(screen.getByRole("button", { name: "plan tomorrow" }));
     await waitFor(() => expect(submit).toHaveBeenCalledWith("plan tomorrow"));
@@ -13785,7 +13789,7 @@ describe("phone layout", () => {
     expect(view()).not.toBe(first);
   });
 
-  it("uses the phone menu for places and settings, with no quick prompts on focus", async () => {
+  it("uses the phone menu for places and settings, with shortcuts only on focus", async () => {
     mockViewport(false);
     await openWorkspace(undefined, {
       ...phoneDay,
@@ -13805,7 +13809,7 @@ describe("phone layout", () => {
     ).toBeNull();
     expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeNull();
     fireEvent.focus(screen.getByRole("textbox", { name: "Workspace command" }));
-    expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeTruthy();
     menu();
     const toggle = screen.getByRole("switch", { name: "Show finished items" });
     const before = toggle.getAttribute("aria-checked");
@@ -15086,4 +15090,70 @@ it("fills wide desktop cards and scales the same packing when the viewport grows
   expect(places()).toEqual(start);
   resize(2510, 1269);
   expect(places()).toEqual(start);
+});
+
+it("manages shortcuts locally with add, edit, drag, keyboard and removal Undo", async () => {
+  const { draft, send, submit } = await openCommandBar();
+  const socket = TestSocket.current;
+  const button = (name: string) => screen.getByRole("button", { name });
+  let seq = 1;
+  let previous = "";
+  async function ack(labels: string[]) {
+    await waitFor(() => {
+      expect(socket.latestRequest().type).toBe("SET_SHORTCUTS");
+      expect(socket.latestRequest().requestId).not.toBe(previous);
+    });
+    const req = socket.latestRequest();
+    if (req.type !== "SET_SHORTCUTS") throw Error("shortcut request missing");
+    previous = req.requestId;
+    expect(req.input.after.map((entry) => entry.label)).toEqual(labels);
+    socket.receive({
+      type: "SETTINGS_UPDATE",
+      seq: ++seq,
+      settings: { ...snapshot.settings, shortcuts: req.input.after },
+    });
+    socket.receive({ type: "ACK", seq: ++seq, requestId: previous });
+    await act(async () => {});
+  }
+  fireEvent.click(button("Add shortcut"));
+  expect(draft.value).toBe("save shortcut: ");
+  send('save shortcut "triage": history');
+  await ack(["plan tomorrow", "edit guidance", "triage"]);
+  fireEvent.keyDown(button("triage"), { key: "ArrowLeft", altKey: true });
+  await ack(["plan tomorrow", "triage", "edit guidance"]);
+  fireEvent.dragStart(button("triage"));
+  fireEvent.dragOver(button("plan tomorrow"));
+  fireEvent.drop(button("plan tomorrow"));
+  await ack(["triage", "plan tomorrow", "edit guidance"]);
+  fireEvent.doubleClick(button("triage"));
+  expect(draft.value).toBe('edit shortcut "triage": history');
+  send('edit shortcut "triage": what is blocked');
+  await ack(["triage", "plan tomorrow", "edit guidance"]);
+  fireEvent.click(button("triage"), { shiftKey: true });
+  expect(draft.value).toBe("what is blocked");
+  fireEvent.change(draft, { target: { value: "" } });
+  fireEvent.click(button("Remove shortcut triage"));
+  await ack(["plan tomorrow", "edit guidance"]);
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await ack(["triage", "plan tomorrow", "edit guidance"]);
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("pins the command that produced the reply without issuing it again", async () => {
+  const { send, submit } = await openCommandBar(
+    commandResult("Here are the changes."),
+  );
+  send("summarize changes");
+  fireEvent.click(await screen.findByRole("button", { name: "Pin" }));
+  await waitFor(() =>
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "SET_SHORTCUTS",
+      input: {
+        after: expect.arrayContaining([
+          { label: "summarize changes", text: "summarize changes" },
+        ]),
+      },
+    }),
+  );
+  expect(submit).toHaveBeenCalledTimes(1);
 });

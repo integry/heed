@@ -942,3 +942,33 @@ it("reports project logo presence in the canvas and removes it with update_proje
     items: [{ has_logo: false }],
   });
 });
+
+it("limits reading and updating saved shortcuts to steer tokens", async () => {
+  const { token } = await workspace.createToken("Editor", "steer");
+  const { token: report } = await workspace.createToken("Reporter", "report");
+  for (const name of ["get_shortcuts", "update_shortcut"]) {
+    expect(
+      await call(
+        report,
+        name,
+        name === "get_shortcuts" ? {} : { command: "save shortcut: history" },
+      ),
+    ).toMatchObject({ isError: true });
+  }
+  expect(
+    await call(token, "update_shortcut", { command: "save shortcut: history" }),
+  ).toMatchObject({
+    structuredContent: {
+      shortcuts: expect.arrayContaining([
+        { label: "history", text: "history" },
+      ]),
+    },
+  });
+  expect(await call(token, "get_shortcuts")).toMatchObject({
+    structuredContent: {
+      shortcuts: expect.arrayContaining([
+        { label: "history", text: "history" },
+      ]),
+    },
+  });
+});

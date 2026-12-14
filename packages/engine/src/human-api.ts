@@ -1,5 +1,6 @@
 import type { ZodType } from "zod";
 import {
+  ShortcutCommandSchema,
   GuidanceBodySchema,
   HandoffBodySchema,
   HistoryQuerySchema,
@@ -168,6 +169,12 @@ export async function handleHumanApi(
             await workspace().setTimezone(timezone);
             return { timezone };
           },
+        );
+      case "GET /api/settings/shortcuts":
+        return Response.json(await workspace().getShortcuts(actor));
+      case "POST /api/settings/shortcuts":
+        return await withJson(request, ShortcutCommandSchema, (input) =>
+          workspace().updateShortcut(actor, input),
         );
       case "PUT /api/settings/guidance":
         return await withJson(request, GuidanceBodySchema, ({ text }) =>
