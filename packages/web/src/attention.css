@@ -1627,11 +1627,6 @@ button.item-card-meta:is(:hover, :focus-visible, [aria-expanded="true"]) {
   margin-inline: auto;
 }
 
-/*
- * The chat and toasts sit above the whole bar, prompt pills included, in
- * flow: the radar panel above shrinks to make room, so a reply never covers
- * the radar's toolbar or key.
- */
 .command-dock {
   display: contents;
 }
@@ -3268,6 +3263,67 @@ button.chat-chip:hover {
 
   .command-bar {
     width: min(640px, 100%);
+  }
+
+  /* Only the line contributes to dock height. Keep the prompts' place
+     behind a reply, without leaving covered buttons in the tab order. */
+  .command-dock {
+    display: block;
+    min-width: 0;
+  }
+
+  /* Toasts and idle chips on their own anchor to the whole bar instead,
+     so the uncovered quick prompts remain usable. */
+  .command-dock:has(.command-conversation) {
+    position: relative;
+  }
+
+  .command-overlay {
+    position: absolute;
+    z-index: 1;
+    inset-inline: 0;
+    bottom: calc(100% + 8px);
+    max-width: 640px;
+    margin-inline: auto;
+  }
+
+  .command-bar:has(.command-conversation) .command-prompts {
+    visibility: hidden;
+  }
+
+  .command-conversation {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    width: 100%;
+    max-width: 100%;
+    max-height: min(260px, 45dvh, var(--reply-room, 260px));
+    box-shadow: 0 6px 26px rgb(0 0 0 / 18%);
+  }
+
+  .command-conversation .chat-thread {
+    max-height: none;
+  }
+
+  .command-conversation .chat-reply {
+    max-width: 100%;
+    padding-block: 2px;
+  }
+
+  .command-conversation .chat-message.chat-reply-text {
+    max-height: none;
+    overflow: visible;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .chat-idle {
+      animation: reply-fade 180ms ease-out;
+    }
+  }
+
+  @keyframes reply-fade {
+    from {
+      opacity: 0;
+    }
   }
 
   .command-prompts,

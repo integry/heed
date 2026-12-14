@@ -1609,7 +1609,7 @@ it("closes the compact card with its suggestions and toasts until a new toast", 
 
   finish(tomorrow);
   expect(toastRegion().getByText(/^Marked/)).toBeTruthy();
-  expect(screen.getByRole("button", { name: "1 message" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Suggested replies" })).toBeTruthy();
 });
 
 it("shows a closed card again for a sent message and for its reply", async () => {
@@ -1650,9 +1650,12 @@ it("restores only the latest exchange on focus after dismissal", async () => {
 });
 
 it("closes the compact card with Escape, leaving the view behind it open", async () => {
-  await openCompactCard();
+  const { draft } = await openCompactCard();
   openGraph();
   expect(inGraph()).toBe(true);
+  // Selecting the radar item dismissed the reply. Restore it over the graph.
+  expect(chatCard()).toBeNull();
+  act(() => draft.focus());
   const close = screen.getByRole("button", { name: "Dismiss" });
   act(() => close.focus());
   fireEvent.keyDown(close, { key: "Escape", isComposing: true });

@@ -1339,9 +1339,7 @@ function Conversation({
   } = command;
   const completed = exchanges.filter((entry) => entry.status === "done");
   const last = completed.at(-1);
-  // Fold before the next reply arrives. Otherwise the radar first packs a
-  // new item against both the previous reply and the pending command, then
-  // keeps that cramped layout when the card returns to one exchange.
+  // Keep the previous exchange only when the follow-up needs its context.
   const foldPrevious =
     head && head.status !== "failed" && !head.answerTo && !head.suggested;
   const latest =
@@ -1654,11 +1652,13 @@ export function CommandBar({
   const [closed, setClosed] = useState<{
     exchanges: typeof exchanges;
     strip?: boolean;
+    retained?: number[];
   }>();
   if (
     closed &&
     (closed.exchanges !== exchanges ||
-      (!closed.strip && chatToasts.length > 0) ||
+      (!closed.strip &&
+        chatToasts.some(({ id }) => !closed.retained?.includes(id))) ||
       historyOpen ||
       (closed.strip && !phone))
   )
@@ -1697,8 +1697,7 @@ export function CommandBar({
       setClosed(undefined);
     } else if (compactHistory || phone) restoreAction();
     else {
-      // Restore just the current exchange. Expanding everything here would
-      // resize the radar on every click, including a click in a focused line.
+      // Restore just the current exchange, not the entire thread.
       reopen();
       setClosed(undefined);
     }
@@ -1743,6 +1742,23 @@ export function CommandBar({
     close();
     return true;
   });
+  const dismissOnRadar = useEffectEvent((event: MouseEvent) => {
+    if (event.target instanceof Element && event.target.closest(".radar")) {
+      // Selecting work dismisses the reply, not unrelated Undo controls.
+      setHistoryOpen(false);
+      setClosed({ exchanges, retained: chatToasts.map(({ id }) => id) });
+    }
+  });
+  useEffect(() => {
+    if (phone || !cardShown || collapsed) return;
+    const app = dock.current?.closest(".attention-app");
+    const onClick = (event: Event) => {
+      if (event instanceof MouseEvent) dismissOnRadar(event);
+    };
+    app?.addEventListener("click", onClick, true);
+    return () => app?.removeEventListener("click", onClick, true);
+  }, [phone, cardShown, collapsed]);
+
   // A quick prompt whose reply is on screen is not offered again under it.
   const answeredPrompt =
     latest && showConversation && (historyOpen || !collapsed)
@@ -1775,8 +1791,113 @@ export function CommandBar({
     reportMentions(mentionKey ? mentionKey.split(" ") : []);
   }, [mentionKey]);
   useEffect(() => () => reportMentions([]), []);
+  // Measure only while the reply names work. The radar applies its
+  // highlights after the reply renders, and can move them during zoom.
+  useLayoutEffect(() => {
+    const node = overlay.current;
+    const chart = node
+      ?.closest(".attention-app")
+      ?.querySelector(".radar-chart");
+    if (
+      phone ||
+      !mentionKey ||
+      !node ||
+      !chart ||
+      typeof ResizeObserver === "undefined"
+    )
+      return;
+    function fit() {
+      if (!node || !chart) return;
+      const card = node.querySelector(".command-conversation");
+      if (!card) return;
+      const { left, right, bottom } = card.getBoundingClientRect();
+      const edge = chart.getBoundingClientRect().bottom;
+      let room = 260;
+      for (const target of chart.querySelectorAll("[data-highlighted]")) {
+        const rect = target.getBoundingClientRect();
+        if (rect.left < right && rect.right > left && rect.top < edge)
+          room = Math.min(room, bottom - Math.min(edge, rect.bottom) - 6);
+      }
+      node.style.setProperty("--reply-room", Math.max(64, room) + "px");
+    }
+    const resize = new ResizeObserver(fit);
+    resize.observe(chart);
+    resize.observe(node);
+    const changes = new MutationObserver(fit);
+    changes.observe(chart, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["data-highlighted", "transform"],
+    });
+    chart.addEventListener("transitionend", fit);
+    fit();
+    return () => {
+      resize.disconnect();
+      changes.disconnect();
+      chart.removeEventListener("transitionend", fit);
+      node.style.removeProperty("--reply-room");
+    };
+  }, [phone, mentionKey]);
+
+  // Sending normally leaves focus in the input. Only interacting with the
+  // confirmation itself should keep it on screen. Start at arrival, not send.
+  const confirmation =
+    !phone &&
+    latest?.status === "done" &&
+    !latest.result.refusal &&
+    !latest.result.suggestions?.length &&
+    (latest.result.changes.length > 0 ||
+      latest.localAdd ||
+      latest.undoneAt !== undefined);
+  useEffect(() => {
+    const card = overlay.current?.querySelector(".command-conversation");
+    if (
+      !confirmation ||
+      !latest ||
+      !card ||
+      historyOpen ||
+      head ||
+      clarification ||
+      collapsed ||
+      !cardShown
+    )
+      return;
+    const id = latest.id;
+    let timer: number | undefined;
+    function schedule() {
+      window.clearTimeout(timer);
+      if (!card?.matches(":hover, :focus-within"))
+        timer = window.setTimeout(() => setCollapsedId(id), 6000);
+    }
+    const events = ["mouseenter", "mouseleave", "focusin", "focusout"];
+    for (const event of events) card.addEventListener(event, schedule);
+    schedule();
+    return () => {
+      window.clearTimeout(timer);
+      for (const event of events) card.removeEventListener(event, schedule);
+    };
+  }, [
+    confirmation,
+    latest,
+    historyOpen,
+    head,
+    clarification,
+    collapsed,
+    cardShown,
+    lastActivity,
+  ]);
+
   useEffect(() => {
     if (!latest || head || clarification || focused || collapsed) return;
+    if (
+      !phone &&
+      latest.status === "done" &&
+      (confirmation ||
+        latest.result.refusal ||
+        latest.result.suggestions?.length)
+    )
+      return;
     const { id, sentAt } = latest;
     const undoneAt = latest.status === "done" ? latest.undoneAt : undefined;
     const idleMs = undoneAt !== undefined && !historyOpen ? 8000 : CHAT_IDLE_MS;
@@ -1801,6 +1922,8 @@ export function CommandBar({
     };
   }, [
     latest,
+    phone,
+    confirmation,
     head,
     clarification,
     focused,
@@ -1873,6 +1996,9 @@ export function CommandBar({
           list={viewToasts}
           dismiss={dismissToast}
         />
+      )}
+      {!phone && clarification && !viewToasts.length && (
+        <div className="command-prompts" aria-hidden="true" />
       )}
       {showPrompts && !viewToasts.length && (
         <div

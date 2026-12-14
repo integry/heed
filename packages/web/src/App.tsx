@@ -907,7 +907,7 @@ function Workspace({
     if (radarView.large && replyId) exitReply();
     else if ((reviewing || radarView.large) && inspected) closeItemCard();
     else if ((reviewing || radarView.large) && teaching) setTeaching(null);
-    else if (radarView.large && dismissConversation.current?.()) return true;
+    else if (!phone && dismissConversation.current?.()) return true;
     else if (reviewing) setReviewing(false);
     else if (radarView.large) radarView.change(false);
     else if (phone && inGraph && inspected) closeItemCard();
