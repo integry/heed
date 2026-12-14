@@ -2022,6 +2022,9 @@ export function CommandBar({
   if (promptFocused && (!promptsAllowed || !live)) setPromptFocused(false);
   const condensed = compact && !focused && !promptFocused && !command.draft;
   const showPrompts = promptsAllowed && !condensed;
+  // The quiet view note normally replaces the prompt row. Stack it above
+  // an existing desktop reply instead, where its Undo remains clickable.
+  const stackView = !phone && cardShown && (!collapsed || historyOpen);
   const typed = Boolean(command.draft.trim());
   const incompleteAdd =
     !replyName && !command.canAnswer && isAddPrefix(command.draft);
@@ -2035,7 +2038,7 @@ export function CommandBar({
         : "send";
   return (
     <div className="command-bar" data-compact={condensed || undefined}>
-      {viewToasts.length > 0 && (
+      {!stackView && viewToasts.length > 0 && (
         <ToastRegion
           className="view-toast"
           label="View"
@@ -2043,7 +2046,10 @@ export function CommandBar({
           dismiss={dismissToast}
         />
       )}
-      {!phone && clarification && !viewToasts.length && (
+      {((!phone && clarification && !viewToasts.length) ||
+        (stackView &&
+          viewToasts.length > 0 &&
+          (showPrompts || clarification))) && (
         <div className="command-prompts" aria-hidden="true" />
       )}
       {showPrompts && !viewToasts.length && (
@@ -2094,6 +2100,13 @@ export function CommandBar({
           tabIndex={closed ? -1 : undefined}
           onClick={reopen}
         >
+          {stackView && viewToasts.length > 0 && (
+            <ToastRegion
+              label="View"
+              list={viewToasts}
+              dismiss={dismissToast}
+            />
+          )}
           <ToastRegion list={stacked} dismiss={dismissToast} />
           {currentAction && direct && !direct.hidden && !historyOpen && (
             <PhoneAction

@@ -506,6 +506,21 @@ it.skipIf(!browser)(
   90000,
 );
 
+async function undoViewChange(page: import("playwright-core").Page) {
+  const line = page.getByRole("textbox", { name: "Workspace command" });
+  await line.fill("zoom into today");
+  await line.press("Enter");
+  const toast = page.getByRole("region", { name: "View", exact: true });
+  await toast.getByText("Zoomed into Today").waitFor();
+  // A real click fails if the old reply or the idle chip covers the view Undo.
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await toast.waitFor({ state: "detached" });
+  await page
+    .locator(".command-conversation")
+    .getByRole("button", { name: "Undo" })
+    .click({ trial: true });
+}
+
 it.skipIf(!browser).each([
   [1400, 850],
   [1920, 1080],
@@ -540,6 +555,8 @@ it.skipIf(!browser).each([
       expect(bar.y - (box.y + box.height)).toBeCloseTo(8);
       expect(box.width).toBe(Math.min(640, bar.width));
       expect(box.height).toBeLessThanOrEqual(110);
+      await undoViewChange(page);
+      expect(await boxes()).toEqual(before);
       await card.hover();
       await page.clock.fastForward(6500);
       expect(await card.isVisible()).toBe(true);
@@ -614,6 +631,9 @@ it.skipIf(!browser).each([
         .locator(".command-conversation")
         .getByText(/^Moved/)
         .waitFor();
+      await undoViewChange(page);
+      expect(await boxes()).toEqual(before);
+      await page.mouse.move(0, 0);
       await page.clock.fastForward(6500);
       const chip = page.locator(".chat-idle");
       await chip.waitFor();
