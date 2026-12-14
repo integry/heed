@@ -2787,6 +2787,7 @@ button.chat-chip:hover {
   color: var(--text);
   box-shadow: var(--shadow);
   font: 0.875rem var(--body);
+  white-space: normal;
   pointer-events: auto;
 }
 
@@ -3314,6 +3315,15 @@ button.chat-chip:hover {
 
   .attention-header .day-counts {
     grid-area: 2 / 2 / auto / -1;
+  }
+}
+
+/* On a single-row desktop header the count sits near the right edge.
+   Anchor the popover inward even when Hidden is the last count. */
+@media (min-width: 1321px) {
+  .attention-header .hidden-popover {
+    left: auto;
+    right: 0;
   }
 }
 

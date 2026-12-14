@@ -231,10 +231,14 @@ beforeAll(async () => {
   });
 }, 60000);
 
+const longHiddenTitle =
+  "Review the proposed production deployment and verify every customer’s settings";
+
 async function heavyDay(
   page: import("playwright-core").Page,
   acknowledge = false,
   delaySnapshot?: (send: () => void) => void,
+  includeRolledOver = true,
 ) {
   const projects = [
     "inbox",
@@ -278,8 +282,8 @@ async function heavyDay(
         completed_at: "2024-04-03T10:00:00Z",
         completed_band: "today",
       },
-      { ...goal, id: "hidden", hidden: 1 },
-      ...Array.from({ length: 12 }, (_, i) => ({
+      { ...goal, id: "hidden", hidden: 1, title: longHiddenTitle },
+      ...Array.from({ length: includeRolledOver ? 12 : 0 }, (_, i) => ({
         ...goal,
         id: "rolled-" + i,
         scheduled_on: "2024-03-27",
@@ -386,6 +390,50 @@ it.skipIf(!browser).each([761, 1120, 1220, 1280, 1400])(
         /Claude asks about .+, and 4 more need you/,
       );
       expect(layout.counts).toMatch(/1 done.*1 hidden.*12 rolled over/);
+    } finally {
+      await page.close();
+    }
+  },
+  90000,
+);
+
+it.skipIf(!browser).each([1280, 1400])(
+  "wraps the hidden title and keeps its popover on screen when Hidden is the last count at %ipx",
+  async (width) => {
+    const page = await chrome!.newPage({
+      viewport: { width, height: 850 },
+      reducedMotion: "reduce",
+      serviceWorkers: "block",
+    });
+    try {
+      let send: (() => void) | undefined;
+      await heavyDay(page, false, (start) => (send = start), false);
+      await expect.poll(() => Boolean(send)).toBe(true);
+      send!();
+      const hidden = page.getByRole("button", {
+        name: "1 hidden",
+        exact: true,
+      });
+      await hidden.click();
+      const popup = page.getByRole("dialog", { name: "Hidden", exact: true });
+      const title = popup.getByRole("button", {
+        name: longHiddenTitle,
+        exact: true,
+      });
+      expect(await title.isVisible()).toBe(true);
+      expect(
+        await popup.evaluate((el) => {
+          const { left, right } = el.getBoundingClientRect();
+          return (
+            el.scrollWidth <= el.clientWidth && left >= 0 && right <= innerWidth
+          );
+        }),
+      ).toBe(true);
+      expect(
+        await popup
+          .getByRole("button", { name: "Show " + longHiddenTitle })
+          .isVisible(),
+      ).toBe(true);
     } finally {
       await page.close();
     }
