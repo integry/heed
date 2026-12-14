@@ -35,7 +35,7 @@ afterAll(async () => {
   }
 });
 
-it.skipIf(!executablePath).each([0, 2, 3])(
+it.skipIf(!executablePath).each([0, 2, 3, 4])(
   "splits a busy workspace with %i Areas without crowding the gutter",
   async (count) => {
     const page = await browser.newPage({
@@ -50,11 +50,13 @@ it.skipIf(!executablePath).each([0, 2, 3])(
         area:
           !count || project.id === "inbox"
             ? null
-            : count === 3 && project.id === "solv"
+            : count >= 3 && project.id === "solv"
               ? "Study"
-              : ["propr", "mcptest", "solv"].includes(project.id)
-                ? "Work"
-                : "Personal",
+              : count === 4 && project.id === "mcptest"
+                ? "Learning"
+                : ["propr", "mcptest", "solv"].includes(project.id)
+                  ? "Work"
+                  : "Personal",
       }));
       const items = structuredClone(live044Snapshot.items);
       const moves: { item_id: string; project: string }[] = [];
@@ -126,7 +128,23 @@ it.skipIf(!executablePath).each([0, 2, 3])(
             ),
         );
 
-        expect(await panels.count()).toBe(count || 2);
+        await expect
+          .poll(() => panels.count())
+          .toBe(width < 2560 ? 2 : count || 2);
+        const diameters = await page
+          .locator(".split-panel .radar-sphere-shade")
+          .evaluateAll((nodes) =>
+            nodes.map((n) => n.getBoundingClientRect().width),
+          );
+        await page.screenshot({ path: `/tmp/heed302-${width}-${count}.png` });
+        expect(Math.min(...diameters)).toBeGreaterThanOrEqual(
+          width === 1920 ? 600 : 520,
+        );
+        expect(
+          await page.locator(".split-panel .radar-footer:visible").count(),
+        ).toBe(0);
+        expect(await page.locator(".split-controls").count()).toBe(1);
+
         expect(
           await page.locator(".radar-project-label").count(),
         ).toBeGreaterThanOrEqual(7);

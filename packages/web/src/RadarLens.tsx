@@ -1414,7 +1414,12 @@ type DropRegistry = Map<
 >;
 
 export function RadarLens(props: RadarLensProps) {
-  const [wide, setWide] = useState(() => window.innerWidth >= 1800);
+  const [width, setWidth] = useState(() => window.innerWidth);
+  const wide = width >= 1800;
+  const [sharedAction, setSharedAction] = useState<{
+    name: string;
+    id: number;
+  } | null>(null);
   const [split, setSplit] = useState(() => {
     try {
       return localStorage.getItem("heed.split") === "true";
@@ -1425,7 +1430,7 @@ export function RadarLens(props: RadarLensProps) {
   const [lens, setLens] = useState<string | null>(null);
   const [targets] = useState<DropRegistry>(() => new Map());
   useEffect(() => {
-    const resize = () => setWide(window.innerWidth >= 1800);
+    const resize = () => setWidth(window.innerWidth);
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
@@ -1439,9 +1444,16 @@ export function RadarLens(props: RadarLensProps) {
   const groups = useMemo(
     () =>
       enabled && split
-        ? splitGroups({ projects, filtered, items, now, timezone })
+        ? splitGroups({
+            projects,
+            filtered,
+            items,
+            now,
+            timezone,
+            maxGroups: width >= 2560 ? 4 : 2,
+          })
         : [],
-    [enabled, split, projects, filtered, items, now, timezone],
+    [enabled, split, projects, filtered, items, now, timezone, width],
   );
   const requestedProject = props.radarZoom?.projectId;
   const requestedGroup =
@@ -1530,6 +1542,14 @@ export function RadarLens(props: RadarLensProps) {
                 {group.today} today
               </span>
             </header>
+            {group.key.startsWith("area:") && (
+              <div className="split-project-names">
+                {projects
+                  .filter((p) => group.projectIds.has(p.id))
+                  .map((p) => p.name)
+                  .join(" · ")}
+              </div>
+            )}
             <RadarPane
               {...props}
               tree={props.tree.filter((row) =>
@@ -1542,11 +1562,31 @@ export function RadarLens(props: RadarLensProps) {
                   : props.radarZoom
               }
               targets={focused ? undefined : targets}
+              sharedAction={sharedAction}
             />
           </section>
         ))}
       </div>
       <div className="split-controls">
+        <div
+          className="radar-zoom-controls"
+          role="group"
+          aria-label="All radars"
+        >
+          {["Today", "This week", "Later", "Backlog", "−", "Reset", "+"].map(
+            (name) => (
+              <button
+                type="button"
+                key={name}
+                onClick={() =>
+                  setSharedAction((a) => ({ name, id: (a?.id ?? 0) + 1 }))
+                }
+              >
+                {name}
+              </button>
+            ),
+          )}
+        </div>
         {toggle}
         {document.fullscreenEnabled && <FullScreenButton />}
       </div>
@@ -1555,6 +1595,7 @@ export function RadarLens(props: RadarLensProps) {
 }
 
 function RadarPane({
+  sharedAction,
   toggle,
   groupIds,
   targets,
@@ -1601,6 +1642,7 @@ function RadarPane({
   loadingStatus,
 }: RadarLensProps & {
   toggle?: ReactNode;
+  sharedAction?: { name: string; id: number } | null;
   groupIds?: ReadonlySet<string>;
   targets?: DropRegistry;
 }) {
@@ -2194,7 +2236,7 @@ function RadarPane({
             countWidth,
           }): [string, RimLabel] => {
             // Phone badges are centred on the same rim, without counts.
-            if (phone) {
+            if (phone || groupIds) {
               return [
                 project.id,
                 {
@@ -2238,6 +2280,7 @@ function RadarPane({
       restAngle,
       hasRimLabels,
       phone,
+      groupIds,
     ],
   );
   /** The view that fits the globe and these rim labels on its slices. */
@@ -2262,6 +2305,17 @@ function RadarPane({
       });
       // Phone badges sit inside the outer ring; reserve only an edge inset.
       if (phone && !inGoal) return phoneRadarViewport(width, height);
+      if (groupIds && !inGoal) {
+        const scale =
+          Math.max(1, Math.min(width, height) - 32) / (2 * RADAR_RADIUS);
+        return {
+          scale,
+          x: CENTER.x - width / (2 * scale),
+          y: CENTER.y - height / (2 * scale),
+          width: width / scale,
+          height: height / scale,
+        };
+      }
       const wide = !inGoal && wideRadarViewport(width, height);
       if (wide) return wide;
       // Loading, the globe is drawn at the size it will most likely have
@@ -2276,7 +2330,7 @@ function RadarPane({
         drawnAngles.map(({ angle, label }) => ({ angle, width: label.width })),
       );
     },
-    [hasRimLabels, loading, inGoal, restAngle, savedProjects, phone],
+    [hasRimLabels, loading, inGoal, restAngle, savedProjects, phone, groupIds],
   );
   // The view by load alone tells how large Today is on screen, and so how
   // much of the circle each slice needs for its Today bubbles and labels.
@@ -5352,6 +5406,22 @@ function RadarPane({
     toasts.clear();
   }
 
+  const performShared = useEffectEvent((name: string) => {
+    if (name === "Reset") resetView();
+    else if (name === "−") stepZoom(-1);
+    else if (name === "+") stepZoom(1);
+    else if (name === "Today") toggleToday();
+    else if (name === "This week") focusBand("this-week");
+    else if (name === "Later") focusBand("later");
+    else if (name === "Backlog") focusBand("backlog");
+  });
+  const lastSharedAction = useRef(sharedAction);
+  useEffect(() => {
+    if (sharedAction && sharedAction !== lastSharedAction.current)
+      performShared(sharedAction.name);
+    lastSharedAction.current = sharedAction;
+  }, [sharedAction]);
+
   return (
     <div className="radar">
       {dependencyPick && pickSource && endDependencyPick && (
@@ -6313,6 +6383,7 @@ function RadarPane({
           )}
         </div>
         <div
+          data-split-footer={groupIds ? true : undefined}
           className="radar-footer"
           hidden={phone && !showFinish}
           data-key-open={keyOpen || undefined}
