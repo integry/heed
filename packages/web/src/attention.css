@@ -3185,6 +3185,10 @@ button.chat-chip:hover {
     align-items: center;
   }
 
+  .attention-header .agent-status-menu {
+    max-width: clamp(8.5rem, 19vw, 20rem);
+  }
+
   .attention-header > .day-sentence {
     display: flex;
     min-width: 0;
@@ -3196,6 +3200,7 @@ button.chat-chip:hover {
   .attention-header .day-counts {
     margin: 0;
     flex: none;
+    min-height: calc(1lh + 2px);
     white-space: nowrap;
   }
 
@@ -3296,14 +3301,19 @@ button.chat-chip:hover {
   }
 }
 
-/* Let counts keep their own line before they crowd the headline. */
-@media (min-width: 761px) and (max-width: 1100px) {
+/* Give the counts their own row before they crowd the headline. They can
+   use the width under the date and agent pill, not just the headline track. */
+@media (min-width: 761px) and (max-width: 1320px) {
+  .attention-header {
+    row-gap: 2px;
+  }
+
   .attention-header > .day-sentence {
-    display: block;
+    display: contents;
   }
 
   .attention-header .day-counts {
-    white-space: normal;
+    grid-area: 2 / 2 / auto / -1;
   }
 }
 

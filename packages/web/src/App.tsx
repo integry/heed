@@ -885,11 +885,13 @@ function Workspace({
       document.querySelector("dialog[open]") !== null,
   );
   const goUp = useEffectEvent((target: EventTarget | null) => {
-    if (
+    const editing =
       target instanceof Element &&
       target.closest(
         "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog, [role='dialog']",
-      ) &&
+      );
+    if (
+      editing &&
       !(
         desktopRadar &&
         target === command.line.current &&
@@ -897,10 +899,16 @@ function Workspace({
       )
     )
       return false;
-    // Review belongs to this same stack, not a separate capture listener:
-    // a menu, dialog or editor must have the first chance to consume Escape.
+    // The empty command line can dismiss its own reply, not navigate the
+    // radar or close a card. Menus and dialogs get Escape first as before.
     if (desktopRadar && replyId) exitReply();
-    else if ((reviewing || desktopRadar) && inspected) closeItemCard();
+    else if (editing)
+      return !!(desktopRadar && dismissConversation.current?.());
+    else if (
+      (reviewing || (desktopRadar && !inGraph && !radarViews.length)) &&
+      inspected
+    )
+      closeItemCard();
     else if ((reviewing || desktopRadar) && teaching) setTeaching(null);
     else if (desktopRadar && dismissConversation.current?.()) return true;
     else if (reviewing) setReviewing(false);

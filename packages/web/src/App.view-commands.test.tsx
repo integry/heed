@@ -470,7 +470,7 @@ it.each(["command", "item"])(
   "dismisses a model reply after focusing the %s",
   async (focus) => {
     desktopWindow();
-    await open();
+    await open([{ ...goal, progress: { done: 0, total: 0 } }]);
     await type("what should I do first?");
     const conversation = screen.getByRole("region", {
       name: "Command conversation",

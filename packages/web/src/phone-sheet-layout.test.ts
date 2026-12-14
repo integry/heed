@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 import { chromium, errors, type Browser } from "playwright-core";
 import { build } from "vite";
 import { goal, liveProjects, snapshot } from "./workspace-fixtures";
+import type { CanvasItem } from "@heedwork/core";
 import { PHONE_HOLD_MS } from "./use-canvas-drag";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
@@ -233,6 +234,7 @@ beforeAll(async () => {
 async function heavyDay(
   page: import("playwright-core").Page,
   acknowledge = false,
+  delaySnapshot?: (send: () => void) => void,
 ) {
   const projects = [
     "inbox",
@@ -245,7 +247,7 @@ async function heavyDay(
     ...liveProjects.find((p) => p.id === id)!,
     sort,
   }));
-  const items = Array.from({ length: 20 }, (_, i) => ({
+  const items: CanvasItem[] = Array.from({ length: 20 }, (_, i) => ({
     ...goal,
     id: "t" + i,
     title: i === 0 ? "Russian proofreading" : "Task " + i,
@@ -255,6 +257,35 @@ async function heavyDay(
     progress: { done: 0, total: 0 },
     ...(i >= 8 && i < 13 && { handoff: 1, handoff_note: "Approve?" }),
   }));
+  if (delaySnapshot) {
+    Object.assign(items[0], {
+      status: "active",
+      agent_name: "Codex",
+      title:
+        "Investigate the production regression in checkout, authorization and webhook delivery across regions",
+      last_heartbeat_at: "2024-04-03T11:59:30Z",
+    });
+    for (const item of items.slice(8, 13)) {
+      item.agent_name = "Claude";
+      item.title =
+        "Approve the release strategy for affected projects and verify the resulting deployment";
+    }
+    items.push(
+      {
+        ...goal,
+        id: "done",
+        status: "done",
+        completed_at: "2024-04-03T10:00:00Z",
+        completed_band: "today",
+      },
+      { ...goal, id: "hidden", hidden: 1 },
+      ...Array.from({ length: 12 }, (_, i) => ({
+        ...goal,
+        id: "rolled-" + i,
+        scheduled_on: "2024-03-27",
+      })),
+    );
+  }
   await page.clock.setFixedTime(new Date("2024-04-03T12:00:00Z"));
   await page.route("**/*", (route) => {
     const { pathname, host } = new URL(route.request().url());
@@ -288,12 +319,79 @@ async function heavyDay(
         JSON.stringify({ type: "ACK", seq: ++seq, requestId: msg.requestId }),
       );
     });
-    ws.send(JSON.stringify({ ...snapshot, items, projects }));
+    const send = () =>
+      ws.send(JSON.stringify({ ...snapshot, items, projects }));
+    if (delaySnapshot) delaySnapshot(send);
+    else send();
   });
   await page.goto("http://localhost/");
 
   return moves;
 }
+
+it.skipIf(!browser).each([761, 1120, 1220, 1280, 1400])(
+  "keeps the live desktop headline and all counts visible at %ipx without shifting the radar",
+  async (width) => {
+    const page = await chrome!.newPage({
+      viewport: { width, height: 850 },
+      reducedMotion: "reduce",
+      serviceWorkers: "block",
+    });
+    try {
+      let send: (() => void) | undefined;
+      await heavyDay(page, false, (start) => (send = start));
+      await expect.poll(() => Boolean(send)).toBe(true);
+      const frame = page.locator(".radar-frame");
+      const loading = await frame.boundingBox();
+      send!();
+      await page
+        .getByText("12 rolled over", { exact: false })
+        .first()
+        .waitFor();
+      expect(await frame.boundingBox()).toEqual(loading);
+      const layout = await page.evaluate(() => {
+        const headline =
+          document.querySelector<HTMLElement>(".needs-headline")!;
+        const counts = document.querySelector<HTMLElement>(".day-counts")!;
+        const pill = document.querySelector<HTMLElement>(".agent-pill")!;
+        return {
+          headlineWidth: headline.clientWidth,
+          headlineVisible: headline.scrollWidth <= headline.clientWidth,
+          headlineText: headline.textContent,
+          counts: counts.textContent,
+          countsFit: counts.scrollWidth <= counts.clientWidth,
+          overlapsPill: [headline, counts].some((el) => {
+            const a = el.getBoundingClientRect();
+            const b = pill.getBoundingClientRect();
+            return (
+              a.left < b.right &&
+              b.left < a.right &&
+              a.top < b.bottom &&
+              b.top < a.bottom
+            );
+          }),
+          bodyFits: document.body.scrollWidth <= innerWidth,
+          longActiveTask: pill.textContent?.includes("webhook delivery"),
+        };
+      });
+      expect(layout).toMatchObject({
+        headlineVisible: true,
+        countsFit: true,
+        overlapsPill: false,
+        bodyFits: true,
+        longActiveTask: true,
+      });
+      expect(layout.headlineWidth).toBeGreaterThan(300);
+      expect(layout.headlineText).toMatch(
+        /Claude asks about .+, and 4 more need you/,
+      );
+      expect(layout.counts).toMatch(/1 done.*1 hidden.*12 rolled over/);
+    } finally {
+      await page.close();
+    }
+  },
+  90000,
+);
 
 it.skipIf(!browser).each([
   [1400, 850],
