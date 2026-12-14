@@ -786,7 +786,9 @@ it("clears the line, shows working in the line, and drains queued commands in or
   expect(thread.dataset.open).toBe("true");
   const field = screen.getByRole("region", { name: "Attention field" });
   fireEvent.click(within(field).getByRole("button", { name: goal.title }));
-  expect(thread.dataset.open).toBe("false");
+  // Selecting work on the radar dismisses the floating reply and its thread.
+  expect(thread.isConnected).toBe(false);
+  expect(screen.queryByText("Prepared the release.")).toBeNull();
 });
 
 const heavySnapshot = {
@@ -9200,7 +9202,11 @@ it("does not prefill while the line is busy or the workspace is offline", async 
   await screen.findByText("Which project?");
   doubleClickCell(1, "backlog");
   expect(draft.value).toBe("");
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  // The radar click dismisses the floating card, not the pending question;
+  // returning to the line brings the clarification back.
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  fireEvent.focus(draft);
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
 
   act(() => TestSocket.current.close(1006));
   doubleClickCell(1, "backlog");
