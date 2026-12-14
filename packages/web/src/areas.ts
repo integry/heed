@@ -15,10 +15,10 @@ export function splitGroups({
   items,
   now,
   timezone,
-}: Pick<
-  LensProps,
-  "projects" | "filtered" | "items" | "now" | "timezone"
->): SplitGroup[] {
+  maxGroups = 4,
+}: Pick<LensProps, "projects" | "filtered" | "items" | "now" | "timezone"> & {
+  maxGroups?: number;
+}): SplitGroup[] {
   const open = [...filtered.values()].filter(
     (i) => i.status !== "cancelled" && i.status !== "done",
   );
@@ -48,14 +48,18 @@ export function splitGroups({
       group.push(p);
       groups.set(key, group);
     }
-    if (groups.size > 4) {
+    if (groups.size > maxGroups) {
       const ordered = [...groups]
         .filter(([key]) => key)
         .sort((a, b) => load(b[1]) - load(a[1]));
       const other = groups.get("") ?? [];
       groups.clear();
-      for (const [key, group] of ordered.slice(0, 3)) groups.set(key, group);
-      groups.set("", other.concat(...ordered.slice(3).map(([, g]) => g)));
+      for (const [key, group] of ordered.slice(0, maxGroups - 1))
+        groups.set(key, group);
+      groups.set(
+        "",
+        other.concat(...ordered.slice(maxGroups - 1).map(([, g]) => g)),
+      );
     }
   } else {
     const left: Group = [],
@@ -79,7 +83,14 @@ export function splitGroups({
   return [...groups].map(([key, group]) => ({
     key: (named ? "area:" : "auto:") + key,
     name: named
-      ? key || "Other"
+      ? key ||
+        "Other" +
+          ([...new Set(group.map((x) => x.project.area).filter(Boolean))].length
+            ? " · " +
+              [
+                ...new Set(group.map((x) => x.project.area).filter(Boolean)),
+              ].join(", ")
+            : "")
       : projects
           .filter((p) => group.some((x) => x.project.id === p.id))
           .map((p) => p.name)

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { chromium, type Browser } from "playwright-core";
 import { build } from "vite";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { live044Snapshot } from "./workspace-fixtures";
+import { live044Snapshot, goal } from "./workspace-fixtures";
 
 const executablePath = [
   process.env.CHROME_PATH,
@@ -35,7 +35,7 @@ afterAll(async () => {
   }
 });
 
-it.skipIf(!executablePath).each([0, 2, 3])(
+it.skipIf(!executablePath).each([0, 2, 3, 4])(
   "splits a busy workspace with %i Areas without crowding the gutter",
   async (count) => {
     const page = await browser.newPage({
@@ -50,13 +50,30 @@ it.skipIf(!executablePath).each([0, 2, 3])(
         area:
           !count || project.id === "inbox"
             ? null
-            : count === 3 && project.id === "solv"
+            : count >= 3 && project.id === "solv"
               ? "Study"
-              : ["propr", "mcptest", "solv"].includes(project.id)
-                ? "Work"
-                : "Personal",
+              : count === 4 && project.id === "mcptest"
+                ? "Learning"
+                : ["propr", "mcptest", "solv"].includes(project.id)
+                  ? "Work"
+                  : "Personal",
       }));
       const items = structuredClone(live044Snapshot.items);
+      items.push(
+        ...Array.from({ length: 12 }, (_, i) => ({
+          ...goal,
+          id: `heavy-${i}`,
+          title: [
+            "Translate landing page to Latvian",
+            "Choose a payment provider for Goforex",
+            "Review runner changes",
+            "Russian SVG proofreading",
+          ][i % 4],
+          project_id: ["goforex", "trading", "propr", "heed"][i % 4],
+          handoff: (i < 4 ? 1 : 0) as 0 | 1,
+          progress: { done: 0, total: 0 },
+        })),
+      );
       const moves: { item_id: string; project: string }[] = [];
       await page.clock.setFixedTime(new Date("2024-04-03T12:00:00Z"));
       await page.route("**/*", (route) => {
@@ -126,7 +143,23 @@ it.skipIf(!executablePath).each([0, 2, 3])(
             ),
         );
 
-        expect(await panels.count()).toBe(count || 2);
+        await expect
+          .poll(() => panels.count())
+          .toBe(width < 2560 ? 2 : count || 2);
+        const diameters = await page
+          .locator(".split-panel .radar-sphere-shade")
+          .evaluateAll((nodes) =>
+            nodes.map((n) => n.getBoundingClientRect().width),
+          );
+        await page.screenshot({ path: `/tmp/heed302-${width}-${count}.png` });
+        expect(Math.min(...diameters)).toBeGreaterThanOrEqual(
+          width === 1920 ? 600 : 520,
+        );
+        expect(
+          await page.locator(".split-panel .radar-footer:visible").count(),
+        ).toBe(0);
+        expect(await page.locator(".split-controls").count()).toBe(1);
+
         expect(
           await page.locator(".radar-project-label").count(),
         ).toBeGreaterThanOrEqual(7);
@@ -144,6 +177,79 @@ it.skipIf(!executablePath).each([0, 2, 3])(
           ),
         ).toBe(true);
       }
+      // One toolbar owns every visible radar, without stealing keys from menus.
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await expect.poll(() => panels.count()).toBe(2);
+      const shared = page.locator(".split-controls");
+      const states = () =>
+        panels.locator(".radar-chart").evaluateAll((nodes) =>
+          nodes.map((node) => ({
+            magnified: node.getAttribute("data-magnified") === "true",
+            today: node.getAttribute("data-today-zoomed") === "true",
+          })),
+        );
+      await shared.getByRole("button", { name: "Reset all radars" }).click();
+      await page.keyboard.press("+");
+      await expect
+        .poll(async () => (await states()).every((state) => state.magnified))
+        .toBe(true);
+      await page.getByRole("button", { name: "Heed workspace menu" }).click();
+      await page.keyboard.press("End");
+      await page.keyboard.press("Home");
+      await page.waitForTimeout(300);
+      expect((await states()).every((state) => state.magnified)).toBe(true);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Home");
+      await expect
+        .poll(async () => (await states()).every((state) => !state.magnified))
+        .toBe(true);
+      const command = page.getByRole("textbox", { name: "Workspace command" });
+      await command.focus();
+      await page.keyboard.press("+");
+      expect((await states()).every((state) => !state.magnified)).toBe(true);
+      await command.fill("");
+      await command.blur();
+      const todayControl = shared.getByRole("button", {
+        name: "Today",
+        exact: true,
+      });
+      await todayControl.click();
+      await expect
+        .poll(async () => (await states()).every((state) => state.today))
+        .toBe(true);
+      expect(await todayControl.getAttribute("aria-pressed")).toBe("true");
+      const chart = await panels.first().locator(".radar-chart").boundingBox();
+      await page.mouse.move(
+        chart!.x + chart!.width / 2,
+        chart!.y + chart!.height / 2,
+      );
+      await page.mouse.wheel(0, 150);
+      await expect
+        .poll(() => todayControl.getAttribute("aria-pressed"))
+        .toBe("mixed");
+      await todayControl.click();
+      await expect
+        .poll(async () => (await states()).every((state) => state.today))
+        .toBe(true);
+      expect(await todayControl.getAttribute("aria-pressed")).toBe("true");
+      await todayControl.click();
+      await expect
+        .poll(async () => (await states()).every((state) => !state.magnified))
+        .toBe(true);
+      expect(await todayControl.getAttribute("aria-pressed")).toBe("false");
+      const laterControl = shared.getByRole("button", {
+        name: "Later",
+        exact: true,
+      });
+      await laterControl.click();
+      await expect
+        .poll(() => laterControl.getAttribute("aria-pressed"))
+        .toBe("true");
+      await page.screenshot({
+        path: `/tmp/heed302-shared-active-${count}.png`,
+      });
+      await shared.getByRole("button", { name: "Reset all radars" }).click();
+      await page.setViewportSize({ width: 2560, height: 1440 });
       await panels.first().locator("header button").click();
       expect(await panels.count()).toBe(1);
       await page.keyboard.press("Escape");

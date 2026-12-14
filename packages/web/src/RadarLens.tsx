@@ -1414,7 +1414,15 @@ type DropRegistry = Map<
 >;
 
 export function RadarLens(props: RadarLensProps) {
-  const [wide, setWide] = useState(() => window.innerWidth >= 1800);
+  const [width, setWidth] = useState(() => window.innerWidth);
+  const wide = width >= 1800;
+  const [paneStates, setPaneStates] = useState<
+    Record<string, { band: string; today: boolean }>
+  >({});
+  const [sharedAction, setSharedAction] = useState<{
+    name: string;
+    id: number;
+  } | null>(null);
   const [split, setSplit] = useState(() => {
     try {
       return localStorage.getItem("heed.split") === "true";
@@ -1425,7 +1433,7 @@ export function RadarLens(props: RadarLensProps) {
   const [lens, setLens] = useState<string | null>(null);
   const [targets] = useState<DropRegistry>(() => new Map());
   useEffect(() => {
-    const resize = () => setWide(window.innerWidth >= 1800);
+    const resize = () => setWidth(window.innerWidth);
     window.addEventListener("resize", resize);
     return () => window.removeEventListener("resize", resize);
   }, []);
@@ -1439,10 +1447,45 @@ export function RadarLens(props: RadarLensProps) {
   const groups = useMemo(
     () =>
       enabled && split
-        ? splitGroups({ projects, filtered, items, now, timezone })
+        ? splitGroups({
+            projects,
+            filtered,
+            items,
+            now,
+            timezone,
+            maxGroups: width >= 2560 ? 4 : 2,
+          })
         : [],
-    [enabled, split, projects, filtered, items, now, timezone],
+    [enabled, split, projects, filtered, items, now, timezone, width],
   );
+  useEffect(() => {
+    if (groups.length < 2) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (
+        !["0", "Home", "+", "=", "-", "−"].includes(event.key) ||
+        event.defaultPrevented ||
+        event.repeat ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.isComposing ||
+        (event.target instanceof Element &&
+          event.target.closest(
+            "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog",
+          ))
+      )
+        return;
+      event.preventDefault();
+      const name = ["0", "Home"].includes(event.key)
+        ? "Reset"
+        : ["-", "−"].includes(event.key)
+          ? "−"
+          : "+";
+      setSharedAction((a) => ({ name, id: (a?.id ?? 0) + 1 }));
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [groups.length]);
   const requestedProject = props.radarZoom?.projectId;
   const requestedGroup =
     requestedProject &&
@@ -1530,6 +1573,14 @@ export function RadarLens(props: RadarLensProps) {
                 {group.today} today
               </span>
             </header>
+            {group.key.startsWith("area:") && (
+              <div className="split-project-names">
+                {projects
+                  .filter((p) => group.projectIds.has(p.id))
+                  .map((p) => p.name)
+                  .join(" · ")}
+              </div>
+            )}
             <RadarPane
               {...props}
               tree={props.tree.filter((row) =>
@@ -1542,11 +1593,83 @@ export function RadarLens(props: RadarLensProps) {
                   : props.radarZoom
               }
               targets={focused ? undefined : targets}
+              sharedAction={sharedAction}
+              onSplitState={(state) =>
+                setPaneStates((old) =>
+                  old[group.key]?.band === state.band &&
+                  old[group.key]?.today === state.today
+                    ? old
+                    : { ...old, [group.key]: state },
+                )
+              }
             />
           </section>
         ))}
       </div>
       <div className="split-controls">
+        <div
+          className="radar-zoom-controls"
+          role="group"
+          aria-label="All radars"
+        >
+          {["Today", "This week", "Later", "Backlog", "−", "Reset", "+"].map(
+            (name) => (
+              <button
+                type="button"
+                key={name}
+                aria-pressed={
+                  ["Today", "This week", "Later", "Backlog"].includes(name)
+                    ? shown.every((g) =>
+                        name === "Today"
+                          ? paneStates[g.key]?.today
+                          : paneStates[g.key]?.band ===
+                            {
+                              "This week": "this-week",
+                              Later: "later",
+                              Backlog: "backlog",
+                            }[name],
+                      )
+                      ? true
+                      : shown.some((g) =>
+                            name === "Today"
+                              ? paneStates[g.key]?.today
+                              : paneStates[g.key]?.band ===
+                                {
+                                  "This week": "this-week",
+                                  Later: "later",
+                                  Backlog: "backlog",
+                                }[name],
+                          )
+                        ? "mixed"
+                        : false
+                    : undefined
+                }
+                aria-label={
+                  name === "−"
+                    ? "Zoom all radars out"
+                    : name === "+"
+                      ? "Zoom all radars in"
+                      : name === "Reset"
+                        ? "Reset all radars"
+                        : name
+                }
+                onClick={() =>
+                  setSharedAction((a) => ({
+                    name:
+                      name === "Today"
+                        ? shown.every((g) => paneStates[g.key]?.today)
+                          ? "Today off"
+                          : "Today on"
+                        : name,
+                    id: (a?.id ?? 0) + 1,
+                  }))
+                }
+              >
+                {name}
+              </button>
+            ),
+          )}
+        </div>
         {toggle}
         {document.fullscreenEnabled && <FullScreenButton />}
       </div>
@@ -1555,6 +1678,8 @@ export function RadarLens(props: RadarLensProps) {
 }
 
 function RadarPane({
+  sharedAction,
+  onSplitState,
   toggle,
   groupIds,
   targets,
@@ -1601,6 +1726,8 @@ function RadarPane({
   loadingStatus,
 }: RadarLensProps & {
   toggle?: ReactNode;
+  onSplitState?: (state: { band: string; today: boolean }) => void;
+  sharedAction?: { name: string; id: number } | null;
   groupIds?: ReadonlySet<string>;
   targets?: DropRegistry;
 }) {
@@ -2194,7 +2321,7 @@ function RadarPane({
             countWidth,
           }): [string, RimLabel] => {
             // Phone badges are centred on the same rim, without counts.
-            if (phone) {
+            if (phone || groupIds) {
               return [
                 project.id,
                 {
@@ -2238,6 +2365,7 @@ function RadarPane({
       restAngle,
       hasRimLabels,
       phone,
+      groupIds,
     ],
   );
   /** The view that fits the globe and these rim labels on its slices. */
@@ -2262,6 +2390,17 @@ function RadarPane({
       });
       // Phone badges sit inside the outer ring; reserve only an edge inset.
       if (phone && !inGoal) return phoneRadarViewport(width, height);
+      if (groupIds && !inGoal) {
+        const scale =
+          Math.max(1, Math.min(width, height) - 32) / (2 * RADAR_RADIUS);
+        return {
+          scale,
+          x: CENTER.x - width / (2 * scale),
+          y: CENTER.y - height / (2 * scale),
+          width: width / scale,
+          height: height / scale,
+        };
+      }
       const wide = !inGoal && wideRadarViewport(width, height);
       if (wide) return wide;
       // Loading, the globe is drawn at the size it will most likely have
@@ -2276,7 +2415,7 @@ function RadarPane({
         drawnAngles.map(({ angle, label }) => ({ angle, width: label.width })),
       );
     },
-    [hasRimLabels, loading, inGoal, restAngle, savedProjects, phone],
+    [hasRimLabels, loading, inGoal, restAngle, savedProjects, phone, groupIds],
   );
   // The view by load alone tells how large Today is on screen, and so how
   // much of the circle each slice needs for its Today bubbles and labels.
@@ -5161,6 +5300,7 @@ function RadarPane({
   const resetViewEvent = useEffectEvent(resetView);
   const stepZoomEvent = useEffectEvent(stepZoom);
   useEffect(() => {
+    if (groupIds) return;
     function onKeyDown(event: KeyboardEvent) {
       if (
         !["0", "Home", "+", "=", "-", "−"].includes(event.key) ||
@@ -5182,7 +5322,7 @@ function RadarPane({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [Boolean(groupIds)]);
 
   function goBack(id: string | null) {
     const index =
@@ -5351,6 +5491,29 @@ function RadarPane({
     setTooltip(null);
     toasts.clear();
   }
+
+  const reportSplitState = useEffectEvent(() =>
+    onSplitState?.({ band: RADAR_BANDS[focus], today: todayZoomed }),
+  );
+  useEffect(() => {
+    reportSplitState();
+  }, [focus, todayZoomed]);
+  const performShared = useEffectEvent((name: string) => {
+    if (name === "Reset") resetView();
+    else if (name === "−") stepZoom(-1);
+    else if (name === "+") stepZoom(1);
+    else if (name === "Today on" && !todayZoomed) toggleToday();
+    else if (name === "Today off" && todayZoomed) toggleToday();
+    else if (name === "This week") focusBand("this-week");
+    else if (name === "Later") focusBand("later");
+    else if (name === "Backlog") focusBand("backlog");
+  });
+  const lastSharedAction = useRef(sharedAction);
+  useEffect(() => {
+    if (sharedAction && sharedAction !== lastSharedAction.current)
+      performShared(sharedAction.name);
+    lastSharedAction.current = sharedAction;
+  }, [sharedAction]);
 
   return (
     <div className="radar">
@@ -6041,7 +6204,14 @@ function RadarPane({
                     return (
                       <g
                         key={band}
-                        transform={translate(label.point)}
+                        transform={translate(
+                          groupIds && band === "backlog"
+                            ? {
+                                ...label.point,
+                                x: label.point.x + 64 / labelScale,
+                              }
+                            : label.point,
+                        )}
                         data-band={band}
                         data-focused={RADAR_BANDS[focus] === band || undefined}
                         className="radar-band-label"
@@ -6313,6 +6483,7 @@ function RadarPane({
           )}
         </div>
         <div
+          data-split-footer={groupIds ? true : undefined}
           className="radar-footer"
           hidden={phone && !showFinish}
           data-key-open={keyOpen || undefined}

@@ -52,7 +52,7 @@ it("prioritizes needs on the left, limits the relative scale, and preserves Othe
     ["Work", 1],
     ["B", 1],
     ["C", 1],
-    ["Other", 3],
+    ["Other · D, E", 3],
   ]);
   expect(groups([null])).toHaveLength(1);
   expect(groups([])).toHaveLength(0);

@@ -2054,8 +2054,8 @@ path.radar-bubble-token {
 }
 .split-grid:not([data-count="1"]) .radar-chart {
   align-self: center;
-  width: min(100%, calc(90% * var(--split-scale)));
-  max-height: min(100%, calc(90% * var(--split-scale)));
+  width: 100%;
+  max-height: 100%;
   margin-block: auto;
 }
 /* Let rim tags use the room around a scaled-down chart, still clipped
@@ -2105,4 +2105,24 @@ path.radar-bubble-token {
   background: transparent;
   border: none;
   font-size: 0.94rem;
+}
+
+.split-panel .radar-footer:not([data-finishing]) {
+  display: none;
+}
+
+.split-project-names {
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.split-controls button[aria-pressed="true"] {
+  background: var(--text);
+  color: var(--surface);
+}
+.split-controls button[aria-pressed="mixed"] {
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
 }
