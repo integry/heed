@@ -1928,6 +1928,7 @@ path.radar-bubble-token {
 
 .radar-view-controls {
   position: relative;
+  margin-inline-start: auto;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1952,15 +1953,16 @@ path.radar-bubble-token {
   background: var(--ring-soft);
 }
 
-/* Both radar toggles stay visibly pressed, even while hovered. */
-.radar-view-controls button[aria-pressed="true"],
 .radar-zoom-controls .radar-today-toggle[aria-pressed="true"] {
   background: var(--text);
   color: var(--radar-card);
   font-weight: 650;
 }
 
-.radar-view-controls .radar-fullscreen {
+.radar-view-controls [role="status"] {
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--radar-card);
   position: absolute;
   right: 0;
   bottom: calc(100% + 6px);
