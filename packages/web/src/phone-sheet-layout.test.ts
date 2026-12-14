@@ -564,7 +564,17 @@ it.skipIf(!browser).each([
         .waitFor();
       if (!phone) {
         expect(await strip.count()).toBe(0);
-        expect(await page.locator(".view-toast").isVisible()).toBe(true);
+        // The shortcuts row stays in place, so the view note floats with
+        // the other command replies instead of replacing the row.
+        expect(
+          await page
+            .locator(".command-overlay")
+            .getByRole("region", { name: "View" })
+            .isVisible(),
+        ).toBe(true);
+        expect(
+          await page.getByRole("group", { name: "Quick prompts" }).isVisible(),
+        ).toBe(true);
       }
       expect(moves).toHaveLength(1);
       expect(moves[0]).toEqual({
