@@ -1023,3 +1023,57 @@ it("keeps an item today over the socket with one write that leaves its schedule"
     requestId: "keep",
   });
 });
+
+it("persists shortcuts, enforces caps and rejects stale Undo across HTTP and sockets", async () => {
+  const client = await connect();
+  const before = await workspace.getShortcuts(human);
+  expect(before.map((entry) => entry.label)).toEqual([
+    "plan tomorrow",
+    "edit guidance",
+  ]);
+  expect(await client.next()).toMatchObject({
+    type: "SNAPSHOT",
+    settings: { shortcuts: before },
+  });
+  client.send({
+    type: "SET_SHORTCUTS",
+    requestId: "clear",
+    input: { before, after: [] },
+  });
+  expect(await client.next()).toMatchObject({
+    type: "SETTINGS_UPDATE",
+    settings: { shortcuts: [] },
+  });
+  expect(await client.next()).toMatchObject({ type: "ACK" });
+  const path = "/api/settings/shortcuts";
+  expect(await (await request(path)).json()).toEqual([]);
+  expect(
+    (
+      await request(path, "POST", {
+        command: "save shortcut: " + "x".repeat(81),
+      })
+    ).status,
+  ).toBe(400);
+  expect(
+    (await request(path, "POST", { command: "save shortcut: history" })).status,
+  ).toBe(200);
+  expect(await client.next()).toMatchObject({
+    type: "SETTINGS_UPDATE",
+    settings: { shortcuts: [{ label: "history" }] },
+  });
+  client.send({
+    type: "SET_SHORTCUTS",
+    requestId: "undo",
+    input: { before: [], after: before },
+  });
+  expect(await client.next()).toMatchObject({ type: "ERROR" });
+  for (let i = 1; i < 12; i++)
+    await workspace.updateShortcut(human, {
+      command: "save shortcut: cmd" + i,
+    });
+  expect(
+    (await request(path, "POST", { command: "save shortcut: overflow" }))
+      .status,
+  ).toBe(400);
+  expect(await workspace.getShortcuts(human)).toHaveLength(12);
+});

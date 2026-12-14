@@ -1,3 +1,8 @@
+import {
+  shortcutEdit,
+  defaultShortcuts,
+  type ShortcutList,
+} from "./shortcuts.js";
 import { firstDayOfBand, workspaceCalendar } from "./derived-state.js";
 import { LockableFieldSchema } from "./item-operations.js";
 import { INBOX_PROJECT_ID, RadarBandSchema, ScopeSchema } from "./workspace.js";
@@ -25,6 +30,7 @@ export function hasOpenHandoff(
 }
 
 export interface CommandContext {
+  shortcuts?: ShortcutList;
   selected?: CommandItem | null;
   items: readonly CommandItem[];
   /** Current instant in milliseconds, converted to a calendar date in timezone. */
@@ -615,6 +621,18 @@ export function interpretCommand(
     !replyTo && selected && hasOpenHandoff(selected) ? selected : undefined;
   const reply = /^reply(?: with)? (.+)$/i.exec(text);
   if (reply && selectedHandoff) return answer(selectedHandoff, reply[1]);
+  try {
+    const change = shortcutEdit(text, context.shortcuts ?? defaultShortcuts);
+    if (change) {
+      const { before, after, summary } = change;
+      return mutate(
+        { type: "SET_SHORTCUTS", input: { before, after } },
+        summary,
+      );
+    }
+  } catch (error) {
+    return { type: "message", text: (error as Error).message };
+  }
   const dependency = dependencyIntent(text, context);
   if (dependency) return dependency;
   const unwanted = unwantedIntent(text, context);

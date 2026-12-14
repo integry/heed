@@ -564,7 +564,17 @@ it.skipIf(!browser).each([
         .waitFor();
       if (!phone) {
         expect(await strip.count()).toBe(0);
-        expect(await page.locator(".view-toast").isVisible()).toBe(true);
+        // The shortcuts row stays in place, so the view note floats with
+        // the other command replies instead of replacing the row.
+        expect(
+          await page
+            .locator(".command-overlay")
+            .getByRole("region", { name: "View" })
+            .isVisible(),
+        ).toBe(true);
+        expect(
+          await page.getByRole("group", { name: "Quick prompts" }).isVisible(),
+        ).toBe(true);
       }
       expect(moves).toHaveLength(1);
       expect(moves[0]).toEqual({
@@ -698,7 +708,10 @@ it.skipIf(!browser).each([
       expect(await boxes()).toEqual(before);
       const box = (await card.boundingBox())!;
       const bar = (await page.locator(".command-controls").boundingBox())!;
-      expect(bar.y - (box.y + box.height)).toBeCloseTo(8);
+      const shortcutStrip = page.getByRole("group", { name: "Quick prompts" });
+      expect(
+        (await shortcutStrip.boundingBox())!.y - (box.y + box.height),
+      ).toBeCloseTo(8);
       expect(box.width).toBe(Math.min(640, bar.width));
       expect(box.height).toBeLessThanOrEqual(110);
       await undoViewChange(page);
@@ -728,6 +741,14 @@ it.skipIf(!browser).each([
         nodes.map((node) => node.getBoundingClientRect().toJSON()),
       );
       const open = (await card.boundingBox())!;
+      expect(open.y + open.height).toBeLessThanOrEqual(
+        (await shortcutStrip.boundingBox())!.y,
+      );
+      expect(
+        await shortcutStrip
+          .getByRole("button", { name: "plan tomorrow", exact: true })
+          .isVisible(),
+      ).toBe(true);
       for (const rect of bounds)
         if (rect.left < open.x + open.width && rect.right > open.x)
           expect(rect.bottom).toBeLessThanOrEqual(open.y);

@@ -12,6 +12,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import {
+  defaultShortcuts,
   COMMAND_HELP,
   INBOX_PROJECT_ID,
   RESET_WORKSPACE_CONFIRMATION,
@@ -1866,8 +1867,8 @@ function Workspace({
 
   // Handoff replies, like view commands, must bypass the chat queue. In
   // particular "close" can be an answer, not a command to close the card.
-  function runLocalInput(text: string) {
-    if (replyId) {
+  function runLocalInput(text: string, shortcut = false) {
+    if (replyId && !shortcut) {
       // A suggestion may have been clicked while the line was in reply
       // mode. Keep a second draft local until the user takes it back.
       if (pendingAnswers.has(replyId)) return "keep-draft" as const;
@@ -1948,6 +1949,7 @@ function Workspace({
       timezone,
       projects,
       lenses: registry,
+      shortcuts: state.settings?.shortcuts,
       unwantedRules: state.settings?.unwanted_rules ?? [],
     };
     const intent = interpretCommand(text, context);
@@ -2814,12 +2816,25 @@ function Workspace({
           compact={phone && reviewing}
           command={command}
           showMentions={showReplyMentions}
+          shortcuts={
+            loading ? [] : (state.settings?.shortcuts ?? defaultShortcuts)
+          }
+          shortcutScope={JSON.stringify([
+            inspected?.id,
+            replyTarget?.id,
+            panel,
+            lens.id,
+            commandProject,
+            reviewing,
+            phoneTab,
+          ])}
+          hideShortcuts={firstRun}
+          loading={loading}
           promptList={
             // No hint links before the workspace is there.
             loading
               ? []
               : commandPrompts({
-                  model: command.model,
                   // No chip for what a visible button already does: Up next's
                   // Review shows while the list does, with no card over it.
                   rolledOver:
@@ -2831,8 +2846,6 @@ function Workspace({
                       ? 0
                       : derived.rolledOver.size,
                   replyTo: firstQuestion()?.agent_name ?? undefined,
-                  // A new workspace has no guidance to edit yet; its card leads.
-                  guidance: !firstRun,
                 })
           }
           toasts={toasts.list}

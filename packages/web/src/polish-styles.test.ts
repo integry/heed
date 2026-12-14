@@ -138,7 +138,7 @@ it("shows a command reply in full, scrolling in its box past about eight lines",
   expect(reply).toMatch(/-webkit-line-clamp: none/);
 });
 
-it("floats replies only on desktop, with the line as their anchor", () => {
+it("floats replies only on desktop, above the shortcuts when visible", () => {
   expect(rule(attentionCss, ".command-overlay")).not.toMatch(
     /position: absolute/,
   );
@@ -146,9 +146,11 @@ it("floats replies only on desktop, with the line as their anchor", () => {
     mediaRule(attentionCss, "(min-width: 761px)", selector);
   expect(desktop(".command-overlay")).toContain("position: absolute");
   expect(desktop(".command-overlay")).toContain("bottom: calc(100% + 8px)");
-  expect(desktop(".command-dock:has(.command-conversation)")).toContain(
-    "position: relative",
-  );
+  expect(
+    desktop(
+      ".command-bar:not(:has(.command-prompts)) .command-dock:has(.command-conversation)",
+    ),
+  ).toContain("position: relative");
   expect(desktop(".command-conversation")).toContain("max-height: min(260px");
 });
 
@@ -209,12 +211,12 @@ it("shows one 40 px microphone or Send on a phone", () => {
   ).toMatch(/display: none/);
 });
 
-it("hides drag grips, the reorder hint and quick prompts on touch screens", () => {
+it("hides drag grips and the reorder hint on touch screens", () => {
   expect(
     mediaRule(
       attentionCss,
       "(pointer: coarse)",
-      ".attention-app .command-prompts, .attention-grip, .attention-card-head .attention-hint",
+      ".attention-grip, .attention-card-head .attention-hint",
     ),
   ).toMatch(/display: none/);
 });
@@ -469,4 +471,13 @@ it("limits agent and project-disc hover emphasis to hover-capable pointers", () 
   expect(rule(radarCss, ".radar-bubble:focus-visible .radar-disc")).toMatch(
     /stroke: var\(--text\)/,
   );
+});
+
+it("never hides the shortcuts row by desktop view or width", () => {
+  const flat = attentionCss.replace(/\s+/g, " ");
+  for (const match of flat.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+    if (/command-prompts/.test(match[1]) && !/:not\(/.test(match[1]))
+      expect(match[2], match[1]).not.toMatch(/display: none/);
+  }
+  expect(attentionCss).not.toContain('data-view="large"');
 });

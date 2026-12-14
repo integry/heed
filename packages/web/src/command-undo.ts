@@ -23,6 +23,11 @@ export function commandUndo(
   mutation: WorkspaceMutation,
   item: Item | undefined,
 ): WorkspaceMutation | undefined {
+  if (mutation.type === "SET_SHORTCUTS")
+    return {
+      type: "SET_SHORTCUTS",
+      input: { before: mutation.input.after, after: mutation.input.before },
+    };
   if (!item) return undefined;
   const open = item.status !== "done" && item.status !== "cancelled";
   switch (mutation.type) {

@@ -15,6 +15,7 @@ import {
   ReopenItemSchema,
   ReportProgressSchema,
   SetDependencySchema,
+  ShortcutCommandSchema,
   SetGuidanceSchema,
   UpdateItemSchema,
   UpdateItemsSchema,
@@ -44,6 +45,8 @@ type McpWorkspace = Pick<
   Workspace,
   | "getCanvas"
   | "getGuidance"
+  | "getShortcuts"
+  | "updateShortcut"
   | "addItem"
   | "updateExistingItem"
   | "reportProgress"
@@ -165,11 +168,14 @@ function itemResult({
 }
 
 const readTools = new Set([
+  "get_shortcuts",
   "get_canvas",
   ...workspaceTools.filter(({ read }) => read).map(({ name }) => name),
 ]);
 // Hidden from report-scope callers, which the Workspace would refuse.
 const steerTools = new Set([
+  "get_shortcuts",
+  "update_shortcut",
   "answer_handoff",
   ...workspaceTools.filter(({ steer }) => steer).map(({ name }) => name),
 ]);
@@ -285,6 +291,22 @@ const tools = [
     ReopenItemSchema,
     async (workspace, actor, input) =>
       itemResult(await workspace.reopenItem(actor, input)),
+  ),
+  defineTool(
+    "get_shortcuts",
+    "Read the user’s ordered free-text shortcuts. Requires a steer token.",
+    z.strictObject({}),
+    async (workspace, actor) => ({
+      shortcuts: await workspace.getShortcuts(actor),
+    }),
+  ),
+  defineTool(
+    "update_shortcut",
+    'Only when explicitly requested. Use save shortcut "label": command, edit shortcut "label": command, rename shortcut A to B, remove shortcut A, put A first, or move A after B. Never executes saved text. Requires a steer token.',
+    ShortcutCommandSchema,
+    async (workspace, actor, input) => ({
+      shortcuts: await workspace.updateShortcut(actor, input),
+    }),
   ),
   defineTool(
     "set_guidance",

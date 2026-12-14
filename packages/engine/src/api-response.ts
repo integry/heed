@@ -50,6 +50,7 @@ export function workspaceOperationError(error: unknown) {
     return { status: 409, code: "conflict", message };
   }
   if (
+    message.startsWith("Shortcut:") ||
     message === "Default project not found" ||
     message.startsWith("A project cannot be placed ") ||
     message.startsWith("Items cannot exceed depth ")

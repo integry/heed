@@ -127,13 +127,13 @@ it("zooms into Today for real, with a quiet Undo note and no model call", async 
   expect(
     document.querySelector(".radar-chart")!.hasAttribute("data-today-zoomed"),
   ).toBe(true);
-  // One quiet line in the prompts' place, not a reply or a stacked toast.
+  // View Undo floats without replacing the shortcuts row or starting a reply.
   const note = within(screen.getByRole("region", { name: "View" }));
   expect(note.getByRole("status").textContent).toBe("Zoomed into TodayUndo");
-  expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeTruthy();
   expect(
-    document.querySelector(".command-overlay .toast-region")?.children.length,
-  ).toBe(0);
+    document.querySelector('.command-overlay [aria-label="View"]'),
+  ).toBeTruthy();
 
   fireEvent.click(note.getByRole("button", { name: "Undo" }));
   expect(zoomTransform(svg).k).toBe(1);
@@ -212,11 +212,12 @@ it("offers only actions on work as prompts, and runs them in the browser", async
   expect(
     screen.getByRole("button", { name: "Review 1 rolled over" }),
   ).toBeTruthy();
-  expect(prompts.getAllByRole("button").map((b) => b.textContent)).toEqual([
-    "plan tomorrow",
-    "reply to ChatGPT",
-    "edit guidance",
-  ]);
+  expect(
+    prompts
+      .getAllByRole("button")
+      .filter((button) => !button.hasAttribute("aria-label"))
+      .map((b) => b.textContent),
+  ).toEqual(["reply to ChatGPT", "plan tomorrow", "edit guidance"]);
   // With a card over the list, the button is gone and the chip offers it.
   await type("open publish release notes");
   expect(
@@ -225,11 +226,12 @@ it("offers only actions on work as prompts, and runs them in the browser", async
   expect(
     within(screen.getByRole("group", { name: "Quick prompts" }))
       .getAllByRole("button")
+      .filter((button) => !button.hasAttribute("aria-label"))
       .map((b) => b.textContent),
   ).toEqual([
-    "plan tomorrow",
     "review rolled over",
     "reply to ChatGPT",
+    "plan tomorrow",
     "edit guidance",
   ]);
   await type("close");
@@ -239,6 +241,28 @@ it("offers only actions on work as prompts, and runs them in the browser", async
     expect(line().getAttribute("placeholder")).toMatch(/ChatGPT/),
   );
   expect(commands).toEqual([]);
+  fireEvent.change(line(), { target: { value: "Unsent reply" } });
+  fireEvent.keyDown(prompts.getByRole("button", { name: "plan tomorrow" }), {
+    key: "ArrowRight",
+    altKey: true,
+  });
+  const socket = TestSocket.current!;
+  await waitFor(() => {
+    const requests = socket.send.mock.calls.map(([payload]) =>
+      JSON.parse(payload),
+    );
+    expect(requests).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "SET_SHORTCUTS" }),
+      ]),
+    );
+  });
+  expect(line().value).toBe("Unsent reply");
+  expect(screen.getByText(/Replying to ChatGPT/)).toBeTruthy();
+  const request = socket.send.mock.calls
+    .map(([payload]) => JSON.parse(payload))
+    .find(({ type }) => type === "SET_SHORTCUTS");
+  socket.receive({ type: "ACK", seq: 2, requestId: request.requestId });
   fireEvent.keyDown(line(), { key: "Escape" });
 
   await type("review rolled over");
@@ -446,6 +470,13 @@ it.each(["large", "pinned"])(
     expect(screen.getByRole("complementary", { name: "Day stream" })).toBe(
       stream,
     );
+    // The single desktop layout keeps the shortcuts row above the line.
+    expect(
+      within(screen.getByRole("group", { name: "Quick prompts" })).getByRole(
+        "button",
+        { name: "edit guidance" },
+      ),
+    ).toBeTruthy();
   },
 );
 

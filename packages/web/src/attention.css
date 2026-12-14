@@ -571,7 +571,6 @@ button.wordmark-trigger:hover,
 
 /* Touch reorders by command ("move X to the top"), so no grips or hint. */
 @media (pointer: coarse) {
-  .attention-app .command-prompts,
   .attention-grip,
   .attention-card-head .attention-hint {
     display: none;
@@ -1636,9 +1635,49 @@ button.item-card-meta:is(:hover, :focus-visible, [aria-expanded="true"]) {
 .command-prompts {
   min-height: calc(12.5px * 1.3 + 6px);
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  justify-content: flex-start;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: 2px;
+  padding-right: 20px;
+  mask-image: linear-gradient(to right, black calc(100% - 18px), transparent);
+}
+.command-prompts > * {
+  flex: none;
+}
+.shortcut {
+  display: inline-flex;
+  align-items: center;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.shortcut[data-target] {
+  background: var(--hover-tint);
+  border-radius: 6px;
+}
+.shortcut .prompt-pill {
+  max-width: min(65vw, 320px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shortcut-remove {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  padding: 3px 4px;
+  font: 500 12.5px / 1.3 var(--body);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+.shortcut:is(:hover, :focus-within) .shortcut-remove {
+  opacity: 1;
+  pointer-events: auto;
+}
+.command-prompts .contextual {
+  color: var(--attention);
 }
 
 /*
@@ -3292,9 +3331,10 @@ button.chat-chip:hover {
     min-width: 0;
   }
 
-  /* Toasts and idle chips on their own anchor to the whole bar instead,
-     so the uncovered quick prompts remain usable. */
-  .command-dock:has(.command-conversation) {
+  /* An active card floats above whichever controls the bar shows. Anchor
+     to the line only when there is no shortcuts row to keep clickable. */
+  .command-bar:not(:has(.command-prompts))
+    .command-dock:has(.command-conversation) {
     position: relative;
   }
 
@@ -3323,10 +3363,6 @@ button.chat-chip:hover {
 
   .command-prompts > * {
     flex: none;
-  }
-
-  .command-bar:has(.command-conversation) .command-prompts {
-    visibility: hidden;
   }
 
   .command-conversation {
