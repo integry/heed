@@ -3316,13 +3316,7 @@ button.chat-chip:hover {
 
   @media (prefers-reduced-motion: no-preference) {
     .chat-idle {
-      animation: reply-fade 180ms ease-out;
-    }
-  }
-
-  @keyframes reply-fade {
-    from {
-      opacity: 0;
+      animation: shell-fade 180ms ease-out;
     }
   }
 
