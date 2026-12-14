@@ -13698,6 +13698,45 @@ describe("phone layout", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
   const app = () => document.querySelector<HTMLElement>(".attention-app")!;
 
+  it("filters List and Radar with a local phone Area choice", async () => {
+    mockViewport(false);
+    const projects = [
+      { ...project, id: "a", name: "Alpha", area: "Personal" },
+      { ...project, id: "b", name: "Beta", area: "Work" },
+    ];
+    const items = projects.map((p) => ({
+      ...rolled,
+      id: p.id,
+      project_id: p.id,
+      title: "Task " + p.name,
+    }));
+    await openWorkspace(undefined, { ...snapshot, projects, items });
+    menu();
+    fireEvent.click(
+      within(screen.getByRole("navigation", { name: "Area" })).getByText(
+        "Work",
+      ),
+    );
+    expect(document.querySelector(".phone-area-name")?.textContent).toBe(
+      "Work",
+    );
+    expect(document.querySelector(".phone-list")?.textContent).toContain(
+      "Task Beta",
+    );
+    expect(document.querySelector(".phone-list")?.textContent).not.toContain(
+      "Task Alpha",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Radar" }));
+    expect(document.querySelector(".radar-svg")?.textContent).not.toContain(
+      "Task Alpha",
+    );
+    expect(localStorage.getItem("heed.area.default")).toBe("Work");
+    menu();
+    fireEvent.click(
+      within(screen.getByRole("navigation", { name: "Area" })).getByText("All"),
+    );
+    expect(document.querySelector(".phone-area-name")).toBeNull();
+  });
   it("offers Hidden items in Places only when needed and restores an item", async () => {
     mockViewport(false);
     await openWorkspace(undefined, { ...snapshot, items: [rolled] });

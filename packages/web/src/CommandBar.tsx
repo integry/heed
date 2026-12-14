@@ -14,6 +14,7 @@ import {
   useState,
 } from "react";
 import {
+  reverseAreas,
   COMMAND_BODY_BYTES_LIMIT,
   COMMAND_TEXT_LIMIT,
   projectIdentity,
@@ -570,8 +571,19 @@ export function useCommandBar(
       if (text.length > COMMAND_TEXT_LIMIT)
         throw new Error(clarificationTooLong);
 
-      const local =
-        answerTo || exchange.suggested
+      const areas = exchange.suggested?.areas;
+      if (areas)
+        await save(
+          { type: "SET_AREAS", input: areas },
+          { callerReportsError: true },
+        );
+      const local: LocalCommandResult | string | undefined = areas
+        ? {
+            summary: "Grouped projects into Areas.",
+            changes: areas.rows.map(({ id }) => ({ type: "project", id })),
+            undo: { type: "SET_AREAS", input: reverseAreas(areas) },
+          }
+        : answerTo || exchange.suggested
           ? undefined
           : await execute(text, context);
       let result: CommandResult;

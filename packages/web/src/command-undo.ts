@@ -1,3 +1,4 @@
+import { reverseAreas } from "@heedwork/core";
 import type { Item, WorkspaceMutation } from "@heedwork/core";
 
 type UpdateInput = Extract<WorkspaceMutation, { type: "UPDATE_ITEM" }>["input"];
@@ -23,6 +24,8 @@ export function commandUndo(
   mutation: WorkspaceMutation,
   item: Item | undefined,
 ): WorkspaceMutation | undefined {
+  if (mutation.type === "SET_AREAS")
+    return { type: "SET_AREAS", input: reverseAreas(mutation.input) };
   if (mutation.type === "SET_SHORTCUTS")
     return {
       type: "SET_SHORTCUTS",

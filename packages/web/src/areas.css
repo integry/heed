@@ -1,0 +1,56 @@
+.area-picker {
+  display: grid;
+  min-width: 0;
+  font-size: 13px;
+}
+.area-picker div {
+  display: grid;
+  max-height: 180px;
+  overflow: auto;
+}
+.area-picker button,
+.area-picker div button {
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  border: 0;
+  padding: 7px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  width: 100%;
+}
+.area-picker button:hover,
+.area-picker button[aria-pressed="true"] {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.phone-area-name {
+  font-size: 12px;
+  opacity: 0.72;
+  max-width: 22vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phone-area-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.phone-area-row button[aria-pressed="true"] {
+  text-decoration: underline;
+  font-weight: 600;
+}
+
+.attention-header .wordmark:has(.phone-area-name) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.phone-drawer .phone-area-row button {
+  width: auto;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  padding-inline: 6px;
+}
