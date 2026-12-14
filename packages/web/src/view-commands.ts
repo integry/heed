@@ -6,7 +6,6 @@ import type { RadarBand } from "@heedwork/core";
  * every command that changes work, goes on to the command interpreter.
  */
 export type ViewCommand =
-  | { type: "size"; large: boolean }
   | { type: "zoom"; band: RadarBand | null }
   | { type: "open"; query: string }
   | { type: "history" }
@@ -19,8 +18,6 @@ export type ViewCommand =
 
 /** The view commands, as documented in the architecture spec (2.0). */
 export const VIEW_COMMANDS = [
-  "larger view",
-  "normal view",
   "zoom into today",
   "zoom out",
   "reset view",
@@ -49,8 +46,6 @@ export function parseViewCommand(raw: string): ViewCommand | null {
     .replace(/\s+/g, " ")
     .toLowerCase();
   if (!text) return null;
-  if (text === "larger view" || text === "normal view")
-    return { type: "size", large: text === "larger view" };
   const zoom = /^(?:zoom|focus)(?: in)?(?: into| to| on)? (?:the )?(.+)$/.exec(
     text,
   );

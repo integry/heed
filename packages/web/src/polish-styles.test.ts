@@ -17,10 +17,10 @@ function rule(source: string, selector: string) {
   return flat.slice(flat.indexOf("{", at) + 1, flat.indexOf("}", at));
 }
 
-it("fills the Today and Larger view toggles dark while pressed", () => {
+it("fills the Today toggle dark while pressed", () => {
   const pressed = rule(
     radarCss,
-    '.radar-view-controls button[aria-pressed="true"], .radar-zoom-controls .radar-today-toggle[aria-pressed="true"]',
+    '.radar-zoom-controls .radar-today-toggle[aria-pressed="true"]',
   );
   expect(pressed).toMatch(/background: var\(--text\)/);
   expect(pressed).toMatch(/color: var\(--radar-card\)/);
@@ -381,9 +381,9 @@ it("reveals the headline and the right column with transforms and opacity only",
   expect(rule(attentionCss, ".command-prompts")).toMatch(/min-height: calc/);
 });
 
-it("lays the desktop page out as one grid: a 380 px rail beside the radar", () => {
+it("lays the desktop page out as one grid: a narrow rail beside the radar", () => {
   expect(attentionCss).toMatch(/--layout-max: 1360px/);
-  expect(attentionCss).toMatch(/--rail-width: clamp\(300px, 31vw, 380px\)/);
+  expect(attentionCss).toMatch(/--rail-width: clamp\(300px, 31vw, 350px\)/);
   expect(attentionCss).toMatch(/--stage-gap: 16px/);
   expect(rule(attentionCss, ".attention-stage")).toMatch(
     /grid-template-columns: minmax\(0, 1fr\) var\(--rail-width\)/,
@@ -396,6 +396,13 @@ it("lays the desktop page out as one grid: a 380 px rail beside the radar", () =
     ".attention-header",
   );
   expect(header).toMatch(/display: grid/);
+  expect(header).toContain("grid-template-columns: auto minmax(0, 1fr) auto");
+  const heading = rule(
+    attentionCss,
+    '.attention-header :is(.day-sentence h1:not([data-needs="true"]), .needs-headline)',
+  );
+  expect(heading).toContain("text-overflow: ellipsis");
+  expect(heading).toContain("white-space: nowrap");
   expect(header).toMatch(/align-items: center/);
 });
 

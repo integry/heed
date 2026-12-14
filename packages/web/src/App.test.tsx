@@ -789,6 +789,7 @@ it("clears the line, shows working in the line, and drains queued commands in or
   // Selecting work on the radar dismisses the floating reply and its thread.
   expect(thread.isConnected).toBe(false);
   expect(screen.queryByText("Prepared the release.")).toBeNull();
+  expect(draft.value).toBe("Work in progress");
 });
 
 const heavySnapshot = {
