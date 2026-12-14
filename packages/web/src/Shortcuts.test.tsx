@@ -28,10 +28,11 @@ function fixture() {
   vi.useFakeTimers();
   const run = vi.fn();
   const fill = vi.fn();
-  const tree = (text: string) => (
+  const tree = (text: string, scope?: string) => (
     <div className="command-prompts">
       <Shortcuts
         entries={[{ label: "Today", text }]}
+        activationScope={scope}
         run={run}
         manage={vi.fn()}
         fill={fill}
@@ -44,7 +45,7 @@ function fixture() {
     run,
     fill,
     button: screen.getByRole("button", { name: "Today" }),
-    update: (text: string) => view.rerender(tree(text)),
+    update: (text: string, scope?: string) => view.rerender(tree(text, scope)),
   };
 }
 
@@ -86,5 +87,17 @@ it("discards a pending mouse activation when the command changes", () => {
   fireEvent.click(button, { detail: 1 });
   update("add wrong task");
   act(() => vi.advanceTimersByTime(550));
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("cancels the activation when the target changes, even if it changes back", () => {
+  const { run, button, update } = fixture();
+  update("done", "Alpha");
+  press(button, "mouse");
+  fireEvent.click(button, { detail: 1 });
+  act(() => vi.advanceTimersByTime(250));
+  update("done", "Beta");
+  update("done", "Alpha");
+  act(() => vi.advanceTimersByTime(500));
   expect(run).not.toHaveBeenCalled();
 });

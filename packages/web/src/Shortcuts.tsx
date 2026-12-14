@@ -10,18 +10,21 @@ type Gesture = {
 };
 export function Shortcuts({
   entries,
+  activationScope,
   disabled,
   run,
   manage,
   fill,
 }: {
   entries: ShortcutList;
+  /** Selection/editor identity; changing it cancels rather than retargeting. */
+  activationScope?: string;
   disabled: boolean;
   run: (command: string) => void;
   manage: (command: string) => void;
   fill: (text: string) => void;
 }) {
-  const revision = JSON.stringify(entries);
+  const revision = JSON.stringify([activationScope, entries]);
   const hold = useRef<number>(undefined);
   const click = useRef<{ index: number; timer: number }>(undefined);
   const press = useRef<{ index: number; revision: string; edit: boolean }>(

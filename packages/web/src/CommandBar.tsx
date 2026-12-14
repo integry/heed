@@ -1552,6 +1552,7 @@ export function CommandBar({
   compact = false,
   compactHistory = false,
   shortcuts,
+  shortcutScope,
   hideShortcuts = false,
   loading = false,
   promptList = [],
@@ -1581,6 +1582,7 @@ export function CommandBar({
   /** On heavy days the thread opens only through an explicit history control. */
   compactHistory?: boolean;
   shortcuts?: ShortcutList;
+  shortcutScope?: string;
   hideShortcuts?: boolean;
   loading?: boolean;
   promptList?: readonly string[];
@@ -1944,6 +1946,11 @@ export function CommandBar({
           {!loading && entries && (
             <Shortcuts
               entries={entries}
+              activationScope={JSON.stringify([
+                shortcutScope,
+                command.draft,
+                command.working,
+              ])}
               disabled={disabled}
               run={runShortcut}
               manage={manageShortcut}

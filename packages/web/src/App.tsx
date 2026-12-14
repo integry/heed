@@ -2837,6 +2837,16 @@ function Workspace({
           shortcuts={
             loading ? [] : (state.settings?.shortcuts ?? defaultShortcuts)
           }
+          shortcutScope={JSON.stringify([
+            inspected?.id,
+            replyTarget?.id,
+            panel,
+            lens.id,
+            commandProject,
+            reviewing,
+            radarView.large,
+            phoneTab,
+          ])}
           hideShortcuts={firstRun}
           loading={loading}
           promptList={
