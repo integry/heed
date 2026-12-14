@@ -1524,6 +1524,21 @@ export class Workspace<
     this.#broadcast({ type: "EVENT_APPEND", event });
   }
 
+  // Keep the project directory and canvas in a single snapshot. Don't send
+  // project logos through the DO boundary or repeat these in command context.
+  getMcpCanvas(input: z.input<typeof CanvasQuerySchema>) {
+    const projects = this.#sql
+      .exec<{ id: string; name: string; area: string | null }>(
+        "SELECT id, substr(name, 1, 120) AS name, area FROM projects ORDER BY sort, name LIMIT 201",
+      )
+      .toArray();
+    return {
+      ...this.getCanvas(input),
+      projects: projects.slice(0, 200),
+      projects_may_have_more: projects.length > 200,
+    };
+  }
+
   getCanvas(input: z.input<typeof CanvasQuerySchema> = {}) {
     const { project, parent_id, query, include_done, limit } = parseInput(
       CanvasQuerySchema,
@@ -1928,11 +1943,25 @@ export class Workspace<
   /** Places a project in the sector order. Returns the projects it renumbered. */
   setAreas(actor: Actor, input: AreaChanges) {
     requireSteering(actor, "change project areas");
-    const { rows } = parseInput(AreaChangesSchema, input);
+    const { rows, renameFrom } = parseInput(AreaChangesSchema, input);
     const byId = new Map(rows.map((r) => [r.id, r]));
     if (byId.size !== rows.length || byId.has(INBOX_PROJECT_ID))
       throw new Error("Choose unique non-Inbox projects.");
     const projects = this.listProjects();
+    if (renameFrom) {
+      const after = rows[0].after;
+      if (
+        rows.some((row) => row.before !== renameFrom || row.after !== after) ||
+        projects.some(
+          (p) =>
+            !byId.has(p.id) &&
+            p.area &&
+            (p.area === renameFrom ||
+              (after && areaKey(p.area) === areaKey(after))),
+        )
+      )
+        throw new Error("Area membership changed. Try again.");
+    }
     const names = new Map<string, string>();
     for (const project of projects) {
       const row = byId.get(project.id);

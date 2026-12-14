@@ -1124,6 +1124,8 @@ function ChatExchange({
                     // The first is what the reply proposes: a real primary
                     // button. Any others are secondary alternatives.
                     className="chat-suggestion"
+                    // Keep the quick prompts in place until the click lands.
+                    onMouseDown={(event) => event.preventDefault()}
                     data-primary={index === 0 || undefined}
                     disabled={!live}
                     onClick={(event) => {
@@ -1222,6 +1224,9 @@ function PhoneOutcome({
     <div
       className="phone-outcome"
       role="status"
+      // Blurring the input hides quick prompts and moves the strip between
+      // pointer down and click, so a first tap on Undo would miss.
+      onMouseDown={(event) => event.preventDefault()}
       onFocus={(event) =>
         setInteracting(event.target.matches(":focus-visible"))
       }

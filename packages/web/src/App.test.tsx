@@ -704,6 +704,48 @@ async function openCommandBar(...results: (Response | Promise<Response>)[]) {
   return { draft, send, submit, bodies };
 }
 
+it("waits for confirmation of an Area proposal and undoes it locally", async () => {
+  const member = { ...project, id: "course", name: "Training" };
+  const rows = [{ id: member.id, before: null, after: "Study" }];
+  const { send, submit } = await openCommandBar(
+    commandResult("Study: " + member.name, {
+      suggestions: [
+        { label: "Confirm", text: "Confirm Area assignments", areas: { rows } },
+      ],
+    }),
+  );
+  const socket = TestSocket.current;
+  socket.receive({ type: "PROJECT_UPSERT", seq: 2, project: member });
+  socket.send.mockClear();
+  send("group my projects into Work and Study");
+  const confirm = await screen.findByRole("button", { name: "Confirm" });
+  expect(socket.send).not.toHaveBeenCalled();
+  fireEvent.click(confirm);
+  await waitFor(() =>
+    expect(socket.latestRequest()).toMatchObject({
+      type: "SET_AREAS",
+      input: { rows },
+    }),
+  );
+  socket.receive({
+    type: "ACK",
+    seq: 3,
+    requestId: socket.latestRequest().requestId,
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(socket.latestRequest()).toMatchObject({
+    type: "SET_AREAS",
+    input: { rows: [{ id: member.id, before: "Study", after: null }] },
+  });
+  socket.receive({
+    type: "ACK",
+    seq: 4,
+    requestId: socket.latestRequest().requestId,
+  });
+  await screen.findByText("Command undone.");
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
 function deferredCommandResult() {
   let resolve!: (response: Response) => void;
   const promise = new Promise<Response>((complete) => {

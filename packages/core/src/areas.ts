@@ -8,6 +8,9 @@ export const AreaNameSchema = z
   .max(24)
   .regex(/^[^\p{Cc}]+$/u);
 export const AreaChangesSchema = z.strictObject({
+  // Renames/removals are a whole-group operation, even when a stale
+  // client has not received a newly assigned member yet.
+  renameFrom: AreaNameSchema.optional(),
   rows: z
     .array(
       z.strictObject({
@@ -69,6 +72,7 @@ export function renameArea(
   )
     throw new Error("An Area with that name already exists.");
   return AreaChangesSchema.parse({
+    renameFrom: group[0].area!,
     rows: group.map((p) => ({ id: p.id, before: p.area!, after })),
   });
 }

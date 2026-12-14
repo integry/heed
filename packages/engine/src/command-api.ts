@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   AreaNameSchema,
+  areaKey,
   assignAreas,
   INBOX_PROJECT_ID,
   AddItemSchema,
@@ -110,6 +111,15 @@ const instructions = [
   "Use suggest_replies to offer up to three follow-up replies only when you made a judgement call the user may want reversed or changed (for example you chose a parent, project or date they did not state, did not create a project, or picked one of several matching items), or when a clear next step exists. For example, when an item named after no existing project went under the selected item, offer creating that project and moving the item there. Never suggest anything the user just asked for, in this or any other wording, anything that is already done, including by this command or an earlier one, or a project or placement that already exists. When the user accepted an earlier suggestion and it succeeded, there is usually nothing left to suggest: do not call suggest_replies. Before calling it, check every option against the new message, the changes made and the workspace, and drop those that would change nothing. Prefer concrete alternatives over generic ones, and do not suggest undo because the UI already offers it. Write each text as a complete request that names its items and projects. Call it after all other tools have succeeded, as the last tool call, in the same reply as the summary text.",
 ].join("\n");
 
+const assignments = z.strictObject({
+  rows: z
+    .array(z.strictObject({ id: z.string(), area: AreaNameSchema }))
+    .min(1)
+    .max(100),
+});
+const areaParameters = z.toJSONSchema(assignments, { io: "input" });
+delete areaParameters.$schema;
+
 type WorkspaceStub = ReturnType<typeof getWorkspaceStub>;
 
 function formatSummary(text: string) {
@@ -147,22 +157,24 @@ export async function runCommand(
   const grouping = /^group my projects into (.+?)\.?$/i.exec(message.trim());
   const requested = grouping?.[1]
     .split(/\s+and\s+|,\s*/i)
-    .map((name) => AreaNameSchema.parse(name));
-  const assignments = z.strictObject({
-    rows: z
-      .array(z.strictObject({ id: z.string(), area: AreaNameSchema }))
-      .min(1)
-      .max(100),
-  });
-  const parameters = z.toJSONSchema(assignments, { io: "input" });
-  delete parameters.$schema;
+    .map((name) => name.trim());
+  if (
+    requested &&
+    (!requested.every((name) => AreaNameSchema.safeParse(name).success) ||
+      new Set(requested.map(areaKey)).size !== requested.length)
+  )
+    return {
+      summary: "Choose distinct Area names between 1 and 24 characters.",
+      needsClarification: false,
+      changes: [],
+    };
   const tools = requested
     ? [
         {
           name: "propose_areas",
           description:
             "Propose a grouping for each project except Inbox, using the requested area names. Use exact project IDs. The user must confirm.",
-          parameters,
+          parameters: areaParameters,
         },
       ]
     : [
@@ -232,7 +244,8 @@ export async function runCommand(
                   areas.rows.some(
                     (row) =>
                       row.id === p.id &&
-                      row.after?.toLowerCase() === name.toLowerCase(),
+                      row.after &&
+                      areaKey(row.after) === areaKey(name),
                   ),
                 )
                 .map((p) => p.name)

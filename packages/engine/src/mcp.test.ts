@@ -987,7 +987,10 @@ it("shares project Area operations with the canvas and refuses report edits", as
   await set(token, "ProPR", "Work");
   await set(token, "Goforex", "work");
   for (const tool of ["list_projects", "get_canvas"])
-    expect((await call(reporter, tool)).structuredContent).toMatchObject({
+    expect(
+      (await call(reporter, tool, tool === "get_canvas" ? { limit: 1 } : {}))
+        .structuredContent,
+    ).toMatchObject({
       projects: expect.arrayContaining(
         ["ProPR", "Goforex"].map((name) =>
           expect.objectContaining({ name, area: "Work" }),
