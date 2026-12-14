@@ -1,3 +1,4 @@
+import { FullScreenButton } from "./FullScreenButton";
 import { consumeDismissal } from "./popover";
 import { zoomIdentity, type ZoomTransform } from "d3-zoom";
 import { nestProblem, nestTarget } from "./radar-nesting";
@@ -1395,8 +1396,7 @@ export function splitHint(text: string): string[] {
 }
 
 export function RadarLens({
-  radarFrame,
-  viewControls,
+  radarHidden,
   tree,
   projects: allProjects,
   items,
@@ -1621,7 +1621,7 @@ export function RadarLens({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [radarFrame]);
+  }, [radarHidden]);
   // The zoom transform at the start of a gesture, for the drag layer.
   const [dragTransform, setDragTransform] = useState<string>();
   // The empty spot clicked to start a new item, and the prefix it gave.
@@ -6222,7 +6222,7 @@ export function RadarLens({
               +
             </button>
           </div>
-          {viewControls}
+          {!phone && document.fullscreenEnabled && <FullScreenButton />}
         </div>
       </div>
     </div>

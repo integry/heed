@@ -120,7 +120,10 @@ export function NeedsHeadline({
         { group, prefix, detail, suffix },
         (candidate) => {
           sample.textContent = candidate;
-          return sample.offsetHeight <= height;
+          return (
+            sample.offsetHeight <= height &&
+            sample.scrollWidth <= el.clientWidth
+          );
         },
       );
       sample.remove();
