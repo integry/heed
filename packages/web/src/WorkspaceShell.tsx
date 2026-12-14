@@ -9,7 +9,6 @@
 import type { CanvasItem } from "@heedwork/core";
 import { Microphone } from "./CommandBar";
 import { voiceAvailable } from "./command-voice";
-import { LargeViewControls, useLargeView } from "./LargeView";
 import type { Lens } from "./lenses";
 import { readPhoneTab, usePhone } from "./phone-layout";
 import type { SaveMutation } from "./workspace-controls";
@@ -86,7 +85,6 @@ const noSave: SaveMutation = () => new Promise(() => {});
  */
 export function SessionShell({ lens, status }: { lens: Lens; status: string }) {
   const phone = usePhone();
-  const view = useLargeView(lens.id === "radar");
   const tab = readPhoneTab();
   const now = Date.now();
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -112,7 +110,6 @@ export function SessionShell({ lens, status }: { lens: Lens; status: string }) {
   return (
     <div
       className="attention-app"
-      data-view={view.large ? "large" : undefined}
       data-phone-tab={phone ? tab : undefined}
       data-cold-start="loading"
     >
@@ -153,10 +150,6 @@ export function SessionShell({ lens, status }: { lens: Lens; status: string }) {
           <div className="attention-lens">
             {Radar && (
               <Radar
-                radarFrame={view.large ? "large" : "normal"}
-                viewControls={
-                  view.available ? <LargeViewControls view={view} /> : undefined
-                }
                 tree={[]}
                 projects={[]}
                 items={noItems}

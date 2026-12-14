@@ -120,7 +120,6 @@ import {
   nextColdStartPhase,
   type ColdStartPhase,
 } from "./radar-cold-start";
-import { LargeViewControls, useLargeView } from "./LargeView";
 import { matchItem, parseViewCommand } from "./view-commands";
 import { shortWeekday } from "./radar-drop-target";
 import { RADAR_BANDS, RADAR_LABELS, scheduleForRing } from "./radar-geometry";
@@ -662,7 +661,8 @@ function Workspace({
       ? linkedItem.item
       : undefined;
   const inspected = selected ?? fallback;
-  const radarView = useLargeView(lens.id === "radar", shell);
+  const phone = usePhone();
+  const desktopRadar = !phone && lens.id === "radar";
   // A waiting answer belongs to the question it was picked for: when that
   // question is replaced, answered elsewhere or closed, the answer is dropped.
   useEffect(() => {
@@ -884,11 +884,6 @@ function Workspace({
       Boolean(activePick) ||
       document.querySelector("dialog[open]") !== null,
   );
-  const toggleView = useEffectEvent(() => {
-    if (!radarView.available || ownsEscape() || loading) return false;
-    radarView.change(!radarView.large);
-    return true;
-  });
   const goUp = useEffectEvent((target: EventTarget | null) => {
     if (
       target instanceof Element &&
@@ -896,7 +891,7 @@ function Workspace({
         "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog, [role='dialog']",
       ) &&
       !(
-        radarView.large &&
+        desktopRadar &&
         target === command.line.current &&
         !command.draft.trim()
       )
@@ -904,12 +899,11 @@ function Workspace({
       return false;
     // Review belongs to this same stack, not a separate capture listener:
     // a menu, dialog or editor must have the first chance to consume Escape.
-    if (radarView.large && replyId) exitReply();
-    else if ((reviewing || radarView.large) && inspected) closeItemCard();
-    else if ((reviewing || radarView.large) && teaching) setTeaching(null);
-    else if (radarView.large && dismissConversation.current?.()) return true;
+    if (desktopRadar && replyId) exitReply();
+    else if ((reviewing || desktopRadar) && inspected) closeItemCard();
+    else if ((reviewing || desktopRadar) && teaching) setTeaching(null);
+    else if (desktopRadar && dismissConversation.current?.()) return true;
     else if (reviewing) setReviewing(false);
-    else if (radarView.large) radarView.change(false);
     else if (phone && inGraph && inspected) closeItemCard();
     else if (inGraph) closeGraph();
     else if (radarViews.length)
@@ -964,8 +958,6 @@ function Workspace({
           ))
       )
         return;
-      if (event.key.toLowerCase() === "f" && toggleView())
-        event.preventDefault();
       if (!/^[1-4]$/.test(event.key)) return;
       const next = registry[Number(event.key) - 1];
       if (next) {
@@ -1318,7 +1310,6 @@ function Workspace({
   // projects left off the radar for having nothing drawn.
   const counts = countParts(derived.counts);
   // Only List/Radar persists. A drawer destination is local to this visit.
-  const phone = usePhone();
   const [phoneTab, setPhoneTab] = useState<PhoneTab>(readPhoneTab);
   const [place, setPlace] = useState<PhonePlace | null>(null);
   const phoneScroll = useRef<HTMLElement>(null);
@@ -1711,8 +1702,8 @@ function Workspace({
 
   function exitReply() {
     // Don't leave an empty editor swallowing the next Escape, which
-    // should dismiss the item or return to Normal view.
-    if (radarView.large) command.line.current?.blur();
+    // should dismiss the item.
+    if (desktopRadar) command.line.current?.blur();
     setReplyId(undefined);
     command.setDraft("");
     command.setSummary("");
@@ -1882,11 +1873,6 @@ function Workspace({
     const note = (text: string, undo?: () => void) =>
       toasts.actions.show({ text, undo, quiet: true, key: "view-command" });
     switch (wanted.type) {
-      case "size":
-        if (wanted.large && !radarView.available)
-          note("Larger view needs a wide radar window.");
-        else radarView.change(wanted.large);
-        return true;
       case "zoom":
         if (!zoomBand(wanted.band)) return false;
         // Undo goes back to the whole radar.
@@ -2346,7 +2332,6 @@ function Workspace({
     <div
       className="attention-app"
       ref={shell}
-      data-view={radarView.large ? "large" : undefined}
       // A new workspace's phone shows the List view, where its card sits.
       data-phone-tab={visiblePhoneTab}
       data-first-run={firstRun || undefined}
@@ -2519,18 +2504,7 @@ function Workspace({
             onPointerLeave={() => reviewing && setLinkedId(null)}
           >
             <LensComponent
-              radarFrame={
-                visiblePhoneTab === "list"
-                  ? "hidden"
-                  : radarView.large
-                    ? "large"
-                    : "normal"
-              }
-              viewControls={
-                radarView.available ? (
-                  <LargeViewControls view={radarView} />
-                ) : undefined
-              }
+              radarHidden={visiblePhoneTab === "list"}
               tree={tree}
               projects={projects}
               items={view.items}
@@ -3162,6 +3136,13 @@ export function App({
   scopeSignal?: AbortSignal;
   onWorkspaceChange?: () => void;
 } = {}) {
+  useEffect(() => {
+    try {
+      localStorage.removeItem("heed.radarView");
+    } catch {
+      // Storage can be disabled. Desktop layout no longer depends on it.
+    }
+  }, []);
   const [session, setSession] = useState<Session>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [expireSession] = useState(() => (devLoginEnabled = false) => {

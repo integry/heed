@@ -391,21 +391,18 @@ it("gives a project the same colour on the radar and in History, with hidden and
   );
 });
 
-function wideWindow(reduce = false) {
+function desktopWindow() {
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches:
-      query === "(min-width: 1600px)" ||
-      query === "(min-width: 761px)" ||
-      (reduce && query === "(prefers-reduced-motion: reduce)"),
+    matches: query === "(min-width: 761px)",
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
 }
 
 it.each(["large", "pinned"])(
-  "keeps the day stream beside a remembered %s radar, even with an item open",
+  "clears the %s preference and keeps the day stream, even with an item open",
   async (saved) => {
-    wideWindow();
+    desktopWindow();
     localStorage.setItem("heed.radarView", saved);
     await open(
       Array.from({ length: 8 }, (_, i) => ({
@@ -420,10 +417,13 @@ it.each(["large", "pinned"])(
     const stream = screen.getByRole("complementary", { name: "Day stream" });
     expect(stream.querySelectorAll(".attention-row")).toHaveLength(8);
     expect(screen.queryByRole("button", { name: /pin rail/i })).toBeNull();
-    const toggle = screen.getByRole("button", { name: "Larger view" });
-    expect(toggle.title).toBe("Exit Larger view (F or Esc)");
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    expect(toggle.textContent).toBe("Larger view");
+    expect(localStorage.getItem("heed.radarView")).toBeNull();
+    expect(
+      screen.queryByRole("button", {
+        name: /Larger view|View options|Full screen/,
+      }),
+    ).toBeNull();
+    expect(fireEvent.keyDown(window, { key: "f" })).toBe(true);
     fireEvent.click(stream.querySelector(".attention-row")!);
     expect(
       within(stream).getByRole("region", { name: "Selected item" }),
@@ -442,9 +442,7 @@ it.each(["large", "pinned"])(
     ).toBeTruthy();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("region", { name: "Selected item" })).toBeNull();
-    expect(
-      document.querySelector(".attention-app[data-view=large]"),
-    ).toBeTruthy();
+    expect(document.querySelector(".attention-app[data-view]")).toBeNull();
     expect(screen.getByRole("complementary", { name: "Day stream" })).toBe(
       stream,
     );
@@ -452,10 +450,9 @@ it.each(["large", "pinned"])(
 );
 
 it.each(["command", "radar"])(
-  "exits reply mode before Larger view with focus on the %s",
+  "exits reply mode with focus on the %s",
   async (focus) => {
-    wideWindow();
-    localStorage.setItem("heed.radarView", "large");
+    desktopWindow();
     await open([
       { ...goal, handoff: 1, handoff_note: "Ready?", agent_name: "Codex" },
     ]);
@@ -466,17 +463,13 @@ it.each(["command", "radar"])(
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(document.activeElement).not.toBe(line());
     expect(document.querySelector(".command-reply-context")).toBeNull();
-    expect(localStorage.getItem("heed.radarView")).toBe("large");
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(localStorage.getItem("heed.radarView")).toBe("normal");
   },
 );
 
 it.each(["command", "item"])(
-  "dismisses a model reply before leaving Larger after focusing the %s",
+  "dismisses a model reply after focusing the %s",
   async (focus) => {
-    wideWindow();
-    localStorage.setItem("heed.radarView", "large");
+    desktopWindow();
     await open();
     await type("what should I do first?");
     const conversation = screen.getByRole("region", {
@@ -497,127 +490,66 @@ it.each(["command", "item"])(
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(conversation.isConnected).toBe(false);
     if (focus === "command") expect(document.activeElement).toBe(line());
-    expect(localStorage.getItem("heed.radarView")).toBe("large");
-    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-    expect(localStorage.getItem("heed.radarView")).toBe("normal");
   },
 );
 
-it("changes size locally and preserves an open item, draft and radar on F and Escape", async () => {
-  wideWindow();
-  await open();
-  const radar = document.querySelector(".radar-frame");
-  await type("larger view");
-  ranInBrowser();
-  expect(localStorage.getItem("heed.radarView")).toBe("large");
-  await type("normal view");
-  ranInBrowser();
-  await type("open failover");
-  const card = screen.getByRole("region", { name: "Selected item" });
-  fireEvent.change(line(), { target: { value: "still editing" } });
-  fireEvent.keyDown(line(), { key: "f" });
-  fireEvent.keyDown(window, { key: "f", ctrlKey: true });
-  fireEvent.keyDown(window, { key: "f", repeat: true });
-  expect(localStorage.getItem("heed.radarView")).toBe("normal");
-  fireEvent.keyDown(window, { key: "f" });
-  expect(localStorage.getItem("heed.radarView")).toBe("large");
-  expect(screen.getByRole("region", { name: "Selected item" })).toBe(card);
-  fireEvent.keyDown(window, { key: "Escape" });
-  expect(localStorage.getItem("heed.radarView")).toBe("large");
-  expect(screen.queryByRole("region", { name: "Selected item" })).toBeNull();
-  fireEvent.keyDown(window, { key: "Escape" });
-  expect(localStorage.getItem("heed.radarView")).toBe("normal");
-  expect(document.querySelector(".radar-frame")).toBe(radar);
-  expect(line().value).toBe("still editing");
-});
-
-it("never enters fullscreen implicitly or animates with reduced motion", async () => {
-  wideWindow(true);
-  const request = vi.fn().mockResolvedValue(undefined);
-  const animate = vi.fn();
-  const enabled = Object.getOwnPropertyDescriptor(
-    document,
-    "fullscreenEnabled",
-  );
-  Object.defineProperty(document, "fullscreenEnabled", {
-    value: true,
-    configurable: true,
+it("requests fullscreen only on click, follows native changes and reports failure", async () => {
+  desktopWindow();
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("denied"));
+  const exit = vi.fn().mockResolvedValue(undefined);
+  let active: Element | null = null;
+  Object.defineProperties(document, {
+    fullscreenEnabled: { value: true, configurable: true },
+    fullscreenElement: { get: () => active, configurable: true },
+    exitFullscreen: { value: exit, configurable: true },
   });
   Object.defineProperty(document.documentElement, "requestFullscreen", {
     value: request,
     configurable: true,
   });
   try {
-    await open([
-      { ...goal, scheduled_on: "2024-03-27", progress: { done: 0, total: 0 } },
-    ]);
-    const radar = document.querySelector<HTMLElement>(".radar-frame")!;
-    radar.animate = animate;
-    vi.spyOn(radar, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(10, 20, 1200, 820),
+    await open();
+    const button = screen.getByRole("button", { name: "Full screen" });
+    expect(button.parentElement).toBe(
+      document.querySelector(".radar-footer")?.lastElementChild,
     );
-    const toggle = screen.getByRole("button", { name: "Larger view" });
-    expect(toggle.getAttribute("aria-pressed")).toBe("false");
-    expect(toggle.title).toBe("Larger view (F)");
-    fireEvent.click(toggle);
-    expect(
-      screen.getByRole("button", { name: "Larger view", pressed: true }),
-    ).toBe(toggle);
-    expect(animate).not.toHaveBeenCalled();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Review 1 rolled over" }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Heed workspace menu" }),
-    );
-    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-    expect(screen.getByRole("button", { name: "Done reviewing" })).toBeTruthy();
-    const menu = screen.getByRole("button", { name: "View options" });
-    fireEvent.click(menu);
-    fireEvent.keyDown(menu, { key: "Escape" });
-    expect(screen.queryByRole("button", { name: "Full screen" })).toBeNull();
-    expect(localStorage.getItem("heed.radarView")).toBe("large");
     expect(request).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Done reviewing" })).toBeTruthy();
-    fireEvent.keyDown(menu, { key: "Escape" });
-    expect(screen.queryByRole("button", { name: "Done reviewing" })).toBeNull();
-    expect(localStorage.getItem("heed.radarView")).toBe("large");
-    fireEvent.click(menu);
-    fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+    fireEvent.click(button);
     expect(request).toHaveBeenCalledOnce();
+    active = document.documentElement;
+    fireEvent(document, new Event("fullscreenchange"));
+    fireEvent.click(screen.getByRole("button", { name: "Exit full screen" }));
+    expect(exit).toHaveBeenCalledOnce();
+    active = null;
+    fireEvent(document, new Event("fullscreenchange"));
+    fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
+    expect(await screen.findByText("Full screen unavailable")).toBeTruthy();
   } finally {
     Reflect.deleteProperty(document.documentElement, "requestFullscreen");
-    if (enabled) Object.defineProperty(document, "fullscreenEnabled", enabled);
-    else Reflect.deleteProperty(document, "fullscreenEnabled");
+    for (const key of [
+      "fullscreenEnabled",
+      "fullscreenElement",
+      "exitFullscreen",
+    ])
+      Reflect.deleteProperty(document, key);
   }
 });
 
-it("leaves smaller windows alone without forgetting the wide view", async () => {
-  localStorage.setItem("heed.radarView", "large");
-  await open();
-  fireEvent.keyDown(window, { key: "f" });
-  await type("larger view");
-  ranInBrowser();
-  expect(document.querySelector(".attention-app[data-view]")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Larger view" })).toBeNull();
-  expect(localStorage.getItem("heed.radarView")).toBe("large");
-});
-
 it.each(["notification", "empty"])(
-  "keeps the remembered wide shell stable for a %s start",
+  "keeps the desktop shell stable for a %s start",
   async (scenario) => {
-    wideWindow();
-    localStorage.setItem("heed.radarView", "large");
+    desktopWindow();
     const empty = scenario === "empty";
     if (!empty) window.history.replaceState(null, "", "/?item=goal");
     render(<App />);
-    const large = () =>
-      document.querySelector(
-        ".attention-app[data-view=large] .attention-stream",
-      );
-    expect(large()).toBeTruthy();
+    const stream = () =>
+      document.querySelector(".attention-app .attention-stream");
+    expect(stream()).toBeTruthy();
     await waitFor(() => expect(TestSocket.current).toBeDefined());
-    expect(large()).toBeTruthy();
+    expect(stream()).toBeTruthy();
     TestSocket.current!.receive(
       empty
         ? {
@@ -627,7 +559,7 @@ it.each(["notification", "empty"])(
           }
         : snapshot,
     );
-    expect(large()).toBeTruthy();
+    expect(stream()).toBeTruthy();
     expect(
       screen.getByRole("region", {
         name: empty ? "Get started" : "Selected item",

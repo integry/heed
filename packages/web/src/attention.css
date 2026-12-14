@@ -222,7 +222,7 @@ button.wordmark-trigger:hover,
  */
 .attention-app {
   --layout-max: 1360px;
-  --rail-width: clamp(300px, 31vw, 380px);
+  --rail-width: clamp(300px, 31vw, 350px);
   --stage-gap: 16px;
 }
 
@@ -3173,39 +3173,53 @@ button.chat-chip:hover {
  * layout above).
  */
 @media (min-width: 761px) {
-  /* Larger view animates the whole card beyond its final bounds. The
-     radar frame clips its drawing; the outer lens must not scroll it. */
-  .attention-field[data-lens="radar"] > .attention-lens {
-    overflow: visible;
+  .attention-app {
+    padding-block: max(8px, env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-bottom));
   }
 
-  /* The header row: the wordmark, then the headline block on the left,
-     flush with the radar card; the date and agent pill on the right, flush
-     with the rail's right edge and centred on the headline block. */
   .attention-header {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: var(--stage-gap);
-    row-gap: 2px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--stage-gap);
     align-items: center;
   }
 
-  .attention-header > .wordmark-menu {
-    grid-column: 1 / -1;
-    justify-self: start;
-  }
-
   .attention-header > .day-sentence {
-    grid-column: 1;
-    grid-row: 2;
+    display: flex;
     min-width: 0;
+    align-items: center;
+    gap: 16px;
     margin: 0;
   }
 
-  .attention-header > .attention-meta {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: end;
+  .attention-header .day-counts {
+    margin: 0;
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .attention-header .day-sentence h1 {
+    font-size: 19px;
+    line-height: 1.25;
+    height: 1lh;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .attention-header
+    :is(.day-sentence h1:not([data-needs="true"]), .needs-headline) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .attention-app[data-first-run] .radar-footer {
+    display: flex;
+  }
+
+  .attention-app[data-first-run] .radar-footer > :not(.radar-view-controls) {
+    visibility: hidden;
   }
 
   /* The right column is one full-height card, the radar card's twin: the
@@ -3282,6 +3296,17 @@ button.chat-chip:hover {
   }
 }
 
+/* Let counts keep their own line before they crowd the headline. */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .attention-header > .day-sentence {
+    display: block;
+  }
+
+  .attention-header .day-counts {
+    white-space: normal;
+  }
+}
+
 /* The workspace menu on a phone. */
 @media (max-width: 760px) {
   /* The same menu, as wide as the page inside its gutter, with rows a
@@ -3308,15 +3333,11 @@ button.chat-chip:hover {
 @media (min-width: 1600px) {
   .attention-app {
     --layout-max: min(2560px, 150vw - 1040px);
-    --rail-width: clamp(380px, 20vw + 60px, 480px);
+    --rail-width: clamp(350px, 18vw + 16px, 400px);
   }
 
   .attention-app .command-bar {
     width: min(100%, clamp(640px, 40vw, 880px));
-  }
-
-  .attention-header .day-sentence h1 {
-    font-size: clamp(36px, 1.6vw + 10px, 44px);
   }
 
   .attention-stream .attention-row,
@@ -3327,53 +3348,6 @@ button.chat-chip:hover {
   .command-field input,
   .command-prefill-hint {
     font-size: clamp(16px, 10.7px + 0.333vw, 19.2px);
-  }
-
-  .attention-app[data-view="large"] {
-    /* Selection replaces the contents, never the geometry, of this column. */
-    --rail-width: clamp(350px, 18vw + 16px, 400px);
-    padding-block: max(8px, env(safe-area-inset-top))
-      max(8px, env(safe-area-inset-bottom));
-  }
-
-  [data-view="large"] .attention-header {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-
-  [data-view="large"]
-    .attention-header
-    > :is(.wordmark-menu, .day-sentence, .attention-meta) {
-    grid-area: auto;
-  }
-
-  [data-view="large"] .day-sentence {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-  }
-
-  [data-view="large"] .day-counts {
-    margin: 0;
-    flex: none;
-    white-space: nowrap;
-  }
-
-  [data-view="large"] .day-sentence h1 {
-    font-size: 19px;
-    min-width: 0;
-    flex: 1;
-  }
-
-  [data-view="large"] :is(.command-prompts, .attention-hint) {
-    display: none;
-  }
-
-  .attention-app[data-first-run] .radar-footer {
-    display: flex;
-  }
-
-  .attention-app[data-first-run] .radar-footer > :not(.radar-view-controls) {
-    visibility: hidden;
   }
 }
 
