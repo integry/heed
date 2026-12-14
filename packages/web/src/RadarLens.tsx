@@ -6111,7 +6111,14 @@ function RadarPane({
                     return (
                       <g
                         key={band}
-                        transform={translate(label.point)}
+                        transform={translate(
+                          groupIds && band === "backlog"
+                            ? {
+                                ...label.point,
+                                x: label.point.x + 64 / labelScale,
+                              }
+                            : label.point,
+                        )}
                         data-band={band}
                         data-focused={RADAR_BANDS[focus] === band || undefined}
                         className="radar-band-label"
