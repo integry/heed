@@ -177,6 +177,79 @@ it.skipIf(!executablePath).each([0, 2, 3, 4])(
           ),
         ).toBe(true);
       }
+      // One toolbar owns every visible radar, without stealing keys from menus.
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await expect.poll(() => panels.count()).toBe(2);
+      const shared = page.locator(".split-controls");
+      const states = () =>
+        panels.locator(".radar-chart").evaluateAll((nodes) =>
+          nodes.map((node) => ({
+            magnified: node.getAttribute("data-magnified") === "true",
+            today: node.getAttribute("data-today-zoomed") === "true",
+          })),
+        );
+      await shared.getByRole("button", { name: "Reset all radars" }).click();
+      await page.keyboard.press("+");
+      await expect
+        .poll(async () => (await states()).every((state) => state.magnified))
+        .toBe(true);
+      await page.getByRole("button", { name: "Heed workspace menu" }).click();
+      await page.keyboard.press("End");
+      await page.keyboard.press("Home");
+      await page.waitForTimeout(300);
+      expect((await states()).every((state) => state.magnified)).toBe(true);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Home");
+      await expect
+        .poll(async () => (await states()).every((state) => !state.magnified))
+        .toBe(true);
+      const command = page.getByRole("textbox", { name: "Workspace command" });
+      await command.focus();
+      await page.keyboard.press("+");
+      expect((await states()).every((state) => !state.magnified)).toBe(true);
+      await command.fill("");
+      await command.blur();
+      const todayControl = shared.getByRole("button", {
+        name: "Today",
+        exact: true,
+      });
+      await todayControl.click();
+      await expect
+        .poll(async () => (await states()).every((state) => state.today))
+        .toBe(true);
+      expect(await todayControl.getAttribute("aria-pressed")).toBe("true");
+      const chart = await panels.first().locator(".radar-chart").boundingBox();
+      await page.mouse.move(
+        chart!.x + chart!.width / 2,
+        chart!.y + chart!.height / 2,
+      );
+      await page.mouse.wheel(0, 150);
+      await expect
+        .poll(() => todayControl.getAttribute("aria-pressed"))
+        .toBe("mixed");
+      await todayControl.click();
+      await expect
+        .poll(async () => (await states()).every((state) => state.today))
+        .toBe(true);
+      expect(await todayControl.getAttribute("aria-pressed")).toBe("true");
+      await todayControl.click();
+      await expect
+        .poll(async () => (await states()).every((state) => !state.magnified))
+        .toBe(true);
+      expect(await todayControl.getAttribute("aria-pressed")).toBe("false");
+      const laterControl = shared.getByRole("button", {
+        name: "Later",
+        exact: true,
+      });
+      await laterControl.click();
+      await expect
+        .poll(() => laterControl.getAttribute("aria-pressed"))
+        .toBe("true");
+      await page.screenshot({
+        path: `/tmp/heed302-shared-active-${count}.png`,
+      });
+      await shared.getByRole("button", { name: "Reset all radars" }).click();
+      await page.setViewportSize({ width: 2560, height: 1440 });
       await panels.first().locator("header button").click();
       expect(await panels.count()).toBe(1);
       await page.keyboard.press("Escape");
