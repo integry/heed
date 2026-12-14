@@ -1094,6 +1094,29 @@ describe("Area commands", () => {
       },
     });
   });
+  it("honours entire prefilled names, even with other matching prefixes", () => {
+    const ask = (text: string) =>
+      interpretCommand(text, {
+        ...context,
+        projects: [
+          { id: "short", name: "Road", area: "Home" },
+          { id: "long", name: "Road to Rome", area: "Home to Work" },
+          { id: "overlap", name: "SDK upgrade" },
+        ],
+      });
+    for (const [command, id, after] of [
+      ["put Road to Rome in Work", "long", "Work"],
+      ["put Road in First Aid", "short", "First Aid"],
+      ["rename area Home to Work to Trips", "long", "Trips"],
+      ["put Road in Places to Visit", "short", "Places to Visit"],
+    ])
+      expect(ask(command)).toMatchObject({
+        mutation: { type: "SET_AREAS", input: { rows: [{ id, after }] } },
+      });
+    expect(ask("move SDK upgrade to tomorrow")).toMatchObject({
+      mutation: { type: "UPDATE_ITEM", input: { item_id: "sdk" } },
+    });
+  });
   it("sends grouping to the model and rejects name collisions", () => {
     expect(intent("group my projects into Work and Personal")).toEqual({
       type: "unknown",

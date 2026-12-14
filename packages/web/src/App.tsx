@@ -2567,6 +2567,9 @@ function Workspace({
               radarHidden={visiblePhoneTab === "list"}
               tree={tree}
               projects={projects}
+              projectDirectory={
+                activeArea ? [...view.projects.values()] : undefined
+              }
               items={view.items}
               filtered={filtered}
               changeDependency={changeDependency}

@@ -1,4 +1,4 @@
-import { assignAreas, renameArea, type AreaProject } from "./areas.js";
+import { areaKey, assignAreas, renameArea, type AreaProject } from "./areas.js";
 import {
   shortcutEdit,
   defaultShortcuts,
@@ -610,41 +610,75 @@ function unwantedIntent(
   );
 }
 
-function areaIntent(
+// Names on either side may themselves contain "in" or "to". Prefer
+// the longest exact subject, especially for a prefilled project name.
+function areaParts(
   text: string,
-  projects: readonly AreaProject[],
+  separator: RegExp,
+  known: (subject: string) => boolean,
+): [string, string] | undefined {
+  for (const match of [...text.matchAll(separator)].reverse()) {
+    const subject = text.slice(0, match.index).trim();
+    const name = text.slice(match.index + match[0].length).trim();
+    if (name && known(subject)) return [subject, name];
+  }
+}
+
+function areaIntent(
+  raw: string,
+  context: CommandContext,
 ): CommandIntent | undefined {
-  const rename = /^rename area (.+?) to (.+?)\.?$/i.exec(text);
-  const remove = /^remove area (.+?)\.?$/i.exec(text);
+  const projects = context.projects ?? [];
+  const text = raw.replace(/\.$/, "");
+  const rename = /^rename area (.+)$/i.exec(text);
+  const remove = /^remove area (.+)$/i.exec(text);
   if (rename || remove) {
-    const area = (rename ?? remove)![1];
-    const input = renameArea(projects, area, rename?.[2] ?? null);
+    const parts =
+      rename &&
+      areaParts(rename[1], / to /gi, (candidate) =>
+        projects.some((p) => p.area && areaKey(p.area) === areaKey(candidate)),
+      );
+    if (rename && !parts)
+      return {
+        type: "message",
+        text: "Choose an existing Area and a new name.",
+      };
+    const area = parts ? parts[0] : remove![1];
+    const input = renameArea(projects, area, parts?.[1] ?? null);
     return mutate(
       { type: "SET_AREAS", input },
-      rename
-        ? "Renamed " + area + " to " + rename[2] + "."
+      parts
+        ? "Renamed " + area + " to " + parts[1] + "."
         : "Removed area " + area + ".",
     );
   }
-  const create = /^create (?:a |an )?(.+?) area for (.+?)\.?$/i.exec(text);
-  const move = /^(?:put|move) (.+?) (?:in|into|to) (.+?)\.?$/i.exec(text);
+  const create = /^create (?:a |an )?(.+?) area for (.+)$/i.exec(text);
+  const move = /^(put|move) (.+)$/i.exec(text);
   if (!move && !create) return;
-  const target = create?.[2] ?? move![1],
-    area = create?.[1] ?? move![2];
   const exact = (name: string) =>
     projects.filter((p) => p.name.toLowerCase() === name.trim().toLowerCase());
-  const parts = exact(target).length
-    ? [target]
-    : target.split(/\s+and\s+|,\s*/i);
-  const matches = parts.map(exact);
-  // Leave ordinary item moves and sector-order commands alone.
+  const resolve = (target: string) => {
+    const single = exact(target);
+    return single.length
+      ? [single]
+      : target.split(/\s+and\s+|,\s*/i).map(exact);
+  };
+  const pair =
+    move &&
+    areaParts(move[2], / (?:in|into|to) /gi, (candidate) =>
+      resolve(candidate).every((matches) => matches.length > 0),
+    );
+  if (!create && !pair) return;
+  const target = create?.[2] ?? pair![0],
+    area = create?.[1] ?? pair![1];
+  // An item and a project can share a name; keep scheduled item moves working.
   if (
-    !create &&
-    (!matches.some((m) => m.length) ||
-      /^(?:first|last|before |after |beside )/i.test(area) ||
-      /^.+ next$/i.test(target))
+    move?.[1].toLowerCase() === "move" &&
+    context.items.some((i) => i.title.toLowerCase() === target.toLowerCase()) &&
+    (itemAddition(context).schedule(area) || exact(area).length)
   )
     return;
+  const matches = resolve(target);
   if (matches.some((m) => m.length !== 1))
     return { type: "message", text: "Use the exact name of each project." };
   const group = [...new Set(matches.flat())];
@@ -676,7 +710,7 @@ export function interpretCommand(
   if (reply && selectedHandoff) return answer(selectedHandoff, reply[1]);
   try {
     if (/^group my projects into /i.test(text)) return { type: "unknown" };
-    const area = areaIntent(text, context.projects ?? []);
+    const area = areaIntent(text, context);
     if (area) return area;
     const change = shortcutEdit(text, context.shortcuts ?? defaultShortcuts);
     if (change) {

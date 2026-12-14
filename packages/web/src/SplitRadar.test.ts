@@ -200,6 +200,19 @@ it.skipIf(!executablePath).each([0, 2, 3])(
       await page.setViewportSize({ width: 390, height: 844 });
       await toggle.waitFor({ state: "detached" });
       expect(await panels.count()).toBe(0);
+      if (count === 2) {
+        await page.getByRole("button", { name: "Open menu" }).click();
+        await page
+          .getByRole("navigation", { name: "Area" })
+          .getByRole("button", { name: "Work", exact: true })
+          .click();
+        await page.getByRole("button", { name: "Radar", exact: true }).click();
+        await page.locator('[data-project-label="propr"]').click();
+        await page.getByRole("button", { name: /^Area · Work/ }).click();
+        expect(
+          await page.locator(".area-picker").first().textContent(),
+        ).toContain("Personal");
+      }
     } finally {
       await page.close();
     }

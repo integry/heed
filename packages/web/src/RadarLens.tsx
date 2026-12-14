@@ -1561,6 +1561,7 @@ function RadarPane({
   radarHidden,
   tree,
   projects: allProjects,
+  projectDirectory = allProjects,
   items,
   dependencies,
   dependencyPick,
@@ -1604,7 +1605,7 @@ function RadarPane({
   targets?: DropRegistry;
 }) {
   // Auto and earlier-palette colours resolve against every project.
-  const projectColors = useProjectColors(allProjects);
+  const projectColors = useProjectColors(projectDirectory);
   // A phone draws compact project badges, and a bubble drags only after a
   // long-press (see `phoneLayout` and `useCanvasDrag`).
   const phone = usePhone();
@@ -6156,19 +6157,19 @@ function RadarPane({
                 anchor={projectPopover.anchor}
                 close={closeProjectPopover}
               >
-                <AreaPicker
-                  project={editedProject}
-                  projects={allProjects}
-                  save={save}
-                  startItem={startItem}
-                  toasts={toasts}
-                  close={() => closeProjectPopover()}
-                />
                 <RadarProjectEditor
                   key={editedProject.id}
                   project={editedProject}
                   update={updateProject}
                   close={closeProjectPopover}
+                />
+                <AreaPicker
+                  project={editedProject}
+                  projects={projectDirectory}
+                  save={save}
+                  startItem={startItem}
+                  toasts={toasts}
+                  close={() => closeProjectPopover()}
                 />
               </RadarPopover>
             ) : null)}

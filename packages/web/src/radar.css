@@ -2058,6 +2058,14 @@ path.radar-bubble-token {
   max-height: min(100%, calc(90% * var(--split-scale)));
   margin-block: auto;
 }
+/* Let rim tags use the room around a scaled-down chart, still clipped
+   by the pane. Magnified charts retain their edge fade and pinned tags. */
+.split-grid:not([data-count="1"]) .radar-chart:not([data-magnified]),
+.split-grid:not([data-count="1"])
+  .radar-chart:not([data-magnified])
+  > :is(.radar-rim-overlay, .radar-svg) {
+  overflow: visible;
+}
 .split-grid:not([data-count="1"]) .radar-key {
   display: none;
 }
