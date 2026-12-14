@@ -2117,3 +2117,12 @@ path.radar-bubble-token {
   font-size: 0.78rem;
   color: var(--muted);
 }
+
+.split-controls button[aria-pressed="true"] {
+  background: var(--text);
+  color: var(--surface);
+}
+.split-controls button[aria-pressed="mixed"] {
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
