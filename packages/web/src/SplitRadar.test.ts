@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { chromium, type Browser } from "playwright-core";
 import { build } from "vite";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { live044Snapshot } from "./workspace-fixtures";
+import { live044Snapshot, goal } from "./workspace-fixtures";
 
 const executablePath = [
   process.env.CHROME_PATH,
@@ -59,6 +59,21 @@ it.skipIf(!executablePath).each([0, 2, 3, 4])(
                   : "Personal",
       }));
       const items = structuredClone(live044Snapshot.items);
+      items.push(
+        ...Array.from({ length: 12 }, (_, i) => ({
+          ...goal,
+          id: `heavy-${i}`,
+          title: [
+            "Translate landing page to Latvian",
+            "Choose a payment provider for Goforex",
+            "Review runner changes",
+            "Russian SVG proofreading",
+          ][i % 4],
+          project_id: ["goforex", "trading", "propr", "heed"][i % 4],
+          handoff: (i < 4 ? 1 : 0) as 0 | 1,
+          progress: { done: 0, total: 0 },
+        })),
+      );
       const moves: { item_id: string; project: string }[] = [];
       await page.clock.setFixedTime(new Date("2024-04-03T12:00:00Z"));
       await page.route("**/*", (route) => {

@@ -1578,6 +1578,15 @@ export function RadarLens(props: RadarLensProps) {
               <button
                 type="button"
                 key={name}
+                aria-label={
+                  name === "−"
+                    ? "Zoom all radars out"
+                    : name === "+"
+                      ? "Zoom all radars in"
+                      : name === "Reset"
+                        ? "Reset all radars"
+                        : name
+                }
                 onClick={() =>
                   setSharedAction((a) => ({ name, id: (a?.id ?? 0) + 1 }))
                 }
