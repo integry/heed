@@ -786,7 +786,10 @@ it("clears the line, shows working in the line, and drains queued commands in or
   expect(thread.dataset.open).toBe("true");
   const field = screen.getByRole("region", { name: "Attention field" });
   fireEvent.click(within(field).getByRole("button", { name: goal.title }));
-  expect(thread.dataset.open).toBe("false");
+  // Selecting work on the radar dismisses the floating reply and its thread.
+  expect(thread.isConnected).toBe(false);
+  expect(screen.queryByText("Prepared the release.")).toBeNull();
+  expect(draft.value).toBe("Work in progress");
 });
 
 const heavySnapshot = {
@@ -1610,7 +1613,7 @@ it("closes the compact card with its suggestions and toasts until a new toast", 
 
   finish(tomorrow);
   expect(toastRegion().getByText(/^Marked/)).toBeTruthy();
-  expect(screen.getByRole("button", { name: "1 message" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Suggested replies" })).toBeTruthy();
 });
 
 it("shows a closed card again for a sent message and for its reply", async () => {
@@ -1651,9 +1654,12 @@ it("restores only the latest exchange on focus after dismissal", async () => {
 });
 
 it("closes the compact card with Escape, leaving the view behind it open", async () => {
-  await openCompactCard();
+  const { draft } = await openCompactCard();
   openGraph();
   expect(inGraph()).toBe(true);
+  // Selecting the radar item dismissed the reply. Restore it over the graph.
+  expect(chatCard()).toBeNull();
+  act(() => draft.focus());
   const close = screen.getByRole("button", { name: "Dismiss" });
   act(() => close.focus());
   fireEvent.keyDown(close, { key: "Escape", isComposing: true });
@@ -9198,7 +9204,11 @@ it("does not prefill while the line is busy or the workspace is offline", async 
   await screen.findByText("Which project?");
   doubleClickCell(1, "backlog");
   expect(draft.value).toBe("");
-  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  // The radar click dismisses the floating card, not the pending question;
+  // returning to the line brings the clarification back.
+  expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  fireEvent.focus(draft);
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
 
   act(() => TestSocket.current.close(1006));
   doubleClickCell(1, "backlog");

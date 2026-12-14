@@ -138,16 +138,20 @@ it("shows a command reply in full, scrolling in its box past about eight lines",
   expect(reply).toMatch(/-webkit-line-clamp: none/);
 });
 
-it("keeps the reply card in flow above the command bar, never over the radar toolbar", () => {
-  // Live 0.4.49: the card straddled the radar panel's foot and covered the
-  // key and the Today / − / Reset / + group.
-  const overlay = rule(attentionCss, ".command-overlay");
-  expect(overlay).not.toMatch(/position: absolute/);
-  expect(overlay).not.toMatch(/inset:/);
-  expect(overlay).toMatch(/order: -1/);
-  expect(rule(attentionCss, ".command-dock")).toMatch(/display: contents/);
-  // Its height stays capped; the radar panel above shrinks instead.
-  expect(rule(attentionCss, ".chat-thread")).toMatch(/max-height: calc\(/);
+it("floats replies only on desktop, above the shortcuts when visible", () => {
+  expect(rule(attentionCss, ".command-overlay")).not.toMatch(
+    /position: absolute/,
+  );
+  const desktop = (selector: string) =>
+    mediaRule(attentionCss, "(min-width: 761px)", selector);
+  expect(desktop(".command-overlay")).toContain("position: absolute");
+  expect(desktop(".command-overlay")).toContain("bottom: calc(100% + 8px)");
+  expect(
+    desktop(
+      ".command-bar:not(:has(.command-prompts)) .command-dock:has(.command-conversation)",
+    ),
+  ).toContain("position: relative");
+  expect(desktop(".command-conversation")).toContain("max-height: min(260px");
 });
 
 it("shows a muted spinner and Working… in the line while a command runs", () => {

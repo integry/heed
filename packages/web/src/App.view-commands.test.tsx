@@ -127,13 +127,13 @@ it("zooms into Today for real, with a quiet Undo note and no model call", async 
   expect(
     document.querySelector(".radar-chart")!.hasAttribute("data-today-zoomed"),
   ).toBe(true);
-  // One quiet line above the shortcuts, not a reply or a stacked toast.
+  // View Undo floats without replacing the shortcuts row or starting a reply.
   const note = within(screen.getByRole("region", { name: "View" }));
   expect(note.getByRole("status").textContent).toBe("Zoomed into TodayUndo");
   expect(screen.queryByRole("group", { name: "Quick prompts" })).toBeTruthy();
   expect(
-    document.querySelector(".command-overlay .toast-region")?.children.length,
-  ).toBe(0);
+    document.querySelector('.command-overlay [aria-label="View"]'),
+  ).toBeTruthy();
 
   fireEvent.click(note.getByRole("button", { name: "Undo" }));
   expect(zoomTransform(svg).k).toBe(1);

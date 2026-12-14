@@ -239,6 +239,7 @@ async function heavyDay(
   acknowledge = false,
   delaySnapshot?: (send: () => void) => void,
   includeRolledOver = true,
+  command = false,
 ) {
   const projects = [
     "inbox",
@@ -259,7 +260,12 @@ async function heavyDay(
       projects[i < 4 ? 1 : i < 10 ? 2 : i < 14 ? 3 : i < 17 ? 4 : 5].id,
     priority: (i % 10) + 1,
     progress: { done: 0, total: 0 },
-    ...(i >= 8 && i < 13 && { handoff: 1, handoff_note: "Approve?" }),
+    ...(i >= 8 &&
+      i < 13 && {
+        handoff: 1,
+        handoff_note: "Approve?",
+        ...(command && { agent_name: "Claude Code (background worker)" }),
+      }),
   }));
   if (delaySnapshot) {
     Object.assign(items[0], {
@@ -290,15 +296,31 @@ async function heavyDay(
       })),
     );
   }
-  await page.clock.setFixedTime(new Date("2024-04-03T12:00:00Z"));
+  const time = new Date("2024-04-03T12:00:00Z");
+  if (command) await page.clock.install({ time });
+  else await page.clock.setFixedTime(time);
   await page.route("**/*", (route) => {
     const { pathname, host } = new URL(route.request().url());
     if (host !== "localhost") return route.abort();
+    if (command && pathname === "/api/command")
+      return route.fulfill({
+        json: {
+          summary: "Which project?",
+          needsClarification: true,
+          options: ["Billing", "Invoices"],
+          mentions: items.map(({ id }) => id),
+          changes: [],
+        },
+      });
     if (pathname.startsWith("/api/"))
       return route.fulfill({
         json:
           pathname === "/api/me"
-            ? { workspaceId: "default", email: "test@example.test" }
+            ? {
+                workspaceId: "default",
+                email: "test@example.test",
+                capabilities: { command, transcription: false },
+              }
             : [],
       });
     if (pathname !== "/" && !pathname.startsWith("/assets/"))
@@ -317,6 +339,7 @@ async function heavyDay(
       if (!acknowledge) return;
       const item = items.find((i) => i.id === msg.input.item_id)!;
       if (msg.input.project) item.project_id = msg.input.project;
+      if (msg.input.scheduled_on) item.scheduled_on = msg.input.scheduled_on;
       if (msg.input.priority) item.priority = msg.input.priority;
       ws.send(JSON.stringify({ type: "ITEM_UPSERT", seq: ++seq, item }));
       ws.send(
@@ -627,4 +650,189 @@ it.skipIf(!browser)(
     }
   },
   90000,
+);
+
+async function undoViewChange(page: import("playwright-core").Page) {
+  const line = page.getByRole("textbox", { name: "Workspace command" });
+  await line.fill("zoom into today");
+  await line.press("Enter");
+  const toast = page.getByRole("region", { name: "View", exact: true });
+  await toast.getByText("Zoomed into Today").waitFor();
+  // A real click fails if the old reply or the idle chip covers the view Undo.
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await toast.waitFor({ state: "detached" });
+  await page
+    .locator(".command-conversation")
+    .getByRole("button", { name: "Undo" })
+    .click({ trial: true });
+}
+
+it.skipIf(!browser).each([
+  [1400, 850],
+  [1920, 1080],
+])(
+  "floats heavy-day replies without resizing either column at %i×%i",
+  async (width, height) => {
+    if (!chrome) throw new Error("Chrome was not started");
+    const page = await chrome.newPage({
+      viewport: { width, height },
+      reducedMotion: "reduce",
+      serviceWorkers: "block",
+    });
+    try {
+      page.setDefaultTimeout(5000);
+      const moves = await heavyDay(page, true, undefined, true, true);
+      const radar = page.locator(".radar-chart");
+      const rail = page.locator(".attention-stream");
+      const line = page.getByRole("textbox", { name: "Workspace command" });
+      const card = page.locator(".command-conversation");
+      const boxes = () =>
+        Promise.all([radar.boundingBox(), rail.boundingBox()]);
+      await page.locator('[data-radar-bubble="t0"]').waitFor();
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const before = await boxes();
+      await line.fill("move Russian proofreading to tomorrow");
+      await line.press("Enter");
+      await card.getByText(/^Moved/).waitFor();
+      expect(moves).toHaveLength(1);
+      expect(await boxes()).toEqual(before);
+      const box = (await card.boundingBox())!;
+      const bar = (await page.locator(".command-controls").boundingBox())!;
+      const shortcutStrip = page.getByRole("group", { name: "Quick prompts" });
+      expect(
+        (await shortcutStrip.boundingBox())!.y - (box.y + box.height),
+      ).toBeCloseTo(8);
+      expect(box.width).toBe(Math.min(640, bar.width));
+      expect(box.height).toBeLessThanOrEqual(110);
+      await undoViewChange(page);
+      expect(await boxes()).toEqual(before);
+      await card.hover();
+      await page.clock.fastForward(6500);
+      expect(await card.isVisible()).toBe(true);
+      await card.getByRole("button", { name: "Dismiss" }).focus();
+      await page.mouse.move(0, 0);
+      await page.clock.fastForward(6500);
+      expect(await card.isVisible()).toBe(true);
+      await line.focus();
+      await page.clock.fastForward(6500);
+      await page.locator(".chat-idle").waitFor();
+      expect(await boxes()).toEqual(before);
+      await line.fill("Plan the launch");
+      await line.press("Enter");
+      await card.getByText("Which project?").waitFor();
+      expect(await boxes()).toEqual(before);
+      await card.getByText(/1 earlier/).click();
+      await card.getByText(/^Moved/).waitFor();
+      expect((await card.boundingBox())!.height).toBeLessThanOrEqual(260);
+      expect(await boxes()).toEqual(before);
+      const highlighted = radar.locator(".radar-node[data-highlighted]");
+      await highlighted.first().waitFor();
+      const bounds = await highlighted.evaluateAll((nodes) =>
+        nodes.map((node) => node.getBoundingClientRect().toJSON()),
+      );
+      const open = (await card.boundingBox())!;
+      expect(open.y + open.height).toBeLessThanOrEqual(
+        (await shortcutStrip.boundingBox())!.y,
+      );
+      expect(
+        await shortcutStrip
+          .getByRole("button", { name: "plan tomorrow", exact: true })
+          .isVisible(),
+      ).toBe(true);
+      for (const rect of bounds)
+        if (rect.left < open.x + open.width && rect.right > open.x)
+          expect(rect.bottom).toBeLessThanOrEqual(open.y);
+      await radar.dblclick({ position: { x: 10, y: 10 } });
+      expect(await line.inputValue()).toBe("");
+      await card.waitFor({ state: "detached" });
+      expect(await boxes()).toEqual(before);
+      await line.click();
+      await card.getByText("Which project?").waitFor();
+      expect(await boxes()).toEqual(before);
+      await card.getByRole("button", { name: "Cancel" }).click();
+      await card.waitFor({ state: "detached" });
+      expect(await boxes()).toEqual(before);
+    } finally {
+      await page.close();
+    }
+  },
+  30000,
+);
+
+it.skipIf(!browser).each([
+  [761, 750],
+  [770, 740],
+  [813, 780],
+  [1024, 670],
+])(
+  "keeps the radar toolbar clickable when a reply becomes an idle chip at %i×%i",
+  async (width, height) => {
+    if (!chrome) throw new Error("Chrome was not started");
+    const page = await chrome.newPage({
+      viewport: { width, height },
+      reducedMotion: "reduce",
+      serviceWorkers: "block",
+    });
+    try {
+      page.setDefaultTimeout(5000);
+      await heavyDay(page, true, undefined, true, true);
+      await page
+        .getByRole("button", {
+          name: "reply to Claude Code (background worker)",
+        })
+        .waitFor();
+      const chart = page.locator(".radar-chart");
+      await page.locator('[data-radar-bubble="t0"]').waitFor();
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const rail = page.locator(".attention-stream");
+      const boxes = () =>
+        Promise.all([chart.boundingBox(), rail.boundingBox()]);
+      const before = await boxes();
+      const line = page.getByRole("textbox", { name: "Workspace command" });
+      await line.fill("move Russian proofreading to tomorrow");
+      await line.press("Enter");
+      await page
+        .locator(".command-conversation")
+        .getByText(/^Moved/)
+        .waitFor();
+      await undoViewChange(page);
+      expect(await boxes()).toEqual(before);
+      await page.mouse.move(0, 0);
+      await page.clock.fastForward(6500);
+      const chip = page.locator(".chat-idle");
+      await chip.waitFor();
+      expect(await boxes()).toEqual(before);
+      const hittable = await page
+        .locator(".radar-footer button:visible")
+        .evaluateAll((buttons) =>
+          buttons.map((button) => {
+            const { x, y, width, height } = button.getBoundingClientRect();
+            return button.contains(
+              document.elementFromPoint(x + width / 2, y + height / 2),
+            );
+          }),
+        );
+      expect(hittable.length).toBeGreaterThanOrEqual(5);
+      expect(hittable.every(Boolean)).toBe(true);
+      const undo = chip.getByRole("button", { name: "Undo" });
+      await undo.focus();
+      expect(
+        await undo.evaluate((button) => document.activeElement === button),
+      ).toBe(true);
+      await undo.press("Escape");
+      await chip.waitFor({ state: "detached" });
+      expect(await boxes()).toEqual(before);
+      await line.fill("Plan the launch");
+      await line.press("Enter");
+      const reply = page.locator(".command-conversation");
+      await reply.getByText("Which project?").waitFor();
+      expect(await boxes()).toEqual(before);
+      await reply.getByRole("button", { name: "Cancel" }).click();
+      await reply.waitFor({ state: "detached" });
+      expect(await boxes()).toEqual(before);
+    } finally {
+      await page.close();
+    }
+  },
+  30000,
 );
