@@ -241,6 +241,28 @@ it("offers only actions on work as prompts, and runs them in the browser", async
     expect(line().getAttribute("placeholder")).toMatch(/ChatGPT/),
   );
   expect(commands).toEqual([]);
+  fireEvent.change(line(), { target: { value: "Unsent reply" } });
+  fireEvent.keyDown(prompts.getByRole("button", { name: "plan tomorrow" }), {
+    key: "ArrowRight",
+    altKey: true,
+  });
+  const socket = TestSocket.current!;
+  await waitFor(() => {
+    const requests = socket.send.mock.calls.map(([payload]) =>
+      JSON.parse(payload),
+    );
+    expect(requests).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "SET_SHORTCUTS" }),
+      ]),
+    );
+  });
+  expect(line().value).toBe("Unsent reply");
+  expect(screen.getByText(/Replying to ChatGPT/)).toBeTruthy();
+  const request = socket.send.mock.calls
+    .map(([payload]) => JSON.parse(payload))
+    .find(({ type }) => type === "SET_SHORTCUTS");
+  socket.receive({ type: "ACK", seq: 2, requestId: request.requestId });
   fireEvent.keyDown(line(), { key: "Escape" });
 
   await type("review rolled over");

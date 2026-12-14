@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { ShortcutList } from "@heedwork/core";
 
 type Gesture = {
@@ -12,39 +12,56 @@ export function Shortcuts({
   entries,
   disabled,
   run,
+  manage,
   fill,
 }: {
   entries: ShortcutList;
   disabled: boolean;
   run: (command: string) => void;
+  manage: (command: string) => void;
   fill: (text: string) => void;
 }) {
-  const timer = useRef<number>(undefined);
+  const revision = JSON.stringify(entries);
+  const hold = useRef<number>(undefined);
+  const click = useRef<{ index: number; timer: number }>(undefined);
+  const press = useRef<{ index: number; revision: string; edit: boolean }>(
+    undefined,
+  );
+  const runCurrent = useEffectEvent(run);
+  const clearClick = () => {
+    window.clearTimeout(click.current?.timer);
+    click.current = undefined;
+  };
   const drag = useRef<number>(undefined);
   const touch = useRef<Gesture>(undefined);
   const [target, setTarget] = useState<number>();
   const suppress = useRef(false);
-  useEffect(
-    () => () => {
-      window.clearTimeout(timer.current);
+  const touchPress = useRef(false);
+  // An interrupted physical press must have a fresh pointerdown before
+  // its release can activate a shortcut. Keyboard activations are separate.
+  useLayoutEffect(() => {
+    setTarget(undefined);
+    return () => {
+      clearClick();
+      window.clearTimeout(hold.current);
       drag.current = undefined;
       touch.current = undefined;
-    },
-    [entries, disabled],
-  );
+      press.current = undefined;
+    };
+  }, [revision, disabled]);
   const quote = (index: number) => JSON.stringify(entries[index].label);
   function move(from: number, to: number) {
     setTarget(undefined);
     if (disabled || from === to || to < 0 || to >= entries.length) return;
     const previous = to > from ? to : to - 1;
-    run(
+    manage(
       previous < 0
         ? "put " + quote(from) + " first"
         : "move " + quote(from) + " after " + quote(previous),
     );
   }
   function edit(index: number) {
-    window.clearTimeout(timer.current);
+    window.clearTimeout(hold.current);
     fill("edit shortcut " + quote(index) + ": " + entries[index].text);
   }
   return (
@@ -76,7 +93,9 @@ export function Shortcuts({
             disabled={disabled}
             draggable={!disabled}
             onDragStart={(event) => {
-              window.clearTimeout(timer.current);
+              window.clearTimeout(hold.current);
+              clearClick();
+              press.current = undefined;
               drag.current = index;
               event.dataTransfer?.setData("text/plain", label);
             }}
@@ -94,9 +113,17 @@ export function Shortcuts({
               move(index, index + (event.key === "ArrowLeft" ? -1 : 1));
             }}
             onPointerDown={(event) => {
+              if (!event.isPrimary || event.button !== 0) return;
+              const edit =
+                event.pointerType !== "touch" &&
+                !event.shiftKey &&
+                click.current?.index === index;
+              if (edit) clearClick();
+              press.current = { index, revision, edit };
               suppress.current = false;
-              window.clearTimeout(timer.current);
-              if (event.pointerType !== "touch") return;
+              window.clearTimeout(hold.current);
+              touchPress.current = event.pointerType === "touch";
+              if (!touchPress.current) return;
               const strip = event.currentTarget.closest(".command-prompts")!;
               const gesture: Gesture = {
                 index,
@@ -107,7 +134,7 @@ export function Shortcuts({
               };
               touch.current = gesture;
               event.currentTarget.setPointerCapture?.(event.pointerId);
-              timer.current = window.setTimeout(() => {
+              hold.current = window.setTimeout(() => {
                 gesture.held = true;
                 setTarget(index);
               }, 450);
@@ -122,7 +149,7 @@ export function Shortcuts({
                 return;
               state.moved = true;
               if (!state.held) {
-                window.clearTimeout(timer.current);
+                window.clearTimeout(hold.current);
                 event.currentTarget.closest(".command-prompts")!.scrollLeft =
                   state.scroll + state.x - event.clientX;
                 return;
@@ -133,14 +160,15 @@ export function Shortcuts({
               if (over) setTarget(Number(over.dataset.shortcutIndex));
             }}
             onPointerCancel={() => {
-              window.clearTimeout(timer.current);
+              press.current = undefined;
+              window.clearTimeout(hold.current);
               touch.current = undefined;
               setTarget(undefined);
             }}
             onPointerUp={() => {
               const state = touch.current;
               if (!state) return;
-              window.clearTimeout(timer.current);
+              window.clearTimeout(hold.current);
               touch.current = undefined;
               suppress.current = state.moved || state.held;
               if (state.held) {
@@ -152,24 +180,38 @@ export function Shortcuts({
             onContextMenu={(event) => {
               if (touch.current) event.preventDefault();
             }}
-            onDoubleClick={() => edit(index)}
             onClick={(event) => {
-              if (suppress.current && event.detail) {
-                suppress.current = false;
+              const started = press.current;
+              if (event.detail !== 0) {
+                press.current = undefined;
+                if (
+                  suppress.current ||
+                  started?.revision !== revision ||
+                  started.index !== index
+                )
+                  return;
+              }
+              if (event.shiftKey || event.detail === 0 || touchPress.current) {
+                clearClick();
+                if (event.shiftKey) fill(text);
+                else run(text);
                 return;
               }
-              if (event.shiftKey) {
-                fill(text);
+              // Run and edit share one timer instead of mixing our window
+              // with the OS/browser's unrelated native dblclick threshold.
+              if (started?.edit) {
+                clearClick();
+                edit(index);
                 return;
               }
-              // Do not execute a command on the first click of an edit.
-              if (event.detail === 0) {
-                run(text);
-                return;
-              }
-              window.clearTimeout(timer.current);
-              if (event.detail === 1)
-                timer.current = window.setTimeout(() => run(text), 350);
+              clearClick();
+              click.current = {
+                index,
+                timer: window.setTimeout(() => {
+                  click.current = undefined;
+                  runCurrent(text);
+                }, 500),
+              };
             }}
           >
             {label}
@@ -179,7 +221,7 @@ export function Shortcuts({
             aria-label={"Remove shortcut " + label}
             disabled={disabled}
             className="shortcut-remove"
-            onClick={() => run("remove shortcut " + quote(index))}
+            onClick={() => manage("remove shortcut " + quote(index))}
           >
             ×
           </button>

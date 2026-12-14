@@ -1876,7 +1876,10 @@ export function CommandBar({
   function runShortcut(text: string) {
     if (disabled) return;
     if (replyName) exitReply();
-    if (command.submitShortcut(text) === true) reopen();
+    manageShortcut(text);
+  }
+  function manageShortcut(text: string) {
+    if (!disabled && command.submitShortcut(text) === true) reopen();
   }
   function fillShortcut(text: string) {
     if (disabled) return;
@@ -1943,6 +1946,7 @@ export function CommandBar({
               entries={entries}
               disabled={disabled}
               run={runShortcut}
+              manage={manageShortcut}
               fill={fillShortcut}
             />
           )}
@@ -1981,7 +1985,7 @@ export function CommandBar({
               shortcuts={shortcuts}
               pin={
                 entries && !hideShortcuts && !disabled
-                  ? (text) => runShortcut("save shortcut: " + text)
+                  ? (text) => manageShortcut("save shortcut: " + text)
                   : undefined
               }
               reopen={openHistory}

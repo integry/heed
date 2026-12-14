@@ -15125,7 +15125,17 @@ it("manages shortcuts locally with add, edit, drag, keyboard and removal Undo", 
   fireEvent.dragOver(button("plan tomorrow"));
   fireEvent.drop(button("plan tomorrow"));
   await ack(["triage", "plan tomorrow", "edit guidance"]);
-  fireEvent.doubleClick(button("triage"));
+  for (const detail of [1, 2]) {
+    const shortcut = button("triage");
+    const down = createEvent.pointerDown(shortcut);
+    Object.defineProperties(down, {
+      isPrimary: { value: true },
+      button: { value: 0 },
+      pointerType: { value: "mouse" },
+    });
+    fireEvent(shortcut, down);
+    fireEvent.click(shortcut, { detail });
+  }
   expect(draft.value).toBe('edit shortcut "triage": history');
   send('edit shortcut "triage": what is blocked');
   await ack(["triage", "plan tomorrow", "edit guidance"]);
