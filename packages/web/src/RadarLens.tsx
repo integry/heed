@@ -1455,6 +1455,34 @@ export function RadarLens(props: RadarLensProps) {
         : [],
     [enabled, split, projects, filtered, items, now, timezone, width],
   );
+  useEffect(() => {
+    if (groups.length < 2) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (
+        !["0", "Home", "+", "=", "-", "−"].includes(event.key) ||
+        event.defaultPrevented ||
+        event.repeat ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.isComposing ||
+        (event.target instanceof Element &&
+          event.target.closest(
+            "input, textarea, select, [contenteditable]:not([contenteditable='false']), dialog",
+          ))
+      )
+        return;
+      event.preventDefault();
+      const name = ["0", "Home"].includes(event.key)
+        ? "Reset"
+        : ["-", "−"].includes(event.key)
+          ? "−"
+          : "+";
+      setSharedAction((a) => ({ name, id: (a?.id ?? 0) + 1 }));
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [groups.length]);
   const requestedProject = props.radarZoom?.projectId;
   const requestedGroup =
     requestedProject &&
