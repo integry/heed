@@ -102,12 +102,10 @@ export const ProjectSchema = z.object({
   logo: projectLogo.optional(),
   sort: z.int(),
   hidden: sqliteFlag,
-  demo: sqliteFlag.optional(),
 });
 
 export const UpdateProjectSchema = ProjectSchema.omit({
   id: true,
-  demo: true,
   area: true,
 })
   .extend({ code: ProjectCodeSchema.nullable() })
@@ -140,9 +138,9 @@ export const ItemSchema = z.object({
   /**
    * The day (in the workspace timezone) the user last chose "Keep today" in
    * the rolled-over review. It hides the item from review for three days
-   * without resetting its age. Absent from older snapshots.
+   * without resetting its age.
    */
-  kept_on: z.iso.date().nullish(),
+  kept_on: z.iso.date().nullable(),
   sort_key: z.number().nullable(),
   layout_pos: z.string(),
   locked_fields: z.string(),
@@ -161,7 +159,6 @@ export const ItemSchema = z.object({
   ref_url: nullableText,
   note: nullableText,
   hidden: sqliteFlag,
-  demo: sqliteFlag.optional(),
   last_heartbeat_at: nullableText,
   completed_at: nullableText,
   completed_band: RadarBandSchema.nullable(),
@@ -170,9 +167,8 @@ export const ItemSchema = z.object({
   /**
    * The prerequisite a block is about, when an agent reported \`blocked\` with
    * \`blocked_by_id\`. Finishing, cancelling or deleting it clears the block.
-   * Absent from older snapshots.
    */
-  blocked_by_reason_id: nullableText.optional(),
+  blocked_by_reason_id: nullableText,
   created_at: z.string(),
   updated_at: z.string(),
 });

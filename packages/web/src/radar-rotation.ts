@@ -1,4 +1,3 @@
-const LEGACY_KEY = "heed.radarRotation";
 const STEPS_KEY = "heed.radarRotationSteps";
 const SAMPLE_WINDOW = 100;
 const FLICK_SPEED = 0.35; // Degrees per millisecond.
@@ -6,18 +5,11 @@ const FLICK_PROJECTION_MS = 210;
 const TURN = 360;
 const BOUNDARY_EPSILON = 1e-9;
 
-export function readRotationSteps(sectorAngle: number) {
+export function readRotationSteps() {
   try {
     const saved = localStorage.getItem(STEPS_KEY);
     if (saved !== null && Number.isSafeInteger(Number(saved)))
       return Number(saved);
-    const legacy = localStorage.getItem(LEGACY_KEY);
-    const angle = Number(legacy);
-    if (legacy !== null && Number.isFinite(angle)) {
-      const steps = Math.round((angle % TURN) / sectorAngle);
-      saveRotationSteps(steps);
-      return steps;
-    }
   } catch {
     // Rotation remains available when storage is disabled.
   }
@@ -27,7 +19,6 @@ export function readRotationSteps(sectorAngle: number) {
 export function saveRotationSteps(steps: number) {
   try {
     localStorage.setItem(STEPS_KEY, String(steps));
-    localStorage.removeItem(LEGACY_KEY);
   } catch {
     // Rotation remains available when storage is disabled.
   }

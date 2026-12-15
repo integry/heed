@@ -59,7 +59,7 @@ afterEach(() => {
 const zupaflow: Project = {
   id: "zupaflow",
   name: "Zupaflow",
-  color: "lime",
+  color: "green",
   sort: 1,
   hidden: 0,
 };
@@ -117,7 +117,7 @@ async function openWorkspace(snapshot: SocketMessage = chain, role = "owner") {
     path === "/api/me"
       ? Response.json({
           workspaceId: "default",
-          email: "person@example.test",
+          user: { id: "user-1", email: "person@example.test", name: null },
           role,
         })
       : Response.json([]),
@@ -631,7 +631,7 @@ it("types to find items in a hidden project, clears search with Escape, and link
   });
   expect(
     chip.querySelector("[data-project]")?.getAttribute("data-project"),
-    // Stored as "lime", like the shown Goforex and Zupaflow: hidden, it
+    // Stored as "green", like the shown Goforex and Zupaflow: hidden, it
     // takes its colour after them.
   ).toBe("violet");
   fireEvent.click(chip);

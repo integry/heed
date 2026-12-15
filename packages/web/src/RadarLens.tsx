@@ -4324,9 +4324,7 @@ function RadarPane({
     const steps =
       target ??
       rotationSteps.current ??
-      (savedProjects.length
-        ? readRotationSteps(360 / savedProjects.length)
-        : null);
+      (savedProjects.length ? readRotationSteps() : null);
     endRotation(true);
     stopRotationAnimation();
     rotationSteps.current = steps;

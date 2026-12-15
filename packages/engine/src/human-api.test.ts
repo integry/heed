@@ -100,12 +100,6 @@ async function authorizeApp(name: string) {
   expect(grant?.code).toEqual(expect.any(String));
 }
 
-function withoutDemo<T extends { demo?: number }>(record: T): Omit<T, "demo"> {
-  const fields = { ...record };
-  delete fields.demo;
-  return fields;
-}
-
 it("requires a signed session and a same-origin mutation before looking up the workspace", async () => {
   const sessionResponse = await request("/api/me", "GET", undefined, {});
   expect(sessionResponse.status).toBe(401);
@@ -249,9 +243,9 @@ it("exports workspace data and history without credentials or internal settings"
     },
     projects: expect.arrayContaining([
       expect.objectContaining({ id: INBOX_PROJECT_ID }),
-      withoutDemo({ ...project, logo: undefined }),
+      { ...project, logo: undefined },
     ]),
-    items: expect.arrayContaining([active, archived, blocker].map(withoutDemo)),
+    items: expect.arrayContaining([active, archived, blocker]),
     dependencies: [{ item_id: active.id, blocked_by_id: blocker.id }],
     events: expect.arrayContaining(
       await workspace.getItemEvents({ item_id: active.id }),
@@ -404,7 +398,6 @@ it("requires exact confirmation and resets storage, sockets and agent access", a
       logo: null,
       hidden: 0,
       sort: 0,
-      demo: 0,
     },
   ]);
   expect(await workspace.listTokens()).toEqual([]);

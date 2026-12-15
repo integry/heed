@@ -1,4 +1,4 @@
-import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { expect, it } from "vitest";
 import {
@@ -8,6 +8,7 @@ import {
   SettingsSchema,
 } from "@heedwork/core";
 import { getWorkspaceStub } from "./workspace";
+import { WORKSPACE_SCHEMA_VERSION } from "./workspace-migrations";
 
 function newWorkspace() {
   return getWorkspaceStub(env, crypto.randomUUID());
@@ -22,11 +23,11 @@ it("isolates explicitly named workspaces", async () => {
   ]);
 });
 
-it("migrates a fresh object and seeds Inbox", async () => {
+it("creates a fresh object and seeds Inbox", async () => {
   const stub = newWorkspace();
   const settings = await stub.getSettings();
   expect(SettingsSchema.parse(settings)).toEqual({
-    schema_version: 18,
+    schema_version: WORKSPACE_SCHEMA_VERSION,
     timezone: "UTC",
     guidance: "",
     guidance_updated_at: null,
@@ -41,7 +42,6 @@ it("migrates a fresh object and seeds Inbox", async () => {
       logo: null,
       sort: 0,
       hidden: 0,
-      demo: 0,
     },
   ]);
 
@@ -74,159 +74,18 @@ it("migrates a fresh object and seeds Inbox", async () => {
   ]);
 });
 
-it.each([
-  { layout: "version 13", version: 13, dropColumns: [], hasOAuth: true },
-  { layout: "version 12", version: 12, dropColumns: [], hasOAuth: true },
-  { layout: "version 11", version: 11, dropColumns: [], hasOAuth: true },
-  {
-    layout: "target branch version 9",
-    version: 9,
-    dropColumns: [],
-    hasOAuth: true,
-  },
-  {
-    layout: "PR branch version 9",
-    version: 9,
-    dropColumns: [],
-    hasOAuth: true,
-    hasHandoffColumns: false,
-  },
-  { layout: "version 8", version: 8, dropColumns: [], hasOAuth: true },
-  { layout: "version 7", version: 7, dropColumns: [], hasOAuth: true },
-  {
-    layout: "version 5 with demo flags",
-    version: 5,
-    dropColumns: ["events.actor_user"],
-    hasOAuth: false,
-  },
-  {
-    layout: "version 5 with actor attribution",
-    version: 5,
-    dropColumns: ["projects.demo", "items.demo"],
-    hasOAuth: false,
-  },
-  {
-    layout: "version 6 with onboarding",
-    version: 6,
-    dropColumns: [],
-    hasOAuth: false,
-  },
-  {
-    layout: "version 6 with OAuth",
-    version: 6,
-    dropColumns: ["projects.demo", "items.demo"],
-    hasOAuth: true,
-  },
-])(
-  "preserves stored data when opening the $layout schema after eviction",
-  async ({
-    version,
-    dropColumns,
-    hasOAuth,
-    hasHandoffColumns = version >= 9,
-  }) => {
-    const stub = newWorkspace();
-    await stub.setTimezone("Europe/Tallinn");
-    const user = { id: "user", email: "user@example.com", name: "User" };
-    const actor = { kind: "human", user } as const;
-    const guidance = await stub.setGuidance(actor, "Start with billing");
-    const project = await stub.createProject({ name: "Billing" });
-    const { item_id } = await stub.addItem(actor, {
-      title: "Send invoice",
-      project: project.id,
-    });
-    await stub.flagHandoff(actor, {
-      item_id,
-      note: "Send this invoice today?",
-      options: hasHandoffColumns ? ["Send today"] : undefined,
-    });
-    if (hasHandoffColumns)
-      await stub.answerHandoff(actor, { item_id, text: "Send today" });
-    const item = await stub.getItem({ item_id });
-    const client = {
-      id: "client",
-      name: "MCP client",
-      redirectUris: ["https://client.example.com/callback"],
-      authMethod: "none" as const,
-      secretHash: null,
-      refresh: false,
-    };
-    if (hasOAuth) await stub.registerOAuthClient(client);
-
-    // Recreate the schema persisted by the older workspace.
-    await runInDurableObject(stub, (_, { storage: { sql } }) => {
-      sql.exec("ALTER TABLE projects DROP COLUMN logo");
-      sql.exec("UPDATE projects SET hidden = 1 WHERE id = ?", INBOX_PROJECT_ID);
-      if (version < 13) sql.exec("ALTER TABLE items DROP COLUMN short_title");
-      if (version < 11) {
-        if (!hasHandoffColumns)
-          sql.exec(`
-            ALTER TABLE items DROP COLUMN handoff_options;
-            ALTER TABLE items DROP COLUMN handoff_answer;
-            ALTER TABLE items DROP COLUMN handoff_answered_at;
-          `);
-        if (version < 8) sql.exec("ALTER TABLE items DROP COLUMN acceptance");
-        for (const path of dropColumns) {
-          const [table, column] = path.split(".");
-          sql.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
-        }
-        if (hasOAuth) {
-          sql.exec("ALTER TABLE oauth_grants DROP COLUMN assistant_user");
-        } else {
-          sql.exec(`
-            DROP TABLE oauth_used_refresh_tokens;
-            DROP TABLE oauth_grants;
-            DROP TABLE oauth_consents;
-            DROP TABLE oauth_clients;
-          `);
-        }
-      }
-      sql.exec(
-        "UPDATE settings SET value = ? WHERE key = 'schema_version'",
-        String(version),
-      );
-    });
-    await evictDurableObject(stub);
-
-    expect(await stub.getSettings()).toEqual({
-      schema_version: 18,
-      timezone: "Europe/Tallinn",
-      ...guidance,
-    });
-    expect(await stub.listProjects()).toEqual([
-      project,
-      expect.objectContaining({ id: INBOX_PROJECT_ID, hidden: 0 }),
-    ]);
-    expect(await stub.getItem({ item_id })).toEqual(item);
-    expect(await stub.getItemEvents({ item_id })).toMatchObject([
-      ...(hasHandoffColumns ? [{ kind: "answered" }] : []),
-      { kind: "handoff" },
-      {
-        kind: "created",
-        actor: dropColumns.some((column) => column === "events.actor_user")
-          ? user.name
-          : user,
-      },
-    ]);
-    expect(await stub.findOAuthClient(client.id)).toEqual(
-      hasOAuth ? client : null,
-    );
-  },
-);
-
 it("creates, lists, updates and deletes projects", async () => {
   const stub = newWorkspace();
-  const project = await stub.createProject({ name: "Dev", color: "#0033ff" });
+  const project = await stub.createProject({ name: "Dev", color: "blue" });
   expect(project).toEqual({
     area: null,
     id: expect.any(String),
     name: "Dev",
-    color: "#0033ff",
+    color: "blue",
     code: null,
     logo: null,
     sort: 0,
     hidden: 0,
-    demo: 0,
   });
   const updated = await stub.updateProject(project.id, {
     name: "Engineering",
@@ -263,7 +122,7 @@ it("creates, lists, updates and deletes projects", async () => {
   });
 });
 
-it("writes a duplicate palette colour back once and leaves hex alone", async () => {
+it("writes a duplicate palette colour back once", async () => {
   const stub = newWorkspace();
   const tg = await stub.createProject({
     name: "Trading Game",
@@ -275,11 +134,6 @@ it("writes a duplicate palette colour back once and leaves hex alone", async () 
     color: "violet",
     sort: 2,
   });
-  const custom = await stub.createProject({
-    name: "Custom",
-    color: "#0033ff",
-    sort: 3,
-  });
   const repaired = await stub.repairProjectColors();
   // A duplicate takes the first unused colour.
   expect(repaired).toEqual([{ ...dv, color: "blue" }]);
@@ -289,7 +143,6 @@ it("writes a duplicate palette colour back once and leaves hex alone", async () 
   );
   expect(stored.get(tg.id)).toBe("violet");
   expect(stored.get(dv.id)).toBe("blue");
-  expect(stored.get(custom.id)).toBe("#0033ff");
 });
 
 it("rejects duplicate project names and protects Inbox", async () => {
@@ -460,55 +313,4 @@ it("defaults to 50 canvas items and caps larger requests at 200 with open items 
     true,
   );
   expect(items[199].status).toBe("done");
-});
-
-it("retires legacy demo rows after eviction and retains real descendants and tokens", async () => {
-  const stub = newWorkspace();
-  const actor = { kind: "human" } as const;
-  const demo = await stub.createProject({ name: "Sample project" });
-  const root = await stub.addItem(actor, {
-    title: "Real goal",
-    project: demo.id,
-  });
-  const sample = await stub.addItem(actor, {
-    title: "Sample item",
-    parent_id: root.item_id,
-  });
-  const child = await stub.addItem(actor, {
-    title: "Real child",
-    parent_id: sample.item_id,
-  });
-  const token = await stub.createToken("Real token", "report", demo.id);
-  await runInDurableObject(stub, (_, { storage: { sql } }) => {
-    sql.exec("ALTER TABLE oauth_grants DROP COLUMN assistant_user");
-    sql.exec("ALTER TABLE projects DROP COLUMN logo");
-    sql.exec("ALTER TABLE items DROP COLUMN short_title");
-    sql.exec("UPDATE settings SET value = '9' WHERE key = 'schema_version'");
-    sql.exec("UPDATE projects SET demo = 1 WHERE id = ?", demo.id);
-    sql.exec("UPDATE items SET demo = 1 WHERE id = ?", sample.item_id);
-  });
-  await evictDurableObject(stub);
-  expect(await stub.listProjects()).toMatchObject([
-    { id: INBOX_PROJECT_ID, demo: 0 },
-  ]);
-  expect(await stub.getItem({ item_id: root.item_id })).toMatchObject({
-    project_id: INBOX_PROJECT_ID,
-    depth: 1,
-    demo: 0,
-  });
-  expect(await stub.getItem({ item_id: child.item_id })).toMatchObject({
-    project_id: INBOX_PROJECT_ID,
-    parent_id: root.item_id,
-    depth: 2,
-    demo: 0,
-  });
-  const rows = await runInDurableObject(stub, (_, { storage: { sql } }) =>
-    sql
-      .exec("SELECT id FROM items WHERE demo <> 0 OR id = ?", sample.item_id)
-      .toArray(),
-  );
-  expect(rows).toEqual([]);
-  expect(await stub.listTokens()).toMatchObject([
-    { id: token.id, default_project_id: null },
-  ]);
 });

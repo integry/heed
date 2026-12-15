@@ -48,6 +48,8 @@ export const goal: CanvasItem = {
   last_heartbeat_at: null,
   completed_at: null,
   completed_band: null,
+  kept_on: null,
+  blocked_by_reason_id: null,
   created_at: "2024-04-03T00:00:00Z",
   updated_at: "2024-04-03T00:00:00Z",
 };
@@ -80,19 +82,18 @@ export const snapshot = {
 
 /**
  * The live 0.4.40 workspace's shape: seven projects plus Inbox, their stored
- * colours colliding (two "rose", two names that map to blue, a custom hex
- * and Auto); seven Today items at the default priority, five rolled over,
+ * colours colliding (two "rose", two "blue" and two Auto); seven Today items at the default priority, five rolled over,
  * one with a single done child; nine backlog items at mixed priorities, one
  * hidden; This week and Later empty.
  */
 export const liveProjects: Project[] = [
   project,
   ["goforex", "Goforex", "rose"],
-  ["mcptest", "mcptest", "sky"],
+  ["mcptest", "mcptest", "blue"],
   ["heed", "Heed", "blue"],
   ["propr", "ProPR", null],
   ["solv", "solv.chat", "rose"],
-  ["digvin", "dig.vin", "#c33d7b"],
+  ["digvin", "dig.vin", null],
   ["trading", "Trading Game", "violet"],
 ].map((entry, index) =>
   Array.isArray(entry)

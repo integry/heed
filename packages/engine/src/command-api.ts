@@ -67,10 +67,8 @@ const commandBody = z.strictObject({
   text: z.string().trim().min(1).max(COMMAND_TEXT_LIMIT),
   /** The item open in the UI, which unqualified requests refer to. */
   selected_item_id: z.string().min(1).max(64).optional(),
-  /** Recent exchanges in chronological order. Older clients send one object. */
-  previous: z
-    .union([previousExchange, z.array(previousExchange).max(3)])
-    .optional(),
+  /** Recent exchanges in chronological order. */
+  previous: z.array(previousExchange).max(3).optional(),
 });
 type CommandFocus = Omit<z.output<typeof commandBody>, "text">;
 const clarificationInput = z.strictObject({
@@ -136,11 +134,7 @@ export async function runCommand(
   const message = text;
   const { item_names: namesBefore, ...context } =
     await workspace.getCommandContext(focus.selected_item_id);
-  const previous = Array.isArray(focus.previous)
-    ? focus.previous
-    : focus.previous
-      ? [focus.previous]
-      : [];
+  const previous = focus.previous ?? [];
   if (previous.length) {
     text = [
       "Earlier in this conversation:",

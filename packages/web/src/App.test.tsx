@@ -223,7 +223,7 @@ it("mounts a host sign-in with the full return path on a session 401", async () 
   ).toBeNull();
 });
 
-it("mounts host settings and header slots and drops workspace state on switch", async () => {
+it("mounts host settings and drops workspace state on switch", async () => {
   const previousSocket = TestSocket.current;
   let activeWorkspaceId = "launch";
   let role = "editor";
@@ -242,25 +242,9 @@ it("mounts host settings and header slots and drops workspace state on switch", 
       : Response.json({ plan: "Team" }),
   );
   const signOut = vi.fn(async () => {});
-  let openSettings: ((group?: string) => void) | undefined;
   const app = mountHost({
     signIn: () => <h1>Host sign-in</h1>,
     onSignOut: signOut,
-    headerStart: ({ workspaceId, onWorkspaceChange }) => (
-      <button
-        onClick={() => {
-          activeWorkspaceId = "research";
-          role = "viewer";
-          onWorkspaceChange();
-        }}
-      >
-        {workspaceId}
-      </button>
-    ),
-    headerEnd: ({ user, openSettings: open }) => {
-      openSettings = open;
-      return <span>{user.name}</span>;
-    },
     hideScreens: ["projects", "tokens", "notifications"],
     extraSettingsScreens: [
       {
@@ -283,26 +267,12 @@ it("mounts host settings and header slots and drops workspace state on switch", 
       },
     ],
   });
-  // The session check's shell has a header too; the slots come with the
-  // workspace's.
-  expect(
-    (await screen.findByText("launch")).closest<HTMLElement>("[role=menu]")
-      ?.hidden,
-  ).toBe(true);
-  const header = screen.getByRole("banner");
-  openMenu();
-  expect(within(header).getByText("Workspace user")).toBeTruthy();
+  await findMenuAction("Settings");
   await waitFor(() => expect(TestSocket.current).not.toBe(previousSocket));
   const first = TestSocket.current;
   first.receive(snapshot);
   const stream = screen.getByRole("complementary", { name: "Day stream" });
   expect(within(stream).getByRole("button", { name: goal.title })).toBeTruthy();
-
-  // The account menu's deep link opens Settings on that group.
-  act(() => openSettings!("usage"));
-  const usage = screen.getByRole("dialog", { name: "Settings" });
-  expect(within(usage).getByText("Usage meters")).toBeTruthy();
-  fireEvent.click(within(usage).getByRole("button", { name: "Close" }));
 
   sessionStorage.clear();
   fireEvent.click(menuAction("Settings"));
@@ -332,8 +302,11 @@ it("mounts host settings and header slots and drops workspace state on switch", 
   expect(
     screen.getByRole("region", { name: "Command conversation" }),
   ).toBeTruthy();
-  fireEvent.click(menuAction("launch"));
-  await findMenuAction("research");
+  act(() => {
+    activeWorkspaceId = "research";
+    role = "viewer";
+    app.onWorkspaceChange();
+  });
   await waitFor(() => expect(TestSocket.current).not.toBe(first));
   expect(
     screen.queryByRole("region", { name: "Command conversation" }),
@@ -370,7 +343,10 @@ it.each([true, false])(
       return Response.json({ devLoginEnabled }, { status: 401 });
     });
     fetchSession.mockResolvedValueOnce(
-      Response.json({ email: "user@example.test", workspaceId: "default" }),
+      Response.json({
+        user: { id: "user-1", email: "user@example.test", name: null },
+        workspaceId: "default",
+      }),
     );
     mountHost();
     await sendHostCommand("list tokens");
@@ -399,7 +375,10 @@ it("shows the host sign-in on a 401 from a host screen API call", async () => {
     async () => new Response(null, { status: 401 }),
   );
   fetchSession.mockResolvedValueOnce(
-    Response.json({ email: "user@example.test", workspaceId: "default" }),
+    Response.json({
+      user: { id: "user-1", email: "user@example.test", name: null },
+      workspaceId: "default",
+    }),
   );
   mountHost({
     signIn: () => <h1>Host sign-in</h1>,
@@ -442,27 +421,33 @@ it("ignores an expiry lookup that finishes after a workspace switch", async () =
   const readConfig = vi.spyOn(expired, "json").mockReturnValue(config);
   fetchSession
     .mockResolvedValueOnce(
-      Response.json({ email: "user@example.test", workspaceId: "launch" }),
+      Response.json({
+        user: { id: "user-1", email: "user@example.test", name: null },
+        workspaceId: "launch",
+      }),
     )
     .mockResolvedValueOnce(new Response(null, { status: 401 }))
     .mockResolvedValueOnce(expired)
     .mockResolvedValueOnce(
-      Response.json({ email: "user@example.test", workspaceId: "research" }),
+      Response.json({
+        user: { id: "user-1", email: "user@example.test", name: null },
+        workspaceId: "research",
+      }),
     );
 
-  const app = mountHost({ headerStart: ({ workspaceId }) => workspaceId });
+  const app = mountHost();
   await sendHostCommand("list tokens");
   await waitFor(() => expect(readConfig).toHaveBeenCalledOnce());
   const lookupSignal = fetchSession.mock.calls[2][1].signal as AbortSignal;
   const previousSocket = TestSocket.current;
 
   act(() => app.onWorkspaceChange());
-  await screen.findByText("research");
+  await waitFor(() => expect(fetchSession).toHaveBeenCalledTimes(4));
   expect(lookupSignal.aborted).toBe(true);
   await waitFor(() => expect(TestSocket.current).not.toBe(previousSocket));
   const socket = TestSocket.current;
   await act(async () => finishConfig());
-  expect(screen.getByText("research")).toBeTruthy();
+  expect(await findMenuAction("History")).toBeTruthy();
   expect(
     screen.queryByRole("link", { name: "Development sign-in" }),
   ).toBeNull();
@@ -563,7 +548,15 @@ it("hands free text to the configured widget and exposes four view-only page act
   let workspaceId = "launch";
   fetchSession.mockImplementation(async (path: string) => {
     if (path === "/api/me")
-      return Response.json({ workspaceId, email: "person@example.test", solv });
+      return Response.json({
+        workspaceId,
+        user: {
+          id: "person@example.test",
+          email: "person@example.test",
+          name: null,
+        },
+        solv,
+      });
     if (path === "/api/assistant-token")
       return Response.json({
         access_token: workspaceId,
@@ -675,7 +668,10 @@ async function openWorkspace(
 ) {
   fetchSession.mockImplementation(async (path: string) =>
     path === "/api/me"
-      ? Response.json({ workspaceId: "default", email: "person@example.test" })
+      ? Response.json({
+          workspaceId: "default",
+          user: { id: "user-1", email: "person@example.test", name: null },
+        })
       : readWorkspaceApi(path),
   );
   const previousSocket = TestSocket.current;
@@ -698,7 +694,7 @@ async function openCommandBar(...results: (Response | Promise<Response>)[]) {
       if (path === "/api/me") {
         return Response.json({
           workspaceId: "default",
-          email: "person@example.test",
+          user: { id: "user-1", email: "person@example.test", name: null },
           capabilities: { command: true, transcription: false },
         });
       }
@@ -6941,7 +6937,7 @@ it("reorders a Today parent on touch drop and keeps its children under it", asyn
     id: "product",
     name: "Product",
     code: "PR",
-    color: "sky",
+    color: "blue",
   };
   const parent = { ...goal, project_id: product.id };
   const nested = { ...child, project_id: product.id, handoff: 0 } as const;
@@ -8669,7 +8665,7 @@ it("applies built-in commands before handing unknown input to the host", async (
     path === "/api/me"
       ? Response.json({
           workspaceId: "default",
-          email: "person@example.test",
+          user: { id: "user-1", email: "person@example.test", name: null },
           capabilities: { command: true },
         })
       : Response.json([]),
@@ -8901,7 +8897,7 @@ async function openStartRadar(
       if (path === "/api/me")
         return Response.json({
           workspaceId: "default",
-          email: "person@example.test",
+          user: { id: "user-1", email: "person@example.test", name: null },
           capabilities: { command: true, transcription: false },
         });
       if (path === "/api/command") {
@@ -10147,7 +10143,10 @@ it("fills the text line from Or ask without sending, and closes the panel", asyn
 it("shows only connection instructions when the host hides tokens", async () => {
   fetchSession.mockImplementation(async (path: string) =>
     path === "/api/me"
-      ? Response.json({ email: "user@example.test", workspaceId: "default" })
+      ? Response.json({
+          user: { id: "user-1", email: "user@example.test", name: null },
+          workspaceId: "default",
+        })
       : agentsApi(path),
   );
   mountHost({ hideScreens: ["tokens"] });
@@ -10704,7 +10703,7 @@ it.each(["mouse", "touch"])(
   "snaps a %s drag, stores steps across a project count change, and cancels or resets",
   async (pointerType) => {
     mockViewport(true, true);
-    localStorage.setItem("heed.radarRotation", "75");
+    localStorage.setItem("heed.radarRotationSteps", "1");
     const { container } = await openWorkspace(undefined, {
       ...evenSnapshot,
       projects: rotationProjects,
@@ -10716,7 +10715,6 @@ it.each(["mouse", "touch"])(
     const steps = () => localStorage.getItem("heed.radarRotationSteps");
     expect(rotation()).toBe(90);
     expect(steps()).toBe("1");
-    expect(localStorage.getItem("heed.radarRotation")).toBeNull();
 
     rotationEvent(svg, "pointerDown", pointerType, 0, 0);
     rotationEvent(svg, "pointerMove", pointerType, 8, 120);
@@ -11102,7 +11100,7 @@ it("labels projects outside the circle as badge, name and count, Inbox with IN",
     ...project,
     id: "zupaflow",
     name: "Zupaflow",
-    color: "lime" as const,
+    color: "green" as const,
     sort: 1,
   };
   const design = { ...project, id: "design", name: "Design", sort: 2 };
@@ -11137,7 +11135,6 @@ it("labels projects outside the circle as badge, name and count, Inbox with IN",
   expect(byName.has("Design")).toBe(false);
   // The same format on every side, the leader in the project's colour.
   const zupa = byName.get("Zupaflow")!;
-  // Stored as "lime", from the earlier palette.
   expect(zupa.dataset.project).toBe("green");
   expect(zupa.querySelector(".radar-project-leader")).toBeTruthy();
   expect(
@@ -11548,7 +11545,7 @@ it.each(["mouse", "touch"])(
   async (pointerType) => {
     loadStyles("radar.css");
     mockRadarSize(800, 655);
-    localStorage.setItem("heed.radarRotation", "150");
+    localStorage.setItem("heed.radarRotationSteps", "1");
     const delivery = { ...project, id: "delivery", name: "Delivery", sort: 1 };
     const { container } = await openWorkspace(undefined, {
       ...snapshot,
@@ -14951,7 +14948,7 @@ describe("radar cold start", () => {
       path === "/api/me"
         ? Response.json({
             workspaceId: "default",
-            email: "person@example.test",
+            user: { id: "user-1", email: "person@example.test", name: null },
           })
         : Response.json([]),
     );
@@ -15166,7 +15163,10 @@ describe("radar cold start", () => {
     expect(screen.queryByText(/Nothing needs you|0 agents/)).toBeNull();
     const previousSocket = TestSocket.current;
     resolve(
-      Response.json({ workspaceId: "default", email: "person@example.test" }),
+      Response.json({
+        workspaceId: "default",
+        user: { id: "user-1", email: "person@example.test", name: null },
+      }),
     );
     await waitFor(() => expect(TestSocket.current).not.toBe(previousSocket));
     // The workspace, still loading, has exactly the shell's boxes (its

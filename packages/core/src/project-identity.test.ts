@@ -28,9 +28,7 @@ it("derives a two-letter badge from the project name", () => {
 
 it("gives new projects the least-used colour and Inbox no identity", () => {
   expect(nextProjectColor([])).toBe("blue");
-  expect(nextProjectColor(["blue", "violet", null, "#123456"])).toBe("rose");
-  // A stored name from the earlier palette counts as its new colour.
-  expect(nextProjectColor(["sky", "violet"])).toBe("rose");
+  expect(nextProjectColor(["blue", "violet", null])).toBe("rose");
   expect(projectColor({ id: "p1", name: "A", color: "green" })).toBe("green");
   expect(projectColor({ id: "p1", name: "A", color: "#00ff00" })).toEqual(
     projectColor({ id: "p1", name: "B", color: null }),
@@ -43,7 +41,7 @@ it("gives new projects the least-used colour and Inbox no identity", () => {
   ).toEqual({ color: "rose", code: "PX" });
 });
 
-it("maps the earlier palette's colour names to the nearest current one", () => {
+it("reads stored colour names in the palette and nothing else", () => {
   expect(PROJECT_COLORS).toEqual([
     "blue",
     "violet",
@@ -56,19 +54,11 @@ it("maps the earlier palette's colour names to the nearest current one", () => {
     "plum",
     "slate",
   ]);
-  expect(normalizeProjectColor("sky")).toBe("blue");
-  expect(normalizeProjectColor("indigo")).toBe("blue");
-  expect(normalizeProjectColor("lime")).toBe("green");
   expect(normalizeProjectColor("violet")).toBe("violet");
   expect(normalizeProjectColor("rose")).toBe("rose");
   expect(normalizeProjectColor("clay")).toBe("clay");
   expect(normalizeProjectColor("toString")).toBe(null);
   expect(normalizeProjectColor(null)).toBe(null);
-  expect(projectColor({ id: "p1", name: "A", color: "sky" })).toBe("blue");
-  expect(projectColor({ id: "p1", name: "A", color: "lime" })).toBe("green");
-  expect(
-    projectIdentity({ id: "p2", name: "Propr", color: "indigo", code: "PX" }),
-  ).toEqual({ color: "blue", code: "PX" });
 });
 
 it("picks a shape from the first shaped tag", () => {
@@ -174,20 +164,20 @@ it("assigns the least-used colour, using all ten before repeating", () => {
   expect(nextProjectColor([...used, "blue"])).toBe("violet");
 });
 
-it("resolves duplicate, Auto and legacy colours to distinct ones", () => {
+it("resolves duplicate and Auto colours to distinct ones", () => {
   const projects = [
     { id: "inbox", name: "Inbox", color: null, sort: 0 },
-    { id: "a", name: "Alpha", color: "sky", sort: 1 },
-    { id: "b", name: "Beta", color: "indigo", sort: 2 },
+    { id: "a", name: "Alpha", color: "blue", sort: 1 },
+    { id: "b", name: "Beta", color: "blue", sort: 2 },
     { id: "c", name: "Gamma", color: "violet", sort: 3 },
     { id: "d", name: "Delta", color: null, sort: 4 },
-    { id: "e", name: "Eps", color: "lime", sort: 5 },
+    { id: "e", name: "Eps", color: "green", sort: 5 },
     { id: "f", name: "Zeta", color: "rose", sort: 6 },
     { id: "g", name: "Eta", color: "rose", sort: 7 },
   ];
   const colors = resolveProjectColors(projects);
   expect(colors.has("inbox")).toBe(false);
-  // The first project to name a colour keeps it, legacy names included.
+  // The first project to name a colour keeps it.
   expect(colors.get("a")).toBe("blue");
   expect(colors.get("c")).toBe("violet");
   expect(colors.get("e")).toBe("green");
@@ -212,11 +202,11 @@ it("resolves duplicate, Auto and legacy colours to distinct ones", () => {
 const REAL_PROJECTS = [
   { id: "inbox", name: "Inbox", color: null, sort: 0, hidden: 0 },
   { id: "go", name: "Goforex", color: "rose", sort: 1, hidden: 0 },
-  { id: "mc", name: "mcptest", color: "sky", sort: 2, hidden: 0 },
+  { id: "mc", name: "mcptest", color: "blue", sort: 2, hidden: 0 },
   { id: "he", name: "Heed", color: "blue", sort: 3, hidden: 0 },
   { id: "pr", name: "ProPR", color: null, sort: 4, hidden: 0 },
   { id: "sc", name: "solv.chat", color: "rose", sort: 5, hidden: 0 },
-  { id: "dv", name: "dig.vin", color: "#c33d7b", sort: 6, hidden: 0 },
+  { id: "dv", name: "dig.vin", color: null, sort: 6, hidden: 0 },
   { id: "tg", name: "Trading Game", color: "violet", sort: 7, hidden: 0 },
 ];
 
@@ -257,17 +247,17 @@ it("keeps hidden projects from taking a shown project's colour", () => {
   expect(colors.get("go")).toBe("rose");
 });
 
-it("writes back only moved palette names, once, and leaves hex alone", () => {
+it("writes back only moved palette names, once, and leaves Auto alone", () => {
   const projects = [
     { id: "a", name: "A", color: "violet", sort: 0 },
     { id: "b", name: "B", color: "violet", sort: 1 },
-    { id: "c", name: "C", color: "indigo", sort: 2 },
-    { id: "d", name: "D", color: "#123456", sort: 3 },
+    { id: "c", name: "C", color: "blue", sort: 2 },
+    { id: "d", name: "D", color: null, sort: 3 },
     { id: "e", name: "E", color: null, sort: 4 },
-    { id: "f", name: "F", color: "sky", sort: 5 },
+    { id: "f", name: "F", color: "blue", sort: 5 },
   ];
   const repairs = projectColorRepairs(projects);
-  // a keeps violet and c's indigo keeps blue; b and f are duplicates.
+  // a keeps violet and c keeps blue; b and f are duplicates.
   expect(repairs).toEqual([
     { id: "b", color: "rose" },
     { id: "f", color: "green" },
@@ -342,8 +332,8 @@ it("reaches a fixed point with Auto and more projects than colours", () => {
   expect(new Set(ids.map((id) => after.get(id))).size).toBe(10);
 });
 
-it("repairs to a fixed point for many mixes of names, Auto and hex", () => {
-  const values = [null, "#123456", ...PROJECT_COLORS, "indigo", "sky", "lime"];
+it("repairs to a fixed point for many mixes of names and Auto", () => {
+  const values = [null, ...PROJECT_COLORS];
   let seed = 7;
   const next = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31);
   for (let run = 0; run < 300; run += 1) {

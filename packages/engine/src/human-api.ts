@@ -70,8 +70,6 @@ export async function handleHumanApi(
         : undefined;
     return Response.json({
       user: session.user,
-      // Retain the email field for existing clients.
-      email: session.user.email,
       workspaceId: session.workspaceId,
       role: session.role,
       managed: keys.managed,

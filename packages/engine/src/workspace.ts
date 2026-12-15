@@ -1826,7 +1826,7 @@ export class Workspace<
     hidden = 0,
   }: z.output<typeof CreateProjectSchema>): Project {
     // New projects take the least-used colour, counting the colours other
-    // projects show (Auto and earlier-palette ones resolved), so neighbours
+    // projects show (Auto ones resolved), so neighbours
     // stay distinct.
     const assigned =
       color ??

@@ -44,7 +44,6 @@ export function PhoneHeader({
   showPlace,
   review,
   open,
-  slots,
   account,
   backToRadar,
   loading,
@@ -64,7 +63,6 @@ export function PhoneHeader({
   showPlace: (place: PhonePlace) => void;
   review: () => void;
   open: (kind: "agents" | "guidance" | "host" | "history" | "hidden") => void;
-  slots: ReactNode;
   /**
    * The host's account row and menu, at the top of the drawer. With it,
    * Settings lives in that menu instead of the drawer's own list.
@@ -251,7 +249,6 @@ export function PhoneHeader({
               </button>
             )}
           </nav>
-          {slots}
         </Panel>
       )}
     </>
