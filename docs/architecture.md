@@ -660,6 +660,13 @@ The human actor carries the `user` from the session, and events record it, so a 
 
 `mountApp(root, options)` from `@heedwork/web` renders the app. Options let a host supply its own sign-in screen and sign-out action, add settings screens and header slots (workspace switcher, account menu), hide built-in screens, and reuse the same API helpers the built-in screens use. Each settings screen may name a `group` (`account`, `workspace`, `usage` or `danger`); the Settings dialog shows Account, Workspace and Usage & billing in that order, then any ungrouped screen under its own label, then the danger screens together at the bottom. Hosts can build their rows from the exported `SettingsRow` (a key/value row, with a progress bar when given `used` and `limit`) and `SettingsTextField` (a labelled input whose Save is enabled only once the value has changed). Plan and billing content still comes only from the host.
 
+The account menu is its own seam, `accountMenu`, a component that receives the header slot props plus `part`, `openSettings(screenId?)` and `signOut()`. The engine draws the trigger and the popover and asks the host's component for each `part`: `trigger` (the picture), `row` (the phone drawer's account row) and `menu` (its items). `openSettings` can open Settings at a group (`account`, `workspace`, `usage`) or a screen's `id`. Placement:
+
+* **Desktop:** the rightmost element in the top bar, after the agent pill: a 28 px round trigger on the pill's vertical centre. The headline keeps its own track and truncates first; the trigger never moves. The menu is a right-aligned popover with the heed ▾ menu's `role=menu` keyboard handling (arrows, Home/End, Escape returns focus to the trigger).
+* **Phone:** not in the top bar. The ☰ drawer starts with an account row (24 px picture, name, muted workspace name) that opens the same menu items.
+* When a host supplies `accountMenu`, Settings leaves the heed ▾ menu (and the phone drawer) for it. Without it nothing is drawn there: a self-hosted build without accounts never shows a made-up account.
+* `headerEnd` still renders at the foot of the heed ▾ menu for one release and is then removed, leaving that menu to Add item, History, Hidden and finished items, Agents, Guidance and the version.
+
 ---
 
 ## 9. Operating Cost

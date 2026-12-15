@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { ReactNode } from "react";
 import { Panel, useAction } from "./workspace-controls";
 import type {
@@ -28,11 +28,23 @@ export function SettingsPanel({
   screens,
   screenProps,
   close,
+  focus,
 }: {
   screens: readonly SettingsScreen[];
   screenProps: SettingsScreenProps;
   close: () => void;
+  /** A group (`account`, `workspace`, `usage`) or screen ID to open at. */
+  focus?: string;
 }) {
+  useEffect(() => {
+    if (!focus) return;
+    const target = [
+      ...document.querySelectorAll<HTMLElement>(
+        ".settings-panel [data-settings-id]",
+      ),
+    ].find((node) => node.dataset.settingsId === focus);
+    target?.scrollIntoView?.({ block: "start" });
+  }, [focus]);
   const grouped = SETTINGS_GROUPS.map((group) => ({
     ...group,
     screens: screens.filter((screen) => screen.group === group.id),
@@ -57,12 +69,18 @@ export function SettingsPanel({
           key={group.id}
           role="group"
           className="settings-group"
+          data-settings-id={group.id}
           data-group={group.id === "danger" ? "danger" : undefined}
           aria-label={group.label}
         >
           <h3 className="settings-group-title">{group.label}</h3>
           {group.screens.map(({ id, label, component: Screen }) => (
-            <section key={id} className="settings-screen" aria-label={label}>
+            <section
+              key={id}
+              className="settings-screen"
+              aria-label={label}
+              data-settings-id={id}
+            >
               {group.screens.length > 1 && (
                 <h4 className="settings-screen-title">{label}</h4>
               )}

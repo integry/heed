@@ -45,6 +45,7 @@ export function PhoneHeader({
   review,
   open,
   slots,
+  account,
   backToRadar,
   loading,
 }: {
@@ -64,6 +65,11 @@ export function PhoneHeader({
   review: () => void;
   open: (kind: "agents" | "guidance" | "host" | "history" | "hidden") => void;
   slots: ReactNode;
+  /**
+   * The host's account row and menu, at the top of the drawer. With it,
+   * Settings lives in that menu instead of the drawer's own list.
+   */
+  account?: (closeDrawer: () => void) => ReactNode;
   backToRadar?: () => void;
   loading: boolean;
 }) {
@@ -175,6 +181,7 @@ export function PhoneHeader({
           className="phone-drawer"
           close={() => setDrawer(false)}
         >
+          {account?.(() => setDrawer(false))}
           {areas.length > 0 && chooseArea && (
             <nav aria-label="Area">
               <div className="phone-area-row">
@@ -238,9 +245,11 @@ export function PhoneHeader({
               Show finished items
               <span className="phone-switch-track" />
             </button>
-            <button type="button" onClick={() => go(() => open("host"))}>
-              Settings
-            </button>
+            {!account && (
+              <button type="button" onClick={() => go(() => open("host"))}>
+                Settings
+              </button>
+            )}
           </nav>
           {slots}
         </Panel>
