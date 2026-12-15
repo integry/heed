@@ -70,6 +70,7 @@ import { PhoneHeader, PhoneList, type PhonePlace } from "./PhoneWorkspace";
 import { usePhoneSheet } from "./phone-sheet";
 import { HiddenPopover } from "./HiddenPopover";
 import { WorkspaceMenu } from "./WorkspaceMenu";
+import { AccountMenu, AccountRow } from "./AccountMenu";
 import {
   agentState,
   asker,
@@ -154,14 +155,7 @@ import { scopeChain, visibleDependencies } from "./dependency-graph";
 
 type PanelState =
   | {
-      kind:
-        | "agents"
-        | "guidance"
-        | "host"
-        | "history"
-        | "hidden"
-        | "judge"
-        | "push";
+      kind: "agents" | "guidance" | "history" | "hidden" | "judge" | "push";
     }
   | {
       kind: "token-label";
@@ -169,6 +163,8 @@ type PanelState =
       project?: { id: string; title: string };
     }
   | { kind: "token"; created: CreatedToken }
+  /** Settings, scrolled to a screen or group when the host names one. */
+  | { kind: "host"; screenId?: string }
   | {
       kind: "list";
       title: string;
@@ -291,6 +287,7 @@ function Workspace({
   }, []);
   const HeaderStart = options?.headerStart;
   const HeaderEnd = options?.headerEnd;
+  const AccountSlot = options?.accountMenu;
   const signOut = options?.onSignOut;
   const [lensId, setLensId] = useState<string | null>(null);
   const [dependencyPick, setDependencyPick] = useState<DependencyPick>();
@@ -2266,17 +2263,28 @@ function Workspace({
             allowed("account");
             return `Signed in as ${user.email} · Workspace timezone ${timezone}.`;
           case "sign out":
-            if (signOut) await signOut();
-            else {
-              const response = await fetch("/auth/logout", { method: "POST" });
-              if (!response.ok)
-                throw new Error("Couldn’t sign out. Try again.");
-            }
-            onSessionExpired();
+            await signOutNow();
             return "";
         }
     }
   }
+
+  /** Signs out through the host's action or the engine's own route. */
+  async function signOutNow() {
+    if (signOut) await signOut();
+    else {
+      const response = await fetch("/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error("Couldn’t sign out. Try again.");
+    }
+    onSessionExpired();
+  }
+
+  const accountProps = AccountSlot && {
+    ...slotProps,
+    openSettings: (screenId?: string) =>
+      setActivePanel({ kind: "host", screenId }),
+    signOut: signOutNow,
+  };
 
   /**
    * Puts text in the text line, focused with the caret at its end, without
@@ -2435,6 +2443,18 @@ function Workspace({
                 {HeaderEnd && <HeaderEnd {...slotProps} />}
               </>
             }
+            account={
+              AccountSlot && accountProps
+                ? (closeDrawer) => (
+                    <AccountRow
+                      row={<AccountSlot {...accountProps} part="row" />}
+                      chose={closeDrawer}
+                    >
+                      <AccountSlot {...accountProps} part="menu" />
+                    </AccountRow>
+                  )
+                : undefined
+            }
             backToRadar={
               lens.id === "dependencies" && radarLens
                 ? () => {
@@ -2472,7 +2492,7 @@ function Workspace({
               openGuidance={() => setActivePanel({ kind: "guidance" })}
               guidanceDisabled={!state.settings}
               openSettings={
-                options?.extraSettingsScreens?.length
+                options?.extraSettingsScreens?.length && !AccountSlot
                   ? () => setActivePanel({ kind: "host" })
                   : undefined
               }
@@ -2495,6 +2515,13 @@ function Workspace({
                 />
               )}
               <time>{date}</time>
+              {AccountSlot && accountProps && (
+                <AccountMenu
+                  trigger={<AccountSlot {...accountProps} part="trigger" />}
+                >
+                  <AccountSlot {...accountProps} part="menu" />
+                </AccountMenu>
+              )}
             </div>
           </>
         )}
@@ -3127,6 +3154,9 @@ function Workspace({
         <SettingsPanel
           screens={options?.extraSettingsScreens ?? []}
           screenProps={screenProps}
+          focus={
+            activePanel?.kind === "host" ? activePanel.screenId : undefined
+          }
           close={closePanel}
         />
       )}
