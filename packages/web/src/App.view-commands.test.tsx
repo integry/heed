@@ -60,7 +60,7 @@ beforeEach(() => {
     if (path === "/api/me")
       return Response.json({
         workspaceId: "default",
-        email: "person@example.test",
+        user: { id: "user-1", email: "person@example.test", name: null },
         capabilities: { command: true, transcription: false },
       });
     if (path === "/api/command") {
@@ -423,62 +423,55 @@ function desktopWindow() {
   }));
 }
 
-it.each(["large", "pinned"])(
-  "clears the %s preference and keeps the day stream, even with an item open",
-  async (saved) => {
-    desktopWindow();
-    localStorage.setItem("heed.radarView", saved);
-    await open(
-      Array.from({ length: 8 }, (_, i) => ({
-        ...goal,
-        id: "ask-" + i,
-        title: "Long question ".repeat(10) + i,
-        handoff: 1 as const,
-        handoff_note: "Ready?",
-        agent_name: "Codex",
-      })),
-    );
-    const stream = screen.getByRole("complementary", { name: "Day stream" });
-    expect(stream.querySelectorAll(".attention-row")).toHaveLength(8);
-    expect(screen.queryByRole("button", { name: /pin rail/i })).toBeNull();
-    expect(localStorage.getItem("heed.radarView")).toBeNull();
-    expect(
-      screen.queryByRole("button", {
-        name: /Larger view|View options|Full screen/,
-      }),
-    ).toBeNull();
-    expect(fireEvent.keyDown(window, { key: "f" })).toBe(true);
-    fireEvent.click(stream.querySelector(".attention-row")!);
-    expect(
-      within(stream).getByRole("region", { name: "Selected item" }),
-    ).toBeTruthy();
-    expect(
-      within(stream).getByRole("button", { name: /Show .* more in Needs you/ }),
-    ).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Heed workspace menu" }),
-    );
-    const menu = screen.getByRole("menu");
-    fireEvent.keyDown(menu, { key: "Escape" });
-    expect(screen.queryByRole("menu")).toBeNull();
-    expect(
-      within(stream).getByRole("region", { name: "Selected item" }),
-    ).toBeTruthy();
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("region", { name: "Selected item" })).toBeNull();
-    expect(document.querySelector(".attention-app[data-view]")).toBeNull();
-    expect(screen.getByRole("complementary", { name: "Day stream" })).toBe(
-      stream,
-    );
-    // The single desktop layout keeps the shortcuts row above the line.
-    expect(
-      within(screen.getByRole("group", { name: "Quick prompts" })).getByRole(
-        "button",
-        { name: "edit guidance" },
-      ),
-    ).toBeTruthy();
-  },
-);
+it("keeps the day stream in the single desktop layout, even with an item open", async () => {
+  desktopWindow();
+  await open(
+    Array.from({ length: 8 }, (_, i) => ({
+      ...goal,
+      id: "ask-" + i,
+      title: "Long question ".repeat(10) + i,
+      handoff: 1 as const,
+      handoff_note: "Ready?",
+      agent_name: "Codex",
+    })),
+  );
+  const stream = screen.getByRole("complementary", { name: "Day stream" });
+  expect(stream.querySelectorAll(".attention-row")).toHaveLength(8);
+  expect(screen.queryByRole("button", { name: /pin rail/i })).toBeNull();
+  expect(
+    screen.queryByRole("button", {
+      name: /Larger view|View options|Full screen/,
+    }),
+  ).toBeNull();
+  expect(fireEvent.keyDown(window, { key: "f" })).toBe(true);
+  fireEvent.click(stream.querySelector(".attention-row")!);
+  expect(
+    within(stream).getByRole("region", { name: "Selected item" }),
+  ).toBeTruthy();
+  expect(
+    within(stream).getByRole("button", { name: /Show .* more in Needs you/ }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Heed workspace menu" }));
+  const menu = screen.getByRole("menu");
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(
+    within(stream).getByRole("region", { name: "Selected item" }),
+  ).toBeTruthy();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "Selected item" })).toBeNull();
+  expect(document.querySelector(".attention-app[data-view]")).toBeNull();
+  expect(screen.getByRole("complementary", { name: "Day stream" })).toBe(
+    stream,
+  );
+  // The single desktop layout keeps the shortcuts row above the line.
+  expect(
+    within(screen.getByRole("group", { name: "Quick prompts" })).getByRole(
+      "button",
+      { name: "edit guidance" },
+    ),
+  ).toBeTruthy();
+});
 
 it.each(["command", "radar"])(
   "exits reply mode with focus on the %s",

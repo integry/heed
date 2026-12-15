@@ -86,7 +86,7 @@ describe("moveProjectOrder", () => {
     ]);
   });
 
-  it("renumbers tied legacy values densely around Inbox", () => {
+  it("renumbers tied values densely around Inbox", () => {
     const tied = rows("atlas inbox quill", [0, 0, 0]);
     expect(
       moveProjectOrder(tied, { project_id: "quill", direction: "up" }).map(

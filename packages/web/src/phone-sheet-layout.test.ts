@@ -318,7 +318,7 @@ async function heavyDay(
           pathname === "/api/me"
             ? {
                 workspaceId: "default",
-                email: "test@example.test",
+                user: { id: "user-1", email: "test@example.test", name: null },
                 capabilities: { command, transcription: false },
               }
             : [],

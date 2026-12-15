@@ -21,13 +21,6 @@ export const PROJECT_COLORS = [
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
 export const ProjectColorSchema = z.enum(PROJECT_COLORS);
 
-/** Colour names from the earlier palette, mapped to the nearest current one. */
-export const LEGACY_PROJECT_COLORS: Readonly<Record<string, ProjectColor>> = {
-  sky: "blue",
-  indigo: "blue",
-  lime: "green",
-};
-
 /** Bubble shapes for types of work, chosen by item tag. Circle is the default. */
 export const ITEM_SHAPES = ["circle", "square", "diamond", "hexagon"] as const;
 export type ItemShape = (typeof ITEM_SHAPES)[number];
@@ -73,18 +66,14 @@ export function isProjectColor(value: unknown): value is ProjectColor {
   return PROJECT_COLORS.includes(value as ProjectColor);
 }
 
-/** A stored colour name in the current palette, or null when it names none. */
+/** A stored colour name in the palette, or null for Auto. */
 export function normalizeProjectColor(value: unknown): ProjectColor | null {
-  if (isProjectColor(value)) return value;
-  return typeof value === "string" &&
-    Object.hasOwn(LEGACY_PROJECT_COLORS, value)
-    ? LEGACY_PROJECT_COLORS[value]
-    : null;
+  return isProjectColor(value) ? value : null;
 }
 
 /**
  * The project's colour. Pass the map from `resolveProjectColors` so that Auto
- * and legacy colours resolve against the other projects; without it, a
+ * and duplicate colours resolve against the other projects; without it, a
  * project without a valid colour gets a stable colour from its ID.
  */
 export function projectColor(
@@ -246,10 +235,9 @@ function displayOrder(projects: Iterable<ResolvableProject>) {
  *
  * Projects take distinct colours from the palette in display order (shown
  * projects by sort, then name; hidden ones after them). A stored palette
- * name, current or from the earlier palette, is the user's or an agent's
- * pick: the first project in that order to name a colour keeps it. The
- * others (later duplicates, then Auto (null) and any other value such as a
- * custom hex), in display order, take the first unused colour in palette
+ * name is the user's or an agent's pick: the first project in that order to
+ * name a colour keeps it. The others (later duplicates, then Auto (null)),
+ * in display order, take the first unused colour in palette
  * order. So no two projects share a colour while one is unused, and as
  * every pair of palette colours is at least ΔE 20 apart in both themes, no
  * two look alike. With more projects than colours, the least-used colour
@@ -346,9 +334,8 @@ function resolveColors(projects: Iterable<ResolvableProject>) {
 
 /**
  * The stored colours to write back so they match what is shown: each project
- * whose stored palette name (current or earlier palette) resolves to a
- * different colour, because a project earlier in display order already had
- * it. Auto and custom values such as hex colours are left alone. A colour is
+ * whose stored palette name resolves to a different colour, because a
+ * project earlier in display order already had it. Auto is left alone. A colour is
  * written back only where that leaves every project's colour as it is, so
  * writing them changes nothing on screen, and once written there is nothing
  * left to repair: each project is written at most once.

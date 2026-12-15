@@ -148,7 +148,7 @@ export function planReplies(
 }
 
 /** The candidate IDs are display hints, not operations. Only open items count.
- * Older providers may name the items or supply just the projects as choices.
+ * Models may name the items instead, or offer just the projects as choices.
  */
 export function clarificationTargets(
   items: readonly ItemName[],

@@ -17,7 +17,6 @@ export type {
   AccountSlotProps,
   AppUser,
   BuiltInScreenId,
-  HeaderSlotProps,
   MountAppOptions,
   MountedApp,
   SettingsGroup,

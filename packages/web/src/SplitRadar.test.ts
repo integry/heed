@@ -85,7 +85,11 @@ it.skipIf(!executablePath).each([0, 2, 3, 4])(
               pathname === "/api/me"
                 ? {
                     workspaceId: "default",
-                    email: "test@example.test",
+                    user: {
+                      id: "user-1",
+                      email: "test@example.test",
+                      name: null,
+                    },
                     capabilities: { command: false, transcription: false },
                   }
                 : [],

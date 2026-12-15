@@ -4,7 +4,7 @@ import type { MoveProjectInput } from "./workspace-socket.js";
 
 type OrderedProject = Pick<Project, "id" | "name" | "sort" | "hidden">;
 
-/** Projects in display order: by sort, then by name for older tied values. */
+/** Projects in display order: by sort, then by name for tied values. */
 export function sortProjects<T extends OrderedProject>(
   projects: Iterable<T>,
 ): T[] {
@@ -25,7 +25,7 @@ const placeable = (project: OrderedProject) =>
  * as many visible projects precede it afterwards as before. A hidden project
  * travels with the visible project it follows, so it stays next to it. When
  * the current sort values are distinct the moved projects trade those values;
- * older tied values are renumbered densely around Inbox's value.
+ * tied values are renumbered densely around Inbox's value.
  */
 export function moveProjectOrder<T extends OrderedProject>(
   projects: Iterable<T>,

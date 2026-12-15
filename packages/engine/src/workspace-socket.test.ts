@@ -655,7 +655,7 @@ it("delivers token plaintext only in the creation reply", async () => {
   expect(await (await request("/api/tokens")).json()).toEqual([]);
 });
 
-it("reorders projects with legacy tied positions while keeping Inbox fixed", async () => {
+it("reorders projects with tied positions while keeping Inbox fixed", async () => {
   const atlas = await workspace.createProject({ name: "Atlas" });
   const quill = await workspace.createProject({ name: "Quill" });
   const client = await connect();

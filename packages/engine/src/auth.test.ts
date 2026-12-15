@@ -170,7 +170,6 @@ it("exchanges the Google code with PKCE and issues a sliding session", async () 
   expect(me.status).toBe(200);
   expect(me.headers.get("Cache-Control")).toBe("no-store");
   expect(await me.json()).toEqual({
-    email: "member@example.test",
     user: {
       id: "member@example.test",
       email: "member@example.test",
@@ -299,7 +298,6 @@ it("only enables dev login on localhost with an explicitly configured email", as
     headers: { Cookie: session },
   });
   expect(await me.json()).toEqual({
-    email: bindings.DEV_LOGIN_EMAIL,
     user: {
       id: bindings.DEV_LOGIN_EMAIL,
       email: bindings.DEV_LOGIN_EMAIL,

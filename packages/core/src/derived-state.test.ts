@@ -71,6 +71,8 @@ function item(id: string, patch: Partial<Item> = {}): Item {
     last_heartbeat_at: null,
     completed_at: null,
     completed_band: null,
+    kept_on: null,
+    blocked_by_reason_id: null,
     created_at: "2024-04-01 00:00:00",
     updated_at: "2024-04-01 00:00:00",
     ...patch,

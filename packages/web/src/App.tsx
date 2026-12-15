@@ -284,8 +284,6 @@ function Workspace({
     viewport.addEventListener("resize", resize);
     return () => viewport.removeEventListener("resize", resize);
   }, []);
-  const HeaderStart = options?.headerStart;
-  const HeaderEnd = options?.headerEnd;
   const AccountSlot = options?.accountMenu;
   const signOut = options?.onSignOut;
   const [lensId, setLensId] = useState<string | null>(null);
@@ -344,7 +342,6 @@ function Workspace({
   const openSettings = hasSettings
     ? (group?: string) => setActivePanel({ kind: "host", group })
     : undefined;
-  const slotProps = { ...screenProps, onWorkspaceChange, openSettings };
   const [radarZoom, setRadarZoom] = useState<LensProps["radarZoom"]>();
   const radarZoomApplied = useCallback(
     (request: RadarZoomRequest) =>
@@ -2284,7 +2281,8 @@ function Workspace({
   }
 
   const accountProps = AccountSlot && {
-    ...slotProps,
+    ...screenProps,
+    onWorkspaceChange,
     openSettings: (screenId?: string) =>
       setActivePanel({ kind: "host", group: screenId }),
     signOut: signOutNow,
@@ -2441,12 +2439,6 @@ function Workspace({
             }}
             open={(kind) => setActivePanel({ kind })}
             loading={loading}
-            slots={
-              <>
-                {HeaderStart && <HeaderStart {...slotProps} />}
-                {HeaderEnd && <HeaderEnd {...slotProps} />}
-              </>
-            }
             account={
               AccountSlot && accountProps
                 ? (closeDrawer) => (
@@ -2473,8 +2465,6 @@ function Workspace({
             <WorkspaceMenu
               wordmark={<Wordmark />}
               lensId={lens.id}
-              headerStart={HeaderStart && <HeaderStart {...slotProps} />}
-              headerEnd={HeaderEnd && <HeaderEnd {...slotProps} />}
               backToRadar={
                 lens.id === "dependencies" && radarLens ? closeGraph : undefined
               }
@@ -3240,13 +3230,6 @@ export function App({
   scopeSignal?: AbortSignal;
   onWorkspaceChange?: () => void;
 } = {}) {
-  useEffect(() => {
-    try {
-      localStorage.removeItem("heed.radarView");
-    } catch {
-      // Storage can be disabled. Desktop layout no longer depends on it.
-    }
-  }, []);
   const [session, setSession] = useState<Session>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [expireSession] = useState(() => (devLoginEnabled = false) => {
@@ -3291,18 +3274,21 @@ export function App({
           return;
         }
         if (!response.ok) throw new Error("Session lookup failed");
-        const { email, user, workspaceId, role, capabilities, managed, solv } =
+        const { user, workspaceId, role, capabilities, managed, solv } =
           await response.json();
-        const userEmail = user?.email ?? email;
-        if (typeof userEmail !== "string" || typeof workspaceId !== "string")
+        if (
+          typeof user?.id !== "string" ||
+          typeof user.email !== "string" ||
+          typeof workspaceId !== "string"
+        )
           throw new Error("Invalid session");
         if (isActive())
           setSession({
             status: "signed-in",
             user: {
-              id: typeof user?.id === "string" ? user.id : userEmail,
-              email: userEmail,
-              name: typeof user?.name === "string" ? user.name : null,
+              id: user.id,
+              email: user.email,
+              name: typeof user.name === "string" ? user.name : null,
             },
             workspaceId,
             role: typeof role === "string" ? role : "owner",

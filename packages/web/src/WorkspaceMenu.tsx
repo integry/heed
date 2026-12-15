@@ -34,8 +34,6 @@ function Row({
 export function WorkspaceMenu({
   wordmark,
   lensId,
-  headerStart,
-  headerEnd,
   backToRadar,
   addItem,
   addDisabled,
@@ -53,9 +51,6 @@ export function WorkspaceMenu({
   wordmark: ReactNode;
   /** The menu closes when this changes. */
   lensId: string;
-  headerStart?: ReactNode;
-  /** @deprecated Hosts move these controls into `accountMenu`. */
-  headerEnd?: ReactNode;
   backToRadar?: () => void;
   addItem: () => void;
   addDisabled: boolean;
@@ -111,7 +106,6 @@ export function WorkspaceMenu({
           ▾
         </span>
       </button>
-      {/* Kept mounted while closed, so the host's slots keep their state. */}
       <div
         ref={menu}
         id={menuId}
@@ -120,23 +114,7 @@ export function WorkspaceMenu({
         aria-label="Workspace"
         hidden={!open}
         onKeyDown={onMenuKeyDown}
-        onClick={(event) => {
-          // The host's own controls in the slots close the menu too.
-          if (
-            event.target instanceof Element &&
-            event.target.closest("button, a")
-          )
-            setOpen(false);
-        }}
       >
-        {headerStart && (
-          <>
-            <div className="workspace-menu-group workspace-menu-slot">
-              {headerStart}
-            </div>
-            <div role="separator" className="workspace-menu-divider" />
-          </>
-        )}
         <div role="group" aria-label="Add" className="workspace-menu-group">
           <Row onSelect={choose(addItem)} disabled={addDisabled}>
             Add item…
@@ -178,14 +156,6 @@ export function WorkspaceMenu({
           </Row>
           {openSettings && <Row onSelect={choose(openSettings)}>Settings</Row>}
         </div>
-        {headerEnd && (
-          <>
-            <div role="separator" className="workspace-menu-divider" />
-            <div className="workspace-menu-group workspace-menu-slot">
-              {headerEnd}
-            </div>
-          </>
-        )}
         <small className="heed-version">Heed {version}</small>
       </div>
     </div>

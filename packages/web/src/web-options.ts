@@ -20,16 +20,6 @@ export interface SettingsScreenProps {
   api: ApiHelpers;
 }
 
-export interface HeaderSlotProps extends SettingsScreenProps {
-  onWorkspaceChange: () => void;
-  /**
-   * Opens the Settings dialog, on the given group when it has screens
-   * (`"account"`, `"usage"`, or an ungrouped screen's id), else on the first.
-   * Absent when the host adds no settings screens.
-   */
-  openSettings?: (groupId?: SettingsGroup | (string & {})) => void;
-}
-
 /**
  * Which part of the account menu the host's component is drawing:
  * - `trigger`: the picture inside the engine's 28 px round trigger at the
@@ -41,7 +31,8 @@ export interface HeaderSlotProps extends SettingsScreenProps {
  */
 export type AccountSlotPart = "trigger" | "row" | "menu";
 
-export interface AccountSlotProps extends HeaderSlotProps {
+export interface AccountSlotProps extends SettingsScreenProps {
+  onWorkspaceChange: () => void;
   part: AccountSlotPart;
   /**
    * Opens the Settings dialog, scrolled to a screen or group when given one
@@ -88,12 +79,6 @@ export interface MountAppOptions {
   signIn?: ComponentType<SignInProps>;
   onSignOut?: () => void | Promise<void>;
   extraSettingsScreens?: readonly SettingsScreen[];
-  headerStart?: ComponentType<HeaderSlotProps>;
-  /**
-   * @deprecated Rendered at the foot of the heed ▾ menu for one more
-   * release; use `accountMenu` instead.
-   */
-  headerEnd?: ComponentType<HeaderSlotProps>;
   /**
    * The signed-in account at the top right: the engine draws the trigger and
    * the popover and asks this component for each part. Without it nothing is
