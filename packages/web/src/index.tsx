@@ -13,6 +13,8 @@ export {
   SettingsTextField,
 } from "./SettingsPanel.js";
 export type {
+  AccountSlotPart,
+  AccountSlotProps,
   AppUser,
   BuiltInScreenId,
   HeaderSlotProps,

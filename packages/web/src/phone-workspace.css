@@ -97,6 +97,41 @@
     font-size: 14px;
     color: var(--muted);
   }
+  /* The account row: a 24 px picture, the name and the muted workspace,
+     opening the account menu's items beneath it. */
+  .phone-drawer .account-row {
+    margin-bottom: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .account-row-trigger {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 48px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 16px;
+    text-align: start;
+  }
+  .account-row-trigger :where(img, svg) {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    object-fit: cover;
+  }
+  .account-row-actions {
+    display: grid;
+    font-size: 16px;
+  }
+  .account-row-actions .workspace-menu-slot > :where(button, a) {
+    min-height: 44px;
+  }
   .phone-drawer nav + nav {
     margin: 12px 0;
     padding-top: 10px;

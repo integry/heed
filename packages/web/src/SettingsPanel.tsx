@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { usePhone } from "./phone-layout";
 import { Panel, useAction } from "./workspace-controls";
@@ -77,7 +77,8 @@ export function settingsSections(
  * Danger zone last. On desktop a left tab list picks the one group the right
  * pane shows; on a phone the dialog is a full-height sheet that lists the
  * groups and opens one at a time with a back row. `group` opens it on that
- * group (`openSettings(groupId)`).
+ * group (`openSettings(groupId)`), or on the group holding that screen when
+ * given a screen's id, scrolled to it.
  */
 export function SettingsPanel({
   screens,
@@ -87,15 +88,29 @@ export function SettingsPanel({
 }: {
   screens: readonly SettingsScreen[];
   screenProps: SettingsScreenProps;
+  /** A group (`account`, `workspace`, `usage`) or screen ID to open at. */
   group?: string;
   close: () => void;
 }) {
   const phone = usePhone();
   const sections = settingsSections(screens);
   const known = (id: string | undefined) =>
-    id !== undefined && sections.some((section) => section.id === id)
-      ? id
-      : undefined;
+    id === undefined
+      ? undefined
+      : sections.find(
+          (section) =>
+            section.id === id ||
+            section.screens.some((screen) => screen.id === id),
+        )?.id;
+  useEffect(() => {
+    if (!group) return;
+    const target = [
+      ...document.querySelectorAll<HTMLElement>(
+        ".settings-panel [data-settings-id]",
+      ),
+    ].find((node) => node.dataset.settingsId === group);
+    target?.scrollIntoView?.({ block: "start" });
+  }, [group]);
   const [chosen, setChosen] = useState(
     () => known(group) ?? (phone ? undefined : known(rememberedGroup())),
   );
@@ -232,13 +247,19 @@ function GroupPane({
     <div
       role="group"
       className="settings-group"
+      data-settings-id={section.id}
       data-group={danger ? "danger" : undefined}
       aria-label={section.label}
     >
       <h3 className="settings-group-title">{section.label}</h3>
       <div className={danger ? "settings-danger" : "settings-screens"}>
         {section.screens.map(({ id, label, component: Screen }) => (
-          <section key={id} className="settings-screen" aria-label={label}>
+          <section
+            key={id}
+            className="settings-screen"
+            aria-label={label}
+            data-settings-id={id}
+          >
             {several && <h4 className="settings-section-title">{label}</h4>}
             <Screen {...screenProps} />
           </section>

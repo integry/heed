@@ -70,6 +70,7 @@ import { PhoneHeader, PhoneList, type PhonePlace } from "./PhoneWorkspace";
 import { usePhoneSheet } from "./phone-sheet";
 import { HiddenPopover } from "./HiddenPopover";
 import { WorkspaceMenu } from "./WorkspaceMenu";
+import { AccountMenu, AccountRow } from "./AccountMenu";
 import {
   agentState,
   asker,
@@ -156,6 +157,7 @@ type PanelState =
   | {
       kind: "agents" | "guidance" | "history" | "hidden" | "judge" | "push";
     }
+  /** Settings, open at a group or screen when the host names one. */
   | { kind: "host"; group?: string }
   | {
       kind: "token-label";
@@ -284,6 +286,7 @@ function Workspace({
   }, []);
   const HeaderStart = options?.headerStart;
   const HeaderEnd = options?.headerEnd;
+  const AccountSlot = options?.accountMenu;
   const signOut = options?.onSignOut;
   const [lensId, setLensId] = useState<string | null>(null);
   const [dependencyPick, setDependencyPick] = useState<DependencyPick>();
@@ -2264,17 +2267,28 @@ function Workspace({
             allowed("account");
             return `Signed in as ${user.email} · Workspace timezone ${timezone}.`;
           case "sign out":
-            if (signOut) await signOut();
-            else {
-              const response = await fetch("/auth/logout", { method: "POST" });
-              if (!response.ok)
-                throw new Error("Couldn’t sign out. Try again.");
-            }
-            onSessionExpired();
+            await signOutNow();
             return "";
         }
     }
   }
+
+  /** Signs out through the host's action or the engine's own route. */
+  async function signOutNow() {
+    if (signOut) await signOut();
+    else {
+      const response = await fetch("/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error("Couldn’t sign out. Try again.");
+    }
+    onSessionExpired();
+  }
+
+  const accountProps = AccountSlot && {
+    ...slotProps,
+    openSettings: (screenId?: string) =>
+      setActivePanel({ kind: "host", group: screenId }),
+    signOut: signOutNow,
+  };
 
   /**
    * Puts text in the text line, focused with the caret at its end, without
@@ -2433,6 +2447,18 @@ function Workspace({
                 {HeaderEnd && <HeaderEnd {...slotProps} />}
               </>
             }
+            account={
+              AccountSlot && accountProps
+                ? (closeDrawer) => (
+                    <AccountRow
+                      row={<AccountSlot {...accountProps} part="row" />}
+                      chose={closeDrawer}
+                    >
+                      <AccountSlot {...accountProps} part="menu" />
+                    </AccountRow>
+                  )
+                : undefined
+            }
             backToRadar={
               lens.id === "dependencies" && radarLens
                 ? () => {
@@ -2469,7 +2495,9 @@ function Workspace({
               openAgents={() => setActivePanel({ kind: "agents" })}
               openGuidance={() => setActivePanel({ kind: "guidance" })}
               guidanceDisabled={!state.settings}
-              openSettings={openSettings && (() => openSettings())}
+              openSettings={
+                openSettings && !AccountSlot ? () => openSettings() : undefined
+              }
               version={import.meta.env.HEED_VERSION}
             />
             {daySentence}{" "}
@@ -2489,6 +2517,13 @@ function Workspace({
                 />
               )}
               <time>{date}</time>
+              {AccountSlot && accountProps && (
+                <AccountMenu
+                  trigger={<AccountSlot {...accountProps} part="trigger" />}
+                >
+                  <AccountSlot {...accountProps} part="menu" />
+                </AccountMenu>
+              )}
             </div>
           </>
         )}
