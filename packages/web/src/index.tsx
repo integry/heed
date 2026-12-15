@@ -7,7 +7,9 @@ export { ApiError, getJson, postJson, useResource } from "./api.js";
 export type { ApiHelpers, Resource } from "./api.js";
 export {
   SETTINGS_GROUPS,
+  SettingsActions,
   SettingsRow,
+  SettingsSection,
   SettingsTextField,
 } from "./SettingsPanel.js";
 export type {

@@ -157,14 +157,14 @@ type PanelState =
   | {
       kind: "agents" | "guidance" | "history" | "hidden" | "judge" | "push";
     }
+  /** Settings, open at a group or screen when the host names one. */
+  | { kind: "host"; group?: string }
   | {
       kind: "token-label";
       scope: Scope;
       project?: { id: string; title: string };
     }
   | { kind: "token"; created: CreatedToken }
-  /** Settings, scrolled to a screen or group when the host names one. */
-  | { kind: "host"; screenId?: string }
   | {
       kind: "list";
       title: string;
@@ -270,7 +270,6 @@ function Workspace({
     [getJson, postJson],
   );
   const screenProps = { user, workspaceId, role, api };
-  const slotProps = { ...screenProps, onWorkspaceChange };
   const shell = useRef<HTMLDivElement>(null);
   const dismissConversation = useRef<(() => boolean) | null>(null);
   useEffect(() => {
@@ -341,6 +340,11 @@ function Workspace({
   };
   const [activePanel, setActivePanel] = useState<PanelState | null>(null);
   const panel = activePanel?.kind;
+  const hasSettings = Boolean(options?.extraSettingsScreens?.length);
+  const openSettings = hasSettings
+    ? (group?: string) => setActivePanel({ kind: "host", group })
+    : undefined;
+  const slotProps = { ...screenProps, onWorkspaceChange, openSettings };
   const [radarZoom, setRadarZoom] = useState<LensProps["radarZoom"]>();
   const radarZoomApplied = useCallback(
     (request: RadarZoomRequest) =>
@@ -2282,7 +2286,7 @@ function Workspace({
   const accountProps = AccountSlot && {
     ...slotProps,
     openSettings: (screenId?: string) =>
-      setActivePanel({ kind: "host", screenId }),
+      setActivePanel({ kind: "host", group: screenId }),
     signOut: signOutNow,
   };
 
@@ -2492,9 +2496,7 @@ function Workspace({
               openGuidance={() => setActivePanel({ kind: "guidance" })}
               guidanceDisabled={!state.settings}
               openSettings={
-                options?.extraSettingsScreens?.length && !AccountSlot
-                  ? () => setActivePanel({ kind: "host" })
-                  : undefined
+                openSettings && !AccountSlot ? () => openSettings() : undefined
               }
               version={import.meta.env.HEED_VERSION}
             />
@@ -3154,9 +3156,7 @@ function Workspace({
         <SettingsPanel
           screens={options?.extraSettingsScreens ?? []}
           screenProps={screenProps}
-          focus={
-            activePanel?.kind === "host" ? activePanel.screenId : undefined
-          }
+          group={activePanel?.kind === "host" ? activePanel.group : undefined}
           close={closePanel}
         />
       )}

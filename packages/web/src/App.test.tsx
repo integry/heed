@@ -242,6 +242,7 @@ it("mounts host settings and header slots and drops workspace state on switch", 
       : Response.json({ plan: "Team" }),
   );
   const signOut = vi.fn(async () => {});
+  let openSettings: ((group?: string) => void) | undefined;
   const app = mountHost({
     signIn: () => <h1>Host sign-in</h1>,
     onSignOut: signOut,
@@ -256,9 +257,18 @@ it("mounts host settings and header slots and drops workspace state on switch", 
         {workspaceId}
       </button>
     ),
-    headerEnd: ({ user }) => <span>{user.name}</span>,
+    headerEnd: ({ user, openSettings: open }) => {
+      openSettings = open;
+      return <span>{user.name}</span>;
+    },
     hideScreens: ["projects", "tokens", "notifications"],
     extraSettingsScreens: [
+      {
+        id: "usage",
+        label: "Usage",
+        group: "usage",
+        component: () => <p>Usage meters</p>,
+      },
       {
         id: "plan",
         label: "Workspace plan",
@@ -288,8 +298,19 @@ it("mounts host settings and header slots and drops workspace state on switch", 
   const stream = screen.getByRole("complementary", { name: "Day stream" });
   expect(within(stream).getByRole("button", { name: goal.title })).toBeTruthy();
 
+  // The account menu's deep link opens Settings on that group.
+  act(() => openSettings!("usage"));
+  const usage = screen.getByRole("dialog", { name: "Settings" });
+  expect(within(usage).getByText("Usage meters")).toBeTruthy();
+  fireEvent.click(within(usage).getByRole("button", { name: "Close" }));
+
+  sessionStorage.clear();
   fireEvent.click(menuAction("Settings"));
   const settings = screen.getByRole("dialog", { name: "Settings" });
+  // Usage & billing comes first, so the menu opens on it; the plan has a tab.
+  fireEvent.click(
+    within(settings).getByRole("tab", { name: "Workspace plan" }),
+  );
   expect(
     within(settings).getByRole("region", { name: "Workspace plan" }),
   ).toBeTruthy();
