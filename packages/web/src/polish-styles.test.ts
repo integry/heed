@@ -92,7 +92,7 @@ it("draws × as one fixed square in every dialog, Settings included", () => {
     "border: 0",
   ])
     expect(close).toContain(size);
-  expect(stylesCss).toContain(".settings-panel button:not(.close-control) {");
+  expect(stylesCss).toContain(".settings-group button:not(.close-control) {");
   expect(stylesCss).not.toMatch(/\.settings-panel \.close-control/);
   expect(rule(stylesCss, "button.close-control:focus-visible")).toMatch(
     /outline: 2px solid var\(--focus\)/,

@@ -154,15 +154,9 @@ import { scopeChain, visibleDependencies } from "./dependency-graph";
 
 type PanelState =
   | {
-      kind:
-        | "agents"
-        | "guidance"
-        | "host"
-        | "history"
-        | "hidden"
-        | "judge"
-        | "push";
+      kind: "agents" | "guidance" | "history" | "hidden" | "judge" | "push";
     }
+  | { kind: "host"; group?: string }
   | {
       kind: "token-label";
       scope: Scope;
@@ -274,7 +268,6 @@ function Workspace({
     [getJson, postJson],
   );
   const screenProps = { user, workspaceId, role, api };
-  const slotProps = { ...screenProps, onWorkspaceChange };
   const shell = useRef<HTMLDivElement>(null);
   const dismissConversation = useRef<(() => boolean) | null>(null);
   useEffect(() => {
@@ -344,6 +337,11 @@ function Workspace({
   };
   const [activePanel, setActivePanel] = useState<PanelState | null>(null);
   const panel = activePanel?.kind;
+  const hasSettings = Boolean(options?.extraSettingsScreens?.length);
+  const openSettings = hasSettings
+    ? (group?: string) => setActivePanel({ kind: "host", group })
+    : undefined;
+  const slotProps = { ...screenProps, onWorkspaceChange, openSettings };
   const [radarZoom, setRadarZoom] = useState<LensProps["radarZoom"]>();
   const radarZoomApplied = useCallback(
     (request: RadarZoomRequest) =>
@@ -2471,11 +2469,7 @@ function Workspace({
               openAgents={() => setActivePanel({ kind: "agents" })}
               openGuidance={() => setActivePanel({ kind: "guidance" })}
               guidanceDisabled={!state.settings}
-              openSettings={
-                options?.extraSettingsScreens?.length
-                  ? () => setActivePanel({ kind: "host" })
-                  : undefined
-              }
+              openSettings={openSettings && (() => openSettings())}
               version={import.meta.env.HEED_VERSION}
             />
             {daySentence}{" "}
@@ -3127,6 +3121,7 @@ function Workspace({
         <SettingsPanel
           screens={options?.extraSettingsScreens ?? []}
           screenProps={screenProps}
+          group={activePanel?.kind === "host" ? activePanel.group : undefined}
           close={closePanel}
         />
       )}

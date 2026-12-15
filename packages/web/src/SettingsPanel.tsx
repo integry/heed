@@ -1,5 +1,6 @@
-import { useId, useState } from "react";
-import type { ReactNode } from "react";
+import { useId, useRef, useState } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
+import { usePhone } from "./phone-layout";
 import { Panel, useAction } from "./workspace-controls";
 import type {
   SettingsGroup,
@@ -18,21 +19,38 @@ export const SETTINGS_GROUPS: readonly {
   { id: "danger", label: "Danger zone" },
 ];
 
-/**
- * The Settings dialog. Its screens come from the host (`extraSettingsScreens`),
- * grouped into Account, Workspace and Usage & billing, with every destructive
- * action together in a marked danger section at the bottom. A screen without
- * a group sits between Usage & billing and the danger section.
- */
-export function SettingsPanel({
-  screens,
-  screenProps,
-  close,
-}: {
+/** The group last chosen in the dialog, for this browser session only. */
+const GROUP_KEY = "heed.settingsGroup";
+
+function rememberedGroup() {
+  try {
+    return sessionStorage.getItem(GROUP_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function rememberGroup(id: string) {
+  try {
+    sessionStorage.setItem(GROUP_KEY, id);
+  } catch {
+    // Private browsing can refuse storage; the choice lasts while it is open.
+  }
+}
+
+interface Section {
+  id: string;
+  label: string;
   screens: readonly SettingsScreen[];
-  screenProps: SettingsScreenProps;
-  close: () => void;
-}) {
+}
+
+/**
+ * The groups that have screens: Account, Workspace and Usage & billing, then
+ * each ungrouped screen under its own label, then the danger zone last.
+ */
+export function settingsSections(
+  screens: readonly SettingsScreen[],
+): Section[] {
   const grouped = SETTINGS_GROUPS.map((group) => ({
     ...group,
     screens: screens.filter((screen) => screen.group === group.id),
@@ -41,7 +59,7 @@ export function SettingsPanel({
     ({ group }) => !SETTINGS_GROUPS.some(({ id }) => id === group),
   );
   const danger = grouped.pop()!;
-  const sections = [
+  return [
     ...grouped,
     ...other.map((screen) => ({
       id: screen.id,
@@ -50,34 +68,218 @@ export function SettingsPanel({
     })),
     danger,
   ].filter((group) => group.screens.length);
+}
+
+/**
+ * The Settings dialog. Its screens come from the host (`extraSettingsScreens`),
+ * grouped into Account, Workspace and Usage & billing, any ungrouped screen
+ * under its own label, and every destructive action together in a marked
+ * Danger zone last. On desktop a left tab list picks the one group the right
+ * pane shows; on a phone the dialog is a full-height sheet that lists the
+ * groups and opens one at a time with a back row. `group` opens it on that
+ * group (`openSettings(groupId)`).
+ */
+export function SettingsPanel({
+  screens,
+  screenProps,
+  group,
+  close,
+}: {
+  screens: readonly SettingsScreen[];
+  screenProps: SettingsScreenProps;
+  group?: string;
+  close: () => void;
+}) {
+  const phone = usePhone();
+  const sections = settingsSections(screens);
+  const known = (id: string | undefined) =>
+    id !== undefined && sections.some((section) => section.id === id)
+      ? id
+      : undefined;
+  const [chosen, setChosen] = useState(
+    () => known(group) ?? (phone ? undefined : known(rememberedGroup())),
+  );
+  const selectedId = chosen ?? (phone ? undefined : sections[0]?.id);
+  const selected = sections.find(({ id }) => id === selectedId);
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const baseId = useId();
+  const choose = (id: string) => {
+    setChosen(id);
+    rememberGroup(id);
+  };
+
+  function onTabKey(event: KeyboardEvent, index: number) {
+    const last = sections.length - 1;
+    const next =
+      event.key === "ArrowDown" || event.key === "ArrowRight"
+        ? index === last
+          ? 0
+          : index + 1
+        : event.key === "ArrowUp" || event.key === "ArrowLeft"
+          ? index === 0
+            ? last
+            : index - 1
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? last
+              : null;
+    if (next === null) return;
+    event.preventDefault();
+    choose(sections[next].id);
+    tabs.current[next]?.focus();
+  }
+
+  if (phone)
+    return (
+      <Panel
+        title="Settings"
+        close={close}
+        className="settings-panel settings-sheet"
+      >
+        {selected ? (
+          <>
+            <button
+              type="button"
+              className="settings-back"
+              aria-label="Back to Settings"
+              onClick={() => setChosen(undefined)}
+            >
+              <span aria-hidden="true">‹</span> Settings
+            </button>
+            <GroupPane section={selected} screenProps={screenProps} />
+          </>
+        ) : (
+          <nav className="settings-list" aria-label="Settings groups">
+            {sections.map((section) => (
+              <button
+                key={section.id}
+                type="button"
+                data-group={section.id === "danger" ? "danger" : undefined}
+                onClick={() => choose(section.id)}
+              >
+                {section.label}
+                <span aria-hidden="true">›</span>
+              </button>
+            ))}
+          </nav>
+        )}
+      </Panel>
+    );
+
   return (
     <Panel title="Settings" close={close} className="settings-panel">
-      {sections.map((group) => (
+      <div className="settings-layout">
         <div
-          key={group.id}
-          role="group"
-          className="settings-group"
-          data-group={group.id === "danger" ? "danger" : undefined}
-          aria-label={group.label}
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label="Settings groups"
+          className="settings-nav"
         >
-          <h3 className="settings-group-title">{group.label}</h3>
-          {group.screens.map(({ id, label, component: Screen }) => (
-            <section key={id} className="settings-screen" aria-label={label}>
-              {group.screens.length > 1 && (
-                <h4 className="settings-screen-title">{label}</h4>
-              )}
-              <Screen {...screenProps} />
-            </section>
-          ))}
+          {sections.map((section, index) => {
+            const active = section.id === selected?.id;
+            return (
+              <button
+                key={section.id}
+                ref={(node) => {
+                  tabs.current[index] = node;
+                }}
+                type="button"
+                role="tab"
+                id={`${baseId}-tab-${section.id}`}
+                aria-selected={active}
+                aria-controls={`${baseId}-pane`}
+                tabIndex={active ? 0 : -1}
+                data-group={section.id === "danger" ? "danger" : undefined}
+                onClick={() => choose(section.id)}
+                onKeyDown={(event) => onTabKey(event, index)}
+              >
+                {section.label}
+              </button>
+            );
+          })}
         </div>
-      ))}
+        {selected && (
+          <div
+            role="tabpanel"
+            id={`${baseId}-pane`}
+            aria-labelledby={`${baseId}-tab-${selected.id}`}
+            className="settings-pane"
+          >
+            <GroupPane
+              key={selected.id}
+              section={selected}
+              screenProps={screenProps}
+            />
+          </div>
+        )}
+      </div>
     </Panel>
   );
 }
 
+/** One group's screens; the danger zone outlines only its screens' rows. */
+function GroupPane({
+  section,
+  screenProps,
+}: {
+  section: Section;
+  screenProps: SettingsScreenProps;
+}) {
+  const danger = section.id === "danger";
+  const several = section.screens.length > 1;
+  return (
+    <div
+      role="group"
+      className="settings-group"
+      data-group={danger ? "danger" : undefined}
+      aria-label={section.label}
+    >
+      <h3 className="settings-group-title">{section.label}</h3>
+      <div className={danger ? "settings-danger" : "settings-screens"}>
+        {section.screens.map(({ id, label, component: Screen }) => (
+          <section key={id} className="settings-screen" aria-label={label}>
+            {several && <h4 className="settings-section-title">{label}</h4>}
+            <Screen {...screenProps} />
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /**
- * One key/value row for a host's settings screen ("Items · 30 of 2,000").
- * With `used` and `limit` it also draws a small progress bar.
+ * A block of rows in a host's settings screen, with at most one quiet title.
+ * The dialog already titles the group, so most screens need none.
+ */
+export function SettingsSection({
+  title,
+  children,
+}: {
+  title?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="settings-section">
+      {title && <h4 className="settings-section-title">{title}</h4>}
+      {children}
+    </div>
+  );
+}
+
+/**
+ * A row of buttons under a host's settings rows: right-aligned, 8 px apart,
+ * with 12 px above.
+ */
+export function SettingsActions({ children }: { children: ReactNode }) {
+  return <div className="settings-actions">{children}</div>;
+}
+
+/**
+ * One row for a host's settings screen: its label on the left and its value or
+ * control on the right ("Items · 30 of 2,000"), at least 44 px tall, with a
+ * hairline between rows. With `used` and `limit` it also draws a small
+ * progress bar.
  */
 export function SettingsRow({
   label,

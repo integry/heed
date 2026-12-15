@@ -22,6 +22,12 @@ export interface SettingsScreenProps {
 
 export interface HeaderSlotProps extends SettingsScreenProps {
   onWorkspaceChange: () => void;
+  /**
+   * Opens the Settings dialog, on the given group when it has screens
+   * (`"account"`, `"usage"`, or an ungrouped screen's id), else on the first.
+   * Absent when the host adds no settings screens.
+   */
+  openSettings?: (groupId?: SettingsGroup | (string & {})) => void;
 }
 
 /**
@@ -34,7 +40,10 @@ export type SettingsGroup = "account" | "workspace" | "usage" | "danger";
 export interface SettingsScreen {
   id: string;
   label: string;
-  /** Without a group, the screen gets its own section before the danger one. */
+  /**
+   * The Settings group the screen is shown in. Without one, the screen gets
+   * its own group, under its label, before the danger zone.
+   */
   group?: SettingsGroup;
   component: ComponentType<SettingsScreenProps>;
 }

@@ -12,9 +12,16 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { HistoryItem, Project } from "@heedwork/core";
 import { ApiContext, createApi, getJson, postJson, useResource } from "./api";
 import { Guidance, GUIDANCE_PLACEHOLDER } from "./Guidance";
-import { SettingsPanel, SettingsRow, SettingsTextField } from "./SettingsPanel";
+import {
+  SettingsActions,
+  SettingsPanel,
+  SettingsRow,
+  SettingsSection,
+  SettingsTextField,
+} from "./SettingsPanel";
 import { StreamHistory, HISTORY_SEARCH_DELAY_MS } from "./stream-history";
 import { Panel } from "./workspace-controls";
+import type { SettingsScreen } from "./web-options";
 import { goal, project, settings } from "./workspace-fixtures";
 
 const css = readFileSync(`${import.meta.dirname}/styles.css`, "utf8");
@@ -172,65 +179,253 @@ const screenProps = {
   api: { getJson, postJson, useResource },
 };
 
-it("G3: settings group host screens, with destructive actions last in a danger section", () => {
+const hostScreens: SettingsScreen[] = [
+  {
+    id: "delete",
+    label: "Delete workspace",
+    group: "danger",
+    component: () => <button>Delete workspace</button>,
+  },
+  {
+    id: "usage",
+    label: "Usage",
+    group: "usage",
+    component: () => (
+      <SettingsRow label="Items" used={30} limit={2000}>
+        30 of 2,000
+      </SettingsRow>
+    ),
+  },
+  {
+    id: "name",
+    label: "Workspace name",
+    group: "workspace",
+    component: () => <p>name</p>,
+  },
+  {
+    id: "members",
+    label: "Members",
+    group: "workspace",
+    component: () => <p>members</p>,
+  },
+  {
+    id: "account",
+    label: "Account",
+    group: "account",
+    component: () => <p>me</p>,
+  },
+  {
+    id: "delete-account",
+    label: "Delete account",
+    group: "danger",
+    component: () => <button>Delete account</button>,
+  },
+];
+
+function renderSettings(
+  props: Partial<Parameters<typeof SettingsPanel>[0]> = {},
+) {
   render(
     <SettingsPanel
       screenProps={screenProps}
       close={() => {}}
-      screens={[
-        {
-          id: "delete",
-          label: "Delete workspace",
-          group: "danger",
-          component: () => <button>Delete workspace</button>,
-        },
-        {
-          id: "usage",
-          label: "Usage",
-          group: "usage",
-          component: () => (
-            <SettingsRow label="Items" used={30} limit={2000}>
-              30 of 2,000
-            </SettingsRow>
-          ),
-        },
-        {
-          id: "name",
-          label: "Workspace name",
-          group: "workspace",
-          component: () => <p>name</p>,
-        },
-        {
-          id: "account",
-          label: "Account",
-          group: "account",
-          component: () => <p>me</p>,
-        },
-        {
-          id: "delete-account",
-          label: "Delete account",
-          group: "danger",
-          component: () => <button>Delete account</button>,
-        },
-      ]}
+      screens={hostScreens}
+      {...props}
     />,
   );
-  const dialog = screen.getByRole("dialog", { name: "Settings" });
+  return screen.getByRole("dialog", { name: "Settings" });
+}
+
+function shownGroups(dialog: HTMLElement) {
+  return within(dialog)
+    .getAllByRole("group")
+    .map((group) => group.getAttribute("aria-label"));
+}
+
+it("G3: settings list the groups with screens in a tab list, danger last, and show one at a time", () => {
+  sessionStorage.clear();
+  const dialog = renderSettings({
+    screens: [
+      ...hostScreens,
+      {
+        id: "labs",
+        label: "Labs",
+        component: () => <p>labs</p>,
+      },
+    ],
+  });
   expect(dialog.classList.contains("settings-panel")).toBe(true);
-  const groups = within(dialog).getAllByRole("group");
-  expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
+  const nav = within(dialog).getByRole("tablist", { name: "Settings groups" });
+  const tabs = within(nav).getAllByRole("tab");
+  expect(tabs.map((tab) => tab.textContent)).toEqual([
     "Account",
     "Workspace",
     "Usage & billing",
+    "Labs",
     "Danger zone",
   ]);
-  const danger = groups.at(-1)!;
+  // Opening shows Account, and only Account.
+  expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+  expect(shownGroups(dialog)).toEqual(["Account"]);
+  expect(within(dialog).getByText("me")).toBeTruthy();
+  expect(within(dialog).queryByText("name")).toBeNull();
+
+  fireEvent.click(tabs[1]);
+  expect(shownGroups(dialog)).toEqual(["Workspace"]);
+  expect(within(dialog).getByRole("tabpanel").textContent).toContain("members");
+  expect(within(dialog).queryByText("me")).toBeNull();
+
+  fireEvent.click(tabs.at(-1)!);
+  const danger = within(dialog).getByRole("group", { name: "Danger zone" });
   expect(danger.dataset.group).toBe("danger");
   expect(
     within(danger)
       .getAllByRole("button")
       .map((button) => button.textContent),
   ).toEqual(["Delete workspace", "Delete account"]);
+  // The red outline goes round the destructive rows, not the title.
+  const outlined = danger.querySelector(".settings-danger")!;
+  expect(
+    outlined.contains(
+      within(danger).getByRole("heading", { name: "Danger zone" }),
+    ),
+  ).toBe(false);
+  expect(outlined.querySelectorAll("section")).toHaveLength(2);
+});
+
+it("G3: the settings nav lists only groups that have screens", () => {
+  const dialog = renderSettings({
+    screens: hostScreens.filter(({ group }) => group !== "usage"),
+  });
+  expect(
+    within(dialog)
+      .getAllByRole("tab")
+      .map((tab) => tab.textContent),
+  ).toEqual(["Account", "Workspace", "Danger zone"]);
+});
+
+it("G3: arrow keys move between settings groups, and the choice lasts the session", () => {
+  sessionStorage.clear();
+  const dialog = renderSettings();
+  const tab = (name: string) => within(dialog).getByRole("tab", { name });
+  fireEvent.keyDown(tab("Account"), { key: "ArrowDown" });
+  expect(tab("Workspace").getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(tab("Workspace"));
+  expect(tab("Account").tabIndex).toBe(-1);
+  expect(shownGroups(dialog)).toEqual(["Workspace"]);
+  fireEvent.keyDown(tab("Workspace"), { key: "ArrowUp" });
+  expect(shownGroups(dialog)).toEqual(["Account"]);
+  fireEvent.keyDown(tab("Account"), { key: "ArrowUp" });
+  expect(shownGroups(dialog)).toEqual(["Danger zone"]);
+  fireEvent.keyDown(tab("Danger zone"), { key: "Home" });
+  expect(shownGroups(dialog)).toEqual(["Account"]);
+  fireEvent.keyDown(tab("Account"), { key: "End" });
+  expect(shownGroups(dialog)).toEqual(["Danger zone"]);
+  fireEvent.keyDown(tab("Danger zone"), { key: "ArrowLeft" });
+  expect(shownGroups(dialog)).toEqual(["Usage & billing"]);
+
+  cleanup();
+  expect(shownGroups(renderSettings())).toEqual(["Usage & billing"]);
+  sessionStorage.clear();
+});
+
+it('G3: openSettings("usage") opens on Usage & billing', () => {
+  sessionStorage.clear();
+  const dialog = renderSettings({ group: "usage" });
+  expect(
+    within(dialog)
+      .getByRole("tab", { name: "Usage & billing" })
+      .getAttribute("aria-selected"),
+  ).toBe("true");
+  expect(shownGroups(dialog)).toEqual(["Usage & billing"]);
+  expect(
+    within(dialog).getByRole("progressbar", { name: "Items" }),
+  ).toBeTruthy();
+  cleanup();
+  // A group with no screens falls back to the first.
+  expect(shownGroups(renderSettings({ group: "billing" }))).toEqual([
+    "Account",
+  ]);
+  sessionStorage.clear();
+});
+
+it("G3: on a phone settings list the groups, then open one with a back row", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  try {
+    const dialog = renderSettings();
+    expect(dialog.classList.contains("settings-sheet")).toBe(true);
+    expect(within(dialog).queryByRole("tablist")).toBeNull();
+    expect(within(dialog).queryAllByRole("group")).toHaveLength(0);
+    const list = within(dialog).getByRole("navigation", {
+      name: "Settings groups",
+    });
+    expect(
+      within(list)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual(["Account›", "Workspace›", "Usage & billing›", "Danger zone›"]);
+    fireEvent.click(within(list).getByRole("button", { name: /Workspace/ }));
+    expect(shownGroups(dialog)).toEqual(["Workspace"]);
+    expect(within(dialog).queryByRole("navigation")).toBeNull();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Back to Settings" }),
+    );
+    expect(within(dialog).queryAllByRole("group")).toHaveLength(0);
+    expect(within(dialog).getByRole("navigation")).toBeTruthy();
+    cleanup();
+    // A deep link opens the group straight away.
+    expect(shownGroups(renderSettings({ group: "usage" }))).toEqual([
+      "Usage & billing",
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+  }
+});
+
+it("G3: settings screens share one exported section, row and actions style", () => {
+  render(
+    <SettingsSection title="Members">
+      <SettingsRow label="Ada">Owner</SettingsRow>
+      <SettingsRow label="Grace">Editor</SettingsRow>
+      <SettingsActions>
+        <button>Invite</button>
+      </SettingsActions>
+    </SettingsSection>,
+  );
+  expect(screen.getByRole("heading", { name: "Members" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Invite" }).parentElement!.className,
+  ).toBe("settings-actions");
+  expect(rule(".settings-panel li,\n.settings-row")).toContain(
+    "min-height: 44px",
+  );
+  expect(
+    rule(".settings-panel li + li,\n.settings-row + .settings-row"),
+  ).toContain("border-top: 1px solid");
+  const actions = rule(".settings-actions");
+  for (const declaration of [
+    "justify-content: flex-end",
+    "gap: 8px",
+    "margin-top: 12px",
+  ])
+    expect(actions).toContain(declaration);
+  // No small caps or bold sub-labels.
+  expect(css).not.toMatch(/\.settings-[^{]*\{[^}]*text-transform: uppercase/);
+  expect(rule(".settings-panel label,\n.settings-field")).toContain(
+    "font-weight: 400",
+  );
+});
+
+it("G3: the package exports the settings building blocks", async () => {
+  const web = await import("./index");
+  for (const name of [
+    "SettingsSection",
+    "SettingsRow",
+    "SettingsActions",
+    "SettingsTextField",
+  ] as const)
+    expect(typeof web[name]).toBe("function");
 });
 
 it("G1: a usage row is a key/value row with a progress bar", () => {

@@ -737,40 +737,198 @@ dialog {
 }
 
 /* Settings dialog: host screens grouped into Account, Workspace, Usage &
-   billing and a danger section, with no browser-default list or link styling. */
+   billing, any ungrouped screen and a Danger zone. On desktop it is a
+   two-pane dialog, a tab list of groups on the left and the chosen group on
+   the right, scrolling on its own; on a phone a full-height sheet that lists
+   the groups and opens one at a time. Screens share one row style
+   (SettingsSection, SettingsRow, SettingsActions) and no browser defaults. */
 .settings-panel {
-  width: min(calc(100% - 32px), 560px);
+  width: min(calc(100% - 32px), 760px);
 }
-.settings-group {
+.settings-panel:not(.settings-sheet)[open] {
+  display: flex;
+  flex-direction: column;
+  height: min(80vh, 640px);
+  max-height: min(80vh, calc(100dvh - 32px));
+  padding: 0;
+  overflow: hidden;
+}
+.settings-panel:not(.settings-sheet) > .panel-heading {
+  margin: 0;
+  padding: 18px 20px 16px 24px;
+  border-bottom: 1px solid var(--border);
+}
+.settings-layout {
   display: grid;
-  gap: 10px;
-  padding-block: 14px;
-  border-top: 1px solid var(--line);
+  flex: 1;
+  grid-template-columns: 180px minmax(0, 1fr);
+  min-height: 0;
 }
-.settings-group:first-of-type {
-  padding-top: 0;
-  border-top: 0;
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 12px 8px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+}
+.settings-panel .settings-nav button {
+  position: relative;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.93rem;
+  text-align: start;
+}
+.settings-panel .settings-nav button:hover {
+  background: var(--hover-tint);
+  color: var(--text);
+}
+.settings-panel .settings-nav button[aria-selected="true"] {
+  background: var(--hover-tint);
+  color: var(--text);
+  font-weight: 600;
+}
+/* The Danger zone sits apart at the foot of the list. */
+.settings-panel .settings-nav button[data-group="danger"] {
+  margin-top: auto;
+  color: var(--danger);
+}
+.settings-panel .settings-nav button[data-group="danger"]::before {
+  position: absolute;
+  top: -7px;
+  right: 12px;
+  left: 12px;
+  border-top: 1px solid var(--border);
+  content: "";
+}
+.settings-pane {
+  min-height: 0;
+  padding: 20px 24px 24px;
+  overflow-y: auto;
+}
+.settings-sheet {
+  width: 100%;
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 16px;
+}
+.settings-sheet > .panel-heading {
+  margin-bottom: 8px;
+}
+.settings-list {
+  display: grid;
+}
+.settings-panel .settings-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  text-align: start;
+}
+.settings-panel .settings-list button + button {
+  border-top: 1px solid var(--border);
+}
+.settings-panel .settings-list button > span {
+  color: var(--muted);
+  font-size: 20px;
+}
+.settings-panel .settings-list button[data-group="danger"] {
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+  color: var(--danger);
+}
+.settings-panel .settings-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin-bottom: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.93rem;
 }
 .settings-group-title {
-  color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.settings-screen-title {
-  font-size: 0.93rem;
+  margin-bottom: 8px;
+  font-size: 1.05rem;
   font-weight: 650;
 }
-.settings-group[data-group="danger"] {
-  margin-top: 8px;
-  padding: 14px;
+.settings-group[data-group="danger"] .settings-group-title {
+  color: var(--danger);
+}
+.settings-screens {
+  display: grid;
+  gap: 24px;
+}
+.settings-section-title {
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 500;
+}
+/* A screen's parts stack 12 px apart (rows excepted), and a bare button or
+   link sits at the right like a SettingsActions row. */
+.settings-screen,
+.settings-section {
+  display: flex;
+  flex-direction: column;
+}
+.settings-screen > * + *,
+.settings-section > * + * {
+  margin-top: 12px;
+}
+.settings-screen > .settings-row + .settings-row,
+.settings-section > .settings-row + .settings-row,
+.settings-section > .settings-section-title + * {
+  margin-top: 0;
+}
+.settings-screen > button,
+.settings-screen > a {
+  align-self: flex-end;
+}
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+/* The Danger zone outlines only the destructive rows, not its title. */
+.settings-danger {
+  display: grid;
+  padding: 4px 16px;
   border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
   border-radius: 12px;
   background: color-mix(in srgb, var(--danger) 6%, transparent);
 }
-.settings-group[data-group="danger"] .settings-group-title {
-  color: var(--danger);
+.settings-danger > .settings-screen {
+  padding-block: 12px;
+}
+.settings-danger > .settings-screen + .settings-screen {
+  border-top: 1px solid color-mix(in srgb, var(--danger) 25%, transparent);
 }
 .settings-group[data-group="danger"] button {
   border-color: color-mix(in srgb, var(--danger) 55%, transparent);
@@ -786,15 +944,16 @@ dialog {
 .settings-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 4px 16px;
-  padding-block: 6px;
-  border-bottom: 1px solid var(--line);
+  min-height: 44px;
+  padding-block: 8px;
 }
-.settings-panel li:last-child,
-.settings-row:last-child {
-  border-bottom: 0;
+/* One hairline between rows, none under the last. */
+.settings-panel li + li,
+.settings-row + .settings-row {
+  border-top: 1px solid var(--border);
 }
 .settings-panel dl {
   display: grid;
@@ -802,16 +961,26 @@ dialog {
   gap: 6px 16px;
   margin: 0;
 }
-.settings-panel dt,
-.settings-row-key {
+.settings-panel dt {
   color: var(--muted);
 }
 .settings-panel dd {
   margin: 0;
   text-align: end;
 }
+.settings-row-key {
+  min-width: 0;
+}
 .settings-row-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-inline-start: auto;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
+  text-align: end;
 }
 .settings-row-bar {
   flex-basis: 100%;
@@ -841,7 +1010,7 @@ dialog {
 .settings-panel a:hover {
   background: var(--hover-tint);
 }
-.settings-panel button:not(.close-control) {
+.settings-group button:not(.close-control) {
   width: fit-content;
   padding: 6px 12px;
   font-size: 0.9rem;
@@ -849,10 +1018,10 @@ dialog {
 .settings-panel label,
 .settings-field {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   color: var(--muted);
   font-size: 0.84rem;
-  font-weight: 650;
+  font-weight: 400;
 }
 .settings-field-input {
   display: flex;
