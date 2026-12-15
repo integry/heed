@@ -1,5 +1,5 @@
 import type { CommandContext } from "@heedwork/core";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { ApiHelpers } from "./api.js";
 import type { SolvConfig } from "./solv.js";
 
@@ -67,6 +67,12 @@ export interface SettingsScreen {
    * its own group, under its label, before the danger zone.
    */
   group?: SettingsGroup;
+  /**
+   * An icon for an ungrouped screen's own nav tab, best a 16 px inline SVG
+   * drawn in `currentColor` with `aria-hidden="true"`. Grouped screens use
+   * their group's icon.
+   */
+  icon?: ReactNode;
   component: ComponentType<SettingsScreenProps>;
 }
 

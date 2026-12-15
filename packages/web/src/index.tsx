@@ -12,6 +12,8 @@ export {
   SettingsSection,
   SettingsTextField,
 } from "./SettingsPanel.js";
+export { SettingsIcon } from "./settings-icons.js";
+export type { SettingsIconName } from "./settings-icons.js";
 export type {
   AccountSlotPart,
   AccountSlotProps,
