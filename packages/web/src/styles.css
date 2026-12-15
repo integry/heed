@@ -775,6 +775,9 @@ dialog {
 }
 .settings-panel .settings-nav button {
   position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   min-height: 36px;
   padding: 0 12px;
@@ -807,6 +810,9 @@ dialog {
   left: 12px;
   border-top: 1px solid var(--border);
   content: "";
+}
+.settings-panel .settings-icon {
+  flex-shrink: 0;
 }
 .settings-pane {
   min-height: 0;
@@ -848,7 +854,17 @@ dialog {
 .settings-panel .settings-list button + button {
   border-top: 1px solid var(--border);
 }
-.settings-panel .settings-list button > span {
+.settings-panel .settings-list-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.settings-panel .settings-list .settings-icon {
+  width: 18px;
+  height: 18px;
+}
+.settings-panel .settings-list-chevron {
   color: var(--muted);
   font-size: 20px;
 }

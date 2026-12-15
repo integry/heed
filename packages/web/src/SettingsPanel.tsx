@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { usePhone } from "./phone-layout";
+import { SettingsIcon } from "./settings-icons";
 import { Panel, useAction } from "./workspace-controls";
 import type {
   SettingsGroup,
@@ -12,11 +13,21 @@ import type {
 export const SETTINGS_GROUPS: readonly {
   id: SettingsGroup;
   label: string;
+  /** Drawn left of the label in the nav and the phone group list. */
+  icon?: ReactNode;
 }[] = [
-  { id: "account", label: "Account" },
-  { id: "workspace", label: "Workspace" },
-  { id: "usage", label: "Usage & billing" },
-  { id: "danger", label: "Danger zone" },
+  { id: "account", label: "Account", icon: <SettingsIcon group="account" /> },
+  {
+    id: "workspace",
+    label: "Workspace",
+    icon: <SettingsIcon group="workspace" />,
+  },
+  {
+    id: "usage",
+    label: "Usage & billing",
+    icon: <SettingsIcon group="usage" />,
+  },
+  { id: "danger", label: "Danger zone", icon: <SettingsIcon group="danger" /> },
 ];
 
 /** The group last chosen in the dialog, for this browser session only. */
@@ -41,6 +52,7 @@ function rememberGroup(id: string) {
 interface Section {
   id: string;
   label: string;
+  icon?: ReactNode;
   screens: readonly SettingsScreen[];
 }
 
@@ -64,6 +76,7 @@ export function settingsSections(
     ...other.map((screen) => ({
       id: screen.id,
       label: screen.label,
+      icon: screen.icon,
       screens: [screen],
     })),
     danger,
@@ -173,8 +186,13 @@ export function SettingsPanel({
                 data-group={section.id === "danger" ? "danger" : undefined}
                 onClick={() => choose(section.id)}
               >
-                {section.label}
-                <span aria-hidden="true">›</span>
+                <span className="settings-list-label">
+                  {section.icon}
+                  {section.label}
+                </span>
+                <span className="settings-list-chevron" aria-hidden="true">
+                  ›
+                </span>
               </button>
             ))}
           </nav>
@@ -209,6 +227,7 @@ export function SettingsPanel({
                 onClick={() => choose(section.id)}
                 onKeyDown={(event) => onTabKey(event, index)}
               >
+                {section.icon}
                 {section.label}
               </button>
             );

@@ -293,6 +293,49 @@ it("G3: settings list the groups with screens in a tab list, danger last, and sh
   expect(outlined.querySelectorAll("section")).toHaveLength(2);
 });
 
+it("G3: each settings tab draws its group's icon, hidden from its name", () => {
+  sessionStorage.clear();
+  const labs = <svg data-testid="labs-icon" aria-hidden="true" />;
+  const dialog = renderSettings({
+    screens: [
+      ...hostScreens,
+      { id: "labs", label: "Labs", icon: labs, component: () => <p>labs</p> },
+    ],
+  });
+  const tabs = within(dialog).getAllByRole("tab");
+  expect(
+    tabs.map((tab) => tab.querySelector("svg")?.getAttribute("aria-hidden")),
+  ).toEqual(["true", "true", "true", "true", "true"]);
+  expect(
+    tabs.map((tab) =>
+      tab.querySelector(".settings-icon")?.getAttribute("data-icon"),
+    ),
+  ).toEqual(["account", "workspace", "usage", undefined, "danger"]);
+  expect(within(tabs[3]).getByTestId("labs-icon")).toBeTruthy();
+  // The accessible names stay the words alone.
+  for (const name of [
+    "Account",
+    "Workspace",
+    "Usage & billing",
+    "Labs",
+    "Danger zone",
+  ])
+    expect(within(dialog).getByRole("tab", { name })).toBeTruthy();
+  for (const svg of dialog.querySelectorAll(".settings-icon")) {
+    expect(svg.getAttribute("width")).toBe("16");
+    expect(svg.getAttribute("stroke")).toBe("currentColor");
+    expect(svg.getAttribute("stroke-width")).toBe("1.5");
+    expect(svg.getAttribute("stroke-linecap")).toBe("round");
+  }
+  // No icon in the pane title.
+  expect(
+    within(dialog).getByRole("tabpanel").querySelector("h3 svg"),
+  ).toBeNull();
+  const nav = rule(".settings-panel .settings-nav button");
+  for (const declaration of ["display: flex", "gap: 8px"])
+    expect(nav).toContain(declaration);
+});
+
 it("G3: the settings nav lists only groups that have screens", () => {
   const dialog = renderSettings({
     screens: hostScreens.filter(({ group }) => group !== "usage"),
@@ -364,6 +407,15 @@ it("G3: on a phone settings list the groups, then open one with a back row", () 
         .getAllByRole("button")
         .map((button) => button.textContent),
     ).toEqual(["Account›", "Workspace›", "Usage & billing›", "Danger zone›"]);
+    for (const row of within(list).getAllByRole("button")) {
+      const icon = row.querySelector(".settings-icon")!;
+      expect(icon.getAttribute("aria-hidden")).toBe("true");
+      // The icon comes before the label, the chevron last.
+      expect(row.firstElementChild!.firstElementChild).toBe(icon);
+    }
+    expect(rule(".settings-panel .settings-list .settings-icon")).toContain(
+      "width: 18px",
+    );
     fireEvent.click(within(list).getByRole("button", { name: /Workspace/ }));
     expect(shownGroups(dialog)).toEqual(["Workspace"]);
     expect(within(dialog).queryByRole("navigation")).toBeNull();
@@ -426,6 +478,37 @@ it("G3: the package exports the settings building blocks", async () => {
     "SettingsTextField",
   ] as const)
     expect(typeof web[name]).toBe("function");
+});
+
+it("G3: the package exports the settings icons for the account menu", async () => {
+  const { SettingsIcon } = await import("./index");
+  render(
+    <div role="menu">
+      {(["account", "workspace", "usage", "sign-out"] as const).map((group) => (
+        <button key={group} role="menuitem">
+          <SettingsIcon group={group} />
+          {group}
+        </button>
+      ))}
+    </div>,
+  );
+  const rows = screen.getAllByRole("menuitem");
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "account",
+    "workspace",
+    "usage",
+    "sign-out",
+  ]);
+  for (const row of rows) {
+    const svg = row.querySelector("svg")!;
+    expect(svg.getAttribute("aria-hidden")).toBe("true");
+    expect(svg.getAttribute("width")).toBe("16");
+    expect(svg.childElementCount).toBeGreaterThan(0);
+  }
+  render(<SettingsIcon group="danger" size={18} />);
+  const danger = document.querySelector('[data-icon="danger"]') as SVGElement;
+  expect(danger.getAttribute("width")).toBe("18");
+  expect(danger.style.color).toBe("var(--danger)");
 });
 
 it("G1: a usage row is a key/value row with a progress bar", () => {
