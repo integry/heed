@@ -86,6 +86,7 @@ it("initializes with current guidance and lists the report-scope tools", async (
     "flag_handoff",
     "get_canvas",
     "get_item",
+    "list_items",
     "list_projects",
     "reopen_item",
     "report_progress",
@@ -103,7 +104,7 @@ it("initializes with current guidance and lists the report-scope tools", async (
   }
   expect(tools.find(({ name }) => name === "add_item")).toMatchObject({
     description:
-      'Add work to the user\'s view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Call get_canvas first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. project takes a project name or ID; call create_project first if it does not exist. Supply a short_title of up to 24 characters for the radar when the title is longer than 24 characters. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements. Never add the kinds of items listed in not_wanted; an add the user does not want is refused, and must not be retried or rephrased.',
+      'Add work to the user\'s view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Look up matching work with list_items first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. project takes a project name or ID; call create_project first if it does not exist. Supply a short_title of up to 24 characters for the radar when the title is longer than 24 characters. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements. Never add the kinds of items listed in not_wanted; an add the user does not want is refused, and must not be retried or rephrased.',
     inputSchema: {
       properties: {
         acceptance: {
@@ -182,6 +183,13 @@ it("serves discovery and tool calls over the 2026 per-request protocol in JSON",
   ).toMatchObject({
     structuredContent: { guidance: "Escalate production outages.", items: [] },
   });
+  expect(
+    await send(
+      "tools/call",
+      { name: "list_items", arguments: { statuses: ["active"] } },
+      "list_items",
+    ),
+  ).toMatchObject({ structuredContent: { items: [], next_cursor: null } });
 });
 
 it("executes each tool through the authenticated workspace RPC", async () => {
@@ -321,7 +329,7 @@ it("reports validation and scope errors with guidance and acknowledges ignored f
       "Report scope cannot change hidden",
     ],
     ["report_progress", {}, "Provide exactly one of item_id or external_key"],
-    ["report_progress", { item_id: "missing" }, "Call get_canvas"],
+    ["report_progress", { item_id: "missing" }, "Call list_items"],
   ] as const) {
     const result = await call(token, name, args);
     expect(result.isError).toBe(true);
@@ -1011,4 +1019,184 @@ it("shares project Area operations with the canvas and refuses report edits", as
   expect((await workspace.listProjects()).every((p) => p.area === null)).toBe(
     true,
   );
+});
+
+it("lists only compact matching items and binds pagination to filters and connection", async () => {
+  const { token } = await workspace.createToken("Query fixtures");
+  const { token: otherToken } =
+    await workspace.createToken("Another connection");
+  const project = await workspace.createProject({ name: "Query alpha" });
+  const neighbor = await workspace.createProject({ name: "Query beta" });
+  await runInDurableObject(workspace, (_, { storage: { sql } }) => {
+    for (const [id, project_id, status, updated_at, hidden] of [
+      ["query-a", project.id, "active", "2026-10-25T01:00:00.000Z", 0],
+      ["query-b", project.id, "queued", "2026-10-25 01:00:00", 0],
+      ["query-boundary", project.id, "active", "2026-10-25T02:00:00.000Z", 0],
+      ["query-hidden", project.id, "active", "2026-10-25T01:30:00.000Z", 1],
+      ["query-done", project.id, "done", "2026-10-25T01:45:00.000Z", 0],
+      ["query-neighbor", neighbor.id, "queued", "2026-10-25T01:04:00.000Z", 0],
+    ] as const) {
+      sql.exec(
+        `INSERT INTO items (id, project_id, status, updated_at, hidden, title, note, handoff_note, acceptance)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        project_id,
+        status,
+        updated_at,
+        hidden,
+        id,
+        "fixture note",
+        "fixture handoff",
+        '["fixture acceptance"]',
+      );
+    }
+    sql.exec(
+      `INSERT INTO items (id, project_id, parent_id, title, updated_at)
+      VALUES ('query-child', ?, 'query-a', 'Child', '2026-10-25T01:10:00.000Z')`,
+      project.id,
+    );
+  });
+  const filters = {
+    project_ids: [project.id],
+    parent_id: null,
+    updated_from: "2026-10-25T03:00:00+02:00",
+    updated_before: "2026-10-25T04:00:00+02:00",
+    limit: 1,
+  };
+  const page = async (args = {}, connection = token) =>
+    (
+      await call(connection, "list_items", {
+        ...filters,
+        ...args,
+      })
+    ).structuredContent as unknown as {
+      items: { id: string }[];
+      next_cursor: string | null;
+    };
+  const first = await page();
+  expect(first).toMatchObject({
+    items: [
+      {
+        id: "query-a",
+        project_id: project.id,
+        status: "active",
+        title: "query-a",
+        updated_at: "2026-10-25T01:00:00.000Z",
+      },
+    ],
+    next_cursor: expect.any(String),
+  });
+  expect(JSON.stringify(first)).not.toMatch(
+    /fixture note|fixture handoff|fixture acceptance/,
+  );
+  const second = await page({ cursor: first.next_cursor });
+  expect(second).toMatchObject({
+    items: [{ id: "query-b", updated_at: "2026-10-25T01:00:00.000Z" }],
+    next_cursor: null,
+  });
+  for (const [overrides, connection] of [
+    [{ project_ids: [neighbor.id] }, token],
+    [{ query: "changed" }, token],
+    [{}, otherToken],
+  ] as const) {
+    const refused = await call(connection, "list_items", {
+      ...filters,
+      ...overrides,
+      cursor: first.next_cursor,
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.structuredContent).toMatchObject({
+      error: expect.stringContaining("Invalid cursor"),
+    });
+  }
+  expect(
+    (
+      await page({
+        limit: 20,
+        statuses: ["done"],
+        project_ids: [neighbor.id, project.id],
+      })
+    ).items.map(({ id }) => id),
+  ).toEqual(["query-done"]);
+  expect(
+    (
+      await page({
+        limit: 20,
+        include_hidden: true,
+        project_ids: [neighbor.id, project.id],
+      })
+    ).items.map(({ id }) => id),
+  ).toEqual(["query-hidden", "query-neighbor", "query-a", "query-b"]);
+  expect(
+    (await page({ parent_id: "query-a" })).items.map(({ id }) => id),
+  ).toEqual(["query-child"]);
+  expect(
+    (
+      await call(token, "list_items", {
+        query: "query-boundary",
+        updated_from: "2026-10-25T02:00:00Z",
+      })
+    ).structuredContent,
+  ).toMatchObject({ items: [{ id: "query-boundary" }] });
+  for (const invalid of [
+    {},
+    { project_ids: [] },
+    { limit: 51, query: "query" },
+    { updated_from: "2026-10-25T00:00:00" },
+    { ...filters, updated_before: filters.updated_from },
+  ]) {
+    expect((await call(token, "list_items", invalid)).isError).toBe(true);
+  }
+  expect(
+    (await call(token, "get_item", { item_id: "query-a" })).structuredContent,
+  ).toMatchObject({ item: { note: "fixture note" } });
+});
+
+it("uses less serialized context than a full canvas on a synthetic workspace", async () => {
+  const { token } = await workspace.createToken("Payload fixture");
+  const projects = await Promise.all(
+    Array.from({ length: 8 }, (_, index) =>
+      workspace.createProject({ name: `Payload project ${index}` }),
+    ),
+  );
+  await runInDurableObject(workspace, (_, { storage: { sql } }) => {
+    for (const [i, project] of projects.entries()) {
+      for (let j = 0; j < 12; j++) {
+        const id = `payload-${i}-${j}`;
+        sql.exec(
+          `INSERT INTO items (id, project_id, title, acceptance, ref_url)
+           VALUES (?, ?, ?, ?, ?)`,
+          id,
+          project.id,
+          `Review ${id}`,
+          JSON.stringify(["Review the acceptance criteria. ".repeat(4)]),
+          `https://example.test/work/${id}`,
+        );
+      }
+    }
+  });
+  const full = await call(token, "get_canvas", {
+    query: "payload-",
+    limit: 100,
+  });
+  const directory = await call(token, "list_projects");
+  const targeted = await call(token, "list_items", {
+    project_ids: [projects[0].id],
+  });
+  const scopedLegacy = await call(token, "get_canvas", {
+    project: projects[0].id,
+  });
+  const bytes = (result: typeof full) =>
+    new TextEncoder().encode(result.content[0].text).length;
+  expect(
+    (full.structuredContent as unknown as { items: unknown[] }).items,
+  ).toHaveLength(96);
+  expect(targeted.structuredContent).toMatchObject({
+    items: expect.arrayContaining([
+      expect.objectContaining({ project_id: projects[0].id }),
+    ]),
+    next_cursor: null,
+  });
+  expect(bytes(directory) + bytes(targeted)).toBeLessThan(bytes(full) / 3);
+  expect(bytes(targeted)).toBeLessThan(bytes(scopedLegacy));
 });

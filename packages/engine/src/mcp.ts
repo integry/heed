@@ -35,7 +35,7 @@ import { workspaceTools } from "./workspace-tools.js";
 import type { JudgingInput } from "./judge.js";
 
 const instructions =
-  "Heed is the user's live view of everything they and their agents are working on. It only stays accurate if you report to it. Whenever you do work for the user: find or create the matching item, mark it active when you start, report after each meaningful step, and mark it done, blocked or flagged for handoff when you stop. Heed does not assign work — never pick up items from it on your own initiative. Don't start an item that is waiting on open prerequisites (waiting_on); when you finish one, check unblocked for the items it made ready. If work is waiting on another Heed item, use set_dependency or report blocked with blocked_by_id, never a bare blocked; a bare blocked is only for external problems, and its note must say what is blocking. The user's current guidance follows; it decides where items go, how important they are and when the user may be interrupted. Follow it over your own judgement.";
+  "Heed is the user's live view of everything they and their agents are working on. It only stays accurate if you report to it. Whenever you do work for the user: find or create the matching item, mark it active when you start, report after each meaningful step, and mark it done, blocked or flagged for handoff when you stop. Heed does not assign work — never pick up items from it on your own initiative. Use list_projects for project IDs, list_items with filters for matching work, and get_item for detail. Don't start an item that is waiting on open prerequisites (waiting_on); when you finish one, check unblocked for the items it made ready. If work is waiting on another Heed item, use set_dependency or report blocked with blocked_by_id, never a bare blocked; a bare blocked is only for external problems, and its note must say what is blocking. The user's current guidance follows; it decides where items go, how important they are and when the user may be interrupted. Follow it over your own judgement.";
 
 const defaultGuidance =
   "Put new items in the backlog at priority 5. Notify the user only when you cannot continue at all.";
@@ -186,13 +186,13 @@ const steerTools = new Set([
 const tools = [
   defineTool(
     "get_canvas",
-    `Includes projects with nullable area. Call before creating an item or when you need an ID to report against. Filter by project, parent or title to find matching work and avoid duplicates. Use parent_id: null to find top-level items. waiting_on lists an item's open prerequisites; ready marks one whose prerequisites just finished. Include completed items when looking up past work. The default limit is 50 and the maximum is ${MAX_CANVAS_ITEMS}. Re-read the current guidance here when guidance_updated_at changes. Use Heed to report on work the user assigned.`,
+    `Read current guidance or a broad canvas overview (includes projects with nullable area). Prefer list_projects and filtered list_items to find item IDs; use get_item for detail. Filter by project, parent or title to find matching work and avoid duplicates. Use parent_id: null to find top-level items. waiting_on lists an item's open prerequisites; ready marks one whose prerequisites just finished. Include completed items when looking up past work. The default limit is 50 and the maximum is ${MAX_CANVAS_ITEMS}. Re-read the current guidance here when guidance_updated_at changes. Use Heed to report on work the user assigned.`,
     CanvasQuerySchema,
     async (workspace, _actor, input) => workspace.getMcpCanvas(input),
   ),
   defineTool(
     "add_item",
-    'Add work to the user\'s view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Call get_canvas first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. project takes a project name or ID; call create_project first if it does not exist. Supply a short_title of up to 24 characters for the radar when the title is longer than 24 characters. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements. Never add the kinds of items listed in not_wanted; an add the user does not want is refused, and must not be retried or rephrased.',
+    'Add work to the user\'s view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Look up matching work with list_items first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. project takes a project name or ID; call create_project first if it does not exist. Supply a short_title of up to 24 characters for the radar when the title is longer than 24 characters. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements. Never add the kinds of items listed in not_wanted; an add the user does not want is refused, and must not be retried or rephrased.',
     McpAddItemSchema,
     async (
       workspace,
@@ -288,7 +288,7 @@ const tools = [
   ),
   defineTool(
     "reopen_item",
-    "Use when a regression or follow-up brings a done or cancelled item back into scope. Find the original item with get_canvas and include_done, then give a short reason for reopening it.",
+    "Use when a regression or follow-up brings a done or cancelled item back into scope. Find the original item with list_items and include_done, then give a short reason for reopening it.",
     ReopenItemSchema,
     async (workspace, actor, input) =>
       itemResult(await workspace.reopenItem(actor, input)),
@@ -421,7 +421,7 @@ function createServer(
         error instanceof Error ? error.message : "The operation failed.";
       if (message === "Item not found") {
         message =
-          "Item not found. Call get_canvas to find an item ID, or add_item if the work has no item yet.";
+          "Item not found. Call list_items to find an item ID, or add_item if the work has no item yet.";
       }
       const { guidance_updated_at } = await workspace.getGuidance();
       return finish(

@@ -11,6 +11,7 @@ import {
 import type { CommandChange } from "@heedwork/core";
 import { commandTools, compactCanvas } from "./command-tools.js";
 import { workspaceTools } from "./workspace-tools.js";
+import { listMcpItems, McpListItemsSchema } from "./mcp-canvas-queries.js";
 import {
   dependencyFields,
   readPrerequisites,
@@ -1555,6 +1556,10 @@ export class Workspace<
     };
   }
 
+  listMcpItems(actor: Actor, input: z.output<typeof McpListItemsSchema>) {
+    return listMcpItems(this.#sql, this.ctx.id.toString(), actor, input);
+  }
+
   getCanvas(input: z.input<typeof CanvasQuerySchema> = {}) {
     const { project, parent_id, query, include_done, limit } = parseInput(
       CanvasQuerySchema,
@@ -1801,6 +1806,16 @@ export class Workspace<
   listProjects(): Project[] {
     return this.#sql
       .exec<Project>("SELECT * FROM projects ORDER BY sort, name")
+      .toArray();
+  }
+
+  /** Same project directory without materializing uploaded logo contents. */
+  listMcpProjects() {
+    return this.#sql
+      .exec<Omit<Project, "logo"> & { has_logo: number }>(
+        `SELECT id, name, color, sort, hidden, code, area, length(logo) > 0 AS has_logo
+         FROM projects ORDER BY sort, name`,
+      )
       .toArray();
   }
 
