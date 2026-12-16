@@ -61,6 +61,7 @@ it("creates a fresh object and seeds Inbox", async () => {
     "idx_oauth_used_refresh_grant",
     "idx_tokens_hash_prefix",
     "items",
+    "mcp_usage_daily",
     "oauth_clients",
     "oauth_consents",
     "oauth_grants",

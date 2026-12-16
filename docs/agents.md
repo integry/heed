@@ -169,7 +169,8 @@ which tools move the most data, not a provider's tokenizer, model context,
 or billable usage. Output is measured once even when MCP carries both text
 and structured versions. Accepted tool calls, including errors and unknown
 tools, are counted; discovery, tool listing, rejected requests before tool
-dispatch, and framing are not. Heed stores only daily counts and estimates,
+dispatch, and framing are not. Usage tracking stores only daily counts and
+estimates,
 not arguments, responses, raw unknown tool names, or credentials.
 
 ## Token scopes
