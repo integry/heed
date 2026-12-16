@@ -169,7 +169,12 @@ it("counts logical payloads and tool errors once across both MCP transports", as
   expect((await workspace.getMcpUsage()).totals.calls).toBe(0);
 });
 
-it("meters project-first reads separately from full-canvas reads", async () => {
+it("meters project-first reads separately from full-canvas reads", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(async () => {
+    await workspace.resetWorkspace();
+  });
   const { token } = await workspace.createToken("MCP footprint fixture");
   const target = await workspace.createProject({ name: "Target" });
   const unrelated = await workspace.createProject({ name: "Unrelated" });
