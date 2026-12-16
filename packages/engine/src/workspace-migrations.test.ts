@@ -459,6 +459,28 @@ it("drops the sample flags from a version 18 workspace and keeps its data", asyn
   expect(columns).toEqual([]);
 });
 
+it("adds MCP usage to an existing v19 workspace without touching other data", async () => {
+  const stub = newWorkspace();
+  const guidance = await stub.setGuidance({ kind: "human" }, "Keep this.");
+  await runInDurableObject(stub, (_, { storage: { sql } }) => {
+    sql.exec(`
+      DROP TABLE mcp_usage_daily;
+      UPDATE settings SET value = '19' WHERE key = 'schema_version';
+    `);
+  });
+  await evictDurableObject(stub);
+  expect(await stub.getGuidance()).toEqual(guidance);
+  expect((await stub.getSettings()).schema_version).toBe(
+    WORKSPACE_SCHEMA_VERSION,
+  );
+  expect(await stub.getMcpUsage()).toEqual({
+    days: 7,
+    totals: { calls: 0, estimated_input_tokens: 0, estimated_output_tokens: 0 },
+    tools: [],
+    connections: [],
+  });
+});
+
 it("leaves a workspace at the current version as it is", async () => {
   const stub = newWorkspace();
   await runInDurableObject(stub, (_, { storage }) => {
@@ -481,7 +503,7 @@ it.each([
   ["5", "Workspace schema v5 is no longer supported"],
   ["0", "Workspace schema v0 is no longer supported"],
   ["x", "Workspace schema vx is no longer supported"],
-  ["20", "Workspace schema v20 is newer than this engine supports (v19)"],
+  ["21", "Workspace schema v21 is newer than this engine supports (v20)"],
 ])("refuses a workspace at schema version %s", async (version, message) => {
   const stub = newWorkspace();
   await runInDurableObject(stub, (_, { storage }) => {

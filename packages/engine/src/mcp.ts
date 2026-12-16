@@ -29,6 +29,8 @@ import type { Workspace } from "./workspace.js";
 import { checkLimit, LimitError, OpenPushAllowance } from "./seams.js";
 import type { LimitAction, Limits } from "./seams.js";
 import { mcpChallenge } from "./oauth.js";
+import { mcpJsonBytes } from "./mcp-usage.js";
+import type { McpToolUsage } from "./mcp-usage.js";
 import { workspaceTools } from "./workspace-tools.js";
 import type { JudgingInput } from "./judge.js";
 
@@ -67,6 +69,7 @@ type McpContext = {
   workspaceId: string;
   limits: Limits;
   recordWrite: (operation: string) => void;
+  recordToolUsage?: (usage: McpToolUsage) => void;
   recordJudgingInput: (input: JudgingInput) => void;
   /** Asks the decision model about an agent's add; absent when the host has none. */
   checkUnwanted?: UnwantedCheckCallback;
@@ -328,10 +331,12 @@ const tools = [
 
 function toolResult(
   data: Record<string, unknown>,
-  isError = false,
+  isError: boolean,
+  measure: (bytes: number) => void,
 ): CallToolResult {
   let text = JSON.stringify(data);
-  if (new TextEncoder().encode(text).byteLength > MAX_TOOL_RESULT_BYTES) {
+  let bytes = mcpJsonBytes(text);
+  if (bytes > MAX_TOOL_RESULT_BYTES) {
     data = {
       error:
         "Canvas result is too large. Narrow the filters or lower the limit.",
@@ -339,7 +344,9 @@ function toolResult(
     };
     isError = true;
     text = JSON.stringify(data);
+    bytes = mcpJsonBytes(text);
   }
+  measure(bytes);
   return {
     content: [{ type: "text", text }],
     structuredContent: data,
@@ -387,18 +394,23 @@ function createServer(
     const tool = tools.find(
       ({ definition }) => definition.name === params.name,
     );
+    let outputBytes = 0;
+    const finish = (data: Record<string, unknown>, isError = false) =>
+      toolResult(data, isError, (bytes) => {
+        outputBytes = bytes;
+      });
     try {
       if (!tool)
         throw new Error(
           "Unknown tool. Call tools/list to see the available tools.",
         );
-      return toolResult(
+      return finish(
         await tool.call(workspace, actor, params.arguments, context),
       );
     } catch (error) {
       if (context.oauth && error instanceof SteerScopeError) scopeDenied();
       if (error instanceof LimitError)
-        return toolResult(
+        return finish(
           {
             error: `${error.action}: ${error.message}`.slice(0, 1_000),
             limit: error.action,
@@ -412,7 +424,7 @@ function createServer(
           "Item not found. Call get_canvas to find an item ID, or add_item if the work has no item yet.";
       }
       const { guidance_updated_at } = await workspace.getGuidance();
-      return toolResult(
+      return finish(
         {
           error: message
             .replace("Use reopenItem", "Use reopen_item")
@@ -421,6 +433,18 @@ function createServer(
         },
         true,
       );
+    } finally {
+      try {
+        context.recordToolUsage?.({
+          // Unknown names are untrusted and may contain private content or
+          // inflate cardinality. Registered names come from Heed itself.
+          tool: tool?.definition.name ?? "unknown",
+          inputBytes: mcpJsonBytes(JSON.stringify(params.arguments ?? {})),
+          outputBytes,
+        });
+      } catch {
+        // Observability must never change a tool's result.
+      }
     }
   });
   return server;

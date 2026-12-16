@@ -179,6 +179,12 @@ export async function handleHumanApi(
         return await withJson(request, GuidanceBodySchema, ({ text }) =>
           workspace().setGuidance(actor, text),
         );
+      case "GET /api/mcp-usage":
+        if (session.role !== "owner")
+          return apiError(403, "forbidden", "Workspace owner access required.");
+        return Response.json(await workspace().getMcpUsage(), {
+          headers: { "Cache-Control": "no-store" },
+        });
       case "GET /api/tokens":
         return Response.json(await workspace().listTokens());
       case "GET /api/connected-apps":

@@ -1,7 +1,8 @@
 import { INBOX_PROJECT_ID } from "@heedwork/core";
+import { createMcpUsageSchema } from "./mcp-usage.js";
 
 /** The schema version `createSchema` writes and every request expects. */
-export const WORKSPACE_SCHEMA_VERSION = 19;
+export const WORKSPACE_SCHEMA_VERSION = 20;
 
 /** Creates the current schema in an empty workspace and seeds Inbox. */
 function createSchema(sql: SqlStorage): void {
@@ -153,6 +154,7 @@ function createSchema(sql: SqlStorage): void {
     -- UTC is the read fallback until the first signed-in browser sets a timezone.
     INSERT INTO settings (key, value) VALUES ('guidance', '');
   `);
+  createMcpUsageSchema(sql);
   sql.exec(
     "INSERT INTO projects (id, name) VALUES (?, 'Inbox')",
     INBOX_PROJECT_ID,
@@ -180,9 +182,9 @@ function writeVersion(sql: SqlStorage): void {
 
 /**
  * Brings the workspace to `WORKSPACE_SCHEMA_VERSION` before any request is
- * served: an empty one gets the current schema, one at version 18 drops the
- * sample flags, and one at the current version is left alone. Any other
- * version throws, so the workspace refuses every request.
+ * served: an empty one gets the current schema, version 18 first drops the
+ * sample flags, and versions 18 and 19 get MCP measurement. A workspace
+ * already at the current version is left alone; other versions are refused.
  */
 export function migrateWorkspace(storage: DurableObjectStorage): void {
   const { sql } = storage;
@@ -209,9 +211,10 @@ export function migrateWorkspace(storage: DurableObjectStorage): void {
     .toArray()[0]?.value;
   const version = Number(stored ?? 0);
   if (version === WORKSPACE_SCHEMA_VERSION) return;
-  if (version === WORKSPACE_SCHEMA_VERSION - 1) {
+  if (version === 18 || version === 19) {
     storage.transactionSync(() => {
-      dropSampleFlags(sql);
+      if (version === 18) dropSampleFlags(sql);
+      createMcpUsageSchema(sql);
       writeVersion(sql);
     });
     return;

@@ -152,6 +152,22 @@ Agents receive guidance when they connect and in `get_canvas`. The command bar a
 
 > Keep one item per support case in Support. Schedule cases with a customer deadline for that day and keep routine follow-ups in the backlog. In handoff notes, include the decision you need and when you need it. Send a push if a customer cannot use the product and you need my input to restore access.
 
+## MCP usage
+
+Workspace owners can see the last seven UTC dates of MCP tool calls, broken
+down by tool and by connected credential. The connection breakdown is capped;
+workspace totals still include every measured call, including calls from the
+in-app assistant and since-revoked credentials.
+
+Estimated input and output tokens are each one logical JSON payload's UTF-8
+byte count divided by four and rounded up. This gives a rough comparison of
+which tools move the most data, not a provider's tokenizer, model context,
+or billable usage. Output is measured once even when MCP carries both text
+and structured versions. Accepted tool calls, including errors and unknown
+tools, are counted; discovery, tool listing, rejected requests before tool
+dispatch, and framing are not. Heed stores only daily counts and estimates,
+not arguments, responses, raw unknown tool names, or credentials.
+
 ## Token scopes
 
 | Scope    | What it can do                                                                                                                                                                                                                                                                                                                  |
