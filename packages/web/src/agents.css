@@ -488,3 +488,96 @@ button.agent-popover-row:focus-visible {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.mcp-usage {
+  border-block: 1px solid var(--ring-soft);
+}
+
+.mcp-usage summary {
+  padding: 10px 0;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.mcp-usage > summary {
+  font-weight: 650;
+}
+
+.mcp-usage-content {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding-bottom: 12px;
+}
+
+.mcp-usage-content p {
+  margin: 0;
+}
+
+.mcp-usage-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mcp-usage-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 8px 0;
+}
+
+.mcp-usage-totals > div {
+  display: grid;
+  grid-template-rows: 1fr auto;
+}
+
+.mcp-usage-totals dt,
+.mcp-usage-table thead {
+  color: var(--muted);
+}
+
+.mcp-usage-totals dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.mcp-usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.mcp-usage-table caption {
+  padding-bottom: 4px;
+  text-align: start;
+  font-weight: 650;
+}
+
+.mcp-usage-table :is(th, td) {
+  padding: 5px 3px;
+  border-bottom: 1px solid var(--ring-soft);
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
+.mcp-usage-table tr > :first-child {
+  width: 43%;
+  padding-inline-start: 0;
+  text-align: start;
+}
+
+.mcp-usage-table tbody th {
+  font-weight: 400;
+}
+
+.mcp-usage-connections p {
+  margin-top: 8px;
+}

@@ -465,7 +465,8 @@ Served at `/mcp` (Streamable HTTP). The same operations back `/api/command` and 
 | `get_shortcuts` | none | Steer-only. Read ordered workspace commands. |
 | `update_shortcut` | `command` | Steer-only. Apply one explicit shortcut management phrase as above, not an arbitrary command. |
 | `set_guidance` | `text` | Steer-only. Replaces the guidance text (used by the command bar: "from now on…"). |
-| `list_projects` | none | Lists projects with ID, name, colour, badge code, visibility, nullable `area` (also on `get_canvas` projects) and `has_logo`, in display order. |
+| `list_projects` | none | Lists project metadata in display order without loading item or logo content. Use project IDs to narrow `list_items`. |
+| `list_items` | `project_ids?`, `statuses?`, `parent_id?`, `query?`, `updated_from?`, `updated_before?`, `include_done?`, `include_hidden?`, `limit?`, `cursor?` | Requires a narrowing filter. Compact item metadata only, newest update first, ties by item ID. Whole workspaces are not included. Time window is timezone-aware, inclusive start and exclusive end. Default page 20, max 50; use the same connection and filters with the returned cursor. Use `get_item` for details and dependencies. |
 | `create_project` | `name`, `color?` | Creates a project, or returns the existing one with that name. Counts against the hosted project limit. |
 | `update_project` | `project`, `name?`, `color?`, `code?`, `hidden?`, `logo?: null` | Steer-only. Renames, recolours, hides or shows a project. Pass `color: null` for Auto or `logo: null` to remove its logo. |
 | `set_project_area` | `project`, `area` (name or null) | Steer only. Assign or clear an Area. |
@@ -575,7 +576,7 @@ Agents only report if the tool text tells them when to. The server `instructions
 
 **`add_item`**
 
-> Add work to the user's view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Call get_canvas first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements. Never add the kinds of items listed in not_wanted; an add the user does not want is refused, and must not be retried or rephrased.
+> Add work to the user's view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Look up matching work with list_items first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements. Never add the kinds of items listed in not_wanted; an add the user does not want is refused, and must not be retried or rephrased.
 
 **`flag_handoff`**
 

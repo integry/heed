@@ -11,6 +11,7 @@ import {
 import type { CommandChange } from "@heedwork/core";
 import { commandTools, compactCanvas } from "./command-tools.js";
 import { workspaceTools } from "./workspace-tools.js";
+import { listMcpItems, McpListItemsSchema } from "./mcp-canvas-queries.js";
 import {
   dependencyFields,
   readPrerequisites,
@@ -156,6 +157,7 @@ import type {
   OAuthExchange,
 } from "./oauth-storage.js";
 import { handleMcp, mcpLimits } from "./mcp.js";
+import { McpUsage } from "./mcp-usage.js";
 import type { McpLimitCheck } from "./mcp.js";
 import type { UnwantedCheckCallback } from "./unwanted-check.js";
 import {
@@ -378,11 +380,13 @@ export class Workspace<
   #resetGeneration = 0;
 
   readonly #sql: SqlStorage;
+  readonly #mcpUsage: McpUsage;
   readonly #oauth: OAuthStorage;
 
   constructor(ctx: DurableObjectState, env: Bindings) {
     super(ctx, env);
     this.#sql = ctx.storage.sql;
+    this.#mcpUsage = new McpUsage(this.#sql);
     this.#oauth = new OAuthStorage(ctx.storage, ctx.id.name);
     ctx.setWebSocketAutoResponse(
       new WebSocketRequestResponsePair("ping", "pong"),
@@ -1287,12 +1291,17 @@ export class Workspace<
     return revoked;
   }
 
+  getMcpUsage() {
+    return this.#mcpUsage.snapshot();
+  }
+
   async mcp(
     request: Request,
     secret: string,
     check: McpLimitCheck,
     checkUnwanted?: UnwantedCheckCallback,
   ) {
+    const generation = this.#resetGeneration;
     const resource = new URL("/mcp", request.url).href;
     const verified = await this.#verifyAgentToken(secret, resource);
     if (!verified)
@@ -1314,6 +1323,14 @@ export class Workspace<
       workspaceId: this.ctx.id.name!,
       limits: mcpLimits(check),
       recordWrite: (operation) => writes.push(operation),
+      recordToolUsage: (usage) => {
+        if (generation !== this.#resetGeneration) return;
+        // Assistant credentials rotate frequently; include their calls only in totals.
+        this.#mcpUsage.record(
+          usage,
+          verified.actor.user ? undefined : verified.actor.token_id,
+        );
+      },
       recordJudgingInput: (input) => judgingInputs.push(input),
       checkUnwanted,
       oauth: verified.oauth,
@@ -1537,6 +1554,10 @@ export class Workspace<
       projects: projects.slice(0, 200),
       projects_may_have_more: projects.length > 200,
     };
+  }
+
+  listMcpItems(actor: Actor, input: z.output<typeof McpListItemsSchema>) {
+    return listMcpItems(this.#sql, this.ctx.id.toString(), actor, input);
   }
 
   getCanvas(input: z.input<typeof CanvasQuerySchema> = {}) {
@@ -1785,6 +1806,16 @@ export class Workspace<
   listProjects(): Project[] {
     return this.#sql
       .exec<Project>("SELECT * FROM projects ORDER BY sort, name")
+      .toArray();
+  }
+
+  /** Same project directory without materializing uploaded logo contents. */
+  listMcpProjects() {
+    return this.#sql
+      .exec<Omit<Project, "logo"> & { has_logo: number }>(
+        `SELECT id, name, color, sort, hidden, code, area, length(logo) > 0 AS has_logo
+         FROM projects ORDER BY sort, name`,
+      )
       .toArray();
   }
 

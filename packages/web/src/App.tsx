@@ -2942,6 +2942,7 @@ function Workspace({
         <AgentsPanel
           close={closePanel}
           showConnections={!options?.hideScreens?.includes("tokens")}
+          showMcpUsage={role === "owner"}
           items={view.items}
           projects={view.projects}
           agentsConnected={connected}

@@ -19,7 +19,11 @@ Heed uses Streamable HTTP at `/mcp`. The server sends current workspace guidance
 
 A `report` connection can add and report on items, raise handoffs and create projects. A `steer` connection can also rename, hide, reorder and delete projects, delete items, withdraw a handoff, and change guidance and the timezone. `project` parameters take a project name or ID.
 
-After connecting, ask the client to call `get_canvas` for an item you already work on. Use the returned ID to report progress, or create an item with `add_item` if you need one. A stable `external_key`, such as a pull request URL, lets repeated adds update the same item.
+After connecting, call `list_projects` if you need project IDs, then `list_items` to find work you are already assigned. For example, pass `{"project_ids":["<project-id>"],"statuses":["active","blocked"]}`. You can also filter by title, parent or the item's last update. For a time range, supply timezone-aware timestamps: `updated_from` is inclusive and `updated_before` is exclusive. A page defaults to 20 items (max 50); pass its `next_cursor` back as `cursor` with the same filters and connection for the next page. If items are changing while you page, start over for a fresh view.
+
+`list_items` returns only identification, placement, status and last update. Call `get_item` for links, recent events, prerequisites or other details before acting. Completed and hidden items are omitted by default; explicitly select a completed status or pass `include_done`, and use `include_hidden` if needed. The existing `get_canvas` still returns workspace guidance and a wider overview.
+
+Use the returned item ID to report progress, or create an item with `add_item` if you need one. A stable `external_key`, such as a pull request URL, lets repeated adds update the same item.
 
 ## Wait for a handoff answer
 
@@ -151,6 +155,23 @@ Agents receive guidance when they connect and in `get_canvas`. The command bar a
 **Support triage**
 
 > Keep one item per support case in Support. Schedule cases with a customer deadline for that day and keep routine follow-ups in the backlog. In handoff notes, include the decision you need and when you need it. Send a push if a customer cannot use the product and you need my input to restore access.
+
+## MCP usage
+
+Workspace owners can see the last seven UTC dates of MCP tool calls, broken
+down by tool and by connected credential. The connection breakdown is capped;
+workspace totals still include every measured call, including calls from the
+in-app assistant and since-revoked credentials.
+
+Estimated input and output tokens are each one logical JSON payload's UTF-8
+byte count divided by four and rounded up. This gives a rough comparison of
+which tools move the most data, not a provider's tokenizer, model context,
+or billable usage. Output is measured once even when MCP carries both text
+and structured versions. Accepted tool calls, including errors and unknown
+tools, are counted; discovery, tool listing, rejected requests before tool
+dispatch, and framing are not. Usage tracking stores only daily counts and
+estimates,
+not arguments, responses, raw unknown tool names, or credentials.
 
 ## Token scopes
 

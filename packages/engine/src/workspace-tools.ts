@@ -17,6 +17,7 @@ import {
 import type { Actor, Project } from "@heedwork/core";
 import type { LimitAction } from "./seams.js";
 import type { Workspace } from "./workspace.js";
+import { McpListItemsSchema } from "./mcp-canvas-queries.js";
 
 const MAX_PROJECTS = 200;
 const MAX_ITEM_EVENTS = 20;
@@ -78,11 +79,11 @@ export const workspaceTools = [
   tool({
     name: "list_projects",
     description:
-      "List the workspace's projects with their IDs, in display order. Call it before creating a project to avoid duplicates.",
+      "List project names and IDs without loading items. Use these IDs with list_items, or check for an existing project before creating one.",
     schema: z.strictObject({}),
     read: true,
     run: (workspace) => {
-      const projects = workspace.listProjects();
+      const projects = workspace.listMcpProjects();
       const colors = resolveProjectColors(projects);
       return {
         projects: projects.slice(0, MAX_PROJECTS).map((project) => ({
@@ -92,11 +93,19 @@ export const workspaceTools = [
           code: projectIdentity(project)?.code ?? null,
           area: project.area ?? null,
           hidden: Boolean(project.hidden),
-          has_logo: Boolean(project.logo),
+          has_logo: Boolean(project.has_logo),
         })),
         may_have_more: projects.length > MAX_PROJECTS,
       };
     },
+  }),
+  tool({
+    name: "list_items",
+    description:
+      "Find a small page of items for assigned work. Use list_projects for project IDs. Filter by project, status, title, parent (null for top-level), or updated time (from inclusive, before exclusive, with a timezone). Completed and hidden items are omitted by default; statuses can explicitly select done/cancelled. Reuse the same filters with next_cursor. For details, recent events or prerequisites, call get_item.",
+    schema: McpListItemsSchema,
+    read: true,
+    run: (workspace, input, actor) => workspace.listMcpItems(actor, input),
   }),
   tool({
     name: "create_project",
