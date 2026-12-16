@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ConnectedApp, Item, TokenMetadata } from "@heedwork/core";
 import { useResource } from "./api";
+import { McpUsage } from "./McpUsage";
 import {
   agentActivity,
   connectedAgents,
@@ -475,6 +476,7 @@ function ConnectedList({
 export function AgentsPanel({
   close,
   showConnections,
+  showMcpUsage,
   ask,
   ...list
 }: {
@@ -486,6 +488,8 @@ export function AgentsPanel({
   ask: (text: string) => void;
   /** False when the host hides tokens and connected apps. */
   showConnections: boolean;
+  /** Usage is restricted to the workspace owner. */
+  showMcpUsage?: boolean;
   items: ReadonlyMap<string, Item>;
   projects?: ReadonlyMap<string, { name: string }>;
   agentsConnected?: number;
@@ -496,6 +500,7 @@ export function AgentsPanel({
   return (
     <Panel title="Agents" close={close} className="agents-panel">
       {showConnections && <ConnectedList {...list} />}
+      {showConnections && showMcpUsage && <McpUsage />}
       <ConnectInstructions showList={showConnections} />
       {showConnections && (
         <section className="agents-section" aria-labelledby="agents-ask">
