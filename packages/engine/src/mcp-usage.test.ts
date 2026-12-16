@@ -169,6 +169,58 @@ it("counts logical payloads and tool errors once across both MCP transports", as
   expect((await workspace.getMcpUsage()).totals.calls).toBe(0);
 });
 
+it("meters project-first reads separately from full-canvas reads", async () => {
+  const { token } = await workspace.createToken("MCP footprint fixture");
+  const target = await workspace.createProject({ name: "Target" });
+  const unrelated = await workspace.createProject({ name: "Unrelated" });
+  await runInDurableObject(workspace, (_, { storage: { sql } }) => {
+    for (const [index, project] of [target, unrelated].entries()) {
+      for (let item = 0; item < 16; item += 1) {
+        sql.exec(
+          "INSERT INTO items (id, project_id, title, acceptance) VALUES (?, ?, ?, ?)",
+          `footprint-${index}-${item}`,
+          project.id,
+          "Synthetic work",
+          JSON.stringify(["Review the acceptance criteria. ".repeat(6)]),
+        );
+      }
+    }
+  });
+  const call = async (name: string, args: object = {}) => {
+    const response = await mcp(token, "tools/call", { name, arguments: args });
+    const envelope = await response.json<{
+      result: { content: { text: string }[]; isError?: boolean };
+    }>();
+    expect(envelope.result.isError).not.toBe(true);
+    return estimates(envelope.result.content[0].text);
+  };
+  const full = await call("get_canvas", { limit: 100 });
+  const projects = await call("list_projects");
+  const items = await call("list_items", { project_ids: [target.id] });
+  const report = await workspace.getMcpUsage();
+  expect(report.totals.calls).toBe(3);
+  expect(report.tools).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        tool: "get_canvas",
+        calls: 1,
+        estimated_output_tokens: full,
+      }),
+      expect.objectContaining({
+        tool: "list_projects",
+        calls: 1,
+        estimated_output_tokens: projects,
+      }),
+      expect.objectContaining({
+        tool: "list_items",
+        calls: 1,
+        estimated_output_tokens: items,
+      }),
+    ]),
+  );
+  expect(projects + items).toBeLessThan(full);
+});
+
 it("keeps a bounded connection breakdown and expires old UTC buckets", async () => {
   const stub = getWorkspaceStub(env, "usage-bounds");
   await runInDurableObject(stub, (_, { storage }) => {
