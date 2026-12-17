@@ -2,6 +2,7 @@ import { ShortcutListSchema } from "./shortcuts.js";
 import { z } from "zod";
 import { ProjectCodeSchema, TagShapesSchema } from "./project-identity.js";
 import { UnwantedRuleSchema } from "./unwanted.js";
+import { AddPolicySchema, SuggestionSchema } from "./suggestions.js";
 
 export const StatusSchema = z.enum([
   "queued",
@@ -72,6 +73,10 @@ export const SettingsSchema = GuidanceSchema.extend({
   tag_shapes: TagShapesSchema.optional(),
   /** Kinds of items agents must not add, sent to browsers. */
   unwanted_rules: z.array(UnwantedRuleSchema).optional(),
+  /** How agents' new items are taken unless a token overrides it. */
+  add_policy: AddPolicySchema.optional(),
+  /** Agents' pending suggestions, newest first, sent to browsers. */
+  suggestions: z.array(SuggestionSchema).optional(),
 });
 
 export const SettingSchema = z.object({
@@ -208,6 +213,8 @@ export const TokenSchema = z.object({
   secret_hash: z.string(),
   last_used_at: nullableText,
   created_at: z.string(),
+  /** Overrides the workspace's add policy; null follows it. */
+  add_policy: AddPolicySchema.nullable(),
 });
 
 export const CreateTokenSchema = z.strictObject({
@@ -231,5 +238,5 @@ export type Token = z.infer<typeof TokenSchema>;
 export type TokenMetadata = Omit<Token, "secret_hash">;
 export type ConnectedApp = Pick<
   TokenMetadata,
-  "id" | "label" | "scope" | "last_used_at"
+  "id" | "label" | "scope" | "last_used_at" | "add_policy"
 > & { client_name: string };

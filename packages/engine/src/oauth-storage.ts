@@ -314,7 +314,7 @@ export class OAuthStorage {
   list(): ConnectedApp[] {
     return this.storage.sql
       .exec<ConnectedApp>(
-        `SELECT t.id, g.client_name, t.label, t.scope, t.last_used_at
+        `SELECT t.id, g.client_name, t.label, t.scope, t.last_used_at, t.add_policy
         FROM tokens t JOIN oauth_grants g ON g.id = t.id
         WHERE g.assistant_user IS NULL AND g.access_expires_at IS NOT NULL
           AND COALESCE(g.refresh_expires_at, g.access_expires_at) > ?

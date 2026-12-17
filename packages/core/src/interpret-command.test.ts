@@ -1129,3 +1129,22 @@ describe("Area commands", () => {
     ).toMatchObject({ type: "message" });
   });
 });
+
+it.each([
+  ["Codex can only suggest new items", "Codex", "suggest"],
+  ["let Codex only suggest.", "Codex", "suggest"],
+  ["let the deploy bot add freely", "the deploy bot", "free"],
+  ["Claude Code can add items freely", "Claude Code", "free"],
+  ["ignore new items from ChatGPT", "ChatGPT", "ignore"],
+  ["don't take new items from CI bot", "CI bot", "ignore"],
+  ["let Codex follow the default", "Codex", null],
+  ["agents can only suggest new items", null, "suggest"],
+  ["let all agents add freely", null, "free"],
+  ["ignore new items from agents", null, "ignore"],
+] as const)("reads %s as an add policy", (text, name, policy) => {
+  expect(interpretCommand(text, context)).toEqual({
+    type: "add-policy",
+    name,
+    policy,
+  });
+});

@@ -1,5 +1,6 @@
 export * from "./areas.js";
 export * from "./shortcuts.js";
+export * from "./suggestions.js";
 export * from "./command.js";
 export * from "./derived-state.js";
 export * from "./human-api.js";

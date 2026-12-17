@@ -35,6 +35,9 @@ import {
   isBlocked,
   matchCommandName,
   needsMe,
+  ADD_POLICY_LABELS,
+  DEFAULT_ADD_POLICY,
+  matchConnectionName,
   type CommandCapabilities,
   type CommandChange,
   type CommandZoom,
@@ -66,6 +69,7 @@ import {
   isFirstRun,
 } from "./FirstRun";
 import { SelectedItem } from "./SelectedItem";
+import { SuggestionsChip } from "./Suggestions";
 import { PhoneHeader, PhoneList, type PhonePlace } from "./PhoneWorkspace";
 import { usePhoneSheet } from "./phone-sheet";
 import { HiddenPopover } from "./HiddenPopover";
@@ -646,6 +650,16 @@ function Workspace({
   const LensComponent = lens.component;
   const live = state.connection === "live";
   const canEdit = live && (role === "owner" || role === "editor");
+  // Agents' new items waiting for the user's approval.
+  const suggestionsChip = (
+    <SuggestionsChip
+      suggestions={state.settings?.suggestions}
+      projects={view.projects}
+      now={now}
+      live={canEdit}
+      save={connection.save}
+    />
+  );
   const dependencyError = dependencyEditGoal ? dependencyEdit.error : "";
   const selection = selectedId && filtered.has(selectedId) ? selectedId : null;
   const radarLens = registry.find(({ id }) => id === "radar");
@@ -2149,6 +2163,66 @@ function Workspace({
         );
         return "";
       }
+      case "add-policy": {
+        allowed("tokens");
+        const workspaceDefault =
+          state.settings?.add_policy ?? DEFAULT_ADD_POLICY;
+        if (intent.name === null) {
+          const policy = intent.policy ?? workspaceDefault;
+          const result = await saveCommand(
+            { type: "SET_ADD_POLICY", input: { policy } },
+            `Set the workspace default for new items from agents to ${ADD_POLICY_LABELS[policy]}.`,
+          );
+          return {
+            ...result,
+            undo: {
+              type: "SET_ADD_POLICY",
+              input: { policy: workspaceDefault },
+            },
+          };
+        }
+        const [tokens, apps] = await Promise.all([
+          getJson<TokenMetadata[]>("/api/tokens"),
+          getJson<ConnectedApp[]>("/api/connected-apps"),
+        ]);
+        const rows = [
+          ...tokens.map(({ id, label, add_policy }) => ({
+            id,
+            title: label,
+            add_policy,
+            kind: "token",
+          })),
+          ...apps.map(({ id, label, add_policy }) => ({
+            id,
+            title: label,
+            add_policy,
+            kind: "app",
+          })),
+        ];
+        const matches = matchConnectionName(intent.name, rows);
+        if (matches.length !== 1)
+          return matches.length
+            ? `Matches ${matches.map(({ title }) => title).join(", ")}.`
+            : `No token or app is named “${intent.name}”.`;
+        const [row] = matches;
+        const mode = intent.policy
+          ? ADD_POLICY_LABELS[intent.policy]
+          : `Default (${ADD_POLICY_LABELS[workspaceDefault]})`;
+        const result = await saveCommand(
+          {
+            type: "SET_ADD_POLICY",
+            input: { token_id: row.id, policy: intent.policy },
+          },
+          `Set ${row.kind} “${row.title}” to ${mode}.`,
+        );
+        return {
+          ...result,
+          undo: {
+            type: "SET_ADD_POLICY",
+            input: { token_id: row.id, policy: row.add_policy },
+          },
+        };
+      }
       case "workspace":
         switch (intent.command) {
           case "what needs me":
@@ -2556,6 +2630,7 @@ function Workspace({
                   place={place}
                   showPlace={showPlace}
                   select={selectStreamItem}
+                  suggestions={suggestionsChip}
                 />
               </div>
             )}
@@ -2718,6 +2793,7 @@ function Workspace({
                 replyDisabled: command.clarification,
               }}
               closeCard={inspected ? closeItemCard : () => setTeaching(null)}
+              suggestions={suggestionsChip}
               start={
                 firstRun && (
                   <FirstRun
@@ -2946,6 +3022,7 @@ function Workspace({
           items={view.items}
           projects={view.projects}
           agentsConnected={connected}
+          addPolicy={state.settings?.add_policy ?? DEFAULT_ADD_POLICY}
           now={now}
           live={live}
           save={connection.save}

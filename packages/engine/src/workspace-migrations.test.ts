@@ -306,6 +306,12 @@ function runVersion18Chain(storage: DurableObjectStorage) {
   );
 }
 
+/** What version 21 added, removed again to stand in for an older workspace. */
+const WITHOUT_VERSION_21 = `
+  DROP TABLE suggestions;
+  ALTER TABLE tokens DROP COLUMN add_policy;
+`;
+
 /** Tables, their columns, foreign keys and indexes, as SQLite reports them. */
 function describeSchema(sql: SqlStorage) {
   const tables = sql
@@ -430,6 +436,7 @@ it("drops the sample flags from a version 18 workspace and keeps its data", asyn
 
   await runInDurableObject(stub, (_, { storage: { sql } }) => {
     sql.exec(`
+      ${WITHOUT_VERSION_21}
       ALTER TABLE projects ADD COLUMN demo INTEGER NOT NULL DEFAULT 0 CHECK (demo IN (0, 1));
       ALTER TABLE items ADD COLUMN demo INTEGER NOT NULL DEFAULT 0 CHECK (demo IN (0, 1));
       UPDATE settings SET value = '18' WHERE key = 'schema_version';
@@ -464,6 +471,7 @@ it("adds MCP usage to an existing v19 workspace without touching other data", as
   const guidance = await stub.setGuidance({ kind: "human" }, "Keep this.");
   await runInDurableObject(stub, (_, { storage: { sql } }) => {
     sql.exec(`
+      ${WITHOUT_VERSION_21}
       DROP TABLE mcp_usage_daily;
       UPDATE settings SET value = '19' WHERE key = 'schema_version';
     `);
@@ -478,6 +486,29 @@ it("adds MCP usage to an existing v19 workspace without touching other data", as
     totals: { calls: 0, estimated_input_tokens: 0, estimated_output_tokens: 0 },
     tools: [],
     connections: [],
+  });
+});
+
+it("adds the add policy and suggestions to a v20 workspace and keeps its tokens", async () => {
+  const stub = newWorkspace();
+  const token = await stub.createToken("Codex");
+  const baseline = await runInDurableObject(stub, (_, { storage: { sql } }) => {
+    const schema = describeSchema(sql);
+    sql.exec(`
+      ${WITHOUT_VERSION_21}
+      UPDATE settings SET value = '20' WHERE key = 'schema_version';
+    `);
+    return schema;
+  });
+  await evictDurableObject(stub);
+  expect((await stub.getSettings()).schema_version).toBe(
+    WORKSPACE_SCHEMA_VERSION,
+  );
+  expect(await stub.listTokens()).toEqual([
+    expect.objectContaining({ id: token.id, label: "Codex", add_policy: null }),
+  ]);
+  await runInDurableObject(stub, (_, { storage: { sql } }) => {
+    expect(describeSchema(sql)).toEqual(baseline);
   });
 });
 
@@ -503,7 +534,7 @@ it.each([
   ["5", "Workspace schema v5 is no longer supported"],
   ["0", "Workspace schema v0 is no longer supported"],
   ["x", "Workspace schema vx is no longer supported"],
-  ["21", "Workspace schema v21 is newer than this engine supports (v20)"],
+  ["22", "Workspace schema v22 is newer than this engine supports (v21)"],
 ])("refuses a workspace at schema version %s", async (version, message) => {
   const stub = newWorkspace();
   await runInDurableObject(stub, (_, { storage }) => {

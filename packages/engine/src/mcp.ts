@@ -7,7 +7,9 @@ import {
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
+  addPolicySentence,
   AddItemSchema,
+  MAX_SUGGESTION_REASON,
   AnswerHandoffSchema,
   CanvasQuerySchema,
   FlagHandoffSchema,
@@ -63,6 +65,10 @@ type McpWorkspace = Pick<
   | "screenUnwantedAdd"
   | "recordUnwantedBlock"
   | "listUnwantedRules"
+  | "effectiveAddPolicy"
+  | "agentAddDecision"
+  | "suggestItem"
+  | "ignoredAdd"
 >;
 
 type McpContext = {
@@ -82,6 +88,13 @@ const McpAddItemSchema = AddItemSchema.extend({
     .optional()
     .describe(
       "Only for the user's in-app assistant: true when the user explicitly asked for this item in the conversation. Ignored for other callers.",
+    ),
+  reason: z
+    .string()
+    .transform((value) => value.trim().slice(0, MAX_SUGGESTION_REASON))
+    .optional()
+    .describe(
+      `One short line (at most ${MAX_SUGGESTION_REASON} characters) on why the user needs this item. Shown to the user when the add becomes a suggestion.`,
     ),
 });
 
@@ -188,27 +201,48 @@ const tools = [
     "get_canvas",
     `Read current guidance or a broad canvas overview (includes projects with nullable area). Prefer list_projects and filtered list_items to find item IDs; use get_item for detail. Filter by project, parent or title to find matching work and avoid duplicates. Use parent_id: null to find top-level items. waiting_on lists an item's open prerequisites; ready marks one whose prerequisites just finished. Include completed items when looking up past work. The default limit is 50 and the maximum is ${MAX_CANVAS_ITEMS}. Re-read the current guidance here when guidance_updated_at changes. Use Heed to report on work the user assigned.`,
     CanvasQuerySchema,
-    async (workspace, _actor, input) => workspace.getMcpCanvas(input),
+    async (workspace, actor, input) => {
+      const policy = await workspace.effectiveAddPolicy(actor);
+      return {
+        // The caller's add policy comes first, in one sentence.
+        add_policy: policy,
+        adding_items: addPolicySentence(policy),
+        ...(await workspace.getMcpCanvas(input)),
+      };
+    },
   ),
   defineTool(
     "add_item",
-    'Add work to the user\'s view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Look up matching work with list_items first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. project takes a project name or ID; call create_project first if it does not exist. Supply a short_title of up to 24 characters for the radar when the title is longer than 24 characters. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements. Never add the kinds of items listed in not_wanted; an add the user does not want is refused, and must not be retried or rephrased.',
+    'Add work to the user\'s view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Look up matching work with list_items first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. project takes a project name or ID; call create_project first if it does not exist. Supply a short_title of up to 24 characters for the radar when the title is longer than 24 characters. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements. Never add the kinds of items listed in not_wanted; an add the user does not want is refused, and must not be retried or rephrased. Pass reason: one short line on why the user needs the item. Depending on the user\'s add policy (adding_items in get_canvas), a new item may be queued as a suggestion for the user\'s approval (added: false, suggested: true) or not taken (status: "rejected_by_policy"). These are not errors: follow the instruction in the reply, and never retry, rephrase or re-attach the item. Updates to existing items always work.',
     McpAddItemSchema,
     async (
       workspace,
       actor,
-      { user_requested, ...input },
+      { user_requested, reason, ...input },
       { limits, workspaceId, checkUnwanted },
     ) => {
       // An existing external_key updates its item; only new items are checked.
       const updated = input.external_key
-        ? workspace.updateExistingItem(actor, input)
+        ? await workspace.updateExistingItem(actor, input)
         : null;
       if (updated) return itemResult(updated);
+      const decision = await workspace.agentAddDecision(
+        actor,
+        input,
+        user_requested,
+      );
+      // Never an MCP error: agents retry and work around errors.
+      if (decision.action === "ignore") return workspace.ignoredAdd();
       const mark = await screenAgentAdd(workspace, actor, input, {
         userRequested: user_requested,
         check: checkUnwanted,
       });
+      if (decision.action === "suggest")
+        return workspace.suggestItem(
+          actor,
+          mark ? backlogged(input) : input,
+          reason,
+        );
       return itemResult(
         await addItemWithLimit(
           () => workspace,
@@ -355,7 +389,10 @@ function toolResult(
 }
 
 class HeedMcpServer extends Server {
-  constructor(private readonly workspace: McpWorkspace) {
+  constructor(
+    private readonly workspace: McpWorkspace,
+    private readonly actor: Agent,
+  ) {
     super({ name: "heed", version: "0.1.0" }, { capabilities: { tools: {} } });
   }
 
@@ -370,9 +407,13 @@ class HeedMcpServer extends Server {
       const unwanted = unwantedRulesSentence(
         await this.workspace.listUnwantedRules(),
       );
+      const policy = addPolicySentence(
+        await this.workspace.effectiveAddPolicy(this.actor),
+      );
       return {
         ...result,
-        instructions: `${instructions}\n\n${guidance || defaultGuidance}${unwanted ? `\n\n${unwanted}` : ""}`,
+        // The caller's add policy comes first, in one sentence.
+        instructions: `${policy}\n\n${instructions}\n\n${guidance || defaultGuidance}${unwanted ? `\n\n${unwanted}` : ""}`,
       };
     };
   }
@@ -384,7 +425,7 @@ function createServer(
   context: McpContext,
   scopeDenied: () => void,
 ) {
-  const server = new HeedMcpServer(workspace);
+  const server = new HeedMcpServer(workspace, actor);
   server.setRequestHandler("tools/list", () => ({
     tools: tools
       .map(({ definition }) => definition)

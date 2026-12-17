@@ -193,6 +193,7 @@ it("snapshots open items and 24-hour ghosts with counts from older history", asy
 
 it("broadcasts MCP, human HTTP and report changes to both sockets across hibernation", async () => {
   const { token } = await workspace.createToken("Builder");
+  await workspace.setAddPolicy({ kind: "human" }, { policy: "free" });
   const authorization = token.replace(`heed_${workspaceId}_`, "heed_default_");
   const agentHeaders = {
     Authorization: `Bearer ${authorization}`,

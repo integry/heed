@@ -157,6 +157,7 @@ it("keeps the usage section out of Agents when its permission or connections are
     items: new Map(),
     now: Date.now(),
     live: false,
+    addPolicy: "suggest" as const,
     save: async () => ({ type: "ACK" as const, requestId: "test", seq: 1 }),
   };
   const getJson = mount(

@@ -261,6 +261,7 @@ export function PhoneList({
   place,
   showPlace,
   select,
+  suggestions,
 }: {
   day: Day;
   projects: ReadonlyMap<string, Project>;
@@ -268,6 +269,8 @@ export function PhoneList({
   place: PhonePlace | null;
   showPlace: (place: PhonePlace | null) => void;
   select: (id: string) => void;
+  /** Agents' suggestions chip, at the end of the day's list. */
+  suggestions?: ReactNode;
 }) {
   const needs = flattenRows(day.groups.needs),
     next = flattenRows(place ? rows(day, place) : day.groups.today);
@@ -350,6 +353,7 @@ export function PhoneList({
           {place ? "Nothing here." : "Nothing else for today."}
         </p>
       )}
+      {!place && suggestions}
     </aside>
   );
 }

@@ -70,6 +70,7 @@ it("creates a fresh object and seeds Inbox", async () => {
     "push_rate_limits",
     "push_subscriptions",
     "settings",
+    "suggestions",
     "tokens",
     "unwanted_rules",
   ]);

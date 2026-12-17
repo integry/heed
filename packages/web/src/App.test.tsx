@@ -8743,6 +8743,7 @@ it("creates a report token with one field and discards its secret when closed", 
     default_project_id: null,
     created_at: goal.created_at,
     last_used_at: null,
+    add_policy: null,
     token: "example-once-only-secret",
   } as const;
   await act(async () =>
@@ -8811,6 +8812,7 @@ it.each([true, false])(
           default_project_id: release.id,
           created_at: goal.created_at,
           last_used_at: null,
+          add_policy: null,
           token: "example-once-only-secret",
         },
       }),
@@ -15278,4 +15280,140 @@ it("pins the command that produced the reply without issuing it again", async ()
     }),
   );
   expect(submit).toHaveBeenCalledTimes(1);
+});
+
+describe("suggestions from agents", () => {
+  const pending = {
+    id: "s1",
+    token_id: "t1",
+    agent: "Codex",
+    title: "Upgrade the SDK",
+    short_title: null,
+    note: null,
+    project_id: project.id,
+    project: null,
+    parent_id: null,
+    scheduled_on: null,
+    priority: null,
+    reason: "The build warns on every run.",
+    created_at: "2024-04-03T11:00:00Z",
+  };
+
+  it("shows a quiet chip at the bottom of the right column, below Up next today", async () => {
+    mockViewport(true);
+    await openWorkspace(undefined, {
+      ...snapshot,
+      settings: { ...snapshot.settings, suggestions: [pending] },
+    });
+    const stream = screen.getByRole("complementary", { name: "Day stream" });
+    const chip = within(stream).getByRole("button", {
+      name: "Suggestions · 1",
+    });
+    expect(stream.lastElementChild?.contains(chip)).toBe(true);
+    fireEvent.click(chip);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add Upgrade the SDK" }),
+    );
+    expect(TestSocket.current.latestRequest()).toMatchObject({
+      type: "ACCEPT_SUGGESTION",
+      input: { suggestion_id: "s1" },
+    });
+    act(() =>
+      TestSocket.current.receive({
+        type: "SETTINGS_UPDATE",
+        seq: 2,
+        settings: { ...snapshot.settings, suggestions: [] },
+      }),
+    );
+    expect(screen.queryByRole("button", { name: /^Suggestions/ })).toBeNull();
+  });
+
+  it("puts the same chip in the phone's list", async () => {
+    mockViewport(false);
+    await openWorkspace(undefined, {
+      ...snapshot,
+      settings: { ...snapshot.settings, suggestions: [pending] },
+    });
+    const list = document.querySelector(".phone-list") as HTMLElement;
+    expect(
+      within(list).getByRole("button", { name: "Suggestions · 1" }),
+    ).toBeTruthy();
+  });
+
+  it("sets a connection's mode from the text line, naming it, with Undo", async () => {
+    await openWorkspace(undefined, snapshot, (path) =>
+      path === "/api/tokens"
+        ? Response.json([
+            {
+              id: "t1",
+              label: "Codex",
+              scope: "report",
+              default_project_id: null,
+              last_used_at: null,
+              created_at: "2024-04-01T00:00:00Z",
+              add_policy: "free",
+            },
+          ])
+        : path === "/api/connected-apps"
+          ? Response.json([
+              {
+                id: "g1",
+                label: "ChatGPT",
+                client_name: "ChatGPT",
+                scope: "report",
+                last_used_at: null,
+                add_policy: null,
+              },
+            ])
+          : Response.json([]),
+    );
+    const socket = TestSocket.current;
+    await sendCommand("Codex can only suggest new items");
+    await waitFor(() =>
+      expect(socket.latestRequest()).toMatchObject({
+        type: "SET_ADD_POLICY",
+        input: { token_id: "t1", policy: "suggest" },
+      }),
+    );
+    await act(async () =>
+      socket.receive({
+        type: "ACK",
+        seq: 2,
+        requestId: socket.latestRequest().requestId,
+      }),
+    );
+    expect(
+      await screen.findByText("Set token “Codex” to Suggest."),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(socket.latestRequest()).toMatchObject({
+      type: "SET_ADD_POLICY",
+      input: { token_id: "t1", policy: "free" },
+    });
+    await act(async () =>
+      socket.receive({
+        type: "ACK",
+        seq: 3,
+        requestId: socket.latestRequest().requestId,
+      }),
+    );
+
+    await sendCommand("ignore new items from ChatGPT");
+    await waitFor(() =>
+      expect(socket.latestRequest()).toMatchObject({
+        type: "SET_ADD_POLICY",
+        input: { token_id: "g1", policy: "ignore" },
+      }),
+    );
+    await act(async () =>
+      socket.receive({
+        type: "ACK",
+        seq: 4,
+        requestId: socket.latestRequest().requestId,
+      }),
+    );
+    expect(
+      await screen.findByText("Set app “ChatGPT” to Ignore new items."),
+    ).toBeTruthy();
+  });
 });
