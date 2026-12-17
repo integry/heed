@@ -4,12 +4,18 @@ import {
   CLIENT_CAPABILITIES_META_KEY,
   PROTOCOL_VERSION_META_KEY,
 } from "@modelcontextprotocol/server";
-import { expect, it } from "vitest";
+import { beforeEach, expect, it } from "vitest";
 import { fetchOpen } from "./worker-test-helpers";
 import { getWorkspaceStub } from "./workspace";
 
 const workspace = getWorkspaceStub(env, "default");
 const human = { kind: "human" } as const;
+// These tests cover agents adding directly; suggestions.test.ts covers the
+// other add policies.
+beforeEach(async () => {
+  await workspace.setAddPolicy(human, { policy: "free" });
+});
+
 const bindings = {
   ...env,
   TOKEN_RATE_LIMITER: { limit: async () => ({ success: true }) },
@@ -104,7 +110,7 @@ it("initializes with current guidance and lists the report-scope tools", async (
   }
   expect(tools.find(({ name }) => name === "add_item")).toMatchObject({
     description:
-      'Add work to the user\'s view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Look up matching work with list_items first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. project takes a project name or ID; call create_project first if it does not exist. Supply a short_title of up to 24 characters for the radar when the title is longer than 24 characters. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements. Never add the kinds of items listed in not_wanted; an add the user does not want is refused, and must not be retried or rephrased.',
+      'Add work to the user\'s view. Use it when you start something that has no item yet, when you split a task into parts (pass parent_id), or when you discover follow-up work that should not be forgotten (leave it in the backlog). Look up matching work with list_items first to avoid duplicates, and pass external_key (PR URL or repo#branch) so retries update the same item. project takes a project name or ID; call create_project first if it does not exist. Supply a short_title of up to 24 characters for the radar when the title is longer than 24 characters. When the work has a clear finish line, pass acceptance: up to eight short, checkable "done when" statements. Never add the kinds of items listed in not_wanted; an add the user does not want is refused, and must not be retried or rephrased. Pass reason: one short line on why the user needs the item. Depending on the user\'s add policy (adding_items in get_canvas), a new item may be queued as a suggestion for the user\'s approval (added: false, suggested: true) or not taken (status: "rejected_by_policy"). These are not errors: follow the instruction in the reply, and never retry, rephrase or re-attach the item. Updates to existing items always work.',
     inputSchema: {
       properties: {
         acceptance: {

@@ -350,6 +350,7 @@ it("gives the Agents panel the menu's state for every connection", () => {
         label: "Codex",
         client_name: "Codex",
         scope: "steer",
+        add_policy: null,
         last_used_at: null,
       },
     ],
@@ -469,6 +470,7 @@ const chatgptApp = {
   scope: "steer" as const,
   last_used_at: "2024-04-03T11:58:00Z",
   created_at: "2024-04-01T00:00:00Z",
+  add_policy: null,
 };
 
 it("says an agent waits for the user, not that it works, on its open question", () => {

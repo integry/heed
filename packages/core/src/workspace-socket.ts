@@ -20,6 +20,11 @@ import {
   UpdateUnwantedRuleSchema,
 } from "./unwanted.js";
 import {
+  DismissSuggestionsSchema,
+  SetAddPolicySchema,
+  SuggestionIdSchema,
+} from "./suggestions.js";
+import {
   GuidanceBodySchema,
   ResetWorkspaceBodySchema,
   TimezoneBodySchema,
@@ -108,6 +113,11 @@ export const SocketRequestSchema = z.discriminatedUnion("type", [
   mutation("KEEP_ITEM", ItemIdSchema),
   // "Delete · not wanted" deletes the item and counts it towards its rule.
   mutation("DELETE_UNWANTED_ITEM", ItemIdSchema),
+  // How agents' new items are taken: a token's or the workspace default.
+  mutation("SET_ADD_POLICY", SetAddPolicySchema),
+  // Adds a suggested item exactly as the agent asked, with the agent as creator.
+  mutation("ACCEPT_SUGGESTION", SuggestionIdSchema),
+  mutation("DISMISS_SUGGESTIONS", DismissSuggestionsSchema),
   z.strictObject({
     type: z.literal("UPDATE_ITEM"),
     requestId: SocketRequestIdSchema,

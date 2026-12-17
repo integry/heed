@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { ConnectedApp, Item, TokenMetadata } from "@heedwork/core";
+import {
+  ADD_POLICY_LABELS,
+  type AddPolicy,
+  type ConnectedApp,
+  type Item,
+  type TokenMetadata,
+} from "@heedwork/core";
 import { useResource } from "./api";
 import { McpUsage } from "./McpUsage";
 import {
@@ -20,6 +26,8 @@ export interface AgentRow {
   label: string;
   scope?: TokenMetadata["scope"];
   last_used_at: string | null;
+  /** The connection's own add policy; null follows the workspace. */
+  add_policy?: AddPolicy | null;
   client_name?: string;
   /**
    * The agent's state and last sighting, from the same `agentSummaries` the
@@ -52,12 +60,13 @@ export function agentRows(
 ): AgentRow[] {
   const connections = [
     ...apps.map((app) => ({ kind: "app" as const, ...app })),
-    ...tokens.map(({ id, label, scope, last_used_at }) => ({
+    ...tokens.map(({ id, label, scope, last_used_at, add_policy }) => ({
       kind: "token" as const,
       id,
       label,
       scope,
       last_used_at,
+      add_policy,
     })),
   ];
   const summaries = connectedAgents(items, now, connections);
@@ -301,18 +310,146 @@ function ConnectInstructions({ showList }: { showList: boolean }) {
   );
 }
 
+const POLICIES = Object.keys(ADD_POLICY_LABELS) as AddPolicy[];
+
+/**
+ * A row of quiet segments choosing how new items are taken: a radio group,
+ * never a dropdown.
+ */
+export function AddPolicyOptions<Value extends AddPolicy | null>({
+  label,
+  value,
+  options,
+  disabled,
+  choose,
+}: {
+  label: string;
+  value: Value;
+  options: readonly { value: Value; label: string }[];
+  disabled: boolean;
+  choose: (value: Value) => void;
+}) {
+  return (
+    <span className="add-policy-options" role="radiogroup" aria-label={label}>
+      {options.map((option) => (
+        <button
+          key={String(option.value)}
+          type="button"
+          role="radio"
+          aria-checked={option.value === value}
+          disabled={disabled}
+          onClick={() => {
+            if (option.value !== value) choose(option.value);
+          }}
+        >
+          {option.label}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+/** The workspace default, at the top of the Agents dialog. */
+function WorkspaceAddPolicy({
+  policy,
+  live,
+  save,
+}: {
+  policy: AddPolicy;
+  live: boolean;
+  save: SaveMutation;
+}) {
+  const { busy, error, run } = useAction();
+  return (
+    <section
+      className="agents-section add-policy-workspace"
+      aria-labelledby="agents-add-policy"
+    >
+      <h3 id="agents-add-policy">New items from agents</h3>
+      <div className="add-policy">
+        <AddPolicyOptions
+          label="New items from agents"
+          value={policy}
+          options={POLICIES.map((value) => ({
+            value,
+            label: ADD_POLICY_LABELS[value],
+          }))}
+          disabled={busy || !live}
+          choose={(value) =>
+            void run(() =>
+              save(
+                { type: "SET_ADD_POLICY", input: { policy: value } },
+                { callerReportsError: true },
+              ),
+            )
+          }
+        />
+      </div>
+      <p className="muted">
+        Suggest queues an agent’s new items for you to add or dismiss. Updates
+        to existing items always go through.
+      </p>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
+function RowAddPolicy({
+  row,
+  workspacePolicy,
+  live,
+  setPolicy,
+}: {
+  row: AgentRow;
+  workspacePolicy: AddPolicy;
+  live: boolean;
+  setPolicy: (row: AgentRow, policy: AddPolicy | null) => Promise<void>;
+}) {
+  const { busy, error, run } = useAction();
+  return (
+    <div className="add-policy">
+      <span className="add-policy-label">New items</span>
+      <AddPolicyOptions<AddPolicy | null>
+        label={`New items from ${row.label}`}
+        value={row.add_policy ?? null}
+        options={[
+          {
+            value: null,
+            label: `Default (${ADD_POLICY_LABELS[workspacePolicy]})`,
+          },
+          ...POLICIES.map((value) => ({
+            value,
+            label: ADD_POLICY_LABELS[value],
+          })),
+        ]}
+        disabled={busy || !live}
+        choose={(value) => void run(() => setPolicy(row, value))}
+      />
+      {error && (
+        <p role="alert" className="agent-row-error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function AgentListRow({
   row,
   projects,
   now,
   live,
   disconnect,
+  workspacePolicy,
+  setPolicy,
 }: {
   row: AgentRow;
   projects?: ReadonlyMap<string, { name: string }>;
   now: number;
   live: boolean;
   disconnect: (row: AgentRow) => Promise<void>;
+  workspacePolicy: AddPolicy;
+  setPolicy: (row: AgentRow, policy: AddPolicy | null) => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
   const { busy, error, run } = useAction();
@@ -376,6 +513,14 @@ function AgentListRow({
         {agentActivity(row.summary, now, projects)}
       </p>
       <p className="agent-row-meta">{agentMeta(row)}</p>
+      {row.kind !== "agent" && (
+        <RowAddPolicy
+          row={row}
+          workspacePolicy={workspacePolicy}
+          live={live}
+          setPolicy={setPolicy}
+        />
+      )}
       {error && (
         <p role="alert" className="agent-row-error">
           {error}
@@ -392,6 +537,7 @@ function ConnectedList({
   now,
   live,
   save,
+  addPolicy,
 }: {
   items: ReadonlyMap<string, Item>;
   projects?: ReadonlyMap<string, { name: string }>;
@@ -399,6 +545,7 @@ function ConnectedList({
   now: number;
   live: boolean;
   save: SaveMutation;
+  addPolicy: AddPolicy;
 }) {
   const tokens = useResource<TokenMetadata[]>("/api/tokens", agentsConnected);
   const apps = useResource<ConnectedApp[]>(
@@ -434,6 +581,8 @@ function ConnectedList({
           now={now}
           live={live}
           disconnect={disconnect}
+          workspacePolicy={addPolicy}
+          setPolicy={setPolicy}
         />
       ))}
     </ul>
@@ -448,6 +597,14 @@ function ConnectedList({
     );
     tokens.reload();
     apps.reload();
+  }
+  async function setPolicy(row: AgentRow, policy: AddPolicy | null) {
+    await save(
+      { type: "SET_ADD_POLICY", input: { token_id: row.id, policy } },
+      { callerReportsError: true },
+    );
+    if (row.kind === "app") apps.reload();
+    else tokens.reload();
   }
   return (
     <section className="agents-section" aria-labelledby="agents-connected">
@@ -493,12 +650,21 @@ export function AgentsPanel({
   items: ReadonlyMap<string, Item>;
   projects?: ReadonlyMap<string, { name: string }>;
   agentsConnected?: number;
+  /** The workspace's default add policy. */
+  addPolicy: AddPolicy;
   now: number;
   live: boolean;
   save: SaveMutation;
 }) {
   return (
     <Panel title="Agents" close={close} className="agents-panel">
+      {showConnections && (
+        <WorkspaceAddPolicy
+          policy={list.addPolicy}
+          live={list.live}
+          save={list.save}
+        />
+      )}
       {showConnections && <ConnectedList {...list} />}
       {showConnections && showMcpUsage && <McpUsage />}
       <ConnectInstructions showList={showConnections} />

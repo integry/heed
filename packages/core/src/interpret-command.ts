@@ -9,6 +9,7 @@ import { LockableFieldSchema } from "./item-operations.js";
 import { INBOX_PROJECT_ID, RadarBandSchema, ScopeSchema } from "./workspace.js";
 import type { RadarBand, Scope, Status } from "./workspace.js";
 import type { WorkspaceMutation } from "./workspace-socket.js";
+import type { AddPolicy } from "./suggestions.js";
 import { z } from "zod";
 
 type Named = { id: string; title: string };
@@ -104,7 +105,12 @@ export type CommandIntent =
   | { type: "reopen-history"; name: string; reason: string }
   /** Delete the item and propose a rule against items like it. */
   | { type: "teach-unwanted"; id: string; title: string }
-  | { type: "revoke"; kind: "token" | "app"; name: string };
+  | { type: "revoke"; kind: "token" | "app"; name: string }
+  /**
+   * How an agent connection takes new items. `name` is a token or app label
+   * to resolve, or null for the workspace default; `policy` null follows it.
+   */
+  | { type: "add-policy"; name: string | null; policy: AddPolicy | null };
 
 const weekdays = [
   "sunday",
@@ -231,6 +237,31 @@ export function matchCommandName<T extends Named>(
   candidates: readonly T[],
 ) {
   return resolveCommandName(name, candidates).matches;
+}
+
+/**
+ * The agent connections a spoken or typed name means: by label like any
+ * command name, then ignoring "-", "_" and "." so "the deploy bot" finds
+ * "deploy-bot".
+ */
+export function matchConnectionName<T extends { id: string; title: string }>(
+  name: string,
+  connections: readonly T[],
+): T[] {
+  const direct = matchCommandName(name, connections);
+  if (direct.length) return direct;
+  const loose = (text: string) =>
+    text
+      .replace(/[-_.]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const ids = new Set(
+    matchCommandName(
+      loose(name),
+      connections.map(({ id, title }) => ({ id, title: loose(title) })),
+    ).map(({ id }) => id),
+  );
+  return connections.filter(({ id }) => ids.has(id));
 }
 
 function withName<T extends Named>(
@@ -551,6 +582,49 @@ function projectPlacementIntent(
   return withMatches(subject, named(subject), place);
 }
 
+const everyAgent = /^(?:all |every |the )?(?:agents?|connections?|everyone)$/i;
+const addPolicyPatterns: [RegExp, AddPolicy | null][] = [
+  [
+    /^(?:let |make )?(.+?) (?:can |may |should |must )?only suggest(?: (?:new )?(?:items|things|work))?$/i,
+    "suggest",
+  ],
+  [
+    /^(?:let |allow )?(.+?) (?:to )?(?:can |may |should )?add(?: (?:new )?(?:items|things|work))? freely$/i,
+    "free",
+  ],
+  [/^ignore (?:all )?new (?:items|things|work) from (.+)$/i, "ignore"],
+  [
+    /^(?:don[’']?t|do not) (?:take|accept) new (?:items|things|work) from (.+)$/i,
+    "ignore",
+  ],
+  [
+    /^(?:let |make )?(.+?) (?:use|follow)s? the (?:workspace )?default(?: (?:add(?:ing)? )?policy)?$/i,
+    null,
+  ],
+];
+
+/**
+ * “Codex can only suggest new items”, “let the deploy bot add freely”,
+ * “ignore new items from ChatGPT”, “let Codex follow the default”: the add
+ * policy of one agent connection. “agents can only suggest” and the like set
+ * the workspace default. The browser resolves the name against its tokens
+ * and connected apps.
+ */
+function addPolicyIntent(text: string): CommandIntent | undefined {
+  const command = text.replace(/[.!]+$/, "").trim();
+  for (const [pattern, policy] of addPolicyPatterns) {
+    const match = pattern.exec(command);
+    if (!match) continue;
+    const name = match[1].trim();
+    if (everyAgent.test(name))
+      return policy
+        ? { type: "add-policy", name: null, policy }
+        : { type: "unknown" };
+    return { type: "add-policy", name, policy };
+  }
+  return undefined;
+}
+
 const unwantedSubject =
   /^(?:(?:please )?(?:don[’']?t|do not|never|stop|quit) (?:ever )?add(?:ing)?|no more) (.+?)(?: again| anymore| any more| ever again)?[.!]*$/i;
 const thisKind =
@@ -725,6 +799,8 @@ export function interpretCommand(
   }
   const dependency = dependencyIntent(text, context);
   if (dependency) return dependency;
+  const addPolicy = addPolicyIntent(text);
+  if (addPolicy) return addPolicy;
   const unwanted = unwantedIntent(text, context);
   if (unwanted) return unwanted;
 

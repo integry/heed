@@ -765,6 +765,7 @@ export function AttentionStream({
   highlight,
   finish,
   start,
+  suggestions,
 }: Pick<
   RowProps,
   | "items"
@@ -789,6 +790,11 @@ export function AttentionStream({
   card?: ReactNode;
   /** A new workspace's first-run card, shown above the (empty) lists. */
   start?: ReactNode;
+  /**
+   * Agents' suggestions: a quiet chip at the bottom of the column, below Up
+   * next today. Not shown while reviewing or over a card.
+   */
+  suggestions?: ReactNode;
   /** Closes the card, back to the lists. */
   closeCard?: () => void;
   /**
@@ -1118,6 +1124,7 @@ export function AttentionStream({
               )}
             </section>
           ))}
+          {!reviewing && suggestions}
         </>
       )}
     </aside>

@@ -1,0 +1,271 @@
+/* Agents' suggestions: a quiet chip at the bottom of the right column (and
+   the phone's list), opening a panel over the page: a popover anchored
+   above the chip, or a bottom sheet on a phone. Hidden while there are
+   none. */
+.suggestions {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.suggestions-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: 500 12px / 1.4 var(--body);
+}
+
+.suggestions-chip:hover,
+.suggestions-chip[aria-expanded="true"] {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.suggestions-caret {
+  font-size: 10px;
+}
+
+/* Fixed over the column; `popoverPlacement` sets its left, width, bottom
+   (or top) and max-height from the chip, and it scrolls inside. */
+.suggestions-panel {
+  position: fixed;
+  z-index: 30;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+/* It takes focus itself on open, with no ring, as a dialog does. */
+.suggestions-panel:focus {
+  outline: none;
+}
+
+.suggestions-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+
+.suggestions-title {
+  margin-right: auto;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.suggestion-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggestion-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.suggestion-row:first-child {
+  border-top: 0;
+}
+
+.suggestion-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.suggestion-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.suggestion-text strong {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.suggestion-meta {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.suggestion-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.suggestion-actions button {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.suggestion-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+/* In the desktop rail the chip is the last band, inset like the lists. */
+.attention-stream > .suggestions {
+  padding: 10px 16px 12px;
+}
+
+/* On a phone the panel is a bottom sheet, in the item sheet's style, over a
+   dimmed page; its handle is only a visual cue (a tap outside closes it). */
+.suggestions-panel[data-sheet] {
+  inset: auto 0 0;
+  max-height: min(
+    calc(var(--attention-height, 100dvh) * 0.7),
+    calc(100dvh - 48px)
+  );
+  padding: 0 max(20px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  box-shadow:
+    0 -10px 28px rgb(0 0 0 / 16%),
+    0 -100vh 0 100vh rgb(12 17 26 / 20%);
+}
+
+.suggestions-handle {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: block;
+  height: 18px;
+  margin: 0 -20px 4px;
+  background: var(--card);
+}
+
+.suggestions-handle::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 7px auto 0;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.suggestions-panel[data-sheet] .suggestions-title {
+  color: var(--text);
+  font-size: 15px;
+}
+
+/* The phone list styles its buttons as full-width rows; these are not. */
+@media (max-width: 760px) {
+  .phone-list > .suggestions {
+    padding: 14px 20px 8px;
+  }
+
+  .phone-list .suggestions button {
+    width: auto;
+    min-height: 36px;
+    padding: 6px 12px;
+    gap: 6px;
+    border-top: 0;
+    font-size: 14px;
+  }
+
+  .phone-list .suggestions .suggestions-chip {
+    border: 1px solid var(--border);
+    border-radius: 999px;
+  }
+
+  .phone-list .suggestions .text-control {
+    padding: 4px 0;
+    color: var(--muted);
+  }
+
+  .phone-list .suggestions .primary {
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: var(--accent-text);
+  }
+
+  .phone-list .suggestions .subtle {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--muted);
+  }
+}
+
+/* The Agents dialog's add-policy control: a row of quiet segments. */
+.add-policy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+.add-policy-label {
+  color: var(--muted);
+}
+
+.add-policy-options {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.add-policy-options button {
+  padding: 3px 8px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+}
+
+.add-policy-options button:first-child {
+  border-left: 0;
+}
+
+.add-policy-options button[aria-checked="true"] {
+  background: var(--text);
+  color: var(--page);
+}
+
+.add-policy-options button:hover:not([aria-checked="true"]) {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.add-policy-workspace {
+  margin-bottom: 12px;
+}
+
+.add-policy-workspace p {
+  margin: 4px 0 0;
+}

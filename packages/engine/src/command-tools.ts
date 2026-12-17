@@ -13,6 +13,8 @@ import {
   SUGGESTION_LABEL_LIMIT,
   SUGGESTION_TEXT_LIMIT,
   RadarBandSchema,
+  AddPolicySchema,
+  matchConnectionName,
   UpdateItemSchema,
   UpdateItemsSchema,
 } from "@heedwork/core";
@@ -229,6 +231,35 @@ export const commandTools = [
     "Reopen a completed or cancelled item. Record the reason.",
     ReopenItemSchema,
     (workspace, input, actor) => itemResult(workspace.reopenItem(actor, input)),
+  ),
+  tool(
+    "set_add_policy",
+    'Set how an agent connection takes new items, only when the user asks ("Codex can only suggest new items", "let the deploy bot add freely", "ignore new items from ChatGPT"). agent is the token or connected app name; omit it to set the workspace default for every connection that follows it. policy: "free" adds new items directly, "suggest" queues them as suggestions for the user, "ignore" drops them, and "default" (agent only) makes the connection follow the workspace default. Updates to existing items always work. Name the exact connection and the new mode in your reply.',
+    z.strictObject({
+      agent: z.string().trim().min(1).max(200).optional(),
+      policy: z.union([AddPolicySchema, z.literal("default")]),
+    }),
+    (workspace, { agent, policy }, actor) => {
+      if (agent === undefined) {
+        if (policy === "default")
+          return { error: "Choose free, suggest or ignore for the workspace." };
+        return workspace.setAddPolicy(actor, { policy });
+      }
+      const connections = workspace
+        .addPolicyConnections()
+        .map(({ id, label }) => ({ id, title: label }));
+      const matches = matchConnectionName(agent, connections);
+      if (matches.length !== 1)
+        return {
+          error: matches.length
+            ? `"${agent}" matches ${matches.map(({ title }) => title).join(", ")}. Ask which one.`
+            : `No agent connection is named "${agent}". Connections: ${connections.map(({ title }) => title).join(", ") || "none"}.`,
+        };
+      return workspace.setAddPolicy(actor, {
+        token_id: matches[0].id,
+        policy: policy === "default" ? null : policy,
+      });
+    },
   ),
   tool(
     "set_guidance",

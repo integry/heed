@@ -99,6 +99,13 @@ async function openSocket(response: Response) {
   };
 }
 
+/** These tests cover agents adding directly, not the other add policies. */
+function addFreely(stub: {
+  setAddPolicy(actor: { kind: "human" }, input: { policy: "free" }): unknown;
+}) {
+  return stub.setAddPolicy({ kind: "human" }, { policy: "free" });
+}
+
 function setupHost(
   limits = hostLimits,
   role = "editor",
@@ -206,6 +213,7 @@ function setupHost(
 it("round-trips optional radar titles through HTTP and MCP item operations", async () => {
   const { alpha, fetch, human, workspace } = setupHost();
   const { token } = await workspace(alpha).createToken("Radar titles");
+  await addFreely(workspace(alpha));
   const title = "Review the payment reconciliation report";
   const created = await fetch(
     human(alpha, "/api/items", {
@@ -465,6 +473,7 @@ it("refuses creation before the workspace operation and returns structured HTTP,
   }
 
   const { token } = await host.workspace(beta).createToken("Agent B");
+  await addFreely(host.workspace(beta));
   expect(
     await toolResult(await fetch(rpc(token, "add_item", { title: "Denied" }))),
   ).toEqual({
@@ -547,6 +556,7 @@ it("updates an existing external key at the creation limit through HTTP, MCP, so
     { title: "Original", external_key },
   );
   const { token } = await workspace.createToken("Agent B");
+  await addFreely(workspace);
 
   const http = await fetch(
     human(beta, "/api/items", { title: "HTTP update", external_key }),
@@ -728,6 +738,7 @@ it("uses managed keys per workspace and meters model calls, transcription, agent
 
   const stub = workspace(alpha);
   const { token } = await stub.createToken("Reviewer agent");
+  await addFreely(stub);
   const result = await toolResult(
     await fetch(rpc(token, "add_item", { title: "Review the changes" })),
   );
@@ -1195,6 +1206,7 @@ it("connects a registered MCP client to the active hosted workspace and revokes 
     { kind: "human" },
     { title: "Beta private item" },
   );
+  await addFreely(workspace(alpha));
   const created = await tool(credentials.access_token, "add_item", {
     title: "Alpha review item",
   });
@@ -1229,6 +1241,7 @@ it("connects a registered MCP client to the active hosted workspace and revokes 
       client_name: "Example MCP Client <preview>",
       label: "Review agent",
       last_used_at: expect.any(String),
+      add_policy: null,
     },
   ]);
   expect(await (await fetch(human(alpha, "/api/tokens"))).json()).toEqual([]);

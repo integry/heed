@@ -21,6 +21,7 @@ export function workspaceOperationError(error: unknown) {
       "Item not found",
       "Project not found",
       "Token not found",
+      "Suggestion not found",
       "Verdict not found",
     ].includes(message)
   ) {

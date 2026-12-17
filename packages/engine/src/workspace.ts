@@ -52,6 +52,29 @@ import type {
 } from "@heedwork/core";
 import type { JudgingInput } from "./judge.js";
 import {
+  ADD_POLICY_LABELS,
+  DismissSuggestionsSchema,
+  IGNORED_INSTRUCTION,
+  MAX_AGENT_SUBITEMS_PER_DAY,
+  MAX_PENDING_SUGGESTIONS,
+  MAX_SUGGESTION_REASON,
+  QUEUE_FULL_INSTRUCTION,
+  SetAddPolicySchema,
+  SUGGESTED_INSTRUCTION,
+  SuggestionIdSchema,
+} from "@heedwork/core";
+import type { AddPolicy, SetAddPolicyInput, Suggestion } from "@heedwork/core";
+import {
+  countPendingSuggestions,
+  findSameSuggestion,
+  findSuggestion,
+  insertSuggestion,
+  listSuggestions,
+  pruneSuggestions,
+  tokenAddPolicy,
+  workspaceAddPolicy,
+} from "./suggestions.js";
+import {
   ActorSchema,
   AddItemSchema,
   AnswerHandoffSchema,
@@ -226,7 +249,7 @@ function parseInput<T>(schema: ZodType<T>, input: unknown): T {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TOKEN_USE_INTERVAL_MS = 60 * 60 * 1000;
 const TOKEN_METADATA_COLUMNS =
-  "id, label, scope, default_project_id, last_used_at, created_at";
+  "id, label, scope, default_project_id, last_used_at, created_at, add_policy";
 const HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
 /** An unblocked item goes back to active only with a heartbeat this recent. */
 const UNBLOCK_ACTIVE_MS = 60 * 60 * 1000;
@@ -294,7 +317,13 @@ type CommandUndo =
       before: UnwantedRule | null;
       after: UnwantedRule | null;
     }
-  | ({ type: "dependency" } & SetDependencyInput);
+  | ({ type: "dependency" } & SetDependencyInput)
+  | {
+      type: "add-policy";
+      token_id: string | null;
+      before: AddPolicy | null;
+      after: AddPolicy | null;
+    };
 
 type CommandEffect = { changes: CommandChange[]; undo?: CommandUndo };
 const UNDO_CONFLICT =
@@ -636,6 +665,25 @@ export class Workspace<
           break;
         case "DELETE_UNWANTED_ITEM":
           this.deleteUnwantedItem(actor, mutation.input);
+          break;
+        case "SET_ADD_POLICY":
+          this.setAddPolicy(actor, mutation.input);
+          break;
+        case "ACCEPT_SUGGESTION": {
+          const accept = () => this.acceptSuggestion(actor, mutation.input);
+          itemId = (
+            limits && this.ctx.id.name
+              ? await withItemCreateLimit(limits, this.ctx.id.name, () => {
+                  if (socket.readyState !== WebSocket.OPEN)
+                    throw new Error("Workspace socket closed");
+                  return accept();
+                })
+              : accept()
+          ).item_id;
+          break;
+        }
+        case "DISMISS_SUGGESTIONS":
+          this.dismissSuggestions(actor, mutation.input);
           break;
       }
     } catch (cause) {
@@ -1023,6 +1071,19 @@ export class Workspace<
           );
         } else this.#sql.exec("DELETE FROM unwanted_rules WHERE id = ?", id);
         this.#broadcastSettings();
+        return;
+      }
+      case "add-policy": {
+        const current = undo.token_id
+          ? this.#tokenPolicyRow(undo.token_id)?.add_policy
+          : workspaceAddPolicy(this.#sql);
+        if ((current ?? null) !== undo.after) throw new Error(UNDO_CONFLICT);
+        this.setAddPolicy(
+          actor,
+          undo.token_id
+            ? { token_id: undo.token_id, policy: undo.before }
+            : { policy: undo.before ?? "suggest" },
+        );
         return;
       }
       case "dependency": {
@@ -1745,6 +1806,8 @@ export class Workspace<
       shortcuts: this.getShortcuts({ kind: "human" }),
       agents_connected: this.countConnectedAgents(),
       unwanted_rules: this.listUnwantedRules(),
+      add_policy: workspaceAddPolicy(this.#sql),
+      suggestions: listSuggestions(this.#sql, Date.now()),
     };
   }
 
@@ -2947,6 +3010,294 @@ export class Workspace<
     return result;
   }
 
+  /** The add policy that applies to an agent: its token's, else the workspace's. */
+  effectiveAddPolicy(actor: Actor): AddPolicy {
+    return (
+      (actor.kind === "agent" && tokenAddPolicy(this.#sql, actor.token_id)) ||
+      workspaceAddPolicy(this.#sql)
+    );
+  }
+
+  /**
+   * Whether an agent's new item goes in, becomes a suggestion or is dropped.
+   * People's own adds, the assistant's adds the user asked for and adds under
+   * "Add freely" go in. A sub-item goes in directly when its parent is in
+   * Today or This week, or the agent works on the parent, up to five agent
+   * sub-items per parent a day; otherwise it follows the policy.
+   */
+  agentAddDecision(
+    actor: Actor,
+    input: AddItemInput,
+    userRequested = false,
+  ): { action: "add" } | { action: "suggest" | "ignore" } {
+    if (actor.kind !== "agent") return { action: "add" };
+    if (userRequested && actor.scope === "steer" && actor.user)
+      return { action: "add" };
+    const policy = this.effectiveAddPolicy(actor);
+    if (policy === "free") return { action: "add" };
+    const data = parseInput(AddItemSchema, input);
+    if (data.parent_id) {
+      const parent = this.#findItem({ item_id: data.parent_id });
+      // A missing parent is refused by the add itself, with its usual error.
+      if (!parent) return { action: "add" };
+      if (this.#takesAgentSubItem(parent, data.agent_name ?? actor.name))
+        return { action: "add" };
+    }
+    return { action: policy };
+  }
+
+  #takesAgentSubItem(parent: Item, agent: string): boolean {
+    if (isTerminalStatus(parent.status)) return false;
+    const now = Date.now();
+    const owned =
+      parent.agent_name !== null &&
+      parent.agent_name.trim().toLowerCase() === agent.trim().toLowerCase();
+    if (!owned) {
+      const ancestors = this.#sql
+        .exec<Pick<Item, "id" | "parent_id" | "scheduled_on">>(
+          `WITH RECURSIVE ancestors(id, parent_id, scheduled_on) AS (
+             SELECT id, parent_id, scheduled_on FROM items WHERE id = ?
+             UNION
+             SELECT i.id, i.parent_id, i.scheduled_on FROM items i
+             JOIN ancestors a ON i.id = a.parent_id
+           )
+           SELECT * FROM ancestors`,
+          parent.parent_id,
+        )
+        .toArray();
+      const band = bandsFor(
+        [parent],
+        new Map(ancestors.map((item) => [item.id, item])),
+        now,
+        this.getSettings().timezone,
+      ).get(parent.id);
+      if (band !== "today" && band !== "tomorrow" && band !== "this-week")
+        return false;
+    }
+    const added = this.#sql
+      .exec<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM items
+          WHERE parent_id = ? AND created_by = 'agent' AND created_at > ?`,
+        parent.id,
+        new Date(now - DAY_MS).toISOString(),
+      )
+      .one().count;
+    return added < MAX_AGENT_SUBITEMS_PER_DAY;
+  }
+
+  /**
+   * Queues an agent's new item for the user's approval. The same title from
+   * the same connection returns the pending suggestion; a connection with too
+   * many pending suggestions is told to stop.
+   */
+  suggestItem(actor: Actor, input: AddItemInput, reason?: string) {
+    const agent = parseInput(ActorSchema, actor);
+    if (agent.kind !== "agent") throw new Error("Only agents make suggestions");
+    const data = parseInput(AddItemSchema, input);
+    const now = Date.now();
+    const { guidance_updated_at } = this.getGuidance();
+    const owner = {
+      token_id: agent.token_id ?? null,
+      agent: (data.agent_name ?? agent.name).slice(0, 200),
+    };
+    const result = this.ctx.storage.transactionSync(() => {
+      pruneSuggestions(this.#sql, now);
+      const same = findSameSuggestion(this.#sql, owner, data.title, now);
+      if (same) return { suggestion_id: same, created: false };
+      if (
+        countPendingSuggestions(this.#sql, owner, now) >=
+        MAX_PENDING_SUGGESTIONS
+      )
+        return null;
+      const parent = data.parent_id
+        ? this.#requireItem({ item_id: data.parent_id })
+        : undefined;
+      const project =
+        parent || data.project === undefined
+          ? undefined
+          : this.findProject(data.project, false);
+      const suggestion: Suggestion = {
+        id: crypto.randomUUID().replaceAll("-", "").slice(0, 16),
+        ...owner,
+        title: data.title,
+        short_title: data.short_title ?? null,
+        note: data.note ?? null,
+        project_id:
+          parent?.project_id ??
+          project?.id ??
+          (data.project === undefined
+            ? (agent.default_project_id ?? INBOX_PROJECT_ID)
+            : null),
+        project: parent || project ? null : (data.project ?? null),
+        parent_id: parent?.id ?? null,
+        scheduled_on: data.scheduled_on ?? null,
+        priority: data.priority ?? null,
+        reason: reason?.trim().slice(0, MAX_SUGGESTION_REASON) || null,
+        created_at: new Date(now).toISOString(),
+      };
+      insertSuggestion(this.#sql, suggestion, data);
+      return { suggestion_id: suggestion.id, created: true };
+    });
+    if (!result)
+      return {
+        added: false,
+        status: "queue_full",
+        instruction: QUEUE_FULL_INSTRUCTION,
+        guidance_updated_at,
+      };
+    if (result.created) this.#broadcastSettings();
+    return {
+      added: false,
+      suggested: true,
+      suggestion_id: result.suggestion_id,
+      instruction: SUGGESTED_INSTRUCTION,
+      guidance_updated_at,
+    };
+  }
+
+  /** The reply to an add the "Ignore new items" policy drops. Stores nothing. */
+  ignoredAdd() {
+    return {
+      added: false,
+      status: "rejected_by_policy",
+      policy: "ignore",
+      instruction: IGNORED_INSTRUCTION,
+      guidance_updated_at: this.getGuidance().guidance_updated_at,
+    };
+  }
+
+  /**
+   * Adds a suggested item exactly as the agent asked, with the agent as its
+   * creator, through the normal add path; then the suggestion goes.
+   */
+  acceptSuggestion(
+    actor: Actor,
+    input: z.input<typeof SuggestionIdSchema>,
+  ): ItemOperationResult {
+    requireSteering(parseInput(ActorSchema, actor), "accept a suggestion");
+    const { suggestion_id } = parseInput(SuggestionIdSchema, input);
+    const suggestion = findSuggestion(this.#sql, suggestion_id, Date.now());
+    if (!suggestion) throw new Error("Suggestion not found");
+    const token = suggestion.token_id
+      ? this.#sql
+          .exec<Pick<Token, "id" | "label" | "scope" | "default_project_id">>(
+            "SELECT id, label, scope, default_project_id FROM tokens WHERE id = ?",
+            suggestion.token_id,
+          )
+          .toArray()[0]
+      : undefined;
+    const agent: Actor = {
+      kind: "agent",
+      name: token?.label ?? suggestion.agent,
+      scope: token?.scope ?? "report",
+      ...(token && { token_id: token.id }),
+      default_project_id: token?.default_project_id ?? null,
+    };
+    const result = this.addItem(agent, suggestion.input);
+    this.#sql.exec("DELETE FROM suggestions WHERE id = ?", suggestion.id);
+    this.#broadcastSettings();
+    return result;
+  }
+
+  /** Dismisses suggestions without a trace. */
+  dismissSuggestions(
+    actor: Actor,
+    input: z.input<typeof DismissSuggestionsSchema>,
+  ): { dismissed: number } {
+    requireSteering(parseInput(ActorSchema, actor), "dismiss suggestions");
+    const { suggestion_ids } = parseInput(DismissSuggestionsSchema, input);
+    const dismissed = this.#sql.exec(
+      "DELETE FROM suggestions WHERE id IN (SELECT value FROM json_each(?))",
+      JSON.stringify(suggestion_ids),
+    ).rowsWritten;
+    pruneSuggestions(this.#sql, Date.now());
+    this.#broadcastSettings();
+    return { dismissed };
+  }
+
+  #tokenPolicyRow(id: string) {
+    return this.#sql
+      .exec<{ id: string; label: string; add_policy: AddPolicy | null }>(
+        "SELECT id, label, add_policy FROM tokens WHERE id = ?",
+        id,
+      )
+      .toArray()[0];
+  }
+
+  /**
+   * Sets how one token or connected app takes new items (null follows the
+   * workspace), or the workspace default. People only: never an agent tool.
+   */
+  setAddPolicy(actor: Actor, input: SetAddPolicyInput) {
+    const checked = parseInput(ActorSchema, actor);
+    if (checked.kind === "agent")
+      throw new SteerScopeError("Agents cannot change the add policy.");
+    const data = parseInput(SetAddPolicySchema, input);
+    let result: {
+      token_id: string | null;
+      label: string | null;
+      before: AddPolicy | null;
+      after: AddPolicy | null;
+    };
+    if ("token_id" in data) {
+      const token = this.#tokenPolicyRow(data.token_id);
+      if (!token) throw new Error("Token not found");
+      this.#sql.exec(
+        "UPDATE tokens SET add_policy = ? WHERE id = ?",
+        data.policy,
+        token.id,
+      );
+      result = {
+        token_id: token.id,
+        label: token.label,
+        before: token.add_policy,
+        after: data.policy,
+      };
+    } else {
+      const before = workspaceAddPolicy(this.#sql);
+      this.#sql.exec(
+        `INSERT INTO settings (key, value) VALUES ('add_policy', ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+        data.policy,
+      );
+      result = { token_id: null, label: null, before, after: data.policy };
+    }
+    if (result.before !== result.after)
+      this.#commandEffects?.push({
+        changes: [
+          {
+            type: "add_policy",
+            ...(result.token_id && { id: result.token_id }),
+          },
+        ],
+        undo: { type: "add-policy", ...result },
+      });
+    this.#broadcastSettings();
+    const workspace = workspaceAddPolicy(this.#sql);
+    return {
+      ...result,
+      effective: result.after ?? workspace,
+      effective_label: ADD_POLICY_LABELS[result.after ?? workspace],
+    };
+  }
+
+  /** Agents' pending suggestions, newest first. */
+  listSuggestions(): Suggestion[] {
+    return listSuggestions(this.#sql, Date.now());
+  }
+
+  /** The tokens and connected apps whose add policy the user can set. */
+  addPolicyConnections() {
+    return this.#sql
+      .exec<{ id: string; label: string; add_policy: AddPolicy | null }>(
+        `SELECT t.id, t.label, t.add_policy FROM tokens t
+           LEFT JOIN oauth_grants g ON g.id = t.id
+          WHERE g.id IS NULL OR g.assistant_user IS NULL
+          ORDER BY t.created_at, t.id`,
+      )
+      .toArray();
+  }
+
   /** The rules agents read next to the guidance, bounded. */
   unwantedRulesForAgents() {
     const rules = this.listUnwantedRules();
@@ -3685,6 +4036,8 @@ export class Workspace<
       "DELETE FROM events WHERE julianday(at) < julianday(?)",
       cutoff,
     );
+    // Expired suggestions are never listed; this only reclaims their rows.
+    pruneSuggestions(this.#sql, now.getTime());
     this.#sql.exec(
       `INSERT INTO settings (key, value) VALUES ('events_pruned_at', ?)
        ON CONFLICT (key) DO UPDATE SET value = excluded.value`,

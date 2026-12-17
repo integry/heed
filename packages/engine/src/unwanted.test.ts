@@ -18,9 +18,12 @@ const user = { id: "u1", email: "user@example.test", name: "User" };
 let id: string;
 let workspace: ReturnType<typeof getWorkspaceStub>;
 
-beforeEach(() => {
+beforeEach(async () => {
   id = `unwanted-${crypto.randomUUID()}`;
   workspace = getWorkspaceStub(env, id);
+  // The not-wanted check is about adds that go in; suggestions.test.ts covers
+  // the other add policies.
+  await workspace.setAddPolicy(human, { policy: "free" });
 });
 
 type ToolResult = {

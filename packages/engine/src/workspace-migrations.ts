@@ -2,7 +2,7 @@ import { INBOX_PROJECT_ID } from "@heedwork/core";
 import { createMcpUsageSchema } from "./mcp-usage.js";
 
 /** The schema version `createSchema` writes and every request expects. */
-export const WORKSPACE_SCHEMA_VERSION = 20;
+export const WORKSPACE_SCHEMA_VERSION = 21;
 
 /** Creates the current schema in an empty workspace and seeds Inbox. */
 function createSchema(sql: SqlStorage): void {
@@ -81,7 +81,9 @@ function createSchema(sql: SqlStorage): void {
       default_project_id TEXT REFERENCES projects(id),
       secret_hash TEXT NOT NULL,
       last_used_at TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      -- How this connection's new items are taken; null follows the workspace.
+      add_policy TEXT
     );
 
     CREATE TABLE events (
@@ -155,10 +157,46 @@ function createSchema(sql: SqlStorage): void {
     INSERT INTO settings (key, value) VALUES ('guidance', '');
   `);
   createMcpUsageSchema(sql);
+  createSuggestionsTable(sql);
   sql.exec(
     "INSERT INTO projects (id, name) VALUES (?, 'Inbox')",
     INBOX_PROJECT_ID,
   );
+}
+
+/**
+ * Agents' new items waiting for the user's approval (the "Suggest" add
+ * policy). Expiry is derived from created_at; rows are pruned on writes.
+ */
+function createSuggestionsTable(sql: SqlStorage): void {
+  sql.exec(`
+    CREATE TABLE suggestions (
+      id TEXT PRIMARY KEY,
+      token_id TEXT,
+      agent TEXT NOT NULL,
+      title TEXT NOT NULL,
+      short_title TEXT,
+      note TEXT,
+      project_id TEXT,
+      project TEXT,
+      parent_id TEXT,
+      scheduled_on TEXT,
+      priority INTEGER,
+      reason TEXT,
+      -- The add_item arguments, replayed exactly on accept.
+      input TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )
+  `);
+}
+
+/**
+ * Version 21 added the add policy and suggestions. Workspaces at version 20
+ * take this one step.
+ */
+function addSuggestions(sql: SqlStorage): void {
+  sql.exec("ALTER TABLE tokens ADD COLUMN add_policy TEXT");
+  createSuggestionsTable(sql);
 }
 
 /**
@@ -183,7 +221,8 @@ function writeVersion(sql: SqlStorage): void {
 /**
  * Brings the workspace to `WORKSPACE_SCHEMA_VERSION` before any request is
  * served: an empty one gets the current schema, version 18 first drops the
- * sample flags, and versions 18 and 19 get MCP measurement. A workspace
+ * sample flags, versions 18 and 19 get MCP measurement, and versions 18 to
+ * 20 get the add policy and suggestions. A workspace
  * already at the current version is left alone; other versions are refused.
  */
 export function migrateWorkspace(storage: DurableObjectStorage): void {
@@ -211,10 +250,11 @@ export function migrateWorkspace(storage: DurableObjectStorage): void {
     .toArray()[0]?.value;
   const version = Number(stored ?? 0);
   if (version === WORKSPACE_SCHEMA_VERSION) return;
-  if (version === 18 || version === 19) {
+  if (version >= 18 && version <= 20) {
     storage.transactionSync(() => {
       if (version === 18) dropSampleFlags(sql);
-      createMcpUsageSchema(sql);
+      if (version < 20) createMcpUsageSchema(sql);
+      addSuggestions(sql);
       writeVersion(sql);
     });
     return;
