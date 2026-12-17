@@ -493,16 +493,6 @@ button.agent-popover-row:focus-visible {
   border-block: 1px solid var(--ring-soft);
 }
 
-.mcp-usage summary {
-  padding: 10px 0;
-  color: var(--text);
-  cursor: pointer;
-}
-
-.mcp-usage > summary {
-  font-weight: 650;
-}
-
 .mcp-usage-content {
   display: grid;
   gap: 10px;

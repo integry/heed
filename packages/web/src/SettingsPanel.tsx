@@ -62,6 +62,7 @@ interface Section {
  */
 export function settingsSections(
   screens: readonly SettingsScreen[],
+  showAgentUsage = false,
 ): Section[] {
   const grouped = SETTINGS_GROUPS.map((group) => ({
     ...group,
@@ -80,7 +81,9 @@ export function settingsSections(
       screens: [screen],
     })),
     danger,
-  ].filter((group) => group.screens.length);
+  ].filter(
+    (group) => group.screens.length || (showAgentUsage && group.id === "usage"),
+  );
 }
 
 /**
@@ -97,16 +100,19 @@ export function SettingsPanel({
   screens,
   screenProps,
   group,
+  openAgentUsage,
   close,
 }: {
   screens: readonly SettingsScreen[];
   screenProps: SettingsScreenProps;
   /** A group (`account`, `workspace`, `usage`) or screen ID to open at. */
   group?: string;
+  /** Owner-only entry supplied by the workspace, including for hosted Usage & billing screens. */
+  openAgentUsage?: () => void;
   close: () => void;
 }) {
   const phone = usePhone();
-  const sections = settingsSections(screens);
+  const sections = settingsSections(screens, Boolean(openAgentUsage));
   const known = (id: string | undefined) =>
     id === undefined
       ? undefined
@@ -175,7 +181,11 @@ export function SettingsPanel({
             >
               <span aria-hidden="true">‹</span> Settings
             </button>
-            <GroupPane section={selected} screenProps={screenProps} />
+            <GroupPane
+              section={selected}
+              screenProps={screenProps}
+              openAgentUsage={openAgentUsage}
+            />
           </>
         ) : (
           <nav className="settings-list" aria-label="Settings groups">
@@ -244,6 +254,7 @@ export function SettingsPanel({
               key={selected.id}
               section={selected}
               screenProps={screenProps}
+              openAgentUsage={openAgentUsage}
             />
           </div>
         )}
@@ -256,9 +267,11 @@ export function SettingsPanel({
 function GroupPane({
   section,
   screenProps,
+  openAgentUsage,
 }: {
   section: Section;
   screenProps: SettingsScreenProps;
+  openAgentUsage?: () => void;
 }) {
   const danger = section.id === "danger";
   const several = section.screens.length > 1;
@@ -283,6 +296,15 @@ function GroupPane({
             <Screen {...screenProps} />
           </section>
         ))}
+        {section.id === "usage" && openAgentUsage && (
+          <SettingsSection>
+            <SettingsRow label="Agent MCP usage">
+              <button type="button" className="subtle" onClick={openAgentUsage}>
+                View agent usage
+              </button>
+            </SettingsRow>
+          </SettingsSection>
+        )}
       </div>
     </div>
   );

@@ -159,8 +159,9 @@ import { scopeChain, visibleDependencies } from "./dependency-graph";
 
 type PanelState =
   | {
-      kind: "agents" | "guidance" | "history" | "hidden" | "judge" | "push";
+      kind: "guidance" | "history" | "hidden" | "judge" | "push";
     }
+  | { kind: "agents"; openAtUsage?: boolean }
   /** Settings, open at a group or screen when the host names one. */
   | { kind: "host"; group?: string }
   | {
@@ -342,9 +343,24 @@ function Workspace({
   };
   const [activePanel, setActivePanel] = useState<PanelState | null>(null);
   const panel = activePanel?.kind;
-  const hasSettings = Boolean(options?.extraSettingsScreens?.length);
-  const openSettings = hasSettings
-    ? (group?: string) => setActivePanel({ kind: "host", group })
+  const hasHostSettings = Boolean(options?.extraSettingsScreens?.length);
+  const showConnections = !options?.hideScreens?.includes("tokens");
+  const showAgentUsage = role === "owner" && showConnections;
+  const groupedSettings =
+    hasHostSettings ||
+    (showAgentUsage &&
+      activePanel?.kind === "host" &&
+      activePanel.group === "usage");
+  const openSettings =
+    hasHostSettings || showAgentUsage
+      ? (group?: string) =>
+          setActivePanel({
+            kind: "host",
+            group: group ?? (hasHostSettings ? undefined : "usage"),
+          })
+      : undefined;
+  const openAgentUsage = showAgentUsage
+    ? () => setActivePanel({ kind: "agents", openAtUsage: true })
     : undefined;
   const [radarZoom, setRadarZoom] = useState<LensProps["radarZoom"]>();
   const radarZoomApplied = useCallback(
@@ -1946,8 +1962,8 @@ function Workspace({
         setActivePanel({ kind: wanted.type });
         return true;
       case "settings":
-        if (!options?.extraSettingsScreens?.length) return false;
-        setActivePanel({ kind: "host" });
+        if (!openSettings) return false;
+        openSettings();
         return true;
       case "guidance":
         return openGuidance();
@@ -2489,7 +2505,7 @@ function Workspace({
             items={view.items}
             now={now}
             connectedCount={connectedCount}
-            showConnections={!options?.hideScreens?.includes("tokens")}
+            showConnections={showConnections}
             tab={phoneTab}
             choose={
               !loading && state.items.size
@@ -2575,7 +2591,7 @@ function Workspace({
                   now={now}
                   live={live}
                   connectedCount={connectedCount}
-                  showConnections={!options?.hideScreens?.includes("tokens")}
+                  showConnections={showConnections}
                   select={(id) => selectStreamItem(id)}
                   manage={() => setActivePanel({ kind: "agents" })}
                 />
@@ -3017,8 +3033,11 @@ function Workspace({
       {panel === "agents" && (
         <AgentsPanel
           close={closePanel}
-          showConnections={!options?.hideScreens?.includes("tokens")}
-          showMcpUsage={role === "owner"}
+          showConnections={showConnections}
+          showMcpUsage={showAgentUsage}
+          openAtUsage={
+            activePanel?.kind === "agents" && activePanel.openAtUsage
+          }
           items={view.items}
           projects={view.projects}
           agentsConnected={connected}
@@ -3201,7 +3220,7 @@ function Workspace({
           <ShadowJudgeAgreement revision={state.judgeAgreementRevision} />
         </Panel>
       )}
-      {panel === "host" && !options?.extraSettingsScreens?.length && (
+      {panel === "host" && !groupedSettings && (
         <Panel title="Settings" close={closePanel} className="phone-settings">
           <button
             type="button"
@@ -3217,14 +3236,20 @@ function Workspace({
               Notifications
             </button>
           )}
+          {showAgentUsage && (
+            <button type="button" onClick={() => openSettings?.("usage")}>
+              Usage &amp; billing
+            </button>
+          )}
           <small>Heed {import.meta.env.HEED_VERSION}</small>
         </Panel>
       )}
-      {panel === "host" && Boolean(options?.extraSettingsScreens?.length) && (
+      {panel === "host" && groupedSettings && (
         <SettingsPanel
           screens={options?.extraSettingsScreens ?? []}
           screenProps={screenProps}
           group={activePanel?.kind === "host" ? activePanel.group : undefined}
+          openAgentUsage={openAgentUsage}
           close={closePanel}
         />
       )}
