@@ -6,7 +6,7 @@ import {
   type Item,
   type TokenMetadata,
 } from "@heedwork/core";
-import { useResource } from "./api";
+import { useResource, type Resource } from "./api";
 import {
   formatMcpUsage,
   McpUsage,
@@ -544,7 +544,8 @@ function ConnectedList({
   items,
   usage,
   projects,
-  agentsConnected,
+  tokens,
+  apps,
   now,
   live,
   save,
@@ -553,17 +554,13 @@ function ConnectedList({
   items: ReadonlyMap<string, Item>;
   usage?: McpUsageSnapshot;
   projects?: ReadonlyMap<string, { name: string }>;
-  agentsConnected?: number;
+  tokens: Resource<TokenMetadata[]>;
+  apps: Resource<ConnectedApp[]>;
   now: number;
   live: boolean;
   save: SaveMutation;
   addPolicy: AddPolicy;
 }) {
-  const tokens = useResource<TokenMetadata[]>("/api/tokens", agentsConnected);
-  const apps = useResource<ConnectedApp[]>(
-    "/api/connected-apps",
-    agentsConnected,
-  );
   const loaded = tokens.data && apps.data;
   const rows = loaded
     ? agentRows(
@@ -656,6 +653,7 @@ export function AgentsPanel({
   showMcpUsage,
   openAtUsage,
   ask,
+  agentsConnected,
   ...list
 }: {
   close: () => void;
@@ -679,6 +677,14 @@ export function AgentsPanel({
   save: SaveMutation;
 }) {
   const canShowUsage = showConnections && showMcpUsage;
+  const tokens = useResource<TokenMetadata[]>(
+    showConnections ? "/api/tokens" : null,
+    agentsConnected,
+  );
+  const apps = useResource<ConnectedApp[]>(
+    showConnections ? "/api/connected-apps" : null,
+    agentsConnected,
+  );
   const usage = useResource<McpUsageSnapshot>(
     canShowUsage ? "/api/mcp-usage" : null,
   );
@@ -704,11 +710,14 @@ export function AgentsPanel({
           save={list.save}
         />
       )}
-      {showConnections && <ConnectedList {...list} usage={snapshot} />}
+      {showConnections && (
+        <ConnectedList {...list} tokens={tokens} apps={apps} usage={snapshot} />
+      )}
       {canShowUsage && (
         <McpUsage
           resource={{ ...usage, data: snapshot, error: usageError }}
           openAtUsage={openAtUsage}
+          connectionsLoading={tokens.loading || apps.loading}
         />
       )}
       <ConnectInstructions showList={showConnections} />

@@ -164,20 +164,51 @@ function UsageDetails({
 export function McpUsage({
   resource,
   openAtUsage,
+  connectionsLoading,
 }: {
   resource: Resource<McpUsageSnapshot>;
   openAtUsage?: boolean;
+  connectionsLoading?: boolean;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const initialScroll = useRef<number | null>(null);
   useEffect(() => {
     if (!openAtUsage) return;
     // The parent opens its modal in an effect; scroll once it can be laid out.
     const frame = requestAnimationFrame(() => {
-      heading.current?.focus({ preventScroll: true });
-      heading.current?.scrollIntoView?.({ block: "start" });
+      const target = heading.current;
+      const dialog = target?.closest("dialog");
+      if (!target || !dialog) return;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView?.({ block: "start" });
+      initialScroll.current = dialog.scrollTop;
     });
     return () => cancelAnimationFrame(frame);
   }, [openAtUsage]);
+  useEffect(() => {
+    if (!openAtUsage || connectionsLoading) return;
+    const frame = requestAnimationFrame(() => {
+      const previousScroll = initialScroll.current;
+      initialScroll.current = null;
+      const target = heading.current;
+      const dialog = target?.closest("dialog");
+      if (
+        previousScroll === null ||
+        !target ||
+        document.activeElement !== target ||
+        !dialog ||
+        dialog.scrollTop !== previousScroll
+      )
+        return;
+      // The async connection list can grow above the focused heading. Make
+      // one correction only if the user hasn't moved the focus or scroll.
+      const bounds = target.getBoundingClientRect();
+      const top = dialog.getBoundingClientRect().top + dialog.clientTop;
+      if (bounds.top < top || bounds.bottom > top + dialog.clientHeight)
+        target.scrollIntoView?.({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [openAtUsage, connectionsLoading]);
   return (
     <section
       className="agents-section mcp-usage"

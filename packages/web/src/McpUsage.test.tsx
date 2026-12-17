@@ -179,3 +179,55 @@ it("keeps the usage section out of Agents when its permission or connections are
     screen.queryByRole("heading", { name: "Usage · last 7 days" }),
   ).toBeNull();
 });
+
+it.each(["none", "scroll", "focus"])(
+  "only corrects a delayed connection-list shift when the user's movement is %s",
+  async (movement) => {
+    const resource = { data: snapshot, loading: false, reload: () => {} };
+    const dialogContent = (connectionsLoading: boolean) => (
+      <dialog open>
+        <button type="button">Another control</button>
+        <McpUsage
+          resource={resource}
+          openAtUsage
+          connectionsLoading={connectionsLoading}
+        />
+      </dialog>
+    );
+    const { rerender } = render(dialogContent(true));
+    const dialog = screen.getByRole("dialog");
+    const heading = screen.getByRole("heading", {
+      name: "Usage · last 7 days",
+    });
+    Object.defineProperty(dialog, "clientHeight", { value: 300 });
+    const scrolled = vi.fn(() => {
+      dialog.scrollTop = 42;
+    });
+    Object.defineProperty(heading, "scrollIntoView", { value: scrolled });
+    const bounds = vi.spyOn(heading, "getBoundingClientRect");
+    bounds.mockReturnValue(new DOMRect(0, 40, 100, 20));
+    await waitFor(() => expect(scrolled).toHaveBeenCalledOnce());
+    expect(document.activeElement).toBe(heading);
+    if (movement === "scroll") dialog.scrollTop = 120;
+    const other = screen.getByRole("button", { name: "Another control" });
+    if (movement === "focus") other.focus();
+
+    // The credentials finish loading and move the heading out of the viewport.
+    bounds.mockReturnValue(new DOMRect(0, 440, 100, 20));
+    rerender(dialogContent(false));
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
+    expect(scrolled).toHaveBeenCalledTimes(movement === "none" ? 2 : 1);
+    expect(document.activeElement).toBe(movement === "focus" ? other : heading);
+    if (movement === "scroll") expect(dialog.scrollTop).toBe(120);
+
+    // Refetching independently for a connection change does not pin the user.
+    rerender(dialogContent(true));
+    rerender(dialogContent(false));
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
+    expect(scrolled).toHaveBeenCalledTimes(movement === "none" ? 2 : 1);
+  },
+);
