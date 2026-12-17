@@ -5,6 +5,7 @@ import {
   type ShortcutList,
 } from "./shortcuts.js";
 import { firstDayOfBand, workspaceCalendar } from "./derived-state.js";
+import { ItemLinkUrlSchema } from "./item-links.js";
 import { LockableFieldSchema } from "./item-operations.js";
 import { INBOX_PROJECT_ID, RadarBandSchema, ScopeSchema } from "./workspace.js";
 import type { RadarBand, Scope, Status } from "./workspace.js";
@@ -1069,7 +1070,7 @@ export function interpretCommand(
       /^(.+?) priority (urgent|high|normal|low)$/i.exec(text) ??
       /^(.+?) is (urgent)$/i.exec(text)) &&
     (match[1] || !/^\d+$/.test(text)) &&
-    !/^(?:rename|note|ask|link|tags|criteria|unlock) /i.test(text)
+    !/^(?:rename|note|ask|link|unlink|tags|criteria|unlock) /i.test(text)
   ) {
     const [, name, value] = match;
     const priority = priorities.get(value.toLowerCase()) ?? Number(value);
@@ -1083,7 +1084,7 @@ export function interpretCommand(
 
   if (
     (match =
-      /^(rename(?! project )|note|ask|link|tags|criteria|unlock) (.+)$/i.exec(
+      /^(rename(?! project )|note|ask|link|unlink|tags|criteria|unlock) (.+)$/i.exec(
         text,
       ))
   ) {
@@ -1095,10 +1096,22 @@ export function interpretCommand(
           { title: value },
           (title) => `Renamed “${title}” to “${value}”.`,
         );
-      case "link":
-        return patch(undefined, {
-          ref_url: value.toLowerCase() === "clear" ? null : value,
-        });
+      case "link": {
+        const url = ItemLinkUrlSchema.safeParse(value);
+        return url.success
+          ? patch(
+              undefined,
+              { links: [{ url: url.data }] },
+              (title) => `Added a link to “${title}”.`,
+            )
+          : { type: "message", text: url.error.issues[0].message };
+      }
+      case "unlink":
+        return patch(
+          undefined,
+          { remove_link: value },
+          (title) => `Removed a link from “${title}”.`,
+        );
       case "tags":
         return patch(undefined, {
           tags:

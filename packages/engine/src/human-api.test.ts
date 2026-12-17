@@ -100,6 +100,25 @@ async function authorizeApp(name: string) {
   expect(grant?.code).toEqual(expect.any(String));
 }
 
+it("reports a sixth item link as a conflict and leaves the existing links intact", async () => {
+  const links = Array.from({ length: 5 }, (_, index) => ({
+    url: `https://example.test/${index}`,
+  }));
+  const item = await addItem("Link cap", { links });
+  const response = await request(`/api/items/${item.id}`, "PATCH", {
+    links: [{ url: "https://example.test/six" }],
+  });
+  expect(await json(response, 409)).toEqual({
+    error: {
+      code: "conflict",
+      message: expect.stringContaining("at most 5 links"),
+    },
+  });
+  expect((await workspace.getItem({ item_id: item.id })).links).toBe(
+    item.links,
+  );
+});
+
 it("requires a signed session and a same-origin mutation before looking up the workspace", async () => {
   const sessionResponse = await request("/api/me", "GET", undefined, {});
   expect(sessionResponse.status).toBe(401);
@@ -235,7 +254,7 @@ it("exports workspace data and history without credentials or internal settings"
   const body = await response.text();
   const data = JSON.parse(body);
   expect(data).toEqual({
-    format_version: 1,
+    format_version: 2,
     settings: {
       timezone: "Europe/Tallinn",
       guidance: "Review before merging.",
@@ -322,7 +341,7 @@ it("streams a JSON export larger than the Worker memory budget in bounded chunks
     itemCount += text.split('"title":"Fixture ').length - 1;
     last = (last + text).slice(-100);
   }
-  expect(first).toMatch(/^\{"format_version":1,"settings":/);
+  expect(first).toMatch(/^\{"format_version":2,"settings":/);
   expect(last).toMatch(
     /\],"dependencies":\[\],"events":\[\],"unwanted_rules":\[\]\}$/,
   );

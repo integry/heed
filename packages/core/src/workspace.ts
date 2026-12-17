@@ -161,7 +161,8 @@ export const ItemSchema = z.object({
   reopen_reason: nullableText,
   agent_name: nullableText,
   created_by: z.enum(["human", "agent"]),
-  ref_url: nullableText,
+  /** Stored as a JSON list of item links. */
+  links: z.string(),
   note: nullableText,
   hidden: sqliteFlag,
   last_heartbeat_at: nullableText,

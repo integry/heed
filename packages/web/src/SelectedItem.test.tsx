@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { linkLabel, SelectedItem } from "./SelectedItem";
+import { SelectedItem } from "./SelectedItem";
 import { goal, now } from "./workspace-fixtures";
 
 afterEach(cleanup);
@@ -94,41 +94,51 @@ it("leaves out Latest from when the agent has no progress notes", () => {
   expect(card.queryByRole("heading", { name: /^Latest from/ })).toBeNull();
 });
 
-it("puts the link on the went-quiet banner, labelled by where it goes", () => {
-  const card = renderCard({
-    ...quiet,
-    ref_url: "https://github.com/acme/goforex/pull/12",
-  });
+it("puts all safe link chips on the went-quiet banner without repeating them", () => {
+  const links = [
+    {
+      url: "https://github.com/acme/goforex/pull/12",
+      label: "PR #12",
+      kind: "pr",
+    },
+    {
+      url: "https://docs.example.test/checklist",
+      label: "Review checklist",
+      kind: "link",
+    },
+    { url: "javascript:void(0)", label: "Legacy destination", kind: "link" },
+  ];
+  const card = renderCard({ ...quiet, links: JSON.stringify(links) });
   const banner = card.getByRole("note");
   expect(banner.textContent).toContain("ChatGPT went quiet 14h ago");
-  const action = within(banner).getByRole("link");
-  expect(action.textContent).toBe("Open GitHub ↗");
-  expect(action.getAttribute("href")).toBe(
-    "https://github.com/acme/goforex/pull/12",
-  );
-  // The link isn't repeated below.
-  expect(card.getAllByRole("link")).toHaveLength(1);
-  expect(card.queryByText("Open link ↗")).toBeNull();
+  const chips = within(banner).getByRole("list", { name: "Item links" });
+  expect(
+    within(chips).getByRole("link", { name: "PR #12" }).getAttribute("href"),
+  ).toBe(links[0].url);
+  const review = within(chips).getByRole("link", { name: "Review checklist" });
+  expect(review.getAttribute("href")).toBe(links[1].url);
+  expect(review.getAttribute("rel")).toBe("noopener noreferrer");
+  expect(card.getAllByRole("link")).toHaveLength(2);
+  expect(card.queryByText("Legacy destination")).toBeNull();
 });
 
-it("labels links by destination", () => {
-  expect(linkLabel("https://github.com/a/b")).toBe("Open GitHub ↗");
-  expect(linkLabel("https://chatgpt.com/c/123")).toBe("Open ChatGPT thread ↗");
-  expect(linkLabel("https://chat.openai.com/c/123")).toBe(
-    "Open ChatGPT thread ↗",
-  );
-  expect(linkLabel("https://www.example.org/x")).toBe("Open example.org ↗");
-});
-
-it("shows a link without a banner under the note, by destination", () => {
+it("shows a link chip under the note without a banner", () => {
   const card = renderCard({
     ...quiet,
     status: "queued",
     last_heartbeat_at: null,
-    ref_url: "https://chatgpt.com/c/abc",
+    links: JSON.stringify([
+      {
+        url: "https://chatgpt.com/c/abc",
+        label: "ChatGPT thread",
+        kind: "link",
+      },
+    ]),
   });
   expect(card.queryByRole("note")).toBeNull();
-  expect(card.getByRole("link").textContent).toBe("Open ChatGPT thread ↗");
+  expect(
+    card.getByRole("link", { name: "ChatGPT thread" }).getAttribute("href"),
+  ).toBe("https://chatgpt.com/c/abc");
 });
 
 it("aligns acceptance marks with a criterion's first line, in readable text", () => {

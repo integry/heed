@@ -16,7 +16,7 @@ export function readEvent({ actor_user, ...event }: EventRow): Event {
   };
 }
 
-// The version 1 field lists are explicit so new storage columns stay private.
+// The version 2 field lists are explicit so new storage columns stay private.
 const sections = [
   { name: "projects", columns: "id, name, color, code, sort, hidden, area" },
   {
@@ -25,7 +25,7 @@ const sections = [
       priority, scheduled_on, kept_on, sort_key, layout_pos, locked_fields, time_type,
       time_at, status, handoff, handoff_note, handoff_options, handoff_answer,
       handoff_answered_at, reopen_count, reopen_reason,
-      agent_name, created_by, ref_url, note, hidden, last_heartbeat_at,
+      agent_name, created_by, links, note, hidden, last_heartbeat_at,
       completed_at, completed_band, unwanted_mark, blocked_by_reason_id, created_at,
       updated_at`,
   },
@@ -63,7 +63,7 @@ export function streamWorkspaceExport(
         guidance_updated_at,
       });
       controller.enqueue(
-        encoder.encode(`{"format_version":1,"settings":${settings}`),
+        encoder.encode(`{"format_version":2,"settings":${settings}`),
       );
     },
     pull(controller) {

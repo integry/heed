@@ -254,9 +254,9 @@ it("returns a compact canvas with bands inherited from ancestors outside the que
     sql.exec(`
       INSERT INTO items (id, project_id, title, scheduled_on)
       VALUES ('goal', 'inbox', 'Billing', '2000-01-01');
-      INSERT INTO items (id, project_id, title, parent_id, depth, ref_url, agent_name)
-      VALUES ('task', 'inbox', 'Payment flow', 'goal', 2, NULL, NULL),
-             ('child', 'inbox', 'Repair retries', 'task', 3, 'https://example.com/pull/1', 'Builder');
+      INSERT INTO items (id, project_id, title, parent_id, depth, links, agent_name)
+      VALUES ('task', 'inbox', 'Payment flow', 'goal', 2, '[]', NULL),
+             ('child', 'inbox', 'Repair retries', 'task', 3, '[{"url":"https://example.com/pull/1","label":"example.com","kind":"link"}]', 'Builder');
       INSERT INTO items (id, project_id, title, status, completed_at)
       VALUES ('archive', 'inbox', 'Retry tests', 'done', '2000-01-01 00:00:00');
     `);
@@ -278,7 +278,7 @@ it("returns a compact canvas with bands inherited from ancestors outside the que
         has_logo: false,
         status: "queued",
         parent_id: "task",
-        ref_url: "https://example.com/pull/1",
+        link_count: 1,
         agent_name: "Builder",
         band: "today",
       },

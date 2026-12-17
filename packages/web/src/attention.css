@@ -1153,13 +1153,37 @@ button.wordmark-trigger:hover,
   margin-top: 8px;
 }
 
-/* The banner's inline action: open the item's link to check on it. */
-.item-card-question-action {
-  display: inline-block;
-  margin-top: 6px;
+/* Small external links can wrap on narrow or zoomed item cards. */
+.item-link-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item-link-chips li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.item-link-chips a {
+  display: block;
+  padding: 4px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
   color: var(--text);
   font-size: 13px;
   font-weight: 650;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.item-link-chips a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 .item-card-question[role="note"] {
@@ -1170,9 +1194,8 @@ button.wordmark-trigger:hover,
   gap: 4px 12px;
 }
 
-.item-card-question[role="note"] .item-card-question-action {
+.item-card-question[role="note"] .item-link-chips {
   margin-top: 0;
-  white-space: nowrap;
 }
 
 .item-card-question {

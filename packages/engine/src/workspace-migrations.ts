@@ -1,8 +1,12 @@
-import { INBOX_PROJECT_ID } from "@heedwork/core";
+import {
+  clickableItemLink,
+  describeItemLink,
+  INBOX_PROJECT_ID,
+} from "@heedwork/core";
 import { createMcpUsageSchema } from "./mcp-usage.js";
 
 /** The schema version `createSchema` writes and every request expects. */
-export const WORKSPACE_SCHEMA_VERSION = 21;
+export const WORKSPACE_SCHEMA_VERSION = 22;
 
 /** Creates the current schema in an empty workspace and seeds Inbox. */
 function createSchema(sql: SqlStorage): void {
@@ -47,7 +51,6 @@ function createSchema(sql: SqlStorage): void {
       reopen_reason TEXT,
       agent_name TEXT,
       created_by TEXT NOT NULL DEFAULT 'human',
-      ref_url TEXT,
       note TEXT,
       hidden INTEGER NOT NULL DEFAULT 0,
       last_heartbeat_at TEXT,
@@ -64,7 +67,8 @@ function createSchema(sql: SqlStorage): void {
       -- "Keep today" in the rolled-over review: a workspace-local date. No index.
       kept_on TEXT,
       -- The prerequisite a reported block is about. No index: a finish scans.
-      blocked_by_reason_id TEXT
+      blocked_by_reason_id TEXT,
+      links TEXT NOT NULL DEFAULT '[]'
     );
 
     CREATE TABLE dependencies (
@@ -199,6 +203,69 @@ function addSuggestions(sql: SqlStorage): void {
   createSuggestionsTable(sql);
 }
 
+// v21's anchor used the parsed href, including escapes added by URL.parse.
+// Retain already usable values exactly. Restore the browser's safe href for
+// parseable legacy spelling such as a literal space in a path; unsupported
+// protocols or user information remain stored but are never clickable.
+function legacyItemLinkUrl(value: string): string {
+  if (clickableItemLink(value)) return value;
+  const href = URL.parse(value)?.href;
+  return href && clickableItemLink(href) ? href : value;
+}
+
+/** v22 replaces the single reference without changing other item fields. */
+function migrateItemLinks(sql: SqlStorage): void {
+  sql.exec("ALTER TABLE items ADD COLUMN links TEXT NOT NULL DEFAULT '[]'");
+  let after: string | undefined;
+  while (true) {
+    const rows = sql
+      .exec<{ id: string; ref_url: string }>(
+        `SELECT id, ref_url FROM items WHERE ${after === undefined ? "" : "id > ? AND "}
+         ref_url IS NOT NULL ORDER BY id LIMIT 100`,
+        ...(after === undefined ? [] : [after]),
+      )
+      .toArray();
+    for (const { id, ref_url } of rows) {
+      sql.exec(
+        "UPDATE items SET links = ? WHERE id = ?",
+        JSON.stringify([describeItemLink({ url: legacyItemLinkUrl(ref_url) })]),
+        id,
+      );
+    }
+    if (rows.length < 100) break;
+    after = rows.at(-1)!.id;
+  }
+  sql.exec("ALTER TABLE items DROP COLUMN ref_url");
+
+  // Pending adds are saved as input JSON and replayed later. Rewrite only
+  // their old link field, in the same schema transaction.
+  after = undefined;
+  while (true) {
+    const rows = sql
+      .exec<{ id: string; input: string }>(
+        `SELECT id, input FROM suggestions WHERE ${after === undefined ? "" : "id > ? AND "}
+         json_type(input, '$.ref_url') IS NOT NULL ORDER BY id LIMIT 100`,
+        ...(after === undefined ? [] : [after]),
+      )
+      .toArray();
+    for (const { id, input } of rows) {
+      const { ref_url, ...fields } = JSON.parse(input) as Record<
+        string,
+        unknown
+      >;
+      if (typeof ref_url === "string")
+        fields.links = [{ url: legacyItemLinkUrl(ref_url) }];
+      sql.exec(
+        "UPDATE suggestions SET input = ? WHERE id = ?",
+        JSON.stringify(fields),
+        id,
+      );
+    }
+    if (rows.length < 100) break;
+    after = rows.at(-1)!.id;
+  }
+}
+
 /**
  * Version 19 dropped the sample-data flags. Workspaces still at version 18
  * have them, with every row already 0, and take this one step.
@@ -222,7 +289,8 @@ function writeVersion(sql: SqlStorage): void {
  * Brings the workspace to `WORKSPACE_SCHEMA_VERSION` before any request is
  * served: an empty one gets the current schema, version 18 first drops the
  * sample flags, versions 18 and 19 get MCP measurement, and versions 18 to
- * 20 get the add policy and suggestions. A workspace
+ * 20 get the add policy and suggestions, then v18–21 replace the single
+ * reference URL with the item links column. A workspace
  * already at the current version is left alone; other versions are refused.
  */
 export function migrateWorkspace(storage: DurableObjectStorage): void {
@@ -250,11 +318,12 @@ export function migrateWorkspace(storage: DurableObjectStorage): void {
     .toArray()[0]?.value;
   const version = Number(stored ?? 0);
   if (version === WORKSPACE_SCHEMA_VERSION) return;
-  if (version >= 18 && version <= 20) {
+  if (Number.isInteger(version) && version >= 18 && version <= 21) {
     storage.transactionSync(() => {
       if (version === 18) dropSampleFlags(sql);
       if (version < 20) createMcpUsageSchema(sql);
-      addSuggestions(sql);
+      if (version < 21) addSuggestions(sql);
+      migrateItemLinks(sql);
       writeVersion(sql);
     });
     return;

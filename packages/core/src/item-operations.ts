@@ -9,6 +9,8 @@ import {
 } from "./workspace.js";
 import type { Dependency, Item, Status } from "./workspace.js";
 
+import { ItemLinksInputSchema, ItemLinkUrlSchema } from "./item-links.js";
+
 const id = z.string().min(1);
 const agentName = z.string().min(1);
 const title = z
@@ -91,7 +93,7 @@ const itemFields = {
         .meta({ maxLength: 200 }),
     )
     .max(8, "Provide at most 8 acceptance criteria"),
-  ref_url: z.url().nullable(),
+  links: ItemLinksInputSchema,
   priority: z.int().min(1).max(10),
   scheduled_on: z.iso.date().nullable(),
   time_type: TimeTypeSchema,
@@ -114,6 +116,7 @@ export const AddItemSchema = z.strictObject({
 export const UpdateItemSchema = z.strictObject({
   ...z.object(itemFields).partial().shape,
   item_id: id,
+  remove_link: z.string().trim().min(1).optional(),
   hidden: z.union([z.boolean(), z.literal(0), z.literal(1)]).optional(),
   sort_key: z.number().nullable().optional(),
   /** "Keep today" in the rolled-over review; null clears it. */
@@ -159,10 +162,39 @@ const itemSelector = z
     "Provide exactly one of item_id or external_key",
   );
 
+const linkSelectorFields = {
+  item_id: id.optional(),
+  link_url: ItemLinkUrlSchema.optional(),
+};
+
+export const LinkItemSelectorSchema = z
+  .strictObject(linkSelectorFields)
+  .refine(
+    ({ item_id, link_url }) =>
+      (item_id === undefined) !== (link_url === undefined),
+    "Provide exactly one of item_id or link_url",
+  );
+
+export const LinkedUpdateItemSchema = LinkItemSelectorSchema.safeExtend(
+  UpdateItemSchema.omit({ item_id: true, remove_link: true }).shape,
+);
+
+const progressSelector = z
+  .strictObject({
+    ...linkSelectorFields,
+    external_key: id.optional(),
+  })
+  .refine(
+    ({ item_id, external_key, link_url }) =>
+      [item_id, external_key, link_url].filter((value) => value !== undefined)
+        .length === 1,
+    "Provide exactly one of item_id, external_key, or link_url",
+  );
+
 const progressFields = {
   ...assignment,
   status: StatusSchema.exclude(["queued"]).optional(),
-  ref_url: itemFields.ref_url.optional(),
+  links: itemFields.links.optional(),
   evidence: z
     .string()
     .refine(
@@ -175,7 +207,7 @@ const progressFields = {
     .optional(),
 };
 
-export const ReportProgressSchema = itemSelector.safeExtend({
+export const ReportProgressSchema = progressSelector.safeExtend({
   ...progressFields,
   blocked_by_id: id
     .optional()
@@ -231,6 +263,8 @@ export type Actor = z.infer<typeof ActorSchema>;
 export type LockableField = z.infer<typeof LockableFieldSchema>;
 export type AddItemInput = z.infer<typeof AddItemSchema>;
 export type UpdateItemInput = z.infer<typeof UpdateItemSchema>;
+export type LinkedUpdateItemInput = z.infer<typeof LinkedUpdateItemSchema>;
+export type LinkItemSelectorInput = z.infer<typeof LinkItemSelectorSchema>;
 export type UpdateItemsInput = z.infer<typeof UpdateItemsSchema>;
 export type ReportProgressInput = z.infer<typeof ReportProgressSchema>;
 export type ReopenItemInput = z.infer<typeof ReopenItemSchema>;

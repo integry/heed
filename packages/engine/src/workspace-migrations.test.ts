@@ -307,7 +307,13 @@ function runVersion18Chain(storage: DurableObjectStorage) {
 }
 
 /** What version 21 added, removed again to stand in for an older workspace. */
+const WITHOUT_VERSION_22 = `
+  ALTER TABLE items DROP COLUMN links;
+  ALTER TABLE items ADD COLUMN ref_url TEXT;
+`;
+
 const WITHOUT_VERSION_21 = `
+  ${WITHOUT_VERSION_22}
   DROP TABLE suggestions;
   ALTER TABLE tokens DROP COLUMN add_policy;
 `;
@@ -512,6 +518,133 @@ it("adds the add policy and suggestions to a v20 workspace and keeps its tokens"
   });
 });
 
+it("migrates v21 item links, nulls, and pending add inputs without changing other data", async () => {
+  const stub = newWorkspace();
+  const human = { kind: "human" } as const;
+  const agent = {
+    kind: "agent",
+    scope: "report",
+    name: "Migrated agent",
+  } as const;
+  const { item_id } = await stub.addItem(human, {
+    title: "Legacy parent",
+    note: "Keep it",
+    external_key: "legacy",
+  });
+  const { item_id: child } = await stub.addItem(human, {
+    title: "Legacy child",
+    parent_id: item_id,
+  });
+  const { suggestion_id } = await stub.suggestItem(agent, {
+    title: "Pending link",
+  });
+  const previous = await stub.getItem({ item_id });
+  const events = await stub.getItemEvents({ item_id });
+  const pr = "https://github.com/acme/heed/pull/316?x=a%20b#review";
+  const legacyScheme = "mailto:reviewer@example.test";
+  const oldBrowserLink =
+    "https://example.test/a b?review=ready now#first draft";
+  const restoredHref =
+    "https://example.test/a%20b?review=ready%20now#first%20draft";
+  const { item_id: escaped } = await stub.addItem(human, {
+    title: "Escaped link",
+  });
+  const { suggestion_id: escapedSuggestion } = await stub.suggestItem(agent, {
+    title: "Escaped pending link",
+  });
+  await runInDurableObject(stub, (_, { storage: { sql } }) => {
+    sql.exec(`${WITHOUT_VERSION_22}
+      UPDATE settings SET value = '21' WHERE key = 'schema_version';`);
+    sql.exec("UPDATE items SET ref_url = ? WHERE id = ?", pr, item_id);
+    sql.exec(
+      "UPDATE items SET ref_url = ? WHERE id = ?",
+      oldBrowserLink,
+      escaped,
+    );
+    sql.exec(
+      "UPDATE suggestions SET input = ? WHERE id = ?",
+      JSON.stringify({
+        title: "Escaped pending link",
+        ref_url: oldBrowserLink,
+      }),
+      escapedSuggestion!,
+    );
+    sql.exec(
+      "INSERT INTO items (id, project_id, title, ref_url) VALUES (?, ?, ?, ?)",
+      "credential-link",
+      INBOX_PROJECT_ID,
+      "Historic credential URL",
+      "https://synthetic-user@example.test/path with spaces",
+    );
+    sql.exec(
+      "UPDATE suggestions SET input = ? WHERE id = ?",
+      JSON.stringify({ title: "Pending link", ref_url: legacyScheme }),
+      suggestion_id!,
+    );
+    // Cross the migration's read page with punctuation intact.
+    for (let i = 0; i < 103; i++) {
+      sql.exec(
+        "INSERT INTO items (id, project_id, title, ref_url) VALUES (?, ?, ?, ?)",
+        `fixture-${i}`,
+        INBOX_PROJECT_ID,
+        "Migrate page",
+        `https://example.test/a?i=${i}#name`,
+      );
+    }
+  });
+  await evictDurableObject(stub);
+  const links = JSON.stringify([{ url: pr, label: "PR #316", kind: "pr" }]);
+  expect(await stub.getItem({ item_id })).toEqual({ ...previous, links });
+  expect(await stub.getItem({ item_id: child })).toMatchObject({
+    links: "[]",
+    parent_id: item_id,
+  });
+  expect(await stub.getItemEvents({ item_id })).toEqual(events);
+  expect((await stub.getSettings()).schema_version).toBe(22);
+  expect(await stub.getItem({ link_url: restoredHref })).toMatchObject({
+    id: escaped,
+    links: JSON.stringify([
+      { url: restoredHref, label: "example.test", kind: "link" },
+    ]),
+  });
+  const credentialLink = await stub.getItem({ item_id: "credential-link" });
+  expect(JSON.parse(credentialLink.links)).toEqual([
+    {
+      url: "https://synthetic-user@example.test/path with spaces",
+      label: "Link",
+      kind: "link",
+    },
+  ]);
+  const acceptedEscaped = await stub.acceptSuggestion(human, {
+    suggestion_id: escapedSuggestion!,
+  });
+  expect(JSON.parse(acceptedEscaped.items[0].links)).toEqual([
+    { url: restoredHref, label: "example.test", kind: "link" },
+  ]);
+  const accepted = await stub.acceptSuggestion(human, {
+    suggestion_id: suggestion_id!,
+  });
+  expect(JSON.parse(accepted.items[0].links)).toEqual([
+    { url: legacyScheme, label: "Link", kind: "link" },
+  ]);
+  await runInDurableObject(stub, (_, { storage: { sql } }) => {
+    expect(
+      sql
+        .exec("SELECT id FROM items WHERE json_array_length(links) = 1")
+        .toArray(),
+    ).toHaveLength(108);
+    expect(
+      sql
+        .exec(
+          "SELECT name FROM pragma_table_info('items') WHERE name = 'ref_url'",
+        )
+        .toArray(),
+    ).toEqual([]);
+  });
+  await evictDurableObject(stub);
+  expect(await stub.getItem({ item_id })).toEqual({ ...previous, links });
+});
+
 it("leaves a workspace at the current version as it is", async () => {
   const stub = newWorkspace();
   await runInDurableObject(stub, (_, { storage }) => {
@@ -534,7 +667,7 @@ it.each([
   ["5", "Workspace schema v5 is no longer supported"],
   ["0", "Workspace schema v0 is no longer supported"],
   ["x", "Workspace schema vx is no longer supported"],
-  ["22", "Workspace schema v22 is newer than this engine supports (v21)"],
+  ["23", "Workspace schema v23 is newer than this engine supports (v22)"],
 ])("refuses a workspace at schema version %s", async (version, message) => {
   const stub = newWorkspace();
   await runInDurableObject(stub, (_, { storage }) => {

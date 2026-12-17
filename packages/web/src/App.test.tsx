@@ -7889,13 +7889,65 @@ it("opens the empty attention field directly after sign-in", async () => {
   expect(document.querySelector("select, .board-card")).toBeNull();
 });
 
+it("adds and removes a selected item's link from the text line", async () => {
+  await openWorkspace();
+  const stream = within(
+    screen.getByRole("complementary", { name: "Day stream" }),
+  );
+  fireEvent.click(stream.getByRole("button", { name: goal.title }));
+  const summary = within(screen.getByRole("region", selectedRegion));
+  const socket = await openedSocket();
+  const url = "https://github.com/acme/app/pull/317";
+  await sendCommand(`link ${url}`);
+  const add = socket.latestRequest();
+  expect(add).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: goal.id, links: [{ url }] },
+  });
+  socket.receive({
+    type: "ITEM_UPSERT",
+    seq: snapshot.seq + 1,
+    item: {
+      ...goal,
+      links: JSON.stringify([{ url, label: "PR #317", kind: "pr" }]),
+    },
+  });
+  socket.receive({
+    type: "ACK",
+    seq: snapshot.seq + 2,
+    requestId: add.requestId,
+  });
+  expect(
+    summary.getByRole("link", { name: "PR #317" }).getAttribute("href"),
+  ).toBe(url);
+  await sendCommand("unlink PR #317");
+  const remove = socket.latestRequest();
+  expect(remove).toMatchObject({
+    type: "UPDATE_ITEM",
+    input: { item_id: goal.id, remove_link: "PR #317" },
+  });
+  socket.receive({ type: "ITEM_UPSERT", seq: snapshot.seq + 3, item: goal });
+  socket.receive({
+    type: "ACK",
+    seq: snapshot.seq + 4,
+    requestId: remove.requestId,
+  });
+  expect(summary.queryByRole("link", { name: "PR #317" })).toBeNull();
+});
+
 it("groups the day and shows an item summary that follows selection in both directions", async () => {
   const review = {
     ...child,
     note: "Check the backoff settings.",
     agent_name: "Build agent",
     acceptance: '["Retry test passes"]',
-    ref_url: "https://example.test/retry",
+    links: JSON.stringify([
+      {
+        url: "https://example.test/retry",
+        label: "example.test",
+        kind: "link",
+      },
+    ]),
   };
   const running = {
     ...goal,
@@ -7949,7 +8001,9 @@ it("groups the day and shows an item summary that follows selection in both dire
   expect(summary.getByText("Build agent · waiting for you")).toBeTruthy();
   expect(summary.getByText(review.note)).toBeTruthy();
   expect(summary.getByText("Retry test passes")).toBeTruthy();
-  expect(summary.getByRole("link").getAttribute("href")).toBe(review.ref_url);
+  expect(summary.getByRole("link").getAttribute("href")).toBe(
+    "https://example.test/retry",
+  );
   expect(screen.queryByRole("dialog")).toBeNull();
   const field = within(screen.getByRole("region", { name: "Attention field" }));
   expect(

@@ -136,7 +136,7 @@ it("initializes with current guidance and lists the report-scope tools", async (
   });
   expect(tools.find(({ name }) => name === "report_progress")).toMatchObject({
     description:
-      'Tell the user what you are working on. Call this (1) when you start work, with status "active"; (2) after each meaningful step, or at least every 10 minutes during long work, with a one-line note; (3) when you finish, with status "done", the PR or issue link as ref_url, and as evidence the actual output that shows the item\'s acceptance criteria are met (test summary, CI result), copied rather than paraphrased; (4) when you cannot continue, with status "blocked" and a note that says what is blocking. If the work is waiting on another Heed item, never report a bare blocked: pass that item as blocked_by_id (or use set_dependency, and the item shows as Waiting), so the block clears itself when that item is done, cancelled or deleted. A bare blocked is only for external problems. If no item exists for the work yet, call add_item first. Always pass a stable agent_name.',
+      'Tell the user what you are working on. Call this (1) when you start work, with status "active"; (2) after each meaningful step, or at least every 10 minutes during long work, with a one-line note, and attach the PR or preview in links as soon as it opens; (3) when you finish, with status "done", the PR or issue in links, and as evidence the actual output that shows the item\'s acceptance criteria are met (test summary, CI result), copied rather than paraphrased; (4) when you cannot continue, with status "blocked" and a note that says what is blocking. If the work is waiting on another Heed item, never report a bare blocked: pass that item as blocked_by_id (or use set_dependency, and the item shows as Waiting), so the block clears itself when that item is done, cancelled or deleted. A bare blocked is only for external problems. If no item exists for the work yet, call add_item first. Always pass a stable agent_name. Use link_url only when matching an existing item by its exact attached URL.',
     inputSchema: {
       properties: {
         evidence: { type: "string", maxLength: 4_000 },
@@ -334,7 +334,11 @@ it("reports validation and scope errors with guidance and acknowledges ignored f
       { item_id, hidden: true },
       "Report scope cannot change hidden",
     ],
-    ["report_progress", {}, "Provide exactly one of item_id or external_key"],
+    [
+      "report_progress",
+      {},
+      "Provide exactly one of item_id, external_key, or link_url",
+    ],
     ["report_progress", { item_id: "missing" }, "Call list_items"],
   ] as const) {
     const result = await call(token, name, args);
@@ -1170,13 +1174,19 @@ it("uses less serialized context than a full canvas on a synthetic workspace", a
       for (let j = 0; j < 12; j++) {
         const id = `payload-${i}-${j}`;
         sql.exec(
-          `INSERT INTO items (id, project_id, title, acceptance, ref_url)
+          `INSERT INTO items (id, project_id, title, acceptance, links)
            VALUES (?, ?, ?, ?, ?)`,
           id,
           project.id,
           `Review ${id}`,
           JSON.stringify(["Review the acceptance criteria. ".repeat(4)]),
-          `https://example.test/work/${id}`,
+          JSON.stringify([
+            {
+              url: `https://example.test/work/${id}`,
+              label: "example.test",
+              kind: "link",
+            },
+          ]),
         );
       }
     }
@@ -1205,4 +1215,97 @@ it("uses less serialized context than a full canvas on a synthetic workspace", a
   });
   expect(bytes(directory) + bytes(targeted)).toBeLessThan(bytes(full) / 3);
   expect(bytes(targeted)).toBeLessThan(bytes(scopedLegacy));
+});
+
+it("attaches, finds and re-labels exact links without expanding the canvas or bypassing report scope", async () => {
+  const { token } = await workspace.createToken("Link reporter");
+  const pr = "https://github.com/acme/heed/pull/317";
+  const preview = "https://deploy-preview-317--heed.netlify.app/";
+  const details = () => call(token, "get_item", { link_url: pr });
+  const { item_id } = (
+    await call(token, "add_item", {
+      title: "Multi-link report #317",
+      links: [{ url: pr }],
+    })
+  ).structuredContent;
+  expect(item_id).toBeTruthy();
+  expect(
+    (
+      await call(token, "report_progress", {
+        link_url: pr,
+        links: [{ url: preview }, { url: pr, label: "Ready for review" }],
+      })
+    ).isError,
+  ).toBeUndefined();
+  expect(
+    (await call(token, "update_item", { link_url: pr, links: [{ url: pr }] }))
+      .isError,
+  ).toBeUndefined();
+  expect((await details()).structuredContent).toMatchObject({
+    item: {
+      id: item_id,
+      links: [
+        { url: pr, label: "Ready for review", kind: "pr" },
+        { url: preview, label: "Deploy preview", kind: "preview" },
+      ],
+    },
+  });
+  const canvas = (
+    await call(token, "get_canvas", { query: "Multi-link report #317" })
+  ).structuredContent;
+  expect(canvas).toMatchObject({ items: [{ id: item_id, link_count: 2 }] });
+  expect(JSON.stringify(canvas)).not.toContain(pr);
+  expect(
+    (await call(token, "update_item", { link_url: pr, hidden: true })).isError,
+  ).toBe(true);
+  expect(
+    (
+      await call(token, "update_item", {
+        item_id,
+        link_url: pr,
+        title: "Don't write",
+      })
+    ).isError,
+  ).toBe(true);
+  expect(
+    await call(token, "report_progress", {
+      link_url: pr,
+      status: "done",
+      links: [
+        { url: "https://example.test/1" },
+        { url: "https://example.test/2" },
+        { url: "https://example.test/3" },
+        { url: "https://example.test/4" },
+      ],
+    }),
+  ).toMatchObject({
+    isError: true,
+    structuredContent: { error: expect.stringContaining("at most 5 links") },
+  });
+  expect((await details()).structuredContent).toMatchObject({
+    item: { status: "queued", links: [{ url: pr }, { url: preview }] },
+  });
+  const another = await workspace.addItem(human, {
+    title: "Same link #317",
+    links: [{ url: pr }],
+  });
+  expect(await details()).toMatchObject({
+    isError: true,
+    structuredContent: { error: expect.stringContaining("More than one item") },
+  });
+  expect(
+    (
+      await call(token, "report_progress", {
+        link_url: pr,
+        note: "Must not write",
+      })
+    ).isError,
+  ).toBe(true);
+  expect(await workspace.getItem({ item_id: another.item_id })).toMatchObject({
+    note: null,
+  });
+  expect(await workspace.getItem({ item_id: item_id! })).toMatchObject({
+    note: null,
+  });
+  expect((await call(token, "get_item", { item_id })).isError).toBeUndefined();
 });

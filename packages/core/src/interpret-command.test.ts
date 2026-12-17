@@ -39,6 +39,31 @@ describe("interpretCommand", () => {
     });
   });
 
+  it("adds and unlinks on the selected item without a form", () => {
+    const selected = { ...context, selected: sdk };
+    const url = "https://github.com/acme/heed/pull/317";
+    expect(interpretCommand(`link ${url}`, selected)).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "UPDATE_ITEM",
+        input: { item_id: sdk.id, links: [{ url }] },
+      },
+    });
+    expect(interpretCommand("unlink PR #317", selected)).toMatchObject({
+      type: "mutate",
+      mutation: {
+        type: "UPDATE_ITEM",
+        input: { item_id: sdk.id, remove_link: "PR #317" },
+      },
+    });
+    expect(interpretCommand("link javascript:void(0)", selected)).toMatchObject(
+      {
+        type: "message",
+        text: expect.stringContaining("HTTP or HTTPS"),
+      },
+    );
+  });
+
   it("maps each priority to its displayed band", () => {
     expect(Array.from({ length: 10 }, (_, i) => priorityBand(i + 1))).toEqual([
       "Low",
