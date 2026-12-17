@@ -1,4 +1,11 @@
-import { useState } from "react";
+import {
+  type CSSProperties,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   projectCode,
   SUGGESTION_TTL_MS,
@@ -6,6 +13,8 @@ import {
   type Project,
   type Suggestion,
 } from "@heedwork/core";
+import { usePhone } from "./phone-layout";
+import { useDismiss } from "./popover";
 import { badgeProject, ProjectBadge } from "./ProjectBadge";
 import { useAction, type SaveMutation } from "./workspace-controls";
 
@@ -116,10 +125,53 @@ function SuggestionRow({
   );
 }
 
+/** The gap, in CSS pixels, between the chip and the panel and the viewport. */
+const POPOVER_GAP = 8;
+/** Below this much room above the chip, the panel opens downward instead. */
+const POPOVER_MIN_HEIGHT = 200;
+
+/**
+ * Where the desktop panel goes: fixed, anchored to the chip and opening
+ * upward over the column (the chip is its last band, usually near the
+ * bottom of the screen), as wide as the column's inset lists. It opens
+ * downward only when the chip is near the top with more room below.
+ * Either way its height is capped to the room it has, and it scrolls.
+ */
+export function popoverPlacement(
+  chip: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
+  column: Pick<DOMRect, "left" | "right">,
+  viewport: { width: number; height: number },
+): CSSProperties {
+  const inset = Math.max(0, chip.left - column.left);
+  const left = Math.max(POPOVER_GAP, chip.left);
+  const width = Math.max(
+    Math.min(260, viewport.width - 2 * POPOVER_GAP),
+    Math.min(column.right - inset - left, viewport.width - left - POPOVER_GAP),
+  );
+  const above = chip.top - 2 * POPOVER_GAP;
+  const below = viewport.height - chip.bottom - 2 * POPOVER_GAP;
+  return above >= POPOVER_MIN_HEIGHT || above >= below
+    ? {
+        left,
+        width,
+        bottom: viewport.height - chip.top + POPOVER_GAP,
+        maxHeight: Math.max(0, above),
+      }
+    : {
+        left,
+        width,
+        top: chip.bottom + POPOVER_GAP,
+        maxHeight: Math.max(0, below),
+      };
+}
+
 /**
  * Agents' new items waiting for the user: a quiet "Suggestions · n" chip at
  * the bottom of the right column (and the phone's list), hidden at zero.
- * Clicking it opens a small panel with Add and Dismiss per suggestion.
+ * Clicking it opens a panel with Add and Dismiss per suggestion: a popover
+ * opening upward from the chip on a wider screen, a bottom sheet on a phone,
+ * so it is on screen however far down the chip sits. Focus moves into it;
+ * Escape or a press outside closes it with focus back on the chip.
  */
 export function SuggestionsChip({
   suggestions,
@@ -135,9 +187,58 @@ export function SuggestionsChip({
   save: SaveMutation;
 }) {
   const [open, setOpen] = useState(false);
+  const [placement, setPlacement] = useState<CSSProperties>();
   const { busy, error, run } = useAction();
+  const phone = usePhone();
+  const root = useRef<HTMLElement>(null);
+  const chip = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const pending = pendingSuggestions(suggestions, now);
-  if (!pending.length) return null;
+  const empty = !pending.length;
+
+  useDismiss({
+    open,
+    root,
+    trigger: chip,
+    close: () => {
+      setOpen(false);
+      chip.current?.focus({ preventScroll: true });
+    },
+    consume: true,
+  });
+
+  const place = useEffectEvent(() => {
+    const anchor = chip.current?.getBoundingClientRect();
+    const column = root.current?.getBoundingClientRect();
+    if (!anchor || !column) return;
+    setPlacement(
+      popoverPlacement(anchor, column, {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      }),
+    );
+  });
+  // Placed before paint, and again when the window resizes or the column
+  // scrolls under it; a phone's sheet is placed by CSS alone.
+  useLayoutEffect(() => {
+    if (!open || phone) return;
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, phone]);
+  useEffect(() => {
+    if (open) panel.current?.focus({ preventScroll: true });
+  }, [open]);
+  // The last suggestion handled leaves nothing to show.
+  useEffect(() => {
+    if (empty) setOpen(false);
+  }, [empty]);
+
+  if (empty) return null;
   const agents = suggestionAgents(pending);
   const label = `Suggestions · ${pending.length}`;
   const dismiss = (agent?: string) =>
@@ -156,38 +257,39 @@ export function SuggestionsChip({
     );
   return (
     <section
+      ref={root}
       className="suggestions"
       aria-label="Suggestions"
       data-open={open || undefined}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !open) return;
-        event.stopPropagation();
-        setOpen(false);
-        event.currentTarget
-          .querySelector<HTMLButtonElement>(".suggestions-chip")
-          ?.focus();
-      }}
     >
       <button
+        ref={chip}
         type="button"
         className="suggestions-chip"
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls="suggestions-panel"
         onClick={() => setOpen((value) => !value)}
       >
         {label}
         <span aria-hidden="true" className="suggestions-caret">
-          {open ? "▴" : "▾"}
+          {open ? "▾" : "▴"}
         </span>
       </button>
       {open && (
         <div
+          ref={panel}
           id="suggestions-panel"
           className="suggestions-panel"
-          role="group"
+          role="dialog"
           aria-label={label}
+          tabIndex={-1}
+          data-sheet={phone || undefined}
+          style={phone ? undefined : placement}
         >
+          {phone && <span aria-hidden="true" className="suggestions-handle" />}
           <div className="suggestions-head">
+            <strong className="suggestions-title">{label}</strong>
             <button
               type="button"
               className="text-control"

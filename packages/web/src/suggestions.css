@@ -1,5 +1,7 @@
 /* Agents' suggestions: a quiet chip at the bottom of the right column (and
-   the phone's list), opening a small panel. Hidden while there are none. */
+   the phone's list), opening a panel over the page: a popover anchored
+   above the chip, or a bottom sheet on a phone. Hidden while there are
+   none. */
 .suggestions {
   flex: none;
   display: flex;
@@ -30,9 +32,14 @@
   font-size: 10px;
 }
 
+/* Fixed over the column; `popoverPlacement` sets its left, width, bottom
+   (or top) and max-height from the chip, and it scrolls inside. */
 .suggestions-panel {
-  align-self: stretch;
+  position: fixed;
+  z-index: 30;
   box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -40,12 +47,24 @@
   box-shadow: var(--shadow);
 }
 
+/* It takes focus itself on open, with no ring, as a dialog does. */
+.suggestions-panel:focus {
+  outline: none;
+}
+
 .suggestions-head {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   justify-content: flex-end;
   gap: 4px 12px;
   font-size: 12px;
+}
+
+.suggestions-title {
+  margin-right: auto;
+  color: var(--muted);
+  font-weight: 600;
 }
 
 .suggestion-list {
@@ -113,15 +132,51 @@
   font-size: 12px;
 }
 
-/* In the desktop rail the chip is the last band, inset like the lists, and
-   the panel sits flat inside the rail's card. */
+/* In the desktop rail the chip is the last band, inset like the lists. */
 .attention-stream > .suggestions {
   padding: 10px 16px 12px;
 }
 
-.attention-stream > .suggestions .suggestions-panel {
-  box-shadow: none;
+/* On a phone the panel is a bottom sheet, in the item sheet's style, over a
+   dimmed page; its handle is only a visual cue (a tap outside closes it). */
+.suggestions-panel[data-sheet] {
+  inset: auto 0 0;
+  max-height: min(
+    calc(var(--attention-height, 100dvh) * 0.7),
+    calc(100dvh - 48px)
+  );
+  padding: 0 max(20px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  box-shadow:
+    0 -10px 28px rgb(0 0 0 / 16%),
+    0 -100vh 0 100vh rgb(12 17 26 / 20%);
+}
+
+.suggestions-handle {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: block;
+  height: 18px;
+  margin: 0 -20px 4px;
   background: var(--card);
+}
+
+.suggestions-handle::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 7px auto 0;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.suggestions-panel[data-sheet] .suggestions-title {
+  color: var(--text);
+  font-size: 15px;
 }
 
 /* The phone list styles its buttons as full-width rows; these are not. */
