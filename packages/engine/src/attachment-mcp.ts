@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AppContext } from "./app.js";
+import { mcpJsonBytes } from "./mcp-usage.js";
 import {
   attachmentInfo,
   attachmentLimitCheck,
@@ -9,7 +10,7 @@ import {
   recordAttachmentUsage,
   writeAttachment,
 } from "./attachment-http.js";
-import type { RasterSize } from "./attachment-raster.js";
+import type { AttachmentWriteResult } from "./attachment-http.js";
 import type { AttachmentIntent } from "./attachment-ledger.js";
 import type {
   AttachmentAllowance,
@@ -34,10 +35,12 @@ export interface AttachmentMcpOptions {
   check(context: AttachmentLimitContext): Promise<string | null>;
   inline?: {
     bytes: number;
+    /** Original tool argument size, before detaching the inline file. */
+    inputBytes: number;
     write(
       intent: Pick<AttachmentIntent, "id" | "bytes" | "mime">,
       until: number,
-    ): Promise<RasterSize | undefined>;
+    ): Promise<AttachmentWriteResult>;
     meter(bytes: number): Promise<void> | void;
   };
 }
@@ -159,14 +162,18 @@ export async function prepareAttachmentMcp(
   }
   const rpc = message as { id?: unknown; params: { arguments?: unknown } };
   const args = rpc.params.arguments;
-  let bytes: Uint8Array<ArrayBuffer> | undefined;
+  let inline:
+    { bytes: Uint8Array<ArrayBuffer>; inputBytes: number } | undefined;
   if (
     args !== null &&
     typeof args === "object" &&
     Object.hasOwn(args, "content_base64")
   ) {
     try {
-      bytes = inlineBytes(Reflect.get(args, "content_base64"));
+      // Measure the logical input before the payload is stripped. Only this
+      // number crosses to the usage meter; the file still stays in the Worker.
+      const bytes = inlineBytes(Reflect.get(args, "content_base64"));
+      inline = { bytes, inputBytes: mcpJsonBytes(JSON.stringify(args)) };
       Reflect.deleteProperty(args, "content_base64");
     } catch {
       return rpcError(rpc.id, "Invalid base64 attachment (max 512 KiB).");
@@ -177,10 +184,11 @@ export async function prepareAttachmentMcp(
     check: attachmentLimitCheck(app, workspaceId),
     allowance: await app.attachmentAllowance!(workspaceId),
   };
-  if (bytes) {
-    let pending: Uint8Array<ArrayBuffer> | undefined = bytes;
+  if (inline) {
+    let pending: Uint8Array<ArrayBuffer> | undefined = inline.bytes;
     options.inline = {
-      bytes: bytes.byteLength,
+      bytes: inline.bytes.byteLength,
+      inputBytes: inline.inputBytes,
       async write(intent, until) {
         const payload = pending;
         pending = undefined;
@@ -234,14 +242,15 @@ export async function attachFile(
     if (!started) throw new Error("Upload expired.");
     let finished = false;
     try {
-      const dimensions = await context.inline.write(intent, started.until);
+      const write = await context.inline.write(intent, started.until);
+      if (!write.ok) throw new Error(write.reason);
       if (!(await context.authorized()))
         throw new Error("Upload authorization changed.");
       const row = await workspace.finishAttachment(
         intent.id,
         intent.itemId,
         intent.subject,
-        dimensions,
+        write.dimensions,
       );
       if (!row) throw new Error("Upload expired or item no longer exists.");
       finished = true;

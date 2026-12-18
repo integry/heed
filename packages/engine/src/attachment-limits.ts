@@ -70,12 +70,23 @@ export function openAttachmentAllowance(
   };
 }
 
+export function attachmentFileLimit(allowance: AttachmentAllowance) {
+  return Math.min(allowance.fileBytes, ATTACHMENT_BYTES_HARD_LIMIT);
+}
+
+export function attachmentFileTooLarge(maxBytes: number) {
+  const size = new Intl.NumberFormat("en-US", {
+    maximumSignificantDigits: 4,
+  }).format(maxBytes / 1024 ** 2);
+  return `File too large (max ${size} MB).`;
+}
+
 export function attachmentRefusal(
   context: AttachmentLimitContext,
   allowance: AttachmentAllowance,
 ): string | undefined {
   const { bytes, mime, itemAttachmentCount, workspaceBytes } = context;
-  const fileMax = Math.min(allowance.fileBytes, ATTACHMENT_BYTES_HARD_LIMIT);
+  const fileMax = attachmentFileLimit(allowance);
   const itemMax = Math.min(allowance.perItem, ATTACHMENT_ITEM_COUNT_HARD_LIMIT);
   const workspaceMax = Math.min(
     allowance.workspaceBytes,
@@ -89,7 +100,7 @@ export function attachmentRefusal(
     )
   )
     return "Attachment limits are misconfigured.";
-  if (bytes > fileMax) return `File too large (max ${fileMax} bytes).`;
+  if (bytes > fileMax) return attachmentFileTooLarge(fileMax);
   if (!ATTACHMENT_MIMES.includes(mime) || !allowance.allowed.includes(mime))
     return "File type is not allowed.";
   if (itemAttachmentCount >= itemMax)

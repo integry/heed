@@ -57,10 +57,14 @@ type ItemLinkInput = z.infer<typeof ItemLinkInputSchema>;
 const onHost = (actual: string, host: string) =>
   actual === host || actual.endsWith(`.${host}`);
 
+const previewProviderHost =
+  /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:pages\.dev|vercel\.app)$/;
+
 /** Classify only the parsed URL. Never inspect a destination or its metadata. */
 export function describeItemLink({ url, label }: ItemLinkInput): ItemLink {
   const parsed = clickableItemLink(url);
   const host = parsed?.hostname.replace(/^www\./, "") ?? "";
+  const previewHost = parsed?.hostname.replace(/\.$/, "") ?? "";
   const path = parsed?.pathname ?? "";
   let kind: ItemLink["kind"] = "link";
   let derived = host.slice(0, 80) || "Link";
@@ -95,9 +99,14 @@ export function describeItemLink({ url, label }: ItemLinkInput): ItemLink {
     kind = "issue";
     derived = match[1];
   } else if (
-    (onHost(host, "netlify.app") && /^deploy-preview-\d+--/.test(host)) ||
-    (onHost(host, "vercel.app") && host.includes("-git-")) ||
-    (onHost(host, "pages.dev") && host.split(".").length > 3)
+    previewHost.length <= 253 &&
+    previewProviderHost.test(previewHost)
+  ) {
+    kind = "preview";
+    derived = "Preview";
+  } else if (
+    onHost(host, "netlify.app") &&
+    /^deploy-preview-\d+--/.test(host)
   ) {
     kind = "preview";
     derived = "Deploy preview";

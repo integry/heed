@@ -6,6 +6,10 @@ import {
 } from "@modelcontextprotocol/server";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import {
+  attachmentFileLimit,
+  attachmentFileTooLarge,
+} from "./attachment-limits.js";
 import { attachFile, AttachFileSchema } from "./attachment-mcp.js";
 import type { AttachmentMcpContext } from "./attachment-mcp.js";
 import {
@@ -148,7 +152,20 @@ function defineTool<T>(
     ) {
       const input = schema.safeParse(args ?? {});
       if (!input.success) {
-        const { path, message } = input.error.issues[0];
+        const { code, path, message } = input.error.issues[0];
+        if (
+          name === "attach_file" &&
+          context.attachments &&
+          code === "too_big" &&
+          path.length === 1 &&
+          path[0] === "bytes"
+        ) {
+          throw new Error(
+            attachmentFileTooLarge(
+              attachmentFileLimit(context.attachments.allowance),
+            ),
+          );
+        }
         throw new Error(
           path.length ? `${path.join(".")}: ${message}` : message,
         );
@@ -504,7 +521,11 @@ function createServer(
           // Unknown names are untrusted and may contain private content or
           // inflate cardinality. Registered names come from Heed itself.
           tool: tool?.definition.name ?? "unknown",
-          inputBytes: mcpJsonBytes(JSON.stringify(params.arguments ?? {})),
+          inputBytes:
+            (tool === attachmentTool
+              ? context.attachments?.inline?.inputBytes
+              : undefined) ??
+            mcpJsonBytes(JSON.stringify(params.arguments ?? {})),
           outputBytes,
         });
       } catch {

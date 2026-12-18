@@ -84,10 +84,9 @@ function startsWith(bytes: Uint8Array, prefix: number[]) {
   );
 }
 
-function checkRaster(prefix: Uint8Array, mime: AttachmentMime) {
+function matchesRaster(prefix: Uint8Array, mime: AttachmentMime) {
   const match = RASTER_PREFIXES.get(mime);
-  if (match && !match(prefix))
-    throw new Error("File does not match image type");
+  return !match || match(prefix);
 }
 
 /** R2 receives an exact-length stream, not a byte buffer or an untrusted header. */
@@ -97,6 +96,7 @@ export function checkedAttachmentBody(
   mime: AttachmentMime,
   signal?: AbortSignal,
   dimensions?: (size: RasterSize | undefined) => void,
+  onRefusal?: (reason: string) => void,
 ) {
   if (
     !Number.isSafeInteger(bytes) ||
@@ -115,10 +115,19 @@ export function checkedAttachmentBody(
   let buffered = 0;
   let checked = !RASTER_PREFIXES.has(mime);
   let received = 0;
+  const refuse = (
+    controller: TransformStreamDefaultController<Uint8Array>,
+    reason: string,
+  ) => {
+    // Report why before aborting: storage adapters can replace the stream error.
+    onRefusal?.(reason);
+    controller.error(new Error(reason));
+  };
   const sniff = new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       received += chunk.length;
-      if (received > bytes) throw new Error("Attachment length does not match");
+      if (received > bytes)
+        return refuse(controller, "Attachment length does not match");
       if (checked) {
         controller.enqueue(chunk);
         return;
@@ -127,21 +136,25 @@ export function checkedAttachmentBody(
       prefix.set(chunk.subarray(0, copy), buffered);
       buffered += copy;
       if (buffered < prefix.length) return;
-      checkRaster(prefix, mime);
+      // Reject the stream explicitly instead of throwing in its Worker
+      // callback: an ordinary refusal must not be logged as an uncaught error.
+      if (!matchesRaster(prefix, mime))
+        return refuse(controller, "File does not match image type");
       if (dimensions) {
         const size = rasterSize(prefix, mime);
         if (size && !acceptableRasterSize(size))
-          throw new Error("Image dimensions are too large");
+          return refuse(controller, "Image dimensions are too large");
         dimensions(size);
       }
       checked = true;
       controller.enqueue(prefix);
       if (chunk.length > copy) controller.enqueue(chunk.subarray(copy));
     },
-    flush() {
+    flush(controller) {
       if (received !== bytes)
-        throw new Error("Attachment length does not match");
-      if (!checked) checkRaster(prefix.subarray(0, buffered), mime);
+        return refuse(controller, "Attachment length does not match");
+      if (!checked && !matchesRaster(prefix.subarray(0, buffered), mime))
+        refuse(controller, "File does not match image type");
     },
   });
   return body.pipeThrough(sniff, { signal }).pipeThrough(length, { signal });

@@ -100,7 +100,10 @@ export async function makeAttachmentIntent(
   };
 }
 
-export class AttachmentBodyError extends Error {}
+export type AttachmentWriteResult =
+  { ok: true; dimensions?: RasterSize } | { ok: false; reason: string };
+
+class AttachmentBodyError extends Error {}
 
 export async function writeAttachment(
   store: AttachmentStore,
@@ -108,8 +111,9 @@ export async function writeAttachment(
   intent: Pick<AttachmentIntent, "id" | "bytes" | "mime">,
   body: ReadableStream<Uint8Array>,
   until: number,
-) {
+): Promise<AttachmentWriteResult> {
   let dimensions: RasterSize | undefined;
+  let refusal: string | undefined;
   try {
     await store.put(
       attachmentKey(workspaceId, intent.id),
@@ -121,22 +125,18 @@ export async function writeAttachment(
         (size) => {
           dimensions = size;
         },
+        (reason) => {
+          refusal = reason;
+        },
       ),
     );
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      [
-        "Attachment length does not match",
-        "File does not match image type",
-        "Image dimensions are too large",
-      ].includes(error.message)
-    ) {
-      throw new AttachmentBodyError(error.message);
-    }
-    throw new AttachmentBodyError("The attachment could not be stored.");
+  } catch {
+    // An ordinary validation refusal must not reject the RPC to the Worker
+    // storage callback. Leave unexpected storage failures on the error path.
+    if (!refusal)
+      throw new AttachmentBodyError("The attachment could not be stored.");
   }
-  return dimensions;
+  return refusal ? { ok: false, reason: refusal } : { ok: true, dimensions };
 }
 
 function uploadMetadata(request: Request, itemId: string) {
@@ -180,19 +180,20 @@ async function writeReserved(
   if (!started) return notFound();
   let finished = false;
   try {
-    const dimensions = await writeAttachment(
+    const write = await writeAttachment(
       app.attachments!,
       actor.workspaceId,
       intent,
       request.body,
       started.until,
     );
+    if (!write.ok) return apiError(400, "invalid_attachment", write.reason);
     if (!(await actor.stillAuthorized())) return forbidden();
     const row = await workspace.finishAttachment(
       intent.id,
       intent.itemId,
       intent.subject,
-      dimensions,
+      write.dimensions,
     );
     if (!row) return notFound();
     finished = true;
