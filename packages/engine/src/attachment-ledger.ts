@@ -9,6 +9,8 @@ import type { AttachmentMime } from "./attachment-storage.js";
 const UPLOAD_INTENT_MS = 5 * 60 * 1000;
 const UPLOAD_LEASE_MS = 60 * 1000;
 
+const ATTACHMENT_DRAIN_MS = 60_000;
+
 export type AttachmentSubject = { kind: "human" | "agent"; id: string };
 export type AttachmentIntent = {
   id: string;
@@ -285,7 +287,7 @@ export class AttachmentLedger {
          WHERE (state = 'removed' AND (until IS NULL OR until <= ?1))
             OR (state = 'uploading' AND until <= ?1)
          ORDER BY created_at, id LIMIT 50`,
-          now - 60_000,
+          now - ATTACHMENT_DRAIN_MS,
         )
         .toArray();
       for (const { id } of rows) {
@@ -296,6 +298,20 @@ export class AttachmentLedger {
       }
       return rows.map(({ id }) => id);
     });
+  }
+
+  nextCleanupAt(now = Date.now()) {
+    return this.sql
+      .exec<{ when_ms: number | null }>(
+        `SELECT MIN(CASE
+          WHEN state = 'reserved' THEN until
+          WHEN until IS NULL THEN ?1
+          ELSE until + ?2 END) AS when_ms
+        FROM attachments WHERE state <> 'ready'`,
+        now,
+        ATTACHMENT_DRAIN_MS,
+      )
+      .one().when_ms;
   }
 
   confirmRemoved(id: string) {

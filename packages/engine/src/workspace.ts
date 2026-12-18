@@ -436,6 +436,7 @@ export class Workspace<
   }
 
   #attachmentCleanup?: Promise<void>;
+  #attachmentCleanupAgain = false;
   #commandEffects?: CommandEffect[];
   #deferredBroadcasts?: WorkspaceMessage[];
   #resetGeneration = 0;
@@ -1590,11 +1591,16 @@ export class Workspace<
     }
     if (generation !== this.#resetGeneration)
       return { ok: false, reason: "Workspace changed; try again." } as const;
-    return this.#attachments.reserve(intent, allowance);
+    const reservation = this.#attachments.reserve(intent, allowance);
+    // Persist a cleanup wake before acknowledging pending objects, independent of user activity.
+    if (reservation.ok) await this.#keepAttachmentAlarm(reservation.expiresAt);
+    return reservation;
   }
 
-  beginAttachment(intent: AttachmentIntent) {
-    return this.#attachments.begin(intent);
+  async beginAttachment(intent: AttachmentIntent) {
+    const started = this.#attachments.begin(intent);
+    if (started) await this.#keepAttachmentAlarm(started.until);
+    return started;
   }
 
   finishAttachment(
@@ -1635,12 +1641,34 @@ export class Workspace<
     return true;
   }
 
+  async #keepAttachmentAlarm(when: number) {
+    if (!this.attachmentStore) return;
+    const existing = await this.ctx.storage.getAlarm();
+    if (existing === null || existing > when)
+      await this.ctx.storage.setAlarm(when);
+  }
+
+  async alarm() {
+    this.#scheduleAttachmentCleanup();
+    await this.#attachmentCleanup;
+  }
+
   #scheduleAttachmentCleanup() {
     const store = this.attachmentStore;
     const workspaceId = this.ctx.id.name;
-    if (!store || !workspaceId || this.#attachmentCleanup) return;
+    if (!store || !workspaceId) return;
+    if (this.#attachmentCleanup) {
+      this.#attachmentCleanupAgain = true;
+      return;
+    }
     this.#attachmentCleanup = Promise.resolve()
       .then(async () => {
+        // Keep a persisted retry if storage fails or this wake is interrupted.
+        const earliest = this.#attachments.nextCleanupAt();
+        if (earliest === null) return;
+        await this.#keepAttachmentAlarm(
+          Math.max(Date.now() + 60_000, earliest),
+        );
         for (const id of this.#attachments.dueForCleanup()) {
           try {
             await store.delete(attachmentKey(workspaceId, id));
@@ -1652,6 +1680,10 @@ export class Workspace<
       })
       .finally(() => {
         this.#attachmentCleanup = undefined;
+        if (this.#attachmentCleanupAgain) {
+          this.#attachmentCleanupAgain = false;
+          this.#scheduleAttachmentCleanup();
+        }
       });
     this.ctx.waitUntil(this.#attachmentCleanup);
   }

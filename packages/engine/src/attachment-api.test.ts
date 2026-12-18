@@ -1,5 +1,6 @@
 import {
   createExecutionContext,
+  runDurableObjectAlarm,
   runInDurableObject,
   waitOnExecutionContext,
 } from "cloudflare:test";
@@ -275,4 +276,31 @@ it("does not advertise or activate attachments when the storage seam is absent",
     (await f.mcp("tools/list")).tools?.map(({ name }) => name),
   ).not.toContain("attach_file");
   expect((await f.upload(fixturePng)).status).toBe(503);
+});
+
+it("persists a reconciliation wake and cleans an interrupted upload while the workspace is idle", async () => {
+  const f = await fixture();
+  const issue = await f.mcp("tools/call", {
+    name: "attach_file",
+    arguments: {
+      item_id: f.item_id,
+      name: "pending.txt",
+      mime: "text/plain",
+      bytes: 1,
+    },
+  });
+  const { id } = issue.structuredContent as { id: string };
+  const key = attachmentKey(f.workspaceId, id);
+  await runInDurableObject(f.workspace, async (_, { storage }) => {
+    expect(await storage.getAlarm()).not.toBeNull();
+    storage.sql.exec(
+      "UPDATE attachments SET state = 'uploading', digest = NULL, until = ? WHERE id = ?",
+      Date.now() - 120_000,
+      id,
+    );
+  });
+  await local.TEST_ATTACHMENTS.put(key, "x");
+  expect(await local.TEST_ATTACHMENTS.get(key)).not.toBeNull();
+  expect(await runDurableObjectAlarm(f.workspace)).toBe(true);
+  expect(await local.TEST_ATTACHMENTS.get(key)).toBeNull();
 });
