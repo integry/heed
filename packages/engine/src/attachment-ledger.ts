@@ -155,7 +155,7 @@ export class AttachmentLedger {
   begin(
     requested: Pick<
       AttachmentIntent,
-      "id" | "itemId" | "digest" | "subject" | "bytes" | "mime"
+      "id" | "itemId" | "digest" | "subject" | "bytes" | "mime" | "name"
     >,
     now = Date.now(),
   ) {
@@ -163,7 +163,7 @@ export class AttachmentLedger {
       .exec<{ id: string; until: number }>(
         `UPDATE attachments SET state = 'uploading', digest = NULL, until = ?
        WHERE id = ? AND item_id = ? AND digest = ? AND created_by = ?
-         AND created_kind = ? AND bytes = ? AND mime = ? AND state = 'reserved'
+         AND created_kind = ? AND bytes = ? AND mime = ? AND name = ? AND state = 'reserved'
          AND until > ?
        RETURNING id, until`,
         now + UPLOAD_LEASE_MS,
@@ -174,6 +174,7 @@ export class AttachmentLedger {
         requested.subject.kind,
         requested.bytes,
         requested.mime,
+        requested.name,
         now,
       )
       .toArray()[0];

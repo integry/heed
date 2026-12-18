@@ -1593,7 +1593,7 @@ export class Workspace<
     return this.#attachments.reserve(intent, allowance);
   }
 
-  beginAttachment(intent: Omit<AttachmentIntent, "name">) {
+  beginAttachment(intent: AttachmentIntent) {
     return this.#attachments.begin(intent);
   }
 

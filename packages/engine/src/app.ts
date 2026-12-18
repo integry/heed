@@ -207,11 +207,11 @@ async function route<Bindings extends AppEnv>(
         return response;
       },
     );
-    if (response.status !== 401) return response;
     const headers = new Headers(response.headers);
-    headers.set("WWW-Authenticate", mcpChallenge(request));
+    if (response.status === 401)
+      headers.set("WWW-Authenticate", mcpChallenge(request));
     headers.set("Cache-Control", "no-store");
-    return new Response(response.body, { status: 401, headers });
+    return new Response(response.body, { status: response.status, headers });
   }
 
   if (pathname === "/ws") {

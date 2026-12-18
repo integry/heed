@@ -82,6 +82,7 @@ export function ItemAttachments({
       className="item-card-section item-attachments"
       aria-labelledby={titleId}
       aria-busy={saving}
+      tabIndex={canEdit ? 0 : undefined}
       onDragOver={(event) => {
         if (canEdit && event.dataTransfer.types.includes("Files"))
           event.preventDefault();

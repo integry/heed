@@ -1,4 +1,5 @@
 import { Workspace } from "./workspace";
+import type { WorkspaceEnv } from "./workspace";
 import { r2Attachments } from "./attachment-storage";
 import type { Limits, UsageEvent, UsageSink } from "./seams";
 
@@ -62,9 +63,9 @@ export class HostedWorkspace extends Workspace {
   }
 }
 
-export class AttachmentTestWorkspace extends Workspace<{
-  TEST_ATTACHMENTS: R2Bucket;
-}> {
+export class AttachmentTestWorkspace extends Workspace<
+  WorkspaceEnv & { TEST_ATTACHMENTS: R2Bucket }
+> {
   protected override get attachmentStore() {
     return r2Attachments(this.env.TEST_ATTACHMENTS);
   }

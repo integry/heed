@@ -171,7 +171,7 @@ async function writeReserved(
   request: Request,
   app: AppContext,
   actor: AttachedActor,
-  intent: Omit<AttachmentIntent, "name">,
+  intent: AttachmentIntent,
 ) {
   if (!request.body)
     return apiError(400, "invalid_body", "File body required.");
@@ -327,6 +327,7 @@ export async function handleAgentAttachments(
         digest: await hashSecret(ticket),
         bytes: raw.bytes,
         mime: raw.mime,
+        name: raw.name,
       });
     },
   );

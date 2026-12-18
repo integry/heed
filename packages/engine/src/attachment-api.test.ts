@@ -110,6 +110,7 @@ async function fixture(enabled = true) {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     });
     expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
     return (
       await response.json<{
         result: {
@@ -213,6 +214,9 @@ it("accepts single-use token-bound uploads and inline MCP without persisting pay
   expect(
     (await put(f.token, { "X-Heed-Upload-Token": "A".repeat(43) })).status,
   ).toBe(404);
+  expect((await put(f.token, { "X-Heed-Filename": "wrong.png" })).status).toBe(
+    404,
+  );
   expect((await put(f.token)).status).toBe(201);
   expect((await put(f.token)).status).toBe(404);
   const inline = await f.mcp("tools/call", {
