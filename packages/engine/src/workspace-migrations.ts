@@ -158,12 +158,16 @@ function createSchema(sql: SqlStorage): void {
     CREATE INDEX idx_tokens_hash_prefix ON tokens (substr(secret_hash, 1, 16));
     CREATE INDEX idx_oauth_used_refresh_grant ON oauth_used_refresh_tokens(grant_id);
 
-    -- UTC is the read fallback until the first signed-in browser sets a timezone.
-    INSERT INTO settings (key, value) VALUES ('guidance', '');
   `);
   createMcpUsageSchema(sql);
   createSuggestionsTable(sql);
   createAttachmentSchema(sql);
+  seedWorkspace(sql);
+}
+
+function seedWorkspace(sql: SqlStorage) {
+  // UTC is the read fallback until the first signed-in browser sets a timezone.
+  sql.exec("INSERT INTO settings (key, value) VALUES ('guidance', '')");
   sql.exec(
     "INSERT INTO projects (id, name) VALUES (?, 'Inbox')",
     INBOX_PROJECT_ID,
@@ -337,4 +341,28 @@ export function migrateWorkspace(storage: DurableObjectStorage): void {
       ? `Workspace schema v${version} is newer than this engine supports (v${WORKSPACE_SCHEMA_VERSION})`
       : `Workspace schema v${stored ?? 0} is no longer supported`,
   );
+}
+
+/** Keep external object cleanup evidence across a complete workspace reset. */
+export function resetWorkspaceWithAttachments(storage: DurableObjectStorage) {
+  const { sql } = storage;
+  storage.transactionSync(() => {
+    sql.exec("PRAGMA defer_foreign_keys = ON");
+    // Removing items first tombstones their objects, including uploads in flight.
+    sql.exec("DELETE FROM items");
+    const tables = sql
+      .exec<{ name: string }>(
+        `SELECT name FROM sqlite_schema WHERE type = 'table'
+         AND name <> 'attachments' AND name NOT LIKE 'sqlite_%'`,
+      )
+      .toArray();
+    for (const { name } of tables) {
+      // The schema is ours, not supplied by an operator or request.
+      if (!/^[a-z_]+$/.test(name))
+        throw new Error("Unexpected workspace table");
+      sql.exec(`DELETE FROM "${name}"`);
+    }
+    seedWorkspace(sql);
+    writeVersion(sql);
+  });
 }

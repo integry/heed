@@ -1,5 +1,11 @@
 import { ReportProgressSchema } from "@heedwork/core";
 import { apiError, limitResponse } from "./api-response.js";
+import { prepareAttachmentMcp } from "./attachment-mcp.js";
+import {
+  handleAgentAttachments,
+  handleHumanAttachments,
+  matchAttachmentPath,
+} from "./attachment-http.js";
 import { requireAgent, requireAgentToken } from "./agent-auth.js";
 import { handleHumanApi } from "./human-api.js";
 import { scheduleJudge } from "./judge.js";
@@ -172,8 +178,10 @@ async function route<Bindings extends AppEnv>(
       request,
       app,
       async (secret, workspace, workspaceId) => {
+        const prepared = await prepareAttachmentMcp(request, app, workspaceId);
+        if (prepared instanceof Response) return prepared;
         const { response, writes, judgingInputs } = await workspace.mcp(
-          request,
+          prepared.request,
           secret,
           async (action) => {
             const decision = await app.limits.check(workspaceId, action);
@@ -187,6 +195,7 @@ async function route<Bindings extends AppEnv>(
               : { ok: false, reason: decision.reason };
           },
           unwantedCheckCallback(app, workspaceId),
+          prepared.attachments,
         );
         for (const operation of writes)
           recordUsage(ctx, app.usage, workspaceId, {
@@ -230,6 +239,21 @@ async function route<Bindings extends AppEnv>(
   }
 
   if (pathname.startsWith("/api/")) {
+    const attachment = matchAttachmentPath(pathname);
+    if (
+      attachment?.id &&
+      (attachment.upload || request.headers.has("Authorization"))
+    ) {
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== url.origin)
+        return apiError(403, "forbidden_origin", "Forbidden origin");
+      return handleAgentAttachments(
+        request,
+        app,
+        attachment.id,
+        attachment.upload ?? false,
+      );
+    }
     const response = await requireSession(
       request,
       url,
@@ -239,6 +263,8 @@ async function route<Bindings extends AppEnv>(
         session = actor;
         if (request.method === "POST" && pathname === "/api/assistant-token")
           return issueAssistantToken(url, actor, app);
+        if (attachment)
+          return handleHumanAttachments(request, actor, app, attachment);
         return handleHumanApi(request, url, actor, env, app);
       },
     );

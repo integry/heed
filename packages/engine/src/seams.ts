@@ -8,7 +8,10 @@ import type {
   UnwantedVerdict,
   WorkspaceUser,
 } from "@heedwork/core";
-import type { AttachmentAllowance } from "./attachment-limits.js";
+import type {
+  AttachmentAllowance,
+  AttachmentLimitContext,
+} from "./attachment-limits.js";
 import type { AttachmentStore } from "./attachment-storage.js";
 import type { CommandProvider } from "./command-provider.js";
 
@@ -32,6 +35,7 @@ export interface AuthProvider {
 }
 
 export type LimitAction =
+  | "attachment.create"
   | "item.create"
   | "project.create"
   | "token.create"
@@ -45,7 +49,11 @@ export type LimitDecision = { ok: true } | { ok: false; reason: string };
 
 /** Authorizes workspace actions and supplies a user-facing reason on refusal. */
 export interface Limits {
-  check(workspaceId: string, action: LimitAction): Promise<LimitDecision>;
+  check(
+    workspaceId: string,
+    action: LimitAction,
+    attachment?: AttachmentLimitContext,
+  ): Promise<LimitDecision>;
 }
 
 export type UsageEvent =
@@ -59,7 +67,8 @@ export type UsageEvent =
   | JudgeUsage
   | UnwantedCheckUsage
   | { type: "push"; count: number }
-  | { type: "agent.write"; operation: string };
+  | { type: "agent.write"; operation: string }
+  | { type: "attachment.create"; bytes: number };
 
 /** Receives usage in a background task registered with waitUntil. */
 export interface UsageSink {

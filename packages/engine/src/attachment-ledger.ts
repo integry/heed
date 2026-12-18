@@ -1,19 +1,22 @@
 import { attachmentRefusal } from "./attachment-limits.js";
 import type { AttachmentAllowance } from "./attachment-limits.js";
 import { safeAttachmentName } from "./attachment-storage.js";
+import { acceptableRasterSize } from "./attachment-raster.js";
+import type { RasterSize } from "./attachment-raster.js";
+import { isTokenSecret } from "./token-secrets.js";
 import type { AttachmentMime } from "./attachment-storage.js";
 
 const UPLOAD_INTENT_MS = 5 * 60 * 1000;
 const UPLOAD_LEASE_MS = 60 * 1000;
 
-type Subject = { kind: "human" | "agent"; id: string };
-type Intent = {
+export type AttachmentSubject = { kind: "human" | "agent"; id: string };
+export type AttachmentIntent = {
   id: string;
   itemId: string;
   name: string;
   mime: AttachmentMime;
   bytes: number;
-  subject: Subject;
+  subject: AttachmentSubject;
   /** Digest only. The Worker issues the secret outside the Durable Object. */
   digest: string;
 };
@@ -76,9 +79,13 @@ export class AttachmentLedger {
     return this.storage.sql;
   }
 
-  reserve(intent: Intent, allowance: AttachmentAllowance, now = Date.now()) {
+  reserve(
+    intent: AttachmentIntent,
+    allowance: AttachmentAllowance,
+    now = Date.now(),
+  ) {
     if (
-      !/^[a-f0-9]{64}$/.test(intent.digest) ||
+      !isTokenSecret(intent.digest) ||
       !intent.name.trim() ||
       intent.name.length > 180 ||
       safeAttachmentName(intent.name) !== intent.name
@@ -96,24 +103,8 @@ export class AttachmentLedger {
       ) {
         return { ok: false, reason: "Item not found." } as const;
       }
-      const totals = this.sql
-        .exec<{ count: number; bytes: number }>(
-          `SELECT
-            COALESCE(SUM(CASE WHEN item_id = ?1 AND state <> 'removed' THEN 1 ELSE 0 END), 0) AS count,
-            COALESCE(SUM(bytes), 0) AS bytes
-           FROM attachments
-           WHERE state <> 'reserved' OR until > ?2`,
-          intent.itemId,
-          now,
-        )
-        .one();
       const reason = attachmentRefusal(
-        {
-          bytes: intent.bytes,
-          mime: intent.mime,
-          itemAttachmentCount: totals.count,
-          workspaceBytes: totals.bytes,
-        },
+        this.limitContext(intent, now),
         allowance,
       );
       if (reason) return { ok: false, reason } as const;
@@ -137,10 +128,33 @@ export class AttachmentLedger {
     });
   }
 
+  limitContext(
+    intent: Pick<AttachmentIntent, "itemId" | "bytes" | "mime">,
+    now = Date.now(),
+  ) {
+    const totals = this.sql
+      .exec<{ count: number; bytes: number }>(
+        `SELECT
+          COALESCE(SUM(CASE WHEN item_id = ?1 AND state <> 'removed' THEN 1 ELSE 0 END), 0) AS count,
+          COALESCE(SUM(bytes), 0) AS bytes
+         FROM attachments
+         WHERE state <> 'reserved' OR until > ?2`,
+        intent.itemId,
+        now,
+      )
+      .one();
+    return {
+      bytes: intent.bytes,
+      mime: intent.mime,
+      itemAttachmentCount: totals.count,
+      workspaceBytes: totals.bytes,
+    };
+  }
+
   /** Atomically consumes an intent; failure does not reveal who owns it. */
   begin(
     requested: Pick<
-      Intent,
+      AttachmentIntent,
       "id" | "itemId" | "digest" | "subject" | "bytes" | "mime"
     >,
     now = Date.now(),
@@ -166,13 +180,22 @@ export class AttachmentLedger {
   }
 
   /** Finalize only after a successful private store write, rechecking actor and item. */
-  finish(id: string, itemId: string, subject: Subject, now = Date.now()) {
+  finish(
+    id: string,
+    itemId: string,
+    subject: AttachmentSubject,
+    now = Date.now(),
+    dimensions?: RasterSize,
+  ) {
+    if (dimensions && !acceptableRasterSize(dimensions)) return undefined;
     return this.sql
       .exec<AttachmentMetadata>(
-        `UPDATE attachments SET state = 'ready', until = NULL
+        `UPDATE attachments SET state = 'ready', until = NULL, width = ?, height = ?
        WHERE id = ? AND item_id = ? AND created_by = ? AND created_kind = ?
          AND state = 'uploading' AND until > ?
        RETURNING id, item_id, name, mime, bytes, created_at, created_by, width, height`,
+        dimensions?.width ?? null,
+        dimensions?.height ?? null,
         id,
         itemId,
         subject.id,
@@ -180,6 +203,47 @@ export class AttachmentLedger {
         now,
       )
       .toArray()[0];
+  }
+
+  counts(itemIds: string[]): Map<string, number> {
+    return new Map(
+      this.sql
+        .exec<{ id: string; count: number }>(
+          `SELECT item_id AS id, COUNT(*) AS count FROM attachments
+         WHERE state = 'ready' AND item_id IN (SELECT value FROM json_each(?))
+         GROUP BY item_id`,
+          JSON.stringify(itemIds),
+        )
+        .toArray()
+        .map(({ id, count }) => [id, count]),
+    );
+  }
+
+  list(itemId: string): AttachmentMetadata[] {
+    return this.sql
+      .exec<AttachmentMetadata>(
+        `SELECT id, item_id, name, mime, bytes, created_at, created_by, width, height
+       FROM attachments WHERE item_id = ? AND state = 'ready'
+       ORDER BY created_at, id LIMIT 50`,
+        itemId,
+      )
+      .toArray();
+  }
+
+  hasEntries(): boolean {
+    return (
+      this.sql.exec("SELECT 1 FROM attachments LIMIT 1").toArray().length > 0
+    );
+  }
+
+  abandon(id: string, subject: AttachmentSubject) {
+    this.sql.exec(
+      `UPDATE attachments SET state = 'removed', digest = NULL, until = NULL
+       WHERE id = ? AND created_by = ? AND created_kind = ? AND state = 'uploading'`,
+      id,
+      subject.id,
+      subject.kind,
+    );
   }
 
   get(id: string) {
@@ -205,7 +269,7 @@ export class AttachmentLedger {
     );
   }
 
-  /** Bounded prune; issued-but-unused intents are removed without storage I/O. */
+  /** Prune bounded batches. Give expired in-flight writes time to abort before deleting objects. */
   dueForCleanup(now = Date.now()) {
     return this.storage.transactionSync(() => {
       this.sql.exec(
@@ -220,7 +284,7 @@ export class AttachmentLedger {
          WHERE (state = 'removed' AND (until IS NULL OR until <= ?1))
             OR (state = 'uploading' AND until <= ?1)
          ORDER BY created_at, id LIMIT 50`,
-          now,
+          now - 60_000,
         )
         .toArray();
       for (const { id } of rows) {

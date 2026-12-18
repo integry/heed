@@ -26,7 +26,7 @@ function request(itemId: string, bytes = 42) {
     id: crypto.randomUUID(),
     itemId,
     subject: viewer,
-    digest: "a".repeat(64),
+    digest: "a".repeat(42) + "A",
     bytes,
     mime: "text/plain" as const,
     name: "notes.txt",
@@ -56,7 +56,7 @@ it("reserves atomically and persists a single-use, item- and actor-bound upload"
       { itemId: "other" },
       { bytes: 41 },
       { mime: "image/png" as const },
-      { digest: "b".repeat(64) },
+      { digest: "b".repeat(42) + "A" },
     ]) {
       expect(ledger.begin({ ...intent, ...mismatch }, start)).toBeUndefined();
     }
@@ -109,7 +109,8 @@ it("retains a bounded cleanup record when an ancestor is deleted during upload",
     expect(ledger.dueForCleanup(start)).toContain(ready.id);
     expect(ledger.dueForCleanup(start)).not.toContain(uploading.id);
     ledger.confirmRemoved(ready.id);
-    expect(ledger.dueForCleanup(start + 60_000)).toEqual([uploading.id]);
+    expect(ledger.dueForCleanup(start + 60_000)).toEqual([]);
+    expect(ledger.dueForCleanup(start + 120_000)).toEqual([uploading.id]);
   });
 });
 

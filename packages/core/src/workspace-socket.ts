@@ -183,6 +183,7 @@ export type WorkspaceMessage =
   // Clients retaining an item should keep the newest last_heartbeat_at they have seen.
   | { type: "ITEM_UPSERT"; item: CanvasItem }
   | { type: "ITEM_REMOVE"; item_id: string }
+  | { type: "ATTACHMENTS_CHANGED"; item_id: string }
   | { type: "PROJECT_UPSERT"; project: Project }
   | { type: "PROJECT_REMOVE"; project_id: string }
   | { type: "DEPENDENCY_ADD" | "DEPENDENCY_REMOVE"; dependency: Dependency }

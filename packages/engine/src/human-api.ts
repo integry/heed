@@ -1,3 +1,4 @@
+import { attachmentsEnabled } from "./attachment-http.js";
 import type { ZodType } from "zod";
 import {
   AreaChangesSchema,
@@ -73,7 +74,10 @@ export async function handleHumanApi(
       workspaceId: session.workspaceId,
       role: session.role,
       managed: keys.managed,
-      capabilities: commandCapabilities(keys.configuration),
+      capabilities: {
+        ...commandCapabilities(keys.configuration),
+        attachments: attachmentsEnabled(app),
+      },
       solv,
     });
   }

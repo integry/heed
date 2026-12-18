@@ -1,3 +1,9 @@
+import {
+  acceptableRasterSize,
+  rasterSize,
+  RASTER_PREFIX_LIMIT,
+} from "./attachment-raster.js";
+import type { RasterSize } from "./attachment-raster.js";
 /** A host's private attachment storage. Only the Worker handles file bytes. */
 export interface AttachmentStore {
   /** Create a new object; never silently replace an existing attachment. */
@@ -90,6 +96,7 @@ export function checkedAttachmentBody(
   bytes: number,
   mime: AttachmentMime,
   signal?: AbortSignal,
+  dimensions?: (size: RasterSize | undefined) => void,
 ) {
   if (
     !Number.isSafeInteger(bytes) ||
@@ -102,7 +109,9 @@ export function checkedAttachmentBody(
   const length = new FixedLengthStream(bytes);
 
   // Buffer at most the signature prefix, retaining streaming backpressure.
-  const prefix = new Uint8Array(Math.min(bytes, 12));
+  const prefix = new Uint8Array(
+    Math.min(bytes, dimensions ? RASTER_PREFIX_LIMIT : 12),
+  );
   let buffered = 0;
   let checked = !RASTER_PREFIXES.has(mime);
   let received = 0;
@@ -119,6 +128,12 @@ export function checkedAttachmentBody(
       buffered += copy;
       if (buffered < prefix.length) return;
       checkRaster(prefix, mime);
+      if (dimensions) {
+        const size = rasterSize(prefix, mime);
+        if (size && !acceptableRasterSize(size))
+          throw new Error("Image dimensions are too large");
+        dimensions(size);
+      }
       checked = true;
       controller.enqueue(prefix);
       if (chunk.length > copy) controller.enqueue(chunk.subarray(copy));
@@ -147,13 +162,14 @@ export function attachmentResponse(
   name: string,
   mime: string,
   bytes: number,
+  renderInline = true,
 ) {
   const safeName = safeAttachmentName(name);
   const encoded = encodeURIComponent(safeName || "attachment").replace(
     /['()*]/g,
     (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
   );
-  const inline = RASTER_PREFIXES.has(mime);
+  const inline = renderInline && RASTER_PREFIXES.has(mime);
   const type = (ATTACHMENT_MIMES as readonly string[]).includes(mime)
     ? mime
     : "application/octet-stream";
@@ -164,6 +180,7 @@ export function attachmentResponse(
       "Content-Length": String(bytes),
       "Content-Security-Policy": "default-src 'none'; sandbox",
       "Content-Type": type,
+      "Cross-Origin-Resource-Policy": "same-origin",
       "X-Content-Type-Options": "nosniff",
     },
   });

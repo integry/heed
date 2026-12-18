@@ -6,6 +6,8 @@ import {
 } from "@modelcontextprotocol/server";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { attachFile, AttachFileSchema } from "./attachment-mcp.js";
+import type { AttachmentMcpContext } from "./attachment-mcp.js";
 import {
   addPolicySentence,
   AddItemSchema,
@@ -69,6 +71,10 @@ type McpWorkspace = Pick<
   | "agentAddDecision"
   | "suggestItem"
   | "ignoredAdd"
+  | "reserveAttachment"
+  | "beginAttachment"
+  | "finishAttachment"
+  | "abandonAttachment"
 >;
 
 type McpContext = {
@@ -80,6 +86,7 @@ type McpContext = {
   /** Asks the decision model about an agent's add; absent when the host has none. */
   checkUnwanted?: UnwantedCheckCallback;
   oauth: boolean;
+  attachments?: AttachmentMcpContext;
 };
 
 const McpAddItemSchema = AddItemSchema.extend({
@@ -196,18 +203,29 @@ const steerTools = new Set([
   ...workspaceTools.filter(({ steer }) => steer).map(({ name }) => name),
 ]);
 
+const attachmentTool = defineTool(
+  "attach_file",
+  "Attach a report file or screenshot to existing work. Send only files the user authorized. Provide a small inline base64 file or use the returned one-time upload instructions; never attach build artifacts or logs unless asked.",
+  AttachFileSchema,
+  async (workspace, actor, input, context) => {
+    if (!context.attachments)
+      throw new Error("Attachments are not configured.");
+    return attachFile(workspace, actor, input, context.attachments);
+  },
+);
+
 const tools = [
   defineTool(
     "get_canvas",
     `Read current guidance or a broad canvas overview (includes projects with nullable area). Prefer list_projects and filtered list_items to find item IDs; use get_item for detail and the full links (the canvas shows counts only). Filter by project, parent or title to find matching work and avoid duplicates. Use parent_id: null to find top-level items. waiting_on lists an item's open prerequisites; ready marks one whose prerequisites just finished. Include completed items when looking up past work. The default limit is 50 and the maximum is ${MAX_CANVAS_ITEMS}. Re-read the current guidance here when guidance_updated_at changes. Use Heed to report on work the user assigned.`,
     CanvasQuerySchema,
-    async (workspace, actor, input) => {
+    async (workspace, actor, input, context) => {
       const policy = await workspace.effectiveAddPolicy(actor);
       return {
         // The caller's add policy comes first, in one sentence.
         add_policy: policy,
         adding_items: addPolicySentence(policy),
-        ...(await workspace.getMcpCanvas(input)),
+        ...(await workspace.getMcpCanvas(input, Boolean(context.attachments))),
       };
     },
   ),
@@ -356,8 +374,13 @@ const tools = [
       name,
       steer ? `${description} This requires a steer token.` : description,
       schema,
-      (workspace, actor, input) =>
-        workspace.runWorkspaceTool(actor, name, input),
+      (workspace, actor, input, context) =>
+        workspace.runWorkspaceTool(
+          actor,
+          name,
+          input,
+          context.attachments?.origin,
+        ),
       limit && (() => limit),
     ),
   ),
@@ -426,13 +449,14 @@ function createServer(
   scopeDenied: () => void,
 ) {
   const server = new HeedMcpServer(workspace, actor);
+  const available = context.attachments ? [...tools, attachmentTool] : tools;
   server.setRequestHandler("tools/list", () => ({
-    tools: tools
+    tools: available
       .map(({ definition }) => definition)
       .filter(({ name }) => !steerTools.has(name) || actor.scope === "steer"),
   }));
   server.setRequestHandler("tools/call", async ({ params }) => {
-    const tool = tools.find(
+    const tool = available.find(
       ({ definition }) => definition.name === params.name,
     );
     let outputBytes = 0;

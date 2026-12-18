@@ -1,4 +1,5 @@
 import { Workspace } from "./workspace";
+import { r2Attachments } from "./attachment-storage";
 import type { Limits, UsageEvent, UsageSink } from "./seams";
 
 export { default, Workspace } from "./worker";
@@ -58,5 +59,13 @@ export class HostedWorkspace extends Workspace {
 
   pushEvents() {
     return this.#events;
+  }
+}
+
+export class AttachmentTestWorkspace extends Workspace<{
+  TEST_ATTACHMENTS: R2Bucket;
+}> {
+  protected override get attachmentStore() {
+    return r2Attachments(this.env.TEST_ATTACHMENTS);
   }
 }
