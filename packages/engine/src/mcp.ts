@@ -19,7 +19,7 @@ import {
   SetDependencySchema,
   ShortcutCommandSchema,
   SetGuidanceSchema,
-  UpdateItemSchema,
+  LinkedUpdateItemSchema,
   UpdateItemsSchema,
   unwantedRulesSentence,
 } from "@heedwork/core";
@@ -199,7 +199,7 @@ const steerTools = new Set([
 const tools = [
   defineTool(
     "get_canvas",
-    `Read current guidance or a broad canvas overview (includes projects with nullable area). Prefer list_projects and filtered list_items to find item IDs; use get_item for detail. Filter by project, parent or title to find matching work and avoid duplicates. Use parent_id: null to find top-level items. waiting_on lists an item's open prerequisites; ready marks one whose prerequisites just finished. Include completed items when looking up past work. The default limit is 50 and the maximum is ${MAX_CANVAS_ITEMS}. Re-read the current guidance here when guidance_updated_at changes. Use Heed to report on work the user assigned.`,
+    `Read current guidance or a broad canvas overview (includes projects with nullable area). Prefer list_projects and filtered list_items to find item IDs; use get_item for detail and the full links (the canvas shows counts only). Filter by project, parent or title to find matching work and avoid duplicates. Use parent_id: null to find top-level items. waiting_on lists an item's open prerequisites; ready marks one whose prerequisites just finished. Include completed items when looking up past work. The default limit is 50 and the maximum is ${MAX_CANVAS_ITEMS}. Re-read the current guidance here when guidance_updated_at changes. Use Heed to report on work the user assigned.`,
     CanvasQuerySchema,
     async (workspace, actor, input) => {
       const policy = await workspace.effectiveAddPolicy(actor);
@@ -257,7 +257,7 @@ const tools = [
   ),
   defineTool(
     "report_progress",
-    'Tell the user what you are working on. Call this (1) when you start work, with status "active"; (2) after each meaningful step, or at least every 10 minutes during long work, with a one-line note; (3) when you finish, with status "done", the PR or issue link as ref_url, and as evidence the actual output that shows the item\'s acceptance criteria are met (test summary, CI result), copied rather than paraphrased; (4) when you cannot continue, with status "blocked" and a note that says what is blocking. If the work is waiting on another Heed item, never report a bare blocked: pass that item as blocked_by_id (or use set_dependency, and the item shows as Waiting), so the block clears itself when that item is done, cancelled or deleted. A bare blocked is only for external problems. If no item exists for the work yet, call add_item first. Always pass a stable agent_name.',
+    'Tell the user what you are working on. Call this (1) when you start work, with status "active"; (2) after each meaningful step, or at least every 10 minutes during long work, with a one-line note, and attach the PR or preview in links as soon as it opens; (3) when you finish, with status "done", the PR or issue in links, and as evidence the actual output that shows the item\'s acceptance criteria are met (test summary, CI result), copied rather than paraphrased; (4) when you cannot continue, with status "blocked" and a note that says what is blocking. If the work is waiting on another Heed item, never report a bare blocked: pass that item as blocked_by_id (or use set_dependency, and the item shows as Waiting), so the block clears itself when that item is done, cancelled or deleted. A bare blocked is only for external problems. If no item exists for the work yet, call add_item first. Always pass a stable agent_name. Use link_url only when matching an existing item by its exact attached URL.',
     ReportProgressSchema,
     async (workspace, actor, input, context) => {
       const result = await workspace.reportProgress(actor, input);
@@ -267,8 +267,8 @@ const tools = [
   ),
   defineTool(
     "update_item",
-    "Use when the details or placement of an existing item change. Pass only the fields you intend to edit and follow the user's guidance for placement. When renaming to a title longer than 24 characters, supply a short_title of up to 24 characters for the radar. Check ignored_fields for edits the user's locks prevented. project takes a project name or ID. kept_on (YYYY-MM-DD, or null) records the user's 'Keep today' in the rolled-over review and does not change the schedule. Changing project, visibility, sort order, layout position, field locks or kept_on requires a steer token.",
-    UpdateItemSchema,
+    "Use when the details or placement of an existing item change. Use item_id or an exact link_url. Attach a PR or preview in links when opened; an existing URL keeps its place and updates its supplied label. Pass only the fields you intend to edit and follow the user's guidance for placement. When renaming to a title longer than 24 characters, supply a short_title of up to 24 characters for the radar. Check ignored_fields for edits the user's locks prevented. project takes a project name or ID. kept_on (YYYY-MM-DD, or null) records the user's 'Keep today' in the rolled-over review and does not change the schedule. Changing project, visibility, sort order, layout position, field locks or kept_on requires a steer token.",
+    LinkedUpdateItemSchema,
     async (workspace, actor, input) =>
       itemResult(await workspace.updateItem(actor, input)),
   ),

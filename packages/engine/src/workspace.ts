@@ -81,6 +81,12 @@ import {
   CanvasQuerySchema,
   FlagHandoffSchema,
   ItemIdSchema,
+  ITEM_LINK_MIXED_EDIT_MESSAGE,
+  LinkedUpdateItemSchema,
+  LinkItemSelectorSchema,
+  mergeItemLinks,
+  readItemLinks,
+  removeItemLink,
   LockableFieldSchema,
   MAX_CANVAS_ITEMS,
   ReopenItemSchema,
@@ -97,6 +103,8 @@ import type {
   FlagHandoffInput,
   HandoffOperationResult,
   ItemIdInput,
+  LinkedUpdateItemInput,
+  LinkItemSelectorInput,
   ItemOperationResult,
   ReopenItemInput,
   ReportProgressInput,
@@ -199,7 +207,6 @@ type CanvasRow = Pick<
   | "short_title"
   | "status"
   | "parent_id"
-  | "ref_url"
   | "agent_name"
   | "acceptance"
   | "handoff_answer"
@@ -207,7 +214,7 @@ type CanvasRow = Pick<
   | "scheduled_on"
   | "time_at"
   | "completed_at"
-> & { project: string; has_logo: 0 | 1 };
+> & { project: string; has_logo: 0 | 1; link_count: number };
 
 /** A rule's block count is written at most once per this interval. */
 const UNWANTED_BLOCK_WRITE_MS = 60_000;
@@ -1510,8 +1517,8 @@ export class Workspace<
     };
   }
 
-  getItem(input: ItemIdInput): Item {
-    return this.#requireItem(parseInput(ItemIdSchema, input));
+  getItem(input: LinkItemSelectorInput): Item {
+    return this.#requireItem(parseInput(LinkItemSelectorSchema, input));
   }
 
   /** `waiting_on` or `ready` for one item, as agents read it. */
@@ -1629,7 +1636,7 @@ export class Workspace<
     const { timezone, guidance, guidance_updated_at } = this.getSettings();
     const items = this.#sql
       .exec<CanvasRow>(
-        `SELECT i.id, i.title, i.short_title, i.status, i.parent_id, i.ref_url, i.scheduled_on,
+        `SELECT i.id, i.title, i.short_title, i.status, i.parent_id, json_array_length(i.links) AS link_count, i.scheduled_on,
               i.time_at, i.completed_at, i.agent_name, i.acceptance,
               i.handoff_answer, i.handoff_note, p.name AS project, p.logo IS NOT NULL AS has_logo
        FROM items i JOIN projects p ON p.id = i.project_id
@@ -1701,7 +1708,7 @@ export class Workspace<
           has_logo,
           status,
           parent_id,
-          ref_url,
+          link_count,
           agent_name,
           acceptance,
           handoff_answer,
@@ -1714,7 +1721,7 @@ export class Workspace<
           has_logo: Boolean(has_logo),
           status,
           parent_id,
-          ref_url,
+          link_count,
           agent_name,
           band: bands.get(id) ?? null,
           ...dependencyFields({ id, status }, prerequisites.get(id), now),
@@ -2121,7 +2128,14 @@ export class Workspace<
     /** Marks a new item as possibly one the user does not want. */
     unwanted?: UnwantedMark,
   ): ItemOperationResult {
-    const data = parseInput(AddItemSchema, input);
+    return this.#saveAddedItem(
+      actor,
+      parseInput(AddItemSchema, input),
+      unwanted,
+    );
+  }
+
+  #saveAddedItem(actor: Actor, data: AddItemInput, unwanted?: UnwantedMark) {
     return this.#mutateItems(actor, (mutation) => {
       const existing = this.#findItemByExternalKey(data);
       return existing
@@ -2208,8 +2222,14 @@ export class Workspace<
     return item;
   }
 
-  updateItem(actor: Actor, input: UpdateItemInput): ItemOperationResult {
-    const data = parseInput(UpdateItemSchema, input);
+  updateItem(
+    actor: Actor,
+    input: UpdateItemInput | LinkedUpdateItemInput,
+  ): ItemOperationResult {
+    const data =
+      input && "link_url" in input
+        ? parseInput(LinkedUpdateItemSchema, input)
+        : parseInput(UpdateItemSchema, input);
     return this.#mutateItems(actor, (mutation) => {
       for (const field of STEER_FIELDS) {
         if (data[field] !== undefined) {
@@ -2218,6 +2238,11 @@ export class Workspace<
             field === "unlock" ? "unlock fields" : `change ${field}`,
           );
         }
+      }
+      if ("remove_link" in data && data.remove_link !== undefined) {
+        requireSteering(mutation.actor, "remove links");
+        if (data.links !== undefined)
+          throw new Error(ITEM_LINK_MIXED_EDIT_MESSAGE);
       }
       const item = this.#requireItem(data);
       this.#editItem(mutation, item, data);
@@ -3193,7 +3218,9 @@ export class Workspace<
       ...(token && { token_id: token.id }),
       default_project_id: token?.default_project_id ?? null,
     };
-    const result = this.addItem(agent, suggestion.input);
+    // This input was already validated on enqueue (or migrated, with
+    // previously stored destinations retained). External adds still validate.
+    const result = this.#saveAddedItem(agent, suggestion.input);
     this.#sql.exec("DELETE FROM suggestions WHERE id = ?", suggestion.id);
     this.#broadcastSettings();
     return result;
@@ -3611,10 +3638,26 @@ export class Workspace<
   #findItem({
     item_id,
     external_key,
+    link_url,
   }: {
     item_id?: string;
     external_key?: string;
+    link_url?: string;
   }): Item | undefined {
+    if (link_url !== undefined) {
+      const matches = this.#sql
+        .exec<Item>(
+          `SELECT i.* FROM items i WHERE EXISTS (
+             SELECT 1 FROM json_each(i.links) link
+             WHERE json_extract(link.value, '$.url') = ?
+           ) LIMIT 2`,
+          link_url,
+        )
+        .toArray();
+      if (matches.length > 1)
+        throw new Error("More than one item has this link. Use its item_id.");
+      return matches[0];
+    }
     return (
       item_id !== undefined
         ? this.#sql.exec<Item>("SELECT * FROM items WHERE id = ?", item_id)
@@ -3625,7 +3668,11 @@ export class Workspace<
     ).toArray()[0];
   }
 
-  #requireItem(selector: { item_id?: string; external_key?: string }): Item {
+  #requireItem(selector: {
+    item_id?: string;
+    external_key?: string;
+    link_url?: string;
+  }): Item {
     const item = this.#findItem(selector);
     if (!item) throw new Error("Item not found");
     return item;
@@ -3749,7 +3796,6 @@ export class Workspace<
     for (const field of [
       "title",
       "short_title",
-      "ref_url",
       "time_type",
       "time_at",
       "note",
@@ -3765,6 +3811,14 @@ export class Workspace<
       input.short_title === undefined
     )
       patch.short_title = null;
+    if (input.links !== undefined || input.remove_link !== undefined) {
+      const current = readItemLinks(item?.links ?? "[]");
+      patch.links = JSON.stringify(
+        input.remove_link === undefined
+          ? mergeItemLinks(current, input.links!)
+          : removeItemLink(current, input.remove_link),
+      );
+    }
     if (input.tags !== undefined) patch.tags = JSON.stringify(input.tags);
     if (input.hidden !== undefined) patch.hidden = input.hidden ? 1 : 0;
     if (input.agent_name !== undefined) patch.agent_name = input.agent_name;

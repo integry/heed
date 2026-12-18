@@ -5,6 +5,8 @@ import {
   renameArea,
   AddUnwantedRuleSchema,
   ItemIdSchema,
+  LinkItemSelectorSchema,
+  readItemLinks,
   UnwantedRuleIdSchema,
   ItemShapeSchema,
   PROJECT_COLORS,
@@ -322,15 +324,18 @@ export const workspaceTools = [
   }),
   tool({
     name: "get_item",
-    description: `Read one item in full, with its ${MAX_ITEM_EVENTS} most recent events (status changes, notes, handoffs, answers), and waiting_on (open prerequisites) or ready. Long text is shortened.`,
-    schema: ItemIdSchema,
+    description: `Read one item by item_id or an exact link_url. Includes full links, its ${MAX_ITEM_EVENTS} most recent events (status changes, notes, handoffs, answers), and waiting_on (open prerequisites) or ready. Long text except link URLs is shortened.`,
+    schema: LinkItemSelectorSchema,
     read: true,
     run: (workspace, input) => {
-      const events = workspace.getItemEvents(input);
+      const { links, ...item } = workspace.getItem(input);
+      const selector = { item_id: item.id };
+      const events = workspace.getItemEvents(selector);
       return {
         item: {
-          ...clipped(workspace.getItem(input)),
-          ...workspace.getItemDependencies(input),
+          ...clipped(item),
+          links: readItemLinks(links),
+          ...workspace.getItemDependencies(selector),
         },
         events: events.slice(0, MAX_ITEM_EVENTS).map(clipped),
         events_may_have_more: events.length > MAX_ITEM_EVENTS,

@@ -42,7 +42,7 @@ export const goal: CanvasItem = {
   reopen_reason: null,
   agent_name: null,
   created_by: "human",
-  ref_url: null,
+  links: "[]",
   note: null,
   hidden: 0,
   last_heartbeat_at: null,

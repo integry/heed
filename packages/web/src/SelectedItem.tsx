@@ -5,6 +5,8 @@ import {
   priorityBand,
   priorityLevels,
   classifyJudgeProbability,
+  clickableItemLink,
+  readItemLinks,
   JudgedDetailSchema,
   readUnwantedMark,
   workspaceInstant,
@@ -37,13 +39,6 @@ import {
 } from "./agent-state";
 import { badgeProject, ProjectBadge } from "./ProjectBadge";
 import { AgeTag } from "./AgeTag";
-
-export function safeLink(value: string) {
-  const url = URL.parse(value);
-  return url && (url.protocol === "https:" || url.protocol === "http:")
-    ? url.href
-    : undefined;
-}
 
 /** A report clamped to one line; a click shows the rest. */
 function ReportText({ text }: { text: string }) {
@@ -430,25 +425,29 @@ export function latestReports(
     .slice(0, 3);
 }
 
-/**
- * A link's label by where it goes: "Open GitHub ↗", "Open ChatGPT thread ↗",
- * otherwise "Open <host> ↗".
- */
-export function linkLabel(href: string) {
-  const host = URL.parse(href)?.hostname.replace(/^www\./, "") ?? "";
-  const known: [RegExp, string][] = [
-    [/(^|\.)github\.com$/, "GitHub"],
-    [/(^|\.)gitlab\.com$/, "GitLab"],
-    [/^(chatgpt\.com|chat\.openai\.com)$/, "ChatGPT thread"],
-    [/^claude\.ai$/, "Claude thread"],
-    [/(^|\.)linear\.app$/, "Linear"],
-    [/(^|\.)atlassian\.net$/, "Jira"],
-    [/(^|\.)notion\.(so|site)$/, "Notion"],
-    [/^docs\.google\.com$/, "Google Docs"],
-    [/(^|\.)slack\.com$/, "Slack"],
-  ];
-  const name = known.find(([pattern]) => pattern.test(host))?.[1] ?? host;
-  return name ? `Open ${name} ↗` : "Open link ↗";
+function ItemLinkChips({ links }: { links: string }) {
+  const anchors = readItemLinks(links).flatMap(({ url, label }) => {
+    const target = clickableItemLink(url);
+    return target ? [{ url, href: target.href, label }] : [];
+  });
+  return (
+    anchors.length > 0 && (
+      <ul className="item-link-chips" aria-label="Item links">
+        {anchors.map(({ url, href, label }) => (
+          <li key={url}>
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={href}
+            >
+              {label} <span aria-hidden="true">↗</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    )
+  );
 }
 
 /** The top layer escapes both the scrolling card and the transformed phone
@@ -812,8 +811,6 @@ export function SelectedItem({
     latest && verdictMatches(latest, criteria) ? latest : undefined;
   const owner = itemOwner(item);
   const reports = owner ? latestReports(events, owner, item.note) : [];
-  const link = item.ref_url && safeLink(item.ref_url);
-  const linkText = link ? linkLabel(link) : "";
   // The heading reads the short title, as the radar and the lists do.
   const short = listTitle(item);
   const finished = item.status === "done" || item.status === "cancelled";
@@ -988,28 +985,13 @@ export function SelectedItem({
         {!question && reason && (
           <div className="item-card-question" role="note">
             <b>{reason}</b>
-            {link && (
-              <a
-                className="item-card-question-action"
-                href={link}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {linkText}
-              </a>
-            )}
+            <ItemLinkChips links={item.links} />
           </div>
         )}
         {item.note && !(block && item.status === "blocked") && (
           <p className="selected-note">{item.note}</p>
         )}
-        {link && !(!question && reason) && (
-          <p className="selected-actions">
-            <a href={link} target="_blank" rel="noreferrer">
-              {linkText}
-            </a>
-          </p>
-        )}
+        {(question || !reason) && <ItemLinkChips links={item.links} />}
         {subItems.length > 0 && (
           <div className="item-card-section">
             <h3>

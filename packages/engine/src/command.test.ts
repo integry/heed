@@ -284,9 +284,12 @@ it("looks up items, applies multiple steer operations, and undoes them over the 
   }
 });
 
-it("copies the complete reference URL from a canvas search to another item", async () => {
-  const ref_url = `https://docs.example.test/document?share=${"a".repeat(280)}&view=review#notes`;
-  await workspace.addItem(human, { title: "Source document", ref_url });
+it("copies a complete URL via item detail while canvas search returns only counts", async () => {
+  const url = `https://docs.example.test/document?share=${"a".repeat(680)}&view=review#notes`;
+  const source = await workspace.addItem(human, {
+    title: "Source document",
+    links: [{ url }],
+  });
   const { item_id } = await workspace.addItem(human, {
     title: "Destination document",
   });
@@ -296,17 +299,24 @@ it("copies the complete reference URL from a canvas search to another item", asy
     })
     .mockImplementationOnce(async (_model, { messages }) => {
       const { items } = JSON.parse(messages.at(-1).content);
-      const source = items.find(
-        ({ title }: { title: string }) => title === "Source document",
+      expect(items).toContainEqual(
+        expect.objectContaining({ id: source.item_id, link_count: 1 }),
       );
-      const destination = items.find(
-        ({ title }: { title: string }) => title === "Destination document",
-      );
+      expect(messages.at(-1).content).not.toContain(url);
+      return {
+        tool_calls: [
+          { name: "get_item", arguments: { item_id: source.item_id } },
+        ],
+      };
+    })
+    .mockImplementationOnce(async (_model, { messages }) => {
+      const { item } = JSON.parse(messages.at(-1).content);
+      expect(item.links[0].url).toBe(url);
       return {
         tool_calls: [
           {
             name: "update_item",
-            arguments: { item_id: destination.id, ref_url: source.ref_url },
+            arguments: { item_id, links: [{ url: item.links[0].url }] },
           },
         ],
       };
@@ -321,8 +331,8 @@ it("copies the complete reference URL from a canvas search to another item", asy
     changes: [{ type: "item", id: item_id }],
   });
   expect(
-    (await workspace.getCanvas({ query: "Destination document" })).items,
-  ).toMatchObject([{ ref_url }]);
+    JSON.parse((await workspace.getItem({ item_id })).links),
+  ).toMatchObject([{ url }]);
 });
 
 it("carries short titles through command tools and clears a stale one on rename", async () => {
@@ -414,18 +424,17 @@ it("sets acceptance criteria and reports completion evidence through command too
   );
 });
 
-it("returns a tool error without partial links when the canvas result exceeds its size limit", async () => {
-  const firstUrl = `https://docs.example.test/first?share=${"a".repeat(10_000)}&view=review`;
-  const secondUrl = `https://docs.example.test/second?share=${"b".repeat(10_000)}&view=review`;
-  await workspace.addItem(human, {
-    title: "First document",
-    ref_url: firstUrl,
-  });
-  await workspace.addItem(human, {
-    title: "Second document",
-    ref_url: secondUrl,
-  });
-
+it("keeps the existing command reply size guard for large canvas results", async () => {
+  for (let index = 0; index < 15; index++) {
+    await workspace.addItem(human, {
+      title: `Document ${index}`,
+      acceptance: Array.from(
+        { length: 8 },
+        (_, rule) => `Check ${rule}: ${"a".repeat(180)}`,
+      ),
+      links: [{ url: "https://docs.example.test/document" }],
+    });
+  }
   const broad = await workspace.executeCommandTool("get_canvas", {
     query: "document",
   });
@@ -433,14 +442,11 @@ it("returns a tool error without partial links when the canvas result exceeds it
   expect(JSON.parse(broad.content)).toEqual({
     error: "Result too large. Narrow your search.",
   });
-
   const narrow = await workspace.executeCommandTool("get_canvas", {
-    query: "First document",
+    query: "Document 14",
   });
   expect(narrow).toMatchObject({ isError: false, effects: [] });
-  expect(JSON.parse(narrow.content).items).toMatchObject([
-    { ref_url: firstUrl },
-  ]);
+  expect(JSON.parse(narrow.content).items).toMatchObject([{ link_count: 1 }]);
 });
 
 const reviewQuestion =

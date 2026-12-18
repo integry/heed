@@ -1,3 +1,9 @@
+import {
+  ITEM_LINK_AMBIGUOUS_LABEL_MESSAGE,
+  ITEM_LINK_LIMIT_MESSAGE,
+  ITEM_LINK_MIXED_EDIT_MESSAGE,
+  ITEM_LINK_NOT_FOUND_MESSAGE,
+} from "@heedwork/core";
 import type { LimitError } from "./seams.js";
 
 export function apiError(status: number, code: string, message: string) {
@@ -19,6 +25,7 @@ export function workspaceOperationError(error: unknown) {
   if (
     [
       "Item not found",
+      ITEM_LINK_NOT_FOUND_MESSAGE,
       "Project not found",
       "Token not found",
       "Suggestion not found",
@@ -35,6 +42,8 @@ export function workspaceOperationError(error: unknown) {
     };
   }
   if (
+    message === ITEM_LINK_LIMIT_MESSAGE ||
+    message === ITEM_LINK_AMBIGUOUS_LABEL_MESSAGE ||
     message.includes("Undo is unavailable.") ||
     message === "This command is no longer available to undo." ||
     message.startsWith("This can no longer be undone.") ||
@@ -51,6 +60,7 @@ export function workspaceOperationError(error: unknown) {
     return { status: 409, code: "conflict", message };
   }
   if (
+    message === ITEM_LINK_MIXED_EDIT_MESSAGE ||
     message.startsWith("Shortcut:") ||
     message === "Default project not found" ||
     message.startsWith("A project cannot be placed ") ||

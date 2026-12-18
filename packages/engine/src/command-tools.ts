@@ -121,7 +121,7 @@ export function compactCanvas(
           status,
           parent_id,
           band,
-          ref_url,
+          link_count,
           acceptance,
           handoff_answer,
           handoff_note,
@@ -140,7 +140,7 @@ export function compactCanvas(
           ...(waiting_on && { waiting_on }),
           ...(waiting_on_count !== undefined && { waiting_on_count }),
           ...(ready && { ready }),
-          ...(includeDetails && ref_url && { ref_url }),
+          link_count,
           ...(includeDetails && acceptance && { acceptance }),
           ...(includeDetails &&
             handoff_answer !== undefined && {
@@ -156,7 +156,7 @@ export function compactCanvas(
 export const commandTools = [
   tool(
     "get_canvas",
-    "Find items by partial title (query), project name or ID, or parent ID. Set include_done for completed or cancelled items. A full result may hide other matches. Narrow the search or clarify before acting.",
+    "Find items by partial title (query), project name or ID, or parent ID. Set include_done for completed or cancelled items. Only link counts are listed; call get_item for complete links. A full result may hide other matches. Narrow the search or clarify before acting.",
     CanvasQuerySchema,
     (workspace, input) => {
       const limit = Math.min(input.limit, CANVAS_PAGE_SIZE);
@@ -182,14 +182,14 @@ export const commandTools = [
   ),
   tool(
     "report_progress",
-    "Change status, note, assignment or reference link for an item. Status may be active, blocked, done or cancelled. When an item waits on another item, pass that item as blocked_by_id with status blocked (or use set_dependency) instead of a bare blocked; a bare blocked needs a note saying what is blocking. To lift a block the user asks to clear, use unblock_item. When changing status to done, include evidence such as actual test or CI output if available.",
+    "Change status, note, assignment or links for an item. Attach a PR or preview in links when opened. Match an existing item by link_url if its ID is unknown. Status may be active, blocked, done or cancelled. When an item waits on another item, pass that item as blocked_by_id with status blocked (or use set_dependency) instead of a bare blocked; a bare blocked needs a note saying what is blocking. To lift a block the user asks to clear, use unblock_item. When changing status to done, include evidence such as actual test or CI output if available.",
     ReportProgressSchema,
     (workspace, input, actor) =>
       itemResult(workspace.reportProgress(actor, input)),
   ),
   tool(
     "update_item",
-    "Edit only the specified item fields. When renaming to a title longer than 24 characters, supply short_title (at most 24 characters). project takes a project name or ID. Use YYYY-MM-DD for scheduled_on; null clears the date. Pass hidden to hide or show an item.",
+    "Edit only the specified item fields. Use links to attach or update URLs, or remove_link with an exact label or URL. When renaming to a title longer than 24 characters, supply short_title (at most 24 characters). project takes a project name or ID. Use YYYY-MM-DD for scheduled_on; null clears the date. Pass hidden to hide or show an item.",
     UpdateItemSchema,
     (workspace, input, actor) => itemResult(workspace.updateItem(actor, input)),
   ),

@@ -207,21 +207,28 @@ it("validates actors, partial fields, dates, selectors and text limits", async (
   } = await stub.updateItem(human, {
     item_id,
     tags: ["testing"],
-    ref_url: "https://example.test",
+    links: [{ url: "https://example.test" }],
     time_type: "deadline",
     time_at: "2026-02-28T12:00:00+02:00",
   });
   expect(edited).toMatchObject({
     title: "🙂".repeat(200),
     tags: '["testing"]',
-    ref_url: "https://example.test",
+    links: JSON.stringify([
+      { url: "https://example.test", label: "example.test", kind: "link" },
+    ]),
     time_type: "deadline",
     time_at: "2026-02-28T12:00:00+02:00",
   });
   expect(
-    (await stub.updateItem(human, { item_id, time_at: null, ref_url: null }))
-      .items[0],
-  ).toMatchObject({ time_at: null, ref_url: null, time_type: "deadline" });
+    (
+      await stub.updateItem(human, {
+        item_id,
+        time_at: null,
+        remove_link: "https://example.test",
+      })
+    ).items[0],
+  ).toMatchObject({ time_at: null, links: "[]", time_type: "deadline" });
   await stub.reportProgress(reporter, { item_id, note: "🙂".repeat(280) });
 
   await runInDurableObject(stub, async (workspace) => {
@@ -548,7 +555,7 @@ it("reports progress, schedules active work in the workspace timezone and leaves
       await stub.reportProgress(reporter, {
         item_id,
         note: "Released",
-        ref_url: "https://example.test/pr",
+        links: [{ url: "https://example.test/pr" }],
         evidence: "No status supplied",
       })
     ).items[0],
@@ -557,7 +564,9 @@ it("reports progress, schedules active work in the workspace timezone and leaves
     completed_at: done.completed_at,
     agent_name: "CI",
     note: "Released",
-    ref_url: "https://example.test/pr",
+    links: JSON.stringify([
+      { url: "https://example.test/pr", label: "example.test", kind: "link" },
+    ]),
   });
   const cleared = await stub.reportProgress(reporter, {
     item_id,
