@@ -6,8 +6,13 @@ import {
   type Item,
   type TokenMetadata,
 } from "@heedwork/core";
-import { useResource } from "./api";
-import { McpUsage } from "./McpUsage";
+import { useResource, type Resource } from "./api";
+import {
+  formatMcpUsage,
+  McpUsage,
+  type McpUsageCounts,
+  type McpUsageSnapshot,
+} from "./McpUsage";
 import {
   agentActivity,
   connectedAgents,
@@ -436,6 +441,7 @@ function RowAddPolicy({
 
 function AgentListRow({
   row,
+  usage,
   projects,
   now,
   live,
@@ -444,6 +450,7 @@ function AgentListRow({
   setPolicy,
 }: {
   row: AgentRow;
+  usage?: McpUsageCounts;
   projects?: ReadonlyMap<string, { name: string }>;
   now: number;
   live: boolean;
@@ -513,6 +520,9 @@ function AgentListRow({
         {agentActivity(row.summary, now, projects)}
       </p>
       <p className="agent-row-meta">{agentMeta(row)}</p>
+      {usage && usage.calls > 0 && (
+        <p className="agent-row-meta">{formatMcpUsage(usage)}</p>
+      )}
       {row.kind !== "agent" && (
         <RowAddPolicy
           row={row}
@@ -532,26 +542,25 @@ function AgentListRow({
 
 function ConnectedList({
   items,
+  usage,
   projects,
-  agentsConnected,
+  tokens,
+  apps,
   now,
   live,
   save,
   addPolicy,
 }: {
   items: ReadonlyMap<string, Item>;
+  usage?: McpUsageSnapshot;
   projects?: ReadonlyMap<string, { name: string }>;
-  agentsConnected?: number;
+  tokens: Resource<TokenMetadata[]>;
+  apps: Resource<ConnectedApp[]>;
   now: number;
   live: boolean;
   save: SaveMutation;
   addPolicy: AddPolicy;
 }) {
-  const tokens = useResource<TokenMetadata[]>("/api/tokens", agentsConnected);
-  const apps = useResource<ConnectedApp[]>(
-    "/api/connected-apps",
-    agentsConnected,
-  );
   const loaded = tokens.data && apps.data;
   const rows = loaded
     ? agentRows(
@@ -571,12 +580,20 @@ function ConnectedList({
         now,
       )
     : [];
-  const list = (rows: AgentRow[]) => (
+  const usageById = new Map(
+    usage?.connections.map((connection) => [connection.id, connection]),
+  );
+  const list = (rows: AgentRow[], connected = false) => (
     <ul className="agent-list">
       {rows.map((row) => (
         <AgentListRow
           key={`${row.kind}:${row.id}`}
           row={row}
+          usage={
+            connected && row.kind !== "agent"
+              ? usageById.get(row.id)
+              : undefined
+          }
           projects={projects}
           now={now}
           live={live}
@@ -616,7 +633,7 @@ function ConnectedList({
       ) : !loaded ? (
         <p className="muted">Loading agents…</p>
       ) : rows.length ? (
-        list(rows)
+        list(rows, true)
       ) : (
         <p className="muted">No agents connected yet.</p>
       )}
@@ -634,7 +651,9 @@ export function AgentsPanel({
   close,
   showConnections,
   showMcpUsage,
+  openAtUsage,
   ask,
+  agentsConnected,
   ...list
 }: {
   close: () => void;
@@ -647,6 +666,7 @@ export function AgentsPanel({
   showConnections: boolean;
   /** Usage is restricted to the workspace owner. */
   showMcpUsage?: boolean;
+  openAtUsage?: boolean;
   items: ReadonlyMap<string, Item>;
   projects?: ReadonlyMap<string, { name: string }>;
   agentsConnected?: number;
@@ -656,6 +676,31 @@ export function AgentsPanel({
   live: boolean;
   save: SaveMutation;
 }) {
+  const canShowUsage = showConnections && showMcpUsage;
+  const tokens = useResource<TokenMetadata[]>(
+    showConnections ? "/api/tokens" : null,
+    agentsConnected,
+  );
+  const apps = useResource<ConnectedApp[]>(
+    showConnections ? "/api/connected-apps" : null,
+    agentsConnected,
+  );
+  const usage = useResource<McpUsageSnapshot>(
+    canShowUsage ? "/api/mcp-usage" : null,
+  );
+  // A hosted frontend can briefly be newer than its API. An unexpected
+  // response must not prevent the owner from viewing and managing connections.
+  const snapshot =
+    usage.data?.totals &&
+    Array.isArray(usage.data.tools) &&
+    Array.isArray(usage.data.connections)
+      ? usage.data
+      : undefined;
+  const usageError =
+    usage.error ??
+    (usage.data && !snapshot
+      ? new Error("Unexpected MCP usage response")
+      : undefined);
   return (
     <Panel title="Agents" close={close} className="agents-panel">
       {showConnections && (
@@ -665,8 +710,16 @@ export function AgentsPanel({
           save={list.save}
         />
       )}
-      {showConnections && <ConnectedList {...list} />}
-      {showConnections && showMcpUsage && <McpUsage />}
+      {showConnections && (
+        <ConnectedList {...list} tokens={tokens} apps={apps} usage={snapshot} />
+      )}
+      {canShowUsage && (
+        <McpUsage
+          resource={{ ...usage, data: snapshot, error: usageError }}
+          openAtUsage={openAtUsage}
+          connectionsLoading={tokens.loading || apps.loading}
+        />
+      )}
       <ConnectInstructions showList={showConnections} />
       {showConnections && (
         <section className="agents-section" aria-labelledby="agents-ask">

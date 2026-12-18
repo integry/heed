@@ -1,25 +1,40 @@
-import { useState } from "react";
-import { useResource } from "./api";
+import { useEffect, useRef } from "react";
+import type { Resource } from "./api";
 
-interface UsageCounts {
+export interface McpUsageCounts {
   calls: number;
   estimated_input_tokens: number;
   estimated_output_tokens: number;
 }
 
-interface UsageSnapshot {
+export interface McpUsageSnapshot {
   days: number;
-  totals: UsageCounts;
-  tools: (UsageCounts & { tool: string })[];
-  connections: (UsageCounts & { id: string; label: string })[];
+  totals: McpUsageCounts;
+  tools: (McpUsageCounts & { tool: string })[];
+  connections: (McpUsageCounts & { id: string; label: string })[];
 }
 
-interface UsageRow extends UsageCounts {
+interface UsageRow extends McpUsageCounts {
   key: string;
   label: string;
 }
 
 const count = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+const compact = new Intl.NumberFormat(undefined, {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+export function formatMcpUsage({
+  calls,
+  estimated_input_tokens,
+  estimated_output_tokens,
+}: McpUsageCounts) {
+  const tokens = compact.format(
+    estimated_input_tokens + estimated_output_tokens,
+  );
+  return `${count.format(calls)} ${calls === 1 ? "call" : "calls"} · ~${tokens} tokens this week`;
+}
 
 /** Look first at the tools and connections with the largest estimated overhead. */
 function byEstimatedUsage(a: UsageRow, b: UsageRow) {
@@ -67,10 +82,12 @@ function UsageTable({
   );
 }
 
-function UsageDetails() {
-  const { data, error, loading, reload } =
-    useResource<UsageSnapshot>("/api/mcp-usage");
-
+function UsageDetails({
+  data,
+  error,
+  loading,
+  reload,
+}: Resource<McpUsageSnapshot>) {
   return (
     <div className="mcp-usage-content" aria-busy={loading}>
       <div className="mcp-usage-heading">
@@ -124,17 +141,16 @@ function UsageDetails() {
             code
           />
           {data.connections.length > 0 && (
-            <details className="mcp-usage-connections">
-              <summary>By connection</summary>
+            <div className="mcp-usage-connections">
               <UsageTable
-                heading="Named connections"
+                heading="By connection"
                 rows={data.connections.map((row) => ({ ...row, key: row.id }))}
               />
               <p className="muted">
                 Workspace totals can include calls not listed under a named
                 connection.
               </p>
-            </details>
+            </div>
           )}
         </>
       ) : data ? (
@@ -144,16 +160,68 @@ function UsageDetails() {
   );
 }
 
-/** Read the snapshot only while expanded. There is no background polling. */
-export function McpUsage() {
-  const [open, setOpen] = useState(false);
+/** Shares the dialog's snapshot with the connected rows. No background polling. */
+export function McpUsage({
+  resource,
+  openAtUsage,
+  connectionsLoading,
+}: {
+  resource: Resource<McpUsageSnapshot>;
+  openAtUsage?: boolean;
+  connectionsLoading?: boolean;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const initialScroll = useRef<number | null>(null);
+  useEffect(() => {
+    if (!openAtUsage) return;
+    // The parent opens its modal in an effect; scroll once it can be laid out.
+    const frame = requestAnimationFrame(() => {
+      const target = heading.current;
+      const dialog = target?.closest("dialog");
+      if (!target || !dialog) return;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView?.({ block: "start" });
+      initialScroll.current = dialog.scrollTop;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [openAtUsage]);
+  useEffect(() => {
+    if (!openAtUsage || connectionsLoading) return;
+    const frame = requestAnimationFrame(() => {
+      const previousScroll = initialScroll.current;
+      initialScroll.current = null;
+      const target = heading.current;
+      const dialog = target?.closest("dialog");
+      if (
+        previousScroll === null ||
+        !target ||
+        document.activeElement !== target ||
+        !dialog ||
+        dialog.scrollTop !== previousScroll
+      )
+        return;
+      // The async connection list can grow above the focused heading. Make
+      // one correction only if the user hasn't moved the focus or scroll.
+      const bounds = target.getBoundingClientRect();
+      const top = dialog.getBoundingClientRect().top + dialog.clientTop;
+      if (bounds.top < top || bounds.bottom > top + dialog.clientHeight)
+        target.scrollIntoView?.({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [openAtUsage, connectionsLoading]);
   return (
-    <details
+    <section
       className="agents-section mcp-usage"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      aria-labelledby="agents-mcp-usage"
     >
-      <summary>MCP usage</summary>
-      {open && <UsageDetails />}
-    </details>
+      <h3
+        id="agents-mcp-usage"
+        ref={heading}
+        tabIndex={openAtUsage ? -1 : undefined}
+      >
+        Usage · last 7 days
+      </h3>
+      <UsageDetails {...resource} />
+    </section>
   );
 }

@@ -370,6 +370,97 @@ it.each([true, false])(
   },
 );
 
+it.each(["owner", "editor"])(
+  "adds the hosted Usage & billing deep link only for the workspace %s",
+  async (role) => {
+    fetchSession.mockImplementation(async (path: string) => {
+      if (path === "/api/me")
+        return Response.json({
+          workspaceId: "default",
+          role,
+          user: {
+            id: "user-1",
+            name: "Fixture",
+            email: "fixture@example.test",
+          },
+        });
+      if (path === "/api/mcp-usage")
+        return Response.json({
+          days: 7,
+          totals: {
+            calls: 0,
+            estimated_input_tokens: 0,
+            estimated_output_tokens: 0,
+          },
+          tools: [],
+          connections: [],
+        });
+      return Response.json([]);
+    });
+    const scrolled = vi.fn();
+    const previous = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollIntoView",
+    );
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrolled,
+    });
+    try {
+      mountHost({
+        extraSettingsScreens: [
+          {
+            id: "plan",
+            label: "Hosted plan",
+            group: "usage",
+            component: () => <p>Hosted meter</p>,
+          },
+        ],
+      });
+      fireEvent.click(await findMenuAction("Settings"));
+      const settings = screen.getByRole("dialog", { name: "Settings" });
+      expect(within(settings).getByText("Hosted meter")).toBeTruthy();
+      if (role !== "owner") {
+        expect(
+          within(settings).queryByRole("button", { name: "View agent usage" }),
+        ).toBeNull();
+        expect(
+          fetchSession.mock.calls.some(([path]) => path === "/api/mcp-usage"),
+        ).toBe(false);
+        return;
+      }
+      fireEvent.click(
+        within(settings).getByRole("button", { name: "View agent usage" }),
+      );
+      expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+      const agents = screen.getByRole("dialog", { name: "Agents" });
+      const heading = within(agents).getByRole("heading", {
+        name: "Usage · last 7 days",
+      });
+      await waitFor(() => {
+        expect(document.activeElement).toBe(heading);
+        expect(scrolled).toHaveBeenCalledWith({ block: "start" });
+      });
+      expect(
+        await within(agents).findByText(
+          "No MCP tool calls recorded in this period.",
+        ),
+      ).toBeTruthy();
+      expect(
+        fetchSession.mock.calls.filter(([path]) => path === "/api/mcp-usage"),
+      ).toHaveLength(1);
+    } finally {
+      if (previous)
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollIntoView",
+          previous,
+        );
+      else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    }
+  },
+);
+
 it("shows the host sign-in on a 401 from a host screen API call", async () => {
   fetchSession.mockImplementation(
     async () => new Response(null, { status: 401 }),
