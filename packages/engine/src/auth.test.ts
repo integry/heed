@@ -178,7 +178,7 @@ it("exchanges the Google code with PKCE and issues a sliding session", async () 
     workspaceId: "default",
     role: "owner",
     managed: false,
-    capabilities: { command: false, transcription: false },
+    capabilities: { command: false, transcription: false, attachments: false },
   });
   const refreshed = getCookie(me, SESSION_COOKIE);
   expect(refreshed).not.toBe(session);
@@ -306,7 +306,7 @@ it("only enables dev login on localhost with an explicitly configured email", as
     workspaceId: "default",
     role: "owner",
     managed: false,
-    capabilities: { command: false, transcription: false },
+    capabilities: { command: false, transcription: false, attachments: false },
   });
 
   const deployed = await request("/auth/dev-login", {

@@ -52,6 +52,8 @@ export function createAttachmentSchema(sql: SqlStorage) {
       state TEXT NOT NULL CHECK (state IN ('reserved', 'uploading', 'ready', 'removed')),
       digest TEXT,
       until INTEGER,
+      retry_at INTEGER,
+      retry_count INTEGER NOT NULL DEFAULT 0,
       CHECK ((width IS NULL AND height IS NULL) OR (width > 0 AND height > 0)),
       CHECK (state <> 'reserved' OR (digest IS NOT NULL AND until IS NOT NULL)),
       CHECK (state <> 'uploading' OR (digest IS NULL AND until IS NOT NULL)),
@@ -284,10 +286,12 @@ export class AttachmentLedger {
       const rows = this.sql
         .exec<{ id: string }>(
           `SELECT id FROM attachments
-         WHERE (state = 'removed' AND (until IS NULL OR until <= ?1))
-            OR (state = 'uploading' AND until <= ?1)
+         WHERE ((state = 'removed' AND (until IS NULL OR until <= ?1))
+            OR (state = 'uploading' AND until <= ?1))
+            AND (retry_at IS NULL OR retry_at <= ?2)
          ORDER BY created_at, id LIMIT 50`,
           now - ATTACHMENT_DRAIN_MS,
+          now,
         )
         .toArray();
       for (const { id } of rows) {
@@ -305,13 +309,24 @@ export class AttachmentLedger {
       .exec<{ when_ms: number | null }>(
         `SELECT MIN(CASE
           WHEN state = 'reserved' THEN until
-          WHEN until IS NULL THEN ?1
+          WHEN until IS NULL THEN COALESCE(retry_at, ?1)
           ELSE until + ?2 END) AS when_ms
         FROM attachments WHERE state <> 'ready'`,
         now,
         ATTACHMENT_DRAIN_MS,
       )
       .one().when_ms;
+  }
+
+  retryRemoval(id: string, now = Date.now()) {
+    this.sql.exec(
+      `UPDATE attachments
+       SET retry_at = ? + MIN(3600000, 60000 * (1 << retry_count)),
+           retry_count = MIN(retry_count + 1, 6)
+       WHERE id = ? AND state = 'removed'`,
+      now,
+      id,
+    );
   }
 
   confirmRemoved(id: string) {

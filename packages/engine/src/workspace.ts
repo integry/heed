@@ -1245,8 +1245,12 @@ export class Workspace<
     return this.ctx.blockConcurrencyWhile(async () => {
       await this.revokeWorkspaceGrants?.();
       this.#resetGeneration++;
+      await this.ctx.storage.deleteAlarm();
       if (this.#attachments.hasEntries()) {
         resetWorkspaceWithAttachments(this.ctx.storage);
+        const next = this.#attachments.nextCleanupAt();
+        if (next !== null)
+          await this.#keepAttachmentAlarm(Math.max(Date.now() + 60_000, next));
         this.#scheduleAttachmentCleanup();
       } else {
         await this.ctx.storage.deleteAll();
@@ -1641,10 +1645,13 @@ export class Workspace<
     return true;
   }
 
-  async #keepAttachmentAlarm(when: number) {
+  async #keepAttachmentAlarm(when: number, generation = this.#resetGeneration) {
     if (!this.attachmentStore) return;
     const existing = await this.ctx.storage.getAlarm();
-    if (existing === null || existing > when)
+    if (
+      generation === this.#resetGeneration &&
+      (existing === null || existing > when)
+    )
       await this.ctx.storage.setAlarm(when);
   }
 
@@ -1661,20 +1668,28 @@ export class Workspace<
       this.#attachmentCleanupAgain = true;
       return;
     }
+    const generation = this.#resetGeneration;
     this.#attachmentCleanup = Promise.resolve()
       .then(async () => {
+        if (generation !== this.#resetGeneration) return;
         // Keep a persisted retry if storage fails or this wake is interrupted.
         const earliest = this.#attachments.nextCleanupAt();
         if (earliest === null) return;
         await this.#keepAttachmentAlarm(
           Math.max(Date.now() + 60_000, earliest),
+          generation,
         );
+        if (generation !== this.#resetGeneration) return;
         for (const id of this.#attachments.dueForCleanup()) {
+          if (generation !== this.#resetGeneration) return;
           try {
             await store.delete(attachmentKey(workspaceId, id));
-            this.#attachments.confirmRemoved(id);
+            if (generation === this.#resetGeneration)
+              this.#attachments.confirmRemoved(id);
           } catch {
-            // The tombstone remains for the next ordinary reconcile.
+            // Persist backoff per failed object so old failures cannot starve the next batch.
+            if (generation === this.#resetGeneration)
+              this.#attachments.retryRemoval(id);
           }
         }
       })

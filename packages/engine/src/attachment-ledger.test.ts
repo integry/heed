@@ -162,3 +162,29 @@ it("adds v23 attachment metadata to an existing v22 workspace without changing l
     ).toBe(true);
   });
 });
+
+it("caps each cleanup batch and lets later objects proceed during per-object backoff", async () => {
+  const { stub, itemId } = await setup();
+  await runInDurableObject(stub, (_, { storage }) => {
+    const ledger = new AttachmentLedger(storage);
+    const ids = Array.from({ length: 60 }, (_, i) => {
+      const row = request(itemId);
+      storage.sql.exec(
+        `INSERT INTO attachments (id, name, mime, bytes, created_by, created_kind, created_at, state)
+         VALUES (?, 'fixture.txt', 'text/plain', 1, 'fixture', 'human', ?, 'removed')`,
+        row.id,
+        start + i,
+      );
+      return row.id;
+    });
+    const batch = ledger.dueForCleanup(start);
+    expect(batch).toEqual(ids.slice(0, 50));
+    ledger.retryRemoval(batch[0], start);
+    for (const id of batch.slice(1)) ledger.confirmRemoved(id);
+    expect(ledger.dueForCleanup(start)).toEqual(ids.slice(50));
+    for (const id of ids.slice(50)) ledger.confirmRemoved(id);
+    expect(ledger.nextCleanupAt(start)).toBe(start + 60_000);
+    expect(ledger.dueForCleanup(start)).toEqual([]);
+    expect(ledger.dueForCleanup(start + 60_000)).toEqual([batch[0]]);
+  });
+});

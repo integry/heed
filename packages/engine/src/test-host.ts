@@ -66,7 +66,23 @@ export class HostedWorkspace extends Workspace {
 export class AttachmentTestWorkspace extends Workspace<
   WorkspaceEnv & { TEST_ATTACHMENTS: R2Bucket }
 > {
+  #failAttachmentDelete = false;
+
+  failNextAttachmentDelete() {
+    this.#failAttachmentDelete = true;
+  }
+
   protected override get attachmentStore() {
-    return r2Attachments(this.env.TEST_ATTACHMENTS);
+    const store = r2Attachments(this.env.TEST_ATTACHMENTS);
+    return {
+      ...store,
+      delete: async (key: string) => {
+        if (this.#failAttachmentDelete) {
+          this.#failAttachmentDelete = false;
+          throw new Error("Synthetic storage outage");
+        }
+        await store.delete(key);
+      },
+    };
   }
 }

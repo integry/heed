@@ -353,14 +353,19 @@ export function resetWorkspaceWithAttachments(storage: DurableObjectStorage) {
     const tables = sql
       .exec<{ name: string }>(
         `SELECT name FROM sqlite_schema WHERE type = 'table'
-         AND name <> 'attachments' AND name NOT LIKE 'sqlite_%'`,
+         AND name <> 'attachments'
+         AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'`,
       )
       .toArray();
     for (const { name } of tables) {
-      // The schema is ours, not supplied by an operator or request.
-      if (!/^[a-z_]+$/.test(name))
-        throw new Error("Unexpected workspace table");
-      sql.exec(`DELETE FROM "${name}"`);
+      // SQLite identifiers can contain quotes; do not address reserved storage tables.
+      sql.exec(`DELETE FROM "${name.replaceAll('"', '""')}"`);
+    }
+    // SQLite-backed Durable Objects can clear KV in this same SQL transaction.
+    for (;;) {
+      const keys = Array.from(storage.kv.list({ limit: 128 }), ([key]) => key);
+      if (!keys.length) break;
+      for (const key of keys) storage.kv.delete(key);
     }
     seedWorkspace(sql);
     writeVersion(sql);

@@ -12,10 +12,10 @@ import { ATTACHMENT_DEFAULT_ALLOWANCE } from "./attachment-limits";
 import { attachmentKey, r2Attachments } from "./attachment-storage";
 import { tokenParts } from "./token-secrets";
 import type { UsageEvent } from "./seams";
-import type { Workspace } from "./workspace";
+import type { AttachmentTestWorkspace } from "./test-host";
 
 const local = env as Env & {
-  ATTACHMENT_WORKSPACE: DurableObjectNamespace<Workspace>;
+  ATTACHMENT_WORKSPACE: DurableObjectNamespace<AttachmentTestWorkspace>;
   TEST_ATTACHMENTS: R2Bucket;
 };
 const origin = "https://heed.test";
@@ -301,6 +301,47 @@ it("persists a reconciliation wake and cleans an interrupted upload while the wo
   });
   await local.TEST_ATTACHMENTS.put(key, "x");
   expect(await local.TEST_ATTACHMENTS.get(key)).not.toBeNull();
+  expect(await runDurableObjectAlarm(f.workspace)).toBe(true);
+  expect(await local.TEST_ATTACHMENTS.get(key)).toBeNull();
+});
+
+it("clears legacy KV and activity on reset and durably retries cleanup of a real attachment", async () => {
+  const f = await fixture();
+  const saved = await f.upload(fixturePng);
+  expect(saved.status).toBe(201);
+  const { id } = await saved.json<{ id: string }>();
+  const key = attachmentKey(f.workspaceId, id);
+  const oldAlarm = Date.now() + 900_000;
+  await runInDurableObject(f.workspace, async (_, { storage }) => {
+    await storage.put("grant", "old grant");
+    storage.kv.put("other-state", { old: true });
+    await storage.setAlarm(oldAlarm);
+  });
+  await f.workspace.failNextAttachmentDelete();
+  await f.workspace.resetWorkspace();
+  expect(await f.workspace.getAttachment(id)).toBeUndefined();
+  expect(await local.TEST_ATTACHMENTS.get(key)).not.toBeNull();
+  const tokenCheck = await f.request("/mcp", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${f.token}`,
+      "Content-Type": "application/json",
+    },
+    body: "{}",
+  });
+  expect(tokenCheck.status).toBe(401);
+  await runInDurableObject(f.workspace, async (_, { storage }) => {
+    expect(await storage.get("grant")).toBeUndefined();
+    expect(storage.kv.get("other-state")).toBeUndefined();
+    const alarm = await storage.getAlarm();
+    expect(alarm).not.toBeNull();
+    expect(alarm).toBeLessThan(oldAlarm);
+    storage.sql.exec(
+      "UPDATE attachments SET retry_at = ? WHERE id = ?",
+      Date.now(),
+      id,
+    );
+  });
   expect(await runDurableObjectAlarm(f.workspace)).toBe(true);
   expect(await local.TEST_ATTACHMENTS.get(key)).toBeNull();
 });
