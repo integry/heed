@@ -1,4 +1,6 @@
 import { Workspace } from "./workspace";
+import type { WorkspaceEnv } from "./workspace";
+import { r2Attachments } from "./attachment-storage";
 import type { Limits, UsageEvent, UsageSink } from "./seams";
 
 export { default, Workspace } from "./worker";
@@ -58,5 +60,29 @@ export class HostedWorkspace extends Workspace {
 
   pushEvents() {
     return this.#events;
+  }
+}
+
+export class AttachmentTestWorkspace extends Workspace<
+  WorkspaceEnv & { TEST_ATTACHMENTS: R2Bucket }
+> {
+  #failAttachmentDelete = false;
+
+  failNextAttachmentDelete() {
+    this.#failAttachmentDelete = true;
+  }
+
+  protected override get attachmentStore() {
+    const store = r2Attachments(this.env.TEST_ATTACHMENTS);
+    return {
+      ...store,
+      delete: async (key: string) => {
+        if (this.#failAttachmentDelete) {
+          this.#failAttachmentDelete = false;
+          throw new Error("Synthetic storage outage");
+        }
+        await store.delete(key);
+      },
+    };
   }
 }

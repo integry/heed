@@ -1,3 +1,8 @@
+import {
+  attachmentRefusal,
+  openAttachmentAllowance,
+} from "./attachment-limits.js";
+import type { AttachmentLimitsEnv } from "./attachment-limits.js";
 import { openSessionId } from "./auth.js";
 import { readBearer } from "./agent-auth.js";
 import { LimitError, OpenLimitRefusal, OpenPushAllowance } from "./seams.js";
@@ -5,7 +10,7 @@ import type { Limits } from "./seams.js";
 import { hashSecret } from "./token-secrets.js";
 import type { SeamContext } from "./app.js";
 
-export interface BasicLimitsEnv {
+export interface BasicLimitsEnv extends AttachmentLimitsEnv {
   TOKEN_RATE_LIMITER: RateLimit;
   TOKEN_RATE_LIMIT_PER_MINUTE?: string;
   COMMAND_RATE_LIMIT_PER_MINUTE?: string;
@@ -30,12 +35,33 @@ export function basicLimits(
   { request, session, workspace }: SeamContext,
 ): Limits {
   return {
-    async check(workspaceId, action) {
+    async check(workspaceId, action, attachment) {
+      if (action === "attachment.create") {
+        if (!attachment)
+          return {
+            ok: false,
+            reason: "Attachment limits require file metadata.",
+          };
+        try {
+          const reason = attachmentRefusal(
+            attachment,
+            openAttachmentAllowance(env),
+          );
+          return reason ? { ok: false, reason } : { ok: true };
+        } catch {
+          return { ok: false, reason: "Attachment limits are misconfigured." };
+        }
+      }
       if (action === "connect") {
         const path = new URL(request.url).pathname;
+        const attachment = path.startsWith("/api/attachments/");
         const token =
-          (path === "/mcp" || path === "/api/report") && readBearer(request);
-        if (token && (path === "/mcp" || request.method === "POST")) {
+          (path === "/mcp" || path === "/api/report" || attachment) &&
+          readBearer(request);
+        if (
+          token &&
+          (path === "/mcp" || attachment || request.method === "POST")
+        ) {
           const limit = Number(env.TOKEN_RATE_LIMIT_PER_MINUTE ?? 60);
           if (!Number.isInteger(limit) || limit < 1 || limit > 1_000)
             throw new Error(

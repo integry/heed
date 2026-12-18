@@ -133,6 +133,7 @@ import { matchItem, parseViewCommand } from "./view-commands";
 import { shortWeekday } from "./radar-drop-target";
 import { RADAR_BANDS, RADAR_LABELS, scheduleForRing } from "./radar-geometry";
 import { commandUndo } from "./command-undo";
+import { ItemAttachments } from "./ItemAttachments";
 import { createWorkspaceConnection } from "./workspace-connection";
 import {
   dateLabel,
@@ -194,7 +195,7 @@ type Session =
       role: string;
       managed?: boolean;
       workspaceId: string;
-      capabilities: CommandCapabilities;
+      capabilities: CommandCapabilities & { attachments?: boolean };
       solv?: SolvConfig;
     };
 
@@ -2826,6 +2827,19 @@ function Workspace({
                     item={view.items.get(inspected.id) ?? inspected}
                     {...inspectedCard}
                     activity={activity}
+                    attachments={
+                      capabilities.attachments === true ? (
+                        <ItemAttachments
+                          itemId={inspected.id}
+                          revision={`${state.snapshotRevision}:${state.attachmentRevision}`}
+                          canEdit={canEdit}
+                        />
+                      ) : capabilities.attachments === false ? (
+                        <p className="item-attachments-hint">
+                          Attachments are not configured.
+                        </p>
+                      ) : undefined
+                    }
                     titleEditRequest={selectedItem?.titleEditRequest}
                     titleEditEnded={() =>
                       updateSelectedItem((current) =>
@@ -3404,6 +3418,10 @@ export function App({
             capabilities: {
               command: capabilities?.command === true,
               transcription: capabilities?.transcription === true,
+              attachments:
+                typeof capabilities?.attachments === "boolean"
+                  ? capabilities.attachments
+                  : undefined,
             },
           });
       } catch {

@@ -3,10 +3,11 @@ import {
   describeItemLink,
   INBOX_PROJECT_ID,
 } from "@heedwork/core";
+import { createAttachmentSchema } from "./attachment-ledger.js";
 import { createMcpUsageSchema } from "./mcp-usage.js";
 
 /** The schema version `createSchema` writes and every request expects. */
-export const WORKSPACE_SCHEMA_VERSION = 22;
+export const WORKSPACE_SCHEMA_VERSION = 23;
 
 /** Creates the current schema in an empty workspace and seeds Inbox. */
 function createSchema(sql: SqlStorage): void {
@@ -157,11 +158,16 @@ function createSchema(sql: SqlStorage): void {
     CREATE INDEX idx_tokens_hash_prefix ON tokens (substr(secret_hash, 1, 16));
     CREATE INDEX idx_oauth_used_refresh_grant ON oauth_used_refresh_tokens(grant_id);
 
-    -- UTC is the read fallback until the first signed-in browser sets a timezone.
-    INSERT INTO settings (key, value) VALUES ('guidance', '');
   `);
   createMcpUsageSchema(sql);
   createSuggestionsTable(sql);
+  createAttachmentSchema(sql);
+  seedWorkspace(sql);
+}
+
+function seedWorkspace(sql: SqlStorage) {
+  // UTC is the read fallback until the first signed-in browser sets a timezone.
+  sql.exec("INSERT INTO settings (key, value) VALUES ('guidance', '')");
   sql.exec(
     "INSERT INTO projects (id, name) VALUES (?, 'Inbox')",
     INBOX_PROJECT_ID,
@@ -290,7 +296,8 @@ function writeVersion(sql: SqlStorage): void {
  * served: an empty one gets the current schema, version 18 first drops the
  * sample flags, versions 18 and 19 get MCP measurement, and versions 18 to
  * 20 get the add policy and suggestions, then v18–21 replace the single
- * reference URL with the item links column. A workspace
+ * reference URL with the item links column. Versions 18–22 then gain the
+ * attachment ledger. A workspace
  * already at the current version is left alone; other versions are refused.
  */
 export function migrateWorkspace(storage: DurableObjectStorage): void {
@@ -318,12 +325,13 @@ export function migrateWorkspace(storage: DurableObjectStorage): void {
     .toArray()[0]?.value;
   const version = Number(stored ?? 0);
   if (version === WORKSPACE_SCHEMA_VERSION) return;
-  if (Number.isInteger(version) && version >= 18 && version <= 21) {
+  if (Number.isInteger(version) && version >= 18 && version <= 22) {
     storage.transactionSync(() => {
       if (version === 18) dropSampleFlags(sql);
       if (version < 20) createMcpUsageSchema(sql);
       if (version < 21) addSuggestions(sql);
-      migrateItemLinks(sql);
+      if (version < 22) migrateItemLinks(sql);
+      createAttachmentSchema(sql);
       writeVersion(sql);
     });
     return;
@@ -333,4 +341,33 @@ export function migrateWorkspace(storage: DurableObjectStorage): void {
       ? `Workspace schema v${version} is newer than this engine supports (v${WORKSPACE_SCHEMA_VERSION})`
       : `Workspace schema v${stored ?? 0} is no longer supported`,
   );
+}
+
+/** Keep external object cleanup evidence across a complete workspace reset. */
+export function resetWorkspaceWithAttachments(storage: DurableObjectStorage) {
+  const { sql } = storage;
+  storage.transactionSync(() => {
+    sql.exec("PRAGMA defer_foreign_keys = ON");
+    // Removing items first tombstones their objects, including uploads in flight.
+    sql.exec("DELETE FROM items");
+    const tables = sql
+      .exec<{ name: string }>(
+        `SELECT name FROM sqlite_schema WHERE type = 'table'
+         AND name <> 'attachments'
+         AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'`,
+      )
+      .toArray();
+    for (const { name } of tables) {
+      // SQLite identifiers can contain quotes; do not address reserved storage tables.
+      sql.exec(`DELETE FROM "${name.replaceAll('"', '""')}"`);
+    }
+    // SQLite-backed Durable Objects can clear KV in this same SQL transaction.
+    for (;;) {
+      const keys = Array.from(storage.kv.list({ limit: 128 }), ([key]) => key);
+      if (!keys.length) break;
+      for (const key of keys) storage.kv.delete(key);
+    }
+    seedWorkspace(sql);
+    writeVersion(sql);
+  });
 }

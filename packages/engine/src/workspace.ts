@@ -178,7 +178,10 @@ import type {
   PushSubscriptionInput,
 } from "./web-push.js";
 import { basicPushCap } from "./basic-limits.js";
-import { migrateWorkspace } from "./workspace-migrations.js";
+import {
+  migrateWorkspace,
+  resetWorkspaceWithAttachments,
+} from "./workspace-migrations.js";
 import { readEvent, streamWorkspaceExport } from "./workspace-export.js";
 import type { EventRow } from "./workspace-export.js";
 import { OAuthStorage } from "./oauth-storage.js";
@@ -187,6 +190,20 @@ import type {
   OAuthClient,
   OAuthExchange,
 } from "./oauth-storage.js";
+import { AttachmentLedger } from "./attachment-ledger.js";
+import type {
+  AttachmentIntent,
+  AttachmentSubject,
+} from "./attachment-ledger.js";
+import type {
+  AttachmentAllowance,
+  AttachmentLimitContext,
+} from "./attachment-limits.js";
+import { attachmentKey, r2Attachments } from "./attachment-storage.js";
+import type { AttachmentStore } from "./attachment-storage.js";
+import { attachmentInfo } from "./attachment-http.js";
+import type { RasterSize } from "./attachment-raster.js";
+import type { AttachmentMcpOptions } from "./attachment-mcp.js";
 import { handleMcp, mcpLimits } from "./mcp.js";
 import { McpUsage } from "./mcp-usage.js";
 import type { McpLimitCheck } from "./mcp.js";
@@ -274,7 +291,7 @@ const MOVE_FIELDS = ["scheduled_on", "project_id", "parent_id"] as const;
 
 type ItemPatch = Partial<Omit<Item, "id" | "created_at" | "updated_at">>;
 type ItemEdit = Partial<AddItemInput & UpdateItemInput>;
-export type WorkspaceEnv = PushEnv;
+export type WorkspaceEnv = PushEnv & { ATTACHMENTS?: R2Bucket };
 type HumanActor = Extract<Actor, { kind: "human" }>;
 const UNDO_FINISH_WINDOW_MS = 10 * 60 * 1000;
 
@@ -411,17 +428,28 @@ export class Workspace<
   /** Hosted auth can revoke grants kept outside this Durable Object's storage. */
   protected revokeWorkspaceGrants?(): Promise<void>;
 
+  /** Hosts providing custom storage use the same private namespace for cleanup. */
+  protected get attachmentStore(): AttachmentStore | undefined {
+    return this.env.ATTACHMENTS
+      ? r2Attachments(this.env.ATTACHMENTS)
+      : undefined;
+  }
+
+  #attachmentCleanup?: Promise<void>;
+  #attachmentCleanupAgain = false;
   #commandEffects?: CommandEffect[];
   #deferredBroadcasts?: WorkspaceMessage[];
   #resetGeneration = 0;
 
   readonly #sql: SqlStorage;
+  readonly #attachments: AttachmentLedger;
   readonly #mcpUsage: McpUsage;
   readonly #oauth: OAuthStorage;
 
   constructor(ctx: DurableObjectState, env: Bindings) {
     super(ctx, env);
     this.#sql = ctx.storage.sql;
+    this.#attachments = new AttachmentLedger(ctx.storage);
     this.#mcpUsage = new McpUsage(this.#sql);
     this.#oauth = new OAuthStorage(ctx.storage, ctx.id.name);
     ctx.setWebSocketAutoResponse(
@@ -883,6 +911,7 @@ export class Workspace<
     actor: Actor,
     name: string,
     input: unknown,
+    attachmentOrigin?: string,
   ): Promise<Record<string, unknown>> {
     const tool = workspaceTools.find((candidate) => candidate.name === name);
     if (!tool) throw new Error("Unknown tool");
@@ -892,8 +921,24 @@ export class Workspace<
       const { path, message } = parsed.error.issues[0];
       throw new Error([path.join("."), message].filter(Boolean).join(": "));
     }
+    const result = await tool.run(this, parsed.data, actor);
+    if (
+      name === "get_item" &&
+      attachmentOrigin &&
+      result.item &&
+      typeof result.item === "object"
+    ) {
+      const item = result.item as { id: string };
+      result.item = {
+        ...item,
+        attachments: this.#attachments.list(item.id).map((row) => {
+          const info = attachmentInfo(row);
+          return { ...info, url: new URL(info.url, attachmentOrigin).href };
+        }),
+      };
+    }
     return {
-      ...(await tool.run(this, parsed.data, actor)),
+      ...result,
       guidance_updated_at: this.getGuidance().guidance_updated_at,
     };
   }
@@ -1200,8 +1245,17 @@ export class Workspace<
     return this.ctx.blockConcurrencyWhile(async () => {
       await this.revokeWorkspaceGrants?.();
       this.#resetGeneration++;
-      await this.ctx.storage.deleteAll();
-      migrateWorkspace(this.ctx.storage);
+      await this.ctx.storage.deleteAlarm();
+      if (this.#attachments.hasEntries()) {
+        resetWorkspaceWithAttachments(this.ctx.storage);
+        const next = this.#attachments.nextCleanupAt();
+        if (next !== null)
+          await this.#keepAttachmentAlarm(Math.max(Date.now() + 60_000, next));
+        this.#scheduleAttachmentCleanup();
+      } else {
+        await this.ctx.storage.deleteAll();
+        migrateWorkspace(this.ctx.storage);
+      }
       await this.ctx.storage.sync();
       onReset?.();
       for (const socket of this.ctx.getWebSockets()) {
@@ -1309,8 +1363,9 @@ export class Workspace<
 
   async verifyToken(
     secret: string,
+    resource?: string,
   ): Promise<Extract<Actor, { kind: "agent" }> | null> {
-    return (await this.#verifyAgentToken(secret))?.actor ?? null;
+    return (await this.#verifyAgentToken(secret, resource))?.actor ?? null;
   }
 
   registerOAuthClient(client: OAuthClient) {
@@ -1368,6 +1423,7 @@ export class Workspace<
     secret: string,
     check: McpLimitCheck,
     checkUnwanted?: UnwantedCheckCallback,
+    attachments?: AttachmentMcpOptions,
   ) {
     const generation = this.#resetGeneration;
     const resource = new URL("/mcp", request.url).href;
@@ -1402,6 +1458,16 @@ export class Workspace<
       recordJudgingInput: (input) => judgingInputs.push(input),
       checkUnwanted,
       oauth: verified.oauth,
+      attachments: attachments && {
+        ...attachments,
+        authorized: async () => {
+          const current = await this.#verifyAgentToken(secret, resource);
+          return (
+            generation === this.#resetGeneration &&
+            current?.actor.token_id === verified.actor.token_id
+          );
+        },
+      },
     });
     return { response, writes, judgingInputs };
   }
@@ -1517,6 +1583,126 @@ export class Workspace<
     };
   }
 
+  async reserveAttachment(
+    intent: AttachmentIntent,
+    allowance: AttachmentAllowance,
+    check?: (context: AttachmentLimitContext) => Promise<string | null>,
+  ) {
+    const generation = this.#resetGeneration;
+    if (check) {
+      const refusal = await check(this.#attachments.limitContext(intent));
+      if (refusal) return { ok: false, reason: refusal } as const;
+    }
+    if (generation !== this.#resetGeneration)
+      return { ok: false, reason: "Workspace changed; try again." } as const;
+    const reservation = this.#attachments.reserve(intent, allowance);
+    // Persist a cleanup wake before acknowledging pending objects, independent of user activity.
+    if (reservation.ok) await this.#keepAttachmentAlarm(reservation.expiresAt);
+    return reservation;
+  }
+
+  async beginAttachment(intent: AttachmentIntent) {
+    const started = this.#attachments.begin(intent);
+    if (started) await this.#keepAttachmentAlarm(started.until);
+    return started;
+  }
+
+  finishAttachment(
+    id: string,
+    itemId: string,
+    subject: AttachmentSubject,
+    dimensions?: RasterSize,
+  ) {
+    const row = this.#attachments.finish(
+      id,
+      itemId,
+      subject,
+      Date.now(),
+      dimensions,
+    );
+    if (row) this.#broadcast({ type: "ATTACHMENTS_CHANGED", item_id: itemId });
+    return row;
+  }
+
+  abandonAttachment(id: string, subject: AttachmentSubject) {
+    this.#attachments.abandon(id, subject);
+    this.#scheduleAttachmentCleanup();
+  }
+
+  getAttachment(id: string) {
+    return this.#attachments.get(id);
+  }
+
+  listAttachments(itemId: string) {
+    this.getItem({ item_id: itemId });
+    return this.#attachments.list(itemId);
+  }
+
+  removeAttachment(id: string, itemId: string) {
+    if (!this.#attachments.remove(id, itemId)) return false;
+    this.#broadcast({ type: "ATTACHMENTS_CHANGED", item_id: itemId });
+    this.#scheduleAttachmentCleanup();
+    return true;
+  }
+
+  async #keepAttachmentAlarm(when: number, generation = this.#resetGeneration) {
+    if (!this.attachmentStore) return;
+    const existing = await this.ctx.storage.getAlarm();
+    if (
+      generation === this.#resetGeneration &&
+      (existing === null || existing > when)
+    )
+      await this.ctx.storage.setAlarm(when);
+  }
+
+  async alarm() {
+    this.#scheduleAttachmentCleanup();
+    await this.#attachmentCleanup;
+  }
+
+  #scheduleAttachmentCleanup() {
+    const store = this.attachmentStore;
+    const workspaceId = this.ctx.id.name;
+    if (!store || !workspaceId) return;
+    if (this.#attachmentCleanup) {
+      this.#attachmentCleanupAgain = true;
+      return;
+    }
+    const generation = this.#resetGeneration;
+    this.#attachmentCleanup = Promise.resolve()
+      .then(async () => {
+        if (generation !== this.#resetGeneration) return;
+        // Keep a persisted retry if storage fails or this wake is interrupted.
+        const earliest = this.#attachments.nextCleanupAt();
+        if (earliest === null) return;
+        await this.#keepAttachmentAlarm(
+          Math.max(Date.now() + 60_000, earliest),
+          generation,
+        );
+        if (generation !== this.#resetGeneration) return;
+        for (const id of this.#attachments.dueForCleanup()) {
+          if (generation !== this.#resetGeneration) return;
+          try {
+            await store.delete(attachmentKey(workspaceId, id));
+            if (generation === this.#resetGeneration)
+              this.#attachments.confirmRemoved(id);
+          } catch {
+            // Persist backoff per failed object so old failures cannot starve the next batch.
+            if (generation === this.#resetGeneration)
+              this.#attachments.retryRemoval(id);
+          }
+        }
+      })
+      .finally(() => {
+        this.#attachmentCleanup = undefined;
+        if (this.#attachmentCleanupAgain) {
+          this.#attachmentCleanupAgain = false;
+          this.#scheduleAttachmentCleanup();
+        }
+      });
+    this.ctx.waitUntil(this.#attachmentCleanup);
+  }
+
   getItem(input: LinkItemSelectorInput): Item {
     return this.#requireItem(parseInput(LinkItemSelectorSchema, input));
   }
@@ -1611,14 +1797,14 @@ export class Workspace<
 
   // Keep the project directory and canvas in a single snapshot. Don't send
   // project logos through the DO boundary or repeat these in command context.
-  getMcpCanvas(input: z.input<typeof CanvasQuerySchema>) {
+  getMcpCanvas(input: z.input<typeof CanvasQuerySchema>, attachments = false) {
     const projects = this.#sql
       .exec<{ id: string; name: string; area: string | null }>(
         "SELECT id, substr(name, 1, 120) AS name, area FROM projects ORDER BY sort, name LIMIT 201",
       )
       .toArray();
     return {
-      ...this.getCanvas(input),
+      ...this.getCanvas(input, attachments),
       projects: projects.slice(0, 200),
       projects_may_have_more: projects.length > 200,
     };
@@ -1628,7 +1814,10 @@ export class Workspace<
     return listMcpItems(this.#sql, this.ctx.id.toString(), actor, input);
   }
 
-  getCanvas(input: z.input<typeof CanvasQuerySchema> = {}) {
+  getCanvas(
+    input: z.input<typeof CanvasQuerySchema> = {},
+    attachments = false,
+  ) {
     const { project, parent_id, query, include_done, limit } = parseInput(
       CanvasQuerySchema,
       input,
@@ -1688,6 +1877,9 @@ export class Workspace<
       this.#sql,
       items.flatMap(({ id, status }) => (isTerminalStatus(status) ? [] : [id])),
     );
+    const attachmentCounts = attachments
+      ? this.#attachments.counts(items.map(({ id }) => id))
+      : undefined;
     const unwanted = this.unwantedRulesForAgents();
     return {
       guidance,
@@ -1722,6 +1914,9 @@ export class Workspace<
           status,
           parent_id,
           link_count,
+          ...(attachmentCounts && {
+            attachment_count: attachmentCounts.get(id) ?? 0,
+          }),
           agent_name,
           band: bands.get(id) ?? null,
           ...dependencyFields({ id, status }, prerequisites.get(id), now),
@@ -2805,6 +3000,7 @@ export class Workspace<
       mutation.pruneEvents = true;
       return item.id;
     });
+    this.#scheduleAttachmentCleanup();
     // `items` also lists the dependents the delete unblocked; count only the removed.
     return { ...result, deleted_count };
   }
@@ -4092,6 +4288,7 @@ export class Workspace<
     );
     // Expired suggestions are never listed; this only reclaims their rows.
     pruneSuggestions(this.#sql, now.getTime());
+    this.#scheduleAttachmentCleanup();
     this.#sql.exec(
       `INSERT INTO settings (key, value) VALUES ('events_pruned_at', ?)
        ON CONFLICT (key) DO UPDATE SET value = excluded.value`,

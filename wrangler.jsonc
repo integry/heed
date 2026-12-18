@@ -18,6 +18,8 @@
   },
   // Uncomment to use Workers AI for commands or Whisper transcription.
   // "ai": { "binding": "AI" },
+  // Optional: create a private R2 bucket, then bind it to enable item attachments.
+  // "r2_buckets": [{ "binding": "ATTACHMENTS", "bucket_name": "heed-attachments" }],
   "durable_objects": {
     "bindings": [{ "name": "WORKSPACE", "class_name": "Workspace" }],
   },

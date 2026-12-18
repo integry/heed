@@ -3572,3 +3572,41 @@ button.chat-chip:hover {
   border: 2px solid var(--project, var(--muted));
   background: transparent;
 }
+
+.item-attachments-heading,
+.item-attachment-list li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.item-attachments-hint {
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+.item-attachment-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.item-attachment-list a {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.item-attachment-list img {
+  height: 5rem;
+  max-width: 100%;
+  object-fit: contain;
+  object-position: left;
+}
+
+.item-attachment-list button {
+  flex-shrink: 0;
+}

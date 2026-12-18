@@ -18,6 +18,7 @@ export interface WorkspaceData {
 export interface WorkspaceState extends WorkspaceData {
   seq: number;
   eventRevisions: ReadonlyMap<string, number>;
+  attachmentRevision: number;
   snapshotRevision: number;
   judgeAgreementRevision: number;
   connection: "connecting" | "live" | "syncing" | "reconnecting";
@@ -33,6 +34,7 @@ export function initialWorkspaceState(): WorkspaceState {
     dependencies: new Map(),
     seq: 0,
     eventRevisions: new Map(),
+    attachmentRevision: 0,
     snapshotRevision: 0,
     judgeAgreementRevision: 0,
     connection: "connecting",
@@ -132,6 +134,8 @@ export function receiveMessage(
     seq: message.seq,
   };
   switch (message.type) {
+    case "ATTACHMENTS_CHANGED":
+      return { ...next, attachmentRevision: state.attachmentRevision + 1 };
     case "ITEM_UPSERT":
       return {
         ...next,

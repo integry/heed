@@ -721,6 +721,7 @@ export function SelectedItem({
   toggleSubItem,
   activity,
   history,
+  attachments,
   rename,
   setPriority,
   titleEditRequest,
@@ -765,6 +766,7 @@ export function SelectedItem({
   toggleSubItem?: (id: string, done: boolean) => void;
   activity: Resource<Event[]>;
   history?: ReactNode;
+  attachments?: ReactNode;
   titleEditRequest?: number;
   /** The title editor has closed, so the request is spent. */
   titleEditEnded?: () => void;
@@ -992,6 +994,7 @@ export function SelectedItem({
           <p className="selected-note">{item.note}</p>
         )}
         {(question || !reason) && <ItemLinkChips links={item.links} />}
+        {attachments}
         {subItems.length > 0 && (
           <div className="item-card-section">
             <h3>

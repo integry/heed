@@ -55,8 +55,10 @@ it("creates a fresh object and seeds Inbox", async () => {
       .toArray(),
   );
   expect(schema.map(({ name }) => name)).toEqual([
+    "attachments",
     "dependencies",
     "events",
+    "idx_attachments_item",
     "idx_events_item",
     "idx_oauth_used_refresh_grant",
     "idx_tokens_hash_prefix",
