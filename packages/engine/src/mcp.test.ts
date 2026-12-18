@@ -1217,6 +1217,50 @@ it("uses less serialized context than a full canvas on a synthetic workspace", a
   expect(bytes(targeted)).toBeLessThan(bytes(scopedLegacy));
 });
 
+it("labels Pages and Vercel subdomains as previews on a real link report", async () => {
+  const { token } = await workspace.createToken("Preview reporter");
+  const pages = "https://heed-demo.pages.dev/result";
+  const vercel = "https://heed-docs.vercel.app";
+  const unrelated = "https://heed-docs.vercel.app.example.test/";
+  const malformedSubdomain = "https://heed..pages.dev/";
+  const { item_id } = (
+    await call(token, "add_item", { title: "Preview reports" })
+  ).structuredContent;
+  expect(
+    (
+      await call(token, "report_progress", {
+        item_id,
+        links: [
+          { url: pages },
+          { url: vercel, label: "Docs preview" },
+          { url: unrelated },
+          { url: malformedSubdomain },
+        ],
+      })
+    ).isError,
+  ).toBeUndefined();
+  expect(
+    (await call(token, "get_item", { item_id })).structuredContent,
+  ).toMatchObject({
+    item: {
+      links: [
+        { url: pages, label: "Preview", kind: "preview" },
+        { url: vercel, label: "Docs preview", kind: "preview" },
+        {
+          url: unrelated,
+          label: "heed-docs.vercel.app.example.test",
+          kind: "link",
+        },
+        {
+          url: malformedSubdomain,
+          label: "heed..pages.dev",
+          kind: "link",
+        },
+      ],
+    },
+  });
+});
+
 it("attaches, finds and re-labels exact links without expanding the canvas or bypassing report scope", async () => {
   const { token } = await workspace.createToken("Link reporter");
   const pr = "https://github.com/acme/heed/pull/317";

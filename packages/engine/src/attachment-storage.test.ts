@@ -39,8 +39,8 @@ it("validates attachment paths and defaults file, item and workspace limits", ()
     workspaceBytes: 0,
   } as const;
   expect(attachmentRefusal(metadata, allowance)).toBeUndefined();
-  expect(attachmentRefusal({ ...metadata, bytes: 401 }, allowance)).toMatch(
-    "max 400 bytes",
+  expect(attachmentRefusal({ ...metadata, bytes: 401 }, allowance)).toBe(
+    "File too large (max 0.0003815 MB).",
   );
   expect(
     attachmentRefusal({ ...metadata, mime: "image/jpeg" }, allowance),
