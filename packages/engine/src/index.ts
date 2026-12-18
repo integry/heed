@@ -1,3 +1,9 @@
+export { r2Attachments } from "./attachment-storage.js";
+export type { AttachmentStore } from "./attachment-storage.js";
+export type {
+  AttachmentAllowance,
+  AttachmentLimitContext,
+} from "./attachment-limits.js";
 export { createApp } from "./app.js";
 export type { AppEnv, AppOptions, SeamContext } from "./app.js";
 export { googleAllowlistAuth, openAuthOptions } from "./auth.js";

@@ -3,10 +3,11 @@ import {
   describeItemLink,
   INBOX_PROJECT_ID,
 } from "@heedwork/core";
+import { createAttachmentSchema } from "./attachment-ledger.js";
 import { createMcpUsageSchema } from "./mcp-usage.js";
 
 /** The schema version `createSchema` writes and every request expects. */
-export const WORKSPACE_SCHEMA_VERSION = 22;
+export const WORKSPACE_SCHEMA_VERSION = 23;
 
 /** Creates the current schema in an empty workspace and seeds Inbox. */
 function createSchema(sql: SqlStorage): void {
@@ -162,6 +163,7 @@ function createSchema(sql: SqlStorage): void {
   `);
   createMcpUsageSchema(sql);
   createSuggestionsTable(sql);
+  createAttachmentSchema(sql);
   sql.exec(
     "INSERT INTO projects (id, name) VALUES (?, 'Inbox')",
     INBOX_PROJECT_ID,
@@ -290,7 +292,8 @@ function writeVersion(sql: SqlStorage): void {
  * served: an empty one gets the current schema, version 18 first drops the
  * sample flags, versions 18 and 19 get MCP measurement, and versions 18 to
  * 20 get the add policy and suggestions, then v18–21 replace the single
- * reference URL with the item links column. A workspace
+ * reference URL with the item links column. Versions 18–22 then gain the
+ * attachment ledger. A workspace
  * already at the current version is left alone; other versions are refused.
  */
 export function migrateWorkspace(storage: DurableObjectStorage): void {
@@ -318,12 +321,13 @@ export function migrateWorkspace(storage: DurableObjectStorage): void {
     .toArray()[0]?.value;
   const version = Number(stored ?? 0);
   if (version === WORKSPACE_SCHEMA_VERSION) return;
-  if (Number.isInteger(version) && version >= 18 && version <= 21) {
+  if (Number.isInteger(version) && version >= 18 && version <= 22) {
     storage.transactionSync(() => {
       if (version === 18) dropSampleFlags(sql);
       if (version < 20) createMcpUsageSchema(sql);
       if (version < 21) addSuggestions(sql);
-      migrateItemLinks(sql);
+      if (version < 22) migrateItemLinks(sql);
+      createAttachmentSchema(sql);
       writeVersion(sql);
     });
     return;

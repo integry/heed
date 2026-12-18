@@ -8,6 +8,8 @@ import type {
   UnwantedVerdict,
   WorkspaceUser,
 } from "@heedwork/core";
+import type { AttachmentAllowance } from "./attachment-limits.js";
+import type { AttachmentStore } from "./attachment-storage.js";
 import type { CommandProvider } from "./command-provider.js";
 
 export interface WorkspaceSession {
@@ -131,6 +133,11 @@ export interface AppSeams {
   usage: UsageSink;
   keys: KeyProvider;
   judge?: JudgeProvider;
+  /** Optional private storage; publication routes must also enforce a host allowance. */
+  attachments?: AttachmentStore;
+  attachmentAllowance?(
+    workspaceId: string,
+  ): AttachmentAllowance | Promise<AttachmentAllowance>;
   /** Optional: a host that omits it adds agent items without a model check. */
   unwanted?: UnwantedCheckProvider;
 }

@@ -14,6 +14,7 @@ export default defineProject({
       },
       remoteBindings: false,
       miniflare: {
+        r2Buckets: ["TEST_ATTACHMENTS"],
         durableObjects: {
           HOST_WORKSPACE: { className: "HostedWorkspace", useSQLite: true },
         },

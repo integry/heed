@@ -307,7 +307,10 @@ function runVersion18Chain(storage: DurableObjectStorage) {
 }
 
 /** What version 21 added, removed again to stand in for an older workspace. */
+const WITHOUT_VERSION_23 = "DROP TABLE attachments;";
+
 const WITHOUT_VERSION_22 = `
+  ${WITHOUT_VERSION_23}
   ALTER TABLE items DROP COLUMN links;
   ALTER TABLE items ADD COLUMN ref_url TEXT;
 `;
@@ -600,7 +603,9 @@ it("migrates v21 item links, nulls, and pending add inputs without changing othe
     parent_id: item_id,
   });
   expect(await stub.getItemEvents({ item_id })).toEqual(events);
-  expect((await stub.getSettings()).schema_version).toBe(22);
+  expect((await stub.getSettings()).schema_version).toBe(
+    WORKSPACE_SCHEMA_VERSION,
+  );
   expect(await stub.getItem({ link_url: restoredHref })).toMatchObject({
     id: escaped,
     links: JSON.stringify([
@@ -667,7 +672,7 @@ it.each([
   ["5", "Workspace schema v5 is no longer supported"],
   ["0", "Workspace schema v0 is no longer supported"],
   ["x", "Workspace schema vx is no longer supported"],
-  ["23", "Workspace schema v23 is newer than this engine supports (v22)"],
+  ["24", "Workspace schema v24 is newer than this engine supports (v23)"],
 ])("refuses a workspace at schema version %s", async (version, message) => {
   const stub = newWorkspace();
   await runInDurableObject(stub, (_, { storage }) => {
